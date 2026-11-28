@@ -233,7 +233,26 @@ function createApiSpending({ file, now = () => new Date() }) {
     return { set: { ...(data.prices || {}) }, unpriced: [...unpriced].sort() };
   }
 
-  return { record, summary, setPrice, prices };
+  function budgetRemaining(dailyCapUsd = 2.0) {
+    const cap = Number(dailyCapUsd);
+    if (!Number.isFinite(cap) || cap <= 0) return 0;
+    const today = dayOf(0);
+    const spent = period((d) => d === today).usd;
+    return Math.max(0, Math.round((cap - spent) * 1e6) / 1e6);
+  }
+
+  return { record, summary, setPrice, prices, budgetRemaining };
+}
+
+function computeIntelligencePerDollar({ mergedPrs = 0, usdSpent = 0, passRate = 0 } = {}) {
+  const prs = Number(mergedPrs) || 0;
+  const usd = Number(usdSpent) || 0;
+  const rate = Math.max(0, Math.min(1, Number(passRate) || 0));
+  if (usd <= 0) return { costPerMergedPr: 0, qualityPerDollar: prs > 0 || rate > 0 ? Infinity : 0 };
+  return {
+    costPerMergedPr: prs > 0 ? Math.round((usd / prs) * 1e4) / 1e4 : null,
+    qualityPerDollar: Math.round(((prs + rate * 10) / usd) * 100) / 100,
+  };
 }
 
 // #1406: the DeepSeek account's prepaid balance (GET /user/balance), read
@@ -309,4 +328,4 @@ function createSpendingToolSource(report) {
   };
 }
 
-module.exports = { createApiSpending, createBalanceReader, runway, createSpendingToolSource, isPeak, nextOffPeak, tokensOf, costOf, costParts, describeUsage, PRICES, USES };
+module.exports = { createApiSpending, createBalanceReader, runway, createSpendingToolSource, computeIntelligencePerDollar, isPeak, nextOffPeak, tokensOf, costOf, costParts, describeUsage, PRICES, USES };
