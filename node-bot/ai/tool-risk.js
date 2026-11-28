@@ -67,6 +67,7 @@ const BUILTIN_TIERS = {
   vision__camera: "read", // #912: behind its own off-by-default toggle in the launcher
   vision__save_snapshot: "write", // #962: writes a photo to disk, only when I ask
   expression__set: "read",
+  expression__play_motion: "read",
   session_goal__finish: "read",
   deep_thinking__set: "read",
   // #923: only Mana's own speech word list, and only words from my own
