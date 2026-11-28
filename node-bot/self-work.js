@@ -46,6 +46,7 @@ const { wrapUntrusted } = require("./ai/untrusted-content");
 const { sanitizeBridgeOutput } = require("./bridge-output-sanitizer");
 const { describeUsage } = require("./api-spending");
 const { stripReplyToolMarkup } = require("./utils/reply-tool-markup");
+const { searchSymbols } = require("./utils/ast-symbol-index");
 
 // The label that makes an issue hers to work on. I add it (or starting a
 // run from the launcher adds it for me).
@@ -122,7 +123,7 @@ const MAX_STEPS_WITHOUT_PROGRESS = 8;
 // the same loop can be used by the local model and an escalated provider.
 const WORK_PHASES = Object.freeze(["inspect", "edit", "verify", "repair", "finish"]);
 const DUPLICATE_ACTION_LIMIT = 2;
-const INSPECTION_TOOLS = new Set(["self_work__files", "self_work__search", "self_work__read"]);
+const INSPECTION_TOOLS = new Set(["self_work__files", "self_work__search", "self_work__read", "self_work__symbols"]);
 
 function stableActionValue(value) {
   if (Array.isArray(value)) return value.map(stableActionValue);
@@ -231,6 +232,14 @@ const TOOL_SCHEMAS = [
         },
         required: ["text"],
       },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "self_work__symbols",
+      description: "Find AST symbols (functions, classes, methods) in the worktree with exact 1-based line ranges.",
+      parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
     },
   },
   {
@@ -1789,11 +1798,19 @@ Before it can be a PR:
       }), ...result });
     }
 
+    function symbols({ query }) {
+      const q = String(query || "").trim();
+      if (!q) return JSON.stringify({ status: "error", error: "query is required" });
+      const hits = searchSymbols(r.worktree, q, { maxResults: 30 });
+      return JSON.stringify({ status: "ok", query: q, symbols: hits });
+    }
+
     const executors = {
       self_work__plan: plan,
       self_work__review: review,
       self_work__files: files,
       self_work__search: search,
+      self_work__symbols: symbols,
       self_work__read: read,
       [CODING_EDIT_TOOL_NAME]: edit,
       [CODING_TEST_TOOL_NAME]: tests,

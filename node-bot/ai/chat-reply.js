@@ -1072,7 +1072,7 @@ async function buildAssistantReply(
             // already backs the /editors/* admin routes, just stops short
             // of ever calling approveEditProposal.
             // #787: approvalGate enables coding__run_tests (asks first).
-            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit }),
+            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit, includeAciTools: true }),
             ...(context.isPluginEnabled(context.browserAutomationPlugin, context.activePluginSettingsStore)
               ? [context.activeBrowserAutomationToolSource.forSession?.(sessionId) || context.activeBrowserAutomationToolSource]
               : []),
