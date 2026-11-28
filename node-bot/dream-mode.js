@@ -193,6 +193,12 @@ function reviewPlan({ processedFiles, meta, skipIfUnchanged }) {
   return { numbered, hash, skip: Boolean(skipIfUnchanged) && meta.lastReviewedHash === hash };
 }
 
+const { segmentConversationTopics } = require("./utils/topic-segmenter");
+
+function segmentSummariesByTopic(processedFiles, opts = {}) {
+  return segmentConversationTopics(processedFiles, opts);
+}
+
 module.exports = {
   newSince,
   loadSessionSummaries,
@@ -200,4 +206,5 @@ module.exports = {
   runConnectionsStage,
   mergeUnique,
   reviewPlan,
+  segmentSummariesByTopic,
 };

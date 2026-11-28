@@ -432,11 +432,58 @@ function createSessionSearchIndex(options = {}) {
     db.close();
   }
 
+  function hybridSearch(opts = {}) {
+    const safeLimit = Math.max(1, Math.min(200, Number(opts.limit) || 20));
+    const kw = search({ ...opts, queryEmbedding: undefined, limit: safeLimit * 2 });
+    const vec = Array.isArray(opts.queryEmbedding) && vectorEnabled && vecModel && opts.queryEmbedding.length === vecModel.dims
+      ? vectorSearch(opts.queryEmbedding, safeLimit * 2, opts.sessionId)
+      : [];
+    if (!vec.length) return kw.slice(0, safeLimit);
+    if (!kw.length) return vec.slice(0, safeLimit);
+    return rrfFuse(kw, vec, safeLimit, opts.rrfK || 60);
+  }
+
   // Exposed so callers (and tests) can tell whether the vector index
   // actually loaded -- e.g. sqlite-vec's platform binary being unavailable
   // in an environment (see the `catch` above) is a real, expected state,
   // not just an internal implementation detail.
-  return { indexTurn, syncEmbeddings, search, sessionIdsMatching, listSessionIds, removeSessions, close, vectorEnabled: () => vectorEnabled };
+  return { indexTurn, syncEmbeddings, search, hybridSearch, sessionIdsMatching, listSessionIds, removeSessions, close, vectorEnabled: () => vectorEnabled };
 }
 
-module.exports = { createSessionSearchIndex, DEFAULT_DB_PATH };
+// Wave 1C #50 RAW-RAG Primary Recall: flat ~256-token (~1024-char) raw chat-log
+// chunking with ~32-token (128-char) overlap and Reciprocal Rank Fusion (RRF).
+function chunkTurnText(text, { targetTokens = 256, overlapTokens = 32, charsPerToken = 4 } = {}) {
+  const raw = String(text || "").trim();
+  if (!raw) return [];
+  const chunkChars = Math.max(64, targetTokens * charsPerToken);
+  const overlapChars = Math.min(Math.floor(chunkChars / 2), Math.max(0, overlapTokens * charsPerToken));
+  if (raw.length <= chunkChars) return [raw];
+  const chunks = [];
+  const step = Math.max(32, chunkChars - overlapChars);
+  for (let start = 0; start < raw.length; start += step) {
+    const slice = raw.slice(start, start + chunkChars).trim();
+    if (slice) chunks.push(slice);
+    if (start + chunkChars >= raw.length) break;
+  }
+  return chunks;
+}
+
+function rrfFuse(keywordResults = [], vectorResults = [], limit = 20, rrfK = 60) {
+  const map = new Map();
+  const addList = (list, source) => {
+    list.forEach((item, rank) => {
+      const key = `${item.sessionId || ""}|${item.at || ""}|${String(item.text || "").slice(0, 120)}`;
+      const existing = map.get(key) || { ...item, rrfScore: 0, sources: [] };
+      existing.rrfScore += 1 / (rrfK + rank + 1);
+      if (!existing.sources.includes(source)) existing.sources.push(source);
+      map.set(key, existing);
+    });
+  };
+  addList(keywordResults, "bm25");
+  addList(vectorResults, "vector");
+  return [...map.values()]
+    .sort((a, b) => b.rrfScore - a.rrfScore)
+    .slice(0, limit);
+}
+
+module.exports = { createSessionSearchIndex, DEFAULT_DB_PATH, chunkTurnText, rrfFuse };

@@ -10,6 +10,7 @@ const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
 const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
 const { hashStaticPrefix } = require("../prompt-composition-report");
 const { buildDeferredToolPolicy } = require("./tool-source");
+const { shouldRetrieve } = require("./retriever-runtime");
 
 function createChatReply(context) {
 function buildScreenAwarePrompt(transcript, screenText, marketText = "") {
@@ -540,6 +541,15 @@ async function buildAssistantReply(
         throw Object.assign(new Error("retrieval skipped for this mode"), {
           retrievalSkipped: true,
         });
+      }
+      // Wave 1C #51: Self-RAG adaptive retrieval gate bypasses embedder/reranker on banter.
+      if (String((context.deps.env || process.env).MANA_SELF_RAG_GATE ?? "1") !== "0") {
+        const gate = shouldRetrieve({ text: transcript, mode });
+        if (!gate.retrieve) {
+          throw Object.assign(new Error(`retrieval skipped by Self-RAG gate (${gate.reason})`), {
+            retrievalSkipped: true,
+          });
+        }
       }
       try {
         const retrieverIndex = require("../tools/retriever-index");

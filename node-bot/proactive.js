@@ -374,6 +374,8 @@ function registerRoutes(app, p = proactive) {
   });
 }
 
+const { scoreMemoryItem, rankMemoryItems, synthesizeReflectionCandidates } = require("./utils/memory-scoring");
+
 module.exports = {
   createProactive,
   watchGaming,
@@ -389,4 +391,7 @@ module.exports = {
   inQuietHours,
   react: proactive.react,
   DAILY_BUDGET,
+  scoreMemoryItem,
+  rankMemoryItems,
+  synthesizeReflectionCandidates,
 };
