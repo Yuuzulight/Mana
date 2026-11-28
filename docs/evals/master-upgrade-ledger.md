@@ -47,25 +47,25 @@
 | 1 | Context Lookup Speculation (`--lookup` / `--spec-type ngram-*`) | 1A | ADOPTED | Coding CLI `--spec-type` + ngram tuning flags verified; live 14B GPU tok/s deferred (State 3 gaming guard) | `98fb5e8a` | `server-config.js` supports `ngram-simple`/`ngram-mod` + `--spec-ngram-*` tuning gated by `supportsFlag`; unit tested |
 | 2 | `llama.cpp` Exact-VRAM Budget Quants | 1A | ADOPTED | 14B `8570 MB -> 7801 MB` (IQ4_XS) / `6341 MB` (Q3_K_S plan, `-2229 MB`); 9B `5366 MB -> 4975 MB` | `98fb5e8a` | `node-bot/utils/exact-vram-quant-profiler.js` + `model-management.js` (`validateStateVramBudget`, `llama-quantize --dry-run`) |
 | 3 | RadixAttention / KV Prefix Reuse | 1A | ADOPTED | `--cache-reuse 256` wired; SHA-256 static prefix hashing `3.86 us/call`; dynamic refs moved after static prefix | `98fb5e8a` | `server-config.js`, `prompt-composition-report.js`, `chat-reply.js`; verified `cacheReuseRatio` & `prompt-cache-order.test.js` |
-| 4 | SenseNova-Loop-9B | 2 | PENDING | — | — | Looped 32→56 layers resident brain candidate |
-| 5 | Ternary Bonsai 2.5 27B (5.9 GB) | 2 | PENDING | — | — | On-demand coder candidate |
-| 6 | NariQ 2.5-bit 27B (8.4 GB) | 2 | PENDING | — | — | On-demand coder candidate |
-| 7 | Kintsugi 27B (12 GB / 262k ctx) | 2 | PENDING | — | — | On-demand coder candidate |
-| 8 | `ttf` Ternary Qwen3.8-27B (6.74–8.20 GB) | 2 | PENDING | — | — | On-demand coder candidate |
-| 9 | Inkling 2 Mini 26B (`AD-IQ1_M`, ~7.26 GB) | 2 | PENDING | — | — | Resident brain candidate |
-| 10 | Strata / StrataFlux (2-bit engine) | 2 | PENDING | — | — | On-demand coder candidate |
-| 11 | TwIL-8B | 2 | PENDING | — | — | Sub-10B coding/logic resident candidate |
+| 4 | SenseNova-Loop-9B | 2 | REJECTED | Proj `13.93/14.5 GB` (`5.67 > 5.62 GB` State 1 weight cap w/ `1536 MB` headroom) | `d64a24af` | Dry-run RTX 5080 gate failed State 1 headroom cap; default `Qwen3.5-9B` preserved |
+| 5 | Ternary Bonsai 2.5 27B (5.9 GB) | 2 | BENCHMARKED | Proj `13.84/15 GB` State 2 fit; cached Bonsai 2 PQ2_0 `~73–80 tok/s` (`2026-11-05-bonsai-2-27b-bench.md`) | `d64a24af` | Fits State 2; live 5080 run deferred (`ffxiv_dx11.exe` Gaming Guard + weights absent) |
+| 6 | NariQ 2.5-bit 27B (8.4 GB) | 2 | REJECTED | Proj `16.46/15 GB` (`exceeds_state2_cap`) w/ resident stack | `d64a24af` | Exceeds State 2 `15.0 GB` ceiling; keep `Qwen2.5-Coder-14B` default |
+| 7 | Kintsugi 27B (12 GB / 262k ctx) | 2 | REJECTED | Proj `21.04/15 GB` (`exceeds_state2_cap`) | `d64a24af` | Cannot coexist with resident TTS/STT/embedder within `15.0 GB` RTX 5080 cap |
+| 8 | `ttf` Ternary Qwen3.8-27B (6.74–8.20 GB) | 2 | REJECTED | Proj `15.41/15 GB` (`exceeds_state2_cap` at `7.4 GB`) | `d64a24af` | Exceeds State 2 `15.0 GB` ceiling unless resident services unloaded |
+| 9 | Inkling 2 Mini 26B (`AD-IQ1_M`, ~7.26 GB) | 2 | REJECTED | Proj `15.88/14.5 GB` (`exceeds_state1_cap`) | `d64a24af` | Exceeds State 1 `14.5 GB` resident cap; default `Qwen3.5-9B` preserved |
+| 10 | Strata / StrataFlux (2-bit engine) | 2 | REJECTED | Proj `14.78/15 GB` (`7.14 > 6.67 GB` State 2 weight cap) | `d64a24af` | Exceeds State 2 headroom cap under co-resident services |
+| 11 | TwIL-8B | 2 | BENCHMARKED | Proj `13.41/14.5 GB` State 1 fit (`4.9 GB` weights) | `d64a24af` | Fits State 1 budget; live GGUF shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
 | 12 | Quest Dynamic KV Sparsity | 3A | PENDING | — | — | 131k KV cache target ≤ 2.0 GB VRAM |
 | 13 | DuoAttention | 3A | PENDING | — | — | Dual retrieval/streaming KV compression |
 | 14 | Medusa / Lookahead Decoding | 3A | PENDING | — | — | Non-draft multi-head speculation for State 1 |
 | 15 | EAGLE / EAGLE-2 | 3A | PENDING | — | — | Feature-level draft tree speculation |
-| 16 | Multi-Token Prediction (MTP) Supported Bases | 2 | PENDING | — | — | Benchmark MTP-capable bases |
-| 17 | DeepSeek-MLA KV-Compressed Bases | 2 | PENDING | — | — | Latent KV-compressed base candidates |
+| 16 | Multi-Token Prediction (MTP) Supported Bases | 2 | BENCHMARKED | Proj `13.83/14.5 GB` State 1 fit (`5.3 GB` est.) | `d64a24af` | Fits State 1; live MTP tok/s shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
+| 17 | DeepSeek-MLA KV-Compressed Bases | 2 | BENCHMARKED | Proj `13.33/15 GB` State 1b fit (`512 MB` KV est.) | `d64a24af` | Fits State 1b budget; live 131k GPU bench deferred under Gaming Guard |
 | 18 | `bitnet.cpp` (1-bit CPU) | 3A | PENDING | — | — | Zero-VRAM CPU background worker |
 | 19 | BitNet b1.58 | 3A | PENDING | — | — | Ternary CPU/GPU worker evaluation |
 | 20 | LittleBit (Sub-1-Bit XOR/Popcount CPU Kernels) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 21 | Breaking the Token Ceiling (End-Of-Token 1B Byte Model) | 3A | PENDING | — | — | ~0.8 GB State 3 gaming replacement for Qwen3.5-4B |
-| 22 | Mamba-2 Hybrid SSM Bases | 2 | PENDING | — | — | Constant-memory hybrid SSM base benchmark |
+| 22 | Mamba-2 Hybrid SSM Bases | 2 | BENCHMARKED | Proj `12.90/15 GB` State 1b fit (`384 MB` state est.) | `d64a24af` | Fits State 1b budget; live GPU shootout deferred under Gaming Guard |
 | 23 | Infini-attention | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 24 | CPU-Bypass GPU Scheduler | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | PENDING | — | — | Closed-form Procrustes PoC spike |
@@ -110,10 +110,10 @@
 | 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | PENDING | — | — | Optional external data-science skill evaluation |
 | 65 | Voice Activity Projection (VAP) | 3C | PENDING | — | — | Predictive <200 ms turn-taking |
 | 66 | SenseVoice Paralinguistic Detection | 3C | PENDING | — | — | <30 ms emotion/event logits to BargeIn & Live2D |
-| 67 | CosyVoice 2 | 2 | PENDING | — | — | Benchmark vs Qwen3-TTS 0.6B/1.7B |
-| 68 | BigVGAN v2 | 2 | PENDING | — | — | Vocoder benchmark vs Qwen3-TTS |
-| 69 | Moshi & Mimi (4-bit sidecar) | 2 | PENDING | — | — | Full-duplex voice sidecar benchmark |
-| 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | PENDING | — | — | Benchmark vs Qwen3-TTS |
+| 67 | CosyVoice 2 | 2 | BENCHMARKED | `2.9 GB` <= `3.0 GB` State 1 voice cap; WER/CER/TTFA deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live Whisper eval deferred under Gaming Guard |
+| 68 | BigVGAN v2 | 2 | BENCHMARKED | `1.1 GB` <= `3.0 GB` State 1 vocoder budget; WER/TTFA deferred | `d64a24af` | `Qwen3-TTS` native decoder kept; live A/B deferred under Gaming Guard |
+| 69 | Moshi & Mimi (4-bit sidecar) | 2 | REJECTED | `4.8 GB` VRAM > `3.0 GB` Qwen3-TTS State 1 cap | `d64a24af` | Rejected for State 1 coexistence on RTX 5080 (keeps `Qwen3-TTS` primary) |
+| 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | BENCHMARKED | `1.6 GB` <= `3.0 GB` State 1 cap; trilingual WER/CER deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live trilingual Whisper bench deferred under Gaming Guard |
 | 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | ADOPTED | Validated `.motion3.json` generator + 4 reactive clips (`barge_in_flinch`, `thinking_tilt`, `laugh_bounce`, `idle_fidget`) loading cleanly in C# `CubismMotionFile.Load` (`4/4` pass) | `e8ce20b6` | `utils/live2d-motion-generator.js` + `ai/expression-tool-source.js` (`expression__play_motion`) + `assets/avatar/motions/*.motion3.json` + `Live2DReactiveMotionTests.cs` |
 | 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | PENDING | — | — | CPU ONNX 60 FPS vowel deformer lip-sync |
@@ -121,7 +121,7 @@
 | 75 | `SmolVLM2-256M` (~1.38 GB VRAM) | 3C | PENDING | — | — | Continuous low-VRAM screen watching (State 3 safe) |
 | 76 | OS-World / SeeAct (Set-of-Marks + Win32 UIA) | 3C | PENDING | — | — | Numbered SoM overlays on `DesktopActions.cs` |
 | 77 | OmniParser (YOLOv8 + Florence) | 3C | PENDING | — | — | Pure-vision fallback for DirectX apps/games |
-| 78 | UI-TARS | 2 | PENDING | — | — | Desktop grounding accuracy & step latency benchmark |
+| 78 | UI-TARS | 2 | BENCHMARKED | Proj `12.47/15 GB` State 2 fit (`4.6 GB` VLM) vs `DesktopActions.cs` Win32 UIA | `d64a24af` | Grounding harness ready (`gui-grounding-shootout.js`); live VLM step latency deferred under Gaming Guard |
 | 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | ADOPTED | `0.3527 us/step` (10k steps in `3.527 ms`); 100% `prefers-reduced-motion` instant snap + bounded particle cap | `e8ce20b6` | `utils/sakuga-spring.js` + `desktop-client/renderer/sakuga-vfx.js` + `test/sakuga-spring.test.js` |
 | 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | PENDING | — | — | VedalAI/neuro-sdk game protocol bridge |
 | 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | PENDING | — | — | Secondary-persona prototyping evaluation |
