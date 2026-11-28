@@ -13,6 +13,12 @@
 // list exactly as if this tool had never been called.
 const EXPRESSION_TOOL_PREFIX = "expression__";
 const MAX_EXPRESSION_NAME_CHARS = 40;
+const REACTIVE_MOTION_CLIPS = Object.freeze([
+  "barge_in_flinch",
+  "thinking_tilt",
+  "laugh_bounce",
+  "idle_fidget",
+]);
 
 const TOOL_SCHEMAS = [
   {
@@ -34,6 +40,25 @@ const TOOL_SCHEMAS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: `${EXPRESSION_TOOL_PREFIX}play_motion`,
+      description:
+        "Trigger a reactive Live2D body/head motion clip such as barge_in_flinch, thinking_tilt, laugh_bounce, or idle_fidget.",
+      parameters: {
+        type: "object",
+        properties: {
+          clip: {
+            type: "string",
+            description:
+              "Reactive motion clip name (e.g. barge_in_flinch, thinking_tilt, laugh_bounce, idle_fidget).",
+          },
+        },
+        required: ["clip"],
+      },
+    },
+  },
 ];
 
 function isExpressionToolName(name) {
@@ -47,6 +72,21 @@ function createExpressionToolSource() {
 
   async function executeTool(qualifiedName, args) {
     const action = qualifiedName.slice(EXPRESSION_TOOL_PREFIX.length);
+    if (action === "play_motion") {
+      const clip = String(args?.clip || args?.name || "")
+        .trim()
+        .toLowerCase()
+        .slice(0, MAX_EXPRESSION_NAME_CHARS);
+      if (!clip || !/^[a-z0-9_-]{1,40}$/.test(clip)) {
+        throw new Error("clip is required");
+      }
+      return JSON.stringify({
+        ok: true,
+        motion: clip,
+        file: `${clip}.motion3.json`,
+        preset: REACTIVE_MOTION_CLIPS.includes(clip),
+      });
+    }
     if (action !== "set") {
       throw new Error(`unknown expression tool: ${qualifiedName}`);
     }
@@ -62,6 +102,7 @@ function createExpressionToolSource() {
 
 module.exports = {
   EXPRESSION_TOOL_PREFIX,
+  REACTIVE_MOTION_CLIPS,
   TOOL_SCHEMAS,
   MAX_EXPRESSION_NAME_CHARS,
   isExpressionToolName,
