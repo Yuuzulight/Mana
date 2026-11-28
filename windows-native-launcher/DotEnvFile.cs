@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Mana.NativeLauncher;
 
@@ -15,6 +16,23 @@ namespace Mana.NativeLauncher;
 // every child process inherits the result.
 internal static class DotEnvFile
 {
+    internal static void SetValue(string path, string name, string value)
+    {
+        var lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
+        var updated = lines.Where(line => !Parse(line).Any(entry => entry.Key == name))
+            .Append($"{name}={value}");
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllLines(temporary, updated);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
     public static IReadOnlyList<string> Load(string path)
     {
         string text;

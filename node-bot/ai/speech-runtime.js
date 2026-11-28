@@ -7,7 +7,7 @@ async function synthesizeReply(text, opts = {}) {
     // is started on demand by that switch (kokoro-runtime.js) and stops
     // again after MANA_KOKORO_IDLE_MS without use. Qwen3-TTS has no such
     // switch: it stays loaded and keeps speaking while a game runs.
-    if (context.ttsRuntime.ttsProvider === "fish") {
+    if (context.ttsRuntime.ttsProvider === "fish" && !context.ttsRuntime.fishHosted) {
       try {
         const gaming = context.getGamingStatus();
         context.ttsRuntime.setProviderOverride(gaming.gamingAppRunning ? "kokoro" : null);

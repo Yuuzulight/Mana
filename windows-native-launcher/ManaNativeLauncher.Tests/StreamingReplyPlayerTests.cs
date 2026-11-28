@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Mana.NativeLauncher;
 using Xunit;
@@ -12,6 +13,31 @@ namespace ManaNativeLauncher.Tests;
 
 public class StreamingReplyPlayerTests
 {
+    private sealed class WaitingReplyHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Entered.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("The queued reply must be cancelled");
+        }
+    }
+
+    [Fact]
+    public async Task CancellationClosesAQueuedReplyBeforeAnyAudio()
+    {
+        using var handler = new WaitingReplyHandler();
+        using var cancellation = new CancellationTokenSource();
+        var player = new StreamingReplyPlayer(new ManaBackendClient(handler),
+            _ => throw new InvalidOperationException("Unexpected playback"), _ => { });
+        var pending = player.StreamReplyAndPlayAsync("Cancellation check", cancellationToken: cancellation.Token);
+        await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+    }
+
     // Routes /reply/stream to the given canned NDJSON and /synthesize to a
     // fake WAV, logging each synthesized sentence's text in call order --
     // reuses FakeHttpMessageHandler from ManaBackendClientTests.cs.
@@ -75,6 +101,67 @@ public class StreamingReplyPlayerTests
         Assert.Equal(new[] { "synth:Hello there.", "synth:How can I help?" }, synthLog);
         Assert.Equal(2, playLog.Count);
         Assert.Equal(new[] { true, false }, talkingStates);
+    }
+
+    [Theory]
+    [InlineData("Hello, I am Mana!", "")]
+    [InlineData("Hello, I am Mana! Ready to go?", "Ready to go?")]
+    [InlineData("Hello, I am Mana! I'm ready to help.", "I'm ready to help.")]
+    [InlineData("Good evening. I am Mana.", "")]
+    public async Task ChangedReplyDoesNotReplaySpokenContent(string finalReply, string expectedSpeech)
+    {
+        var stream = "{\"type\":\"sentence\",\"text\":\"Give me a second, I'm waking up.\"}\n" +
+            "{\"type\":\"sentence\",\"text\":\"Hello, I am Mana.\"}\n" +
+            JsonSerializer.Serialize(new { type = "final", reply = finalReply, changed = true }) + "\n";
+        var player = new StreamingReplyPlayer(BuildFakeClient(stream, []), _ => Task.FromResult(true), _ => { });
+
+        var (reply, changed, _, _, _) = await player.StreamReplyAndPlayAsync("hi");
+
+        Assert.True(changed);
+        Assert.Equal(finalReply, reply);
+        Assert.Equal(expectedSpeech, player.UnspokenFinalReply);
+    }
+
+    [Fact]
+    public async Task ShortOpeningClipGivesQueuedSpeechTimeToSynthesize()
+    {
+        using var audio = new System.IO.MemoryStream();
+        using (var writer = new NAudio.Wave.WaveFileWriter(audio, new NAudio.Wave.WaveFormat(8000, 16, 1)))
+        {
+            writer.Write(new byte[8000], 0, 8000);
+        }
+        var wav = audio.ToArray();
+        var secondSynthesis = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSynthesis = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var played = 0;
+        var requests = 0;
+        var handler = new DelayedSpeechHandler(async () =>
+        {
+            if (Interlocked.Increment(ref requests) == 2)
+            {
+                secondSynthesis.SetResult();
+                await releaseSynthesis.Task;
+            }
+            return wav;
+        });
+        var player = new StreamingReplyPlayer(new ManaBackendClient(handler), _ =>
+        {
+            Interlocked.Increment(ref played);
+            return Task.FromResult(true);
+        }, _ => { });
+
+        var playback = player.ReplaySentencesAsync(["One.", "Two."]);
+        await secondSynthesis.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(0, Volatile.Read(ref played));
+        releaseSynthesis.SetResult();
+        await playback.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(2, played);
+    }
+
+    private sealed class DelayedSpeechHandler(Func<Task<byte[]>> synthesize) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            new(HttpStatusCode.OK) { Content = new ByteArrayContent(await synthesize()) };
     }
 
     // #914: a relationship note she made mid-reply reaches onNoted.

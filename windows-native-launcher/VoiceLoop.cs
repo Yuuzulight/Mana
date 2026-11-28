@@ -138,6 +138,7 @@ internal sealed class VoiceLoop : IDisposable
     private bool duckStopRequested;
     private bool replyTalking;
     private Task currentReply = Task.CompletedTask;
+    private CancellationTokenSource? replyCancellation;
 
     // #513: the not-yet-played sentences of a reply a barge-in cut off,
     // kept so a backchannel/unclassified interruption (or the end of an
@@ -1924,11 +1925,13 @@ internal sealed class VoiceLoop : IDisposable
     // #1325: documents are forwarded to streamingReplyPlayer.
     private async Task<bool> SpeakReplyAsync(string commandText, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? source = null, IReadOnlyList<string>? documents = null)
     {
+        using var cancellation = new CancellationTokenSource();
+        lock (stateLock) { replyCancellation = cancellation; }
         lastError = null; // #687: a new reply clears the status line's error
         avatarOverlay.SetActivity(AvatarState.Thinking, true);
         try
         {
-            var reply = SpeakReplyCoreAsync(commandText, screenText, image, images, source, documents);
+            var reply = SpeakReplyCoreAsync(commandText, screenText, image, images, source, documents, cancellation.Token);
             currentReply = reply; // #665: a ducked interruption waits on this after stopping her
             var completed = await reply;
             if (completed)
@@ -1939,6 +1942,10 @@ internal sealed class VoiceLoop : IDisposable
         }
         finally
         {
+            lock (stateLock)
+            {
+                if (ReferenceEquals(replyCancellation, cancellation)) replyCancellation = null;
+            }
             avatarOverlay.SetActivity(AvatarState.Thinking, false);
             avatarOverlay.SetActivity(AvatarState.Working, false);
         }
@@ -1959,7 +1966,7 @@ internal sealed class VoiceLoop : IDisposable
     internal static string NotedLine(string? kind, string text, string? date) =>
         kind == "milestone" ? $"I'll remember this: \"{text}\"{(date is null ? "" : $" ({date})")}" : $"Noted: \"{text}\"";
 
-    private async Task<bool> SpeakReplyCoreAsync(string commandText, string screenText, string? image, IReadOnlyList<string>? images, string? source, IReadOnlyList<string>? documents = null)
+    private async Task<bool> SpeakReplyCoreAsync(string commandText, string screenText, string? image, IReadOnlyList<string>? images, string? source, IReadOnlyList<string>? documents, CancellationToken cancellationToken)
     {
         string? reply;
         bool changed;
@@ -1983,7 +1990,8 @@ internal sealed class VoiceLoop : IDisposable
                 ShowNoted,
                 documents,
                 onThought: text => chatLog?.AppendReplyThought(text),
-                thinkLevel: thinkLevel);
+                thinkLevel: thinkLevel,
+                cancellationToken: cancellationToken);
             if (!interrupted && !string.IsNullOrEmpty(streamingReplyPlayer.FinalThought))
             {
                 chatLog?.SetReplyThought(streamingReplyPlayer.FinalThought);
@@ -1998,6 +2006,11 @@ internal sealed class VoiceLoop : IDisposable
                 manaDeepThinking = streamingReplyPlayer.FinalDeepThinking;
                 ManaDeepThinkingChanged?.Invoke(manaDeepThinking);
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            ConsumeManualStop();
+            return false;
         }
         catch (Exception ex)
         {
@@ -2058,21 +2071,9 @@ internal sealed class VoiceLoop : IDisposable
             return true;
         }
 
-        // Nothing streamed (tool-calling/best-of-N/vision path) or a
-        // regeneration pass rewrote the reply after streaming already
-        // started -- fall back to synthesizing and playing the true final
-        // reply once. This fallback playback can itself be interrupted by
-        // a barge-in too (closes the "duplicated audio on regen" gap
-        // sub-project 2 documented: a barge-in mid-fallback-playback cuts
-        // it off instead of guaranteeing the whole thing plays out).
-        //
-        // #521: logged here too, since the "nothing streamed" case would
-        // otherwise never show Mana's reply in the chat log at all. In
-        // the rarer regeneration case, any already-streamed (and already
-        // logged via onSentence) partial sentences from the abandoned
-        // original stream stay in the log alongside this corrected full
-        // text -- a real but narrow edge case not worth the complexity of
-        // retracting already-appended chat lines to fix.
+        // Show the final text and speak only the portion the listener
+        // hasn't already heard. If a rewrite changed the spoken prefix,
+        // the chat displays the correction without restarting playback.
         chatLog?.AppendReplySentence(reply ?? string.Empty);
         chatLog?.ReplyFinished();
 
@@ -2080,7 +2081,7 @@ internal sealed class VoiceLoop : IDisposable
         // splitReplyForSpeech), each synthesized while the one before
         // plays, so a long reply starts speaking after its first chunk
         // instead of after the whole reply is synthesized.
-        var chunks = SplitForSpeech(reply ?? string.Empty);
+        var chunks = SplitForSpeech(streamingReplyPlayer.UnspokenFinalReply);
         if (chunks.Count == 0)
         {
             ReturnToIdle();
@@ -2443,9 +2444,7 @@ internal sealed class VoiceLoop : IDisposable
     // hotkey turn was ignored until restart. Matches windows-launcher's
     // interrupt-speech handler (stopReplyAudio + heldReply = null): stop,
     // drop the hold, and let the cut-off continuation return to Idle.
-    // Stopping between two streamed sentences (nothing playing) is a no-op,
-    // same as Electron; the flag is then cleared by ReturnToIdle when the
-    // reply finishes on its own.
+    // Stop also cancels a reply waiting for backend resources.
     public void InterruptSpeech()
     {
         lock (stateLock)
@@ -2460,13 +2459,14 @@ internal sealed class VoiceLoop : IDisposable
                 audioPlayer.Stop();
                 return;
             }
-            if (mode != ListenMode.Speaking)
+            if (mode != ListenMode.Speaking && replyCancellation is null)
             {
                 return;
             }
             manualStopPending = true;
             heldSentences = null;
             heldStackDepth = 0;
+            replyCancellation?.Cancel();
             audioPlayer.Stop();
         }
     }

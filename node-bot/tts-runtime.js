@@ -170,6 +170,8 @@ function createTtsRuntime(options = {}) {
   const ttsSpeaker = env.TTS_SPEAKER || null;
   const kokoroTtsUrl = env.KOKORO_TTS_URL || "http://127.0.0.1:5011";
   const fishTtsUrl = env.FISH_TTS_URL || "http://127.0.0.1:8080";
+  const fishHosted = new URL(fishTtsUrl).origin === "https://api.fish.audio";
+  const fishHostedModel = env.FISH_TTS_MODEL || "s2.1-pro-free";
   // S1-mini can slow to a crawl (not fail outright) when the GPU is under
   // contention (e.g. a game holding VRAM) -- without a timeout, a slow
   // response never trips the fallback-to-Kokoro logic below, it just hangs.
@@ -339,6 +341,11 @@ function createTtsRuntime(options = {}) {
   }
 
   function buildFishTtsRequest(text) {
+    if (fishHosted) {
+      if (!fishTtsReferenceId) throw new Error("Set FISH_TTS_REFERENCE_ID to the saved Fish Audio voice ID");
+      // Use the hosted model's defaults, matching the saved-voice API test.
+      return { text, format: fishTtsFormat, reference_id: fishTtsReferenceId };
+    }
     const request = {
       text,
       format: fishTtsFormat,
@@ -378,6 +385,7 @@ function createTtsRuntime(options = {}) {
         "Content-Type": "application/json",
         "Content-Length": payload.length,
       };
+      if (fishHosted) headers.model = fishHostedModel;
 
       if (fishTtsApiKey) {
         headers.Authorization = `Bearer ${fishTtsApiKey}`;
@@ -402,6 +410,24 @@ function createTtsRuntime(options = {}) {
               res.statusCode >= 200 &&
               res.statusCode < 300
             ) {
+              if (fishHosted && buffer.length >= 44 &&
+                  buffer.toString("ascii", 0, 4) === "RIFF" &&
+                  buffer.toString("ascii", 8, 12) === "WAVE") {
+                // Fish Audio can send placeholder sizes for a WAV stream.
+                // This request buffers the complete file, so finalize its sizes
+                // before passing it to the desktop's seekable WAV reader.
+                for (let offset = 12; offset + 8 <= buffer.length;) {
+                  const size = buffer.readUInt32LE(offset + 4);
+                  if (buffer.toString("ascii", offset, offset + 4) === "data") {
+                    if (size === 0xffffff00) {
+                      buffer.writeUInt32LE(buffer.length - 8, 4);
+                      buffer.writeUInt32LE(buffer.length - offset - 8, offset + 4);
+                    }
+                    break;
+                  }
+                  offset += 8 + size + (size % 2);
+                }
+              }
               resolve(buffer);
               return;
             }
@@ -467,6 +493,7 @@ function createTtsRuntime(options = {}) {
   // reply triggered the check as slow as the thing it's avoiding. Skips the
   // request entirely if we already asked for this target.
   function swapFishDevice(target) {
+    if (fishHosted) return Promise.resolve();
     if (fishDeviceSwapTarget === target) {
       return fishDeviceSwapInFlight || Promise.resolve();
     }
@@ -777,6 +804,7 @@ function createTtsRuntime(options = {}) {
     synthesizeReply,
     synthesizeWithConfiguredProvider,
     ttsProvider,
+    fishHosted,
     getProviderOverride: () => providerOverride,
     setProviderOverride: (provider) => {
       providerOverride = provider || null;

@@ -3,6 +3,7 @@ const { thinkingForLevel } = require("./sampler-presets");
 const THINK_HARDER_LEVEL_FLOOR = 1024;
 const backendDir = require('node:path').join(__dirname, '..');
 const { wrapUntrusted } = require('./untrusted-content');
+const { stripReplyToolMarkup } = require("../utils/reply-tool-markup");
 const { createAnalysisToolSource } = require('./analysis-tool-source');
 const { createFileToolSource } = require('./file-creation-tool-source');
 const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
@@ -92,6 +93,7 @@ async function buildAssistantReply(
     // the firstPassStreamed comment below for why it's first-attempt-only.
     onSentence = null,
   ) {
+    replyMeta?.signal?.throwIfAborted();
     const prompt = buildScreenAwarePrompt(transcript, screenText, marketText);
     const analysisCharts = [];
     const analysisFiles = [];
@@ -208,6 +210,9 @@ async function buildAssistantReply(
     // Issue #623: per-sentence emotion tags for the avatar. Static text, so
     // it sits in the cached prefix; every reply path below strips the tags.
     selectedSystemPrompt = `${selectedSystemPrompt}\n\n${context.EMOTION_TAG_PROMPT}`;
+    if (userChat) {
+      selectedSystemPrompt += "\n\nStart the visible reply with what you want the user to read or hear. Keep drafting notes, self-instructions, and private deliberation out of the reply. When the user asks for a reply in another language, begin directly in that language. If they ask for an explanation, give them a clear explanation addressed to them.";
+    }
     // Issue #660: the mode is picked per message, so its text is appended
     // last (after the session goal below) -- spliced in right after the
     // persona, a mode switch changed the prompt prefix and cost
@@ -786,7 +791,7 @@ async function buildAssistantReply(
     // speaks it as one clip (not streamed, or rewritten after streaming).
     const untag = (text) => {
       if (typeof text !== "string") return text;
-      const { text: clean, emotions } = context.stripEmotionTags(text);
+      const { text: clean, emotions } = context.stripEmotionTags(stripReplyToolMarkup(text));
       if (replyMeta) replyMeta.emotion = context.replyEmotion(emotions);
       return clean;
     };
@@ -877,13 +882,16 @@ async function buildAssistantReply(
     // a bare tag (the chunker cut it off as its own "sentence") only sets
     // the face for the next.
     let sentenceEmotion = null;
+    const streamedMarkup = { hidden: null };
     const wrappedOnSentence = onSentence
       ? async (tagged) => {
-          const { text: sentence, emotions } = context.stripEmotionTags(tagged);
+          const { text: sentence, emotions } = context.stripEmotionTags(stripReplyToolMarkup(tagged, streamedMarkup));
           if (emotions.length) sentenceEmotion = emotions[0];
           if (!sentence) return;
           fallbackAttempt?.markStarted();
+          const repeated = streamedSentences.at(-1) === sentence;
           streamedSentences.push(sentence);
+          if (repeated) return;
           await onSentence(sentence, sentenceEmotion);
         }
       : null;
@@ -1493,7 +1501,10 @@ async function buildAssistantReply(
     const BACKUP_NOTICE = "My main model isn't answering, so I'm using my backup.";
     const fallbackConfig = replyMeta && !replyMeta.scheduled && !selectedChatModel?.remoteConfig && !selectedChatModel?.localOnly ? context.openAiFallbackConfig?.() : null;
     fallbackAttempt = (context.createChatAttempt || require('./chat-attempt').createChatAttempt)(fallbackConfig?.timeoutSeconds);
-    memoryExtraMessages.signal = fallbackAttempt.signal;
+    const turnSignal = replyMeta?.signal;
+    memoryExtraMessages.signal = turnSignal
+      ? AbortSignal.any([turnSignal, fallbackAttempt.signal])
+      : fallbackAttempt.signal;
     memoryExtraMessages.onReplyStarted = fallbackAttempt.markStarted;
     memoryExtraMessages.requireCancellable = [10, 30, 60].includes(fallbackConfig?.timeoutSeconds);
     let replyWithBackup;
@@ -1515,7 +1526,7 @@ async function buildAssistantReply(
           normalizedModelProfile,
           onSentence ? () => onSentence("Give me a second, I'm waking up.") : null,
           memoryExtraMessages.images,
-          { signal: fallbackAttempt.signal },
+          { signal: memoryExtraMessages.signal },
         );
         if (readyProfile !== normalizedModelProfile) {
           console.warn(`Mana: ${normalizedModelProfile} model unavailable, answering with ${readyProfile}`);
@@ -1524,7 +1535,12 @@ async function buildAssistantReply(
           usedBackup = true;
         }
       } catch (e) {
+        turnSignal?.throwIfAborted();
         if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
+        if (e?.code === 'RESOURCE_WAIT_TIMEOUT') {
+          e.message += ' Try a smaller installed chat model or free some memory, then retry.';
+          throw e;
+        }
         console.warn("llama-server still unavailable after waiting:", e && e.message ? e.message : e);
       }
     }
@@ -1551,7 +1567,7 @@ async function buildAssistantReply(
         return backupReply;
       } catch (e) {
         if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
-        fallbackAttempt.signal.throwIfAborted();
+        memoryExtraMessages.signal.throwIfAborted();
         console.warn("Backup model reply failed, falling back to llama-cli:", e && e.message ? e.message : e);
         return null;
       }
@@ -1562,6 +1578,7 @@ async function buildAssistantReply(
     let localError;
     try { reply = untag(await replyMaybeWithBestOfN(finalPrompt)); }
     catch (error) { localError = error; }
+    turnSignal?.throwIfAborted();
     if (localError?.code === 'LOCAL_CLEANUP_FAILED') throw localError;
     if (!(typeof reply === 'string' && reply.trim())) {
       if (fallbackConfig && !fallbackAttempt.started) {

@@ -37,7 +37,7 @@ const DESCRIPTION_PARAM = {
 // #1337: her chat reads like a work log. Only on the tool-aware path; kept
 // short (it's in every such prompt).
 const TOOL_NARRATION_PROMPT =
-  "When you use tools: right before a round of tool calls, write one short first-person sentence saying what you're about to do and why (e.g. \"Next I'm checking the test log to see why it failed.\"). After the tools, lead with the outcome. Plain words, no tool names, don't list the steps. If you need no tools, just answer as usual.";
+  "Follow the user's reply-language preference throughout this conversation, including tool updates, even when their next request is in another language. Before tool calls, briefly say what you will do and why. Afterward, lead with the outcome. Use plain words and omit tool names.";
 
 function needsDescription(name) {
   const n = String(name || "");

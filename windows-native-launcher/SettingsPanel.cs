@@ -1544,6 +1544,7 @@ internal sealed class SettingsPanel : UserControl
                 i => Save(s => s.BargeInMode = i == 0 ? null : BargeInModes[i]), status: EnvironmentWins("MANA_BARGE_IN_MODE")),
             ChoiceRow("Voice engine", "Which voice she speaks with", "tts text to speech fish kokoro sovits",
                 TtsProviderLabels, 0, i => _ = SaveVoiceProviderAsync(i), voiceProviderCombo, voiceStatus),
+            BuildFishAudioKeyRow(),
             SettingsRows.Section("Your voice"),
             ChoiceRow("Only your voice can", "Other people's speech is ignored for these", "voiceprint speaker gate only me",
                 new[] { "Nothing, anyone can", "Wake her", "Wake her or talk over her", "Wake her, talk over her or give commands" },
@@ -1557,6 +1558,37 @@ internal sealed class SettingsPanel : UserControl
         parts.Add(SettingsRows.Section("Troubleshooting"));
         parts.Add(BuildSpeechLogRow());
         return SettingsRows.Page("Voice", parts.ToArray());
+    }
+
+    private static SettingsRow BuildFishAudioKeyRow()
+    {
+        const string name = "FISH_TTS_API_KEY";
+        var path = System.IO.Path.Combine(ManaApplicationContext.FindRootDirectory(), "node-bot", ".env");
+        var field = new SettingsField { UseSystemPasswordChar = true, AccessibleName = "Fish Audio API key" };
+        var status = SettingsRows.Status();
+        status.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)) ? "No key configured" : "Key configured";
+        field.PlaceholderText = "Enter a new key";
+        void SaveKey()
+        {
+            var key = field.Text.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[A-Za-z0-9_.~-]{20,512}\z"))
+            {
+                status.Text = "Enter a valid Fish Audio API key";
+                return;
+            }
+            try
+            {
+                DotEnvFile.SetValue(path, name, key);
+                field.Clear();
+                status.Text = "Key saved. Restart Mana to apply.";
+            }
+            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            {
+                status.Text = "Could not save the key to Mana’s local configuration";
+            }
+        }
+        return new SettingsRow("Fish Audio API key", "Used by hosted Fish Audio voice generation", "fish audio api secret key",
+            status, SettingsRows.RoundField(field, 260), SettingsRows.Action("Save", SaveKey));
     }
 
     // What a row says when Mana's environment sets the value instead.

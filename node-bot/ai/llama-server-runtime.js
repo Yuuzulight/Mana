@@ -148,7 +148,7 @@ function createLlamaServerRuntime(options = {}) {
     const request = resourceContext.getStore() || {};
     const lease = await resourceCoordinator.acquire({ owner: request.background ? 'Self-work inference' : 'Chat model operation',
       background: !!request.background, cancelled: request.cancelled, onWait: request.onWait, signal: request.signal,
-      exclusive: 'chat-model', estimate: { cpu } });
+      exclusive: 'chat-model', estimate: { cpu }, timeoutMs: request.background ? 1000 : 5000 });
     let transferred = false;
     const finish = () => {
       state.resourceExecuting -= 1;

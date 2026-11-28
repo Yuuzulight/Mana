@@ -1,5 +1,7 @@
+using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 
 namespace Mana.NativeLauncher;
 
@@ -53,6 +55,10 @@ internal sealed class StreamingReplyPlayer
     // #1329: on "final", verified web sources cited in the reply.
     public IReadOnlyList<WebSourceCitation>? FinalSources { get; private set; }
 
+    // A rewritten final answer can be shown in chat even when it would
+    // repeat speech the listener already heard.
+    public string UnspokenFinalReply { get; private set; } = string.Empty;
+
     // one-ahead lookahead means at most one synthesis is in flight.
     public int? SynthesizingSentence => synthesizing == 0 ? null : synthesizing;
 
@@ -77,7 +83,7 @@ internal sealed class StreamingReplyPlayer
     // Changed == true covers both "nothing streamed" (tool-calling/best-of-
     // N/vision path never calls onSentence server-side) and "a regeneration
     // pass rewrote the reply after streaming already started" -- either way
-    // the caller must fall back to synthesizing and playing Reply fresh.
+    // the caller can speak UnspokenFinalReply and display Reply in full.
     // #521: onSentence, when given, fires as soon as each sentence's text
     // is known from the stream -- decoupled from playback timing (it does
     // NOT wait for that sentence to actually finish being spoken), since a
@@ -88,13 +94,15 @@ internal sealed class StreamingReplyPlayer
     // sister's reaction; its sentence streams and plays like the rest, and
     // the first final stays the reply reported here.
     public async Task<(string? Reply, bool Changed, string? Expression, bool Interrupted, IReadOnlyList<string> Pending)> StreamReplyAndPlayAsync(
-        string commandText, string? sessionId = null, Action<string, string?>? onSentence = null, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? presetId = null, bool? thinkHarder = null, string? source = null, Action<ReplyStreamEvent>? onNoted = null, IReadOnlyList<string>? documents = null, Action<string>? onThought = null, string? thinkLevel = null)
+        string commandText, string? sessionId = null, Action<string, string?>? onSentence = null, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? presetId = null, bool? thinkHarder = null, string? source = null, Action<ReplyStreamEvent>? onNoted = null, IReadOnlyList<string>? documents = null, Action<string>? onThought = null, string? thinkLevel = null, CancellationToken cancellationToken = default)
     {
         var sentences = Channel.CreateUnbounded<(string Text, string? Emotion, string? Character)>();
         ReplyStreamEvent? finalEvent = null;
 
-        var readTask = ReadEventsAsync(commandText, sessionId, screenText, image, images, presetId, thinkHarder, source, onSentence, sentences.Writer, e => finalEvent ??= e, onNoted, documents, onThought, thinkLevel);
-        var (interrupted, pending) = await PlayStreamedSentencesAsync(sentences.Reader).ConfigureAwait(false);
+        var readTask = ReadEventsAsync(commandText, sessionId, screenText, image, images, presetId, thinkHarder, source, onSentence, sentences.Writer, e => finalEvent ??= e, onNoted, documents, onThought, thinkLevel, cancellationToken);
+        var spoken = new List<string>();
+        UnspokenFinalReply = string.Empty;
+        var (interrupted, pending) = await PlayStreamedSentencesAsync(sentences.Reader, spoken, cancellationToken).ConfigureAwait(false);
 
         if (interrupted)
         {
@@ -112,6 +120,7 @@ internal sealed class StreamingReplyPlayer
         }
 
         await readTask.ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (finalEvent is null)
         {
@@ -129,7 +138,39 @@ internal sealed class StreamingReplyPlayer
         FinalCloudFallback = finalEvent.CloudFallback;
         FinalAnalysisOutputs = finalEvent.AnalysisOutputs;
         FinalSources = finalEvent.Sources;
+        if (finalEvent.Changed)
+        {
+            UnspokenFinalReply = GetUnspokenFinalReply(finalEvent.Reply ?? string.Empty, spoken);
+        }
         return (finalEvent.Reply ?? string.Empty, finalEvent.Changed, finalEvent.Expression, false, pending);
+    }
+
+    private static string GetUnspokenFinalReply(string reply, IReadOnlyList<string> spoken)
+    {
+        const string wordPattern = @"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*";
+        var finalText = ManaBackendClient.StripCitationMarkers(reply);
+        var finalWords = Regex.Matches(finalText, wordPattern);
+        var wordIndex = 0;
+        foreach (var sentence in spoken)
+        {
+            if (sentence is "Give me a second, I'm waking up." or "My main model isn't answering, so I'm using my backup.")
+            {
+                continue;
+            }
+            foreach (Match word in Regex.Matches(ManaBackendClient.StripCitationMarkers(sentence), wordPattern))
+            {
+                if (wordIndex == finalWords.Count || !string.Equals(word.Value, finalWords[wordIndex].Value, StringComparison.OrdinalIgnoreCase))
+                {
+                    return string.Empty;
+                }
+                wordIndex++;
+            }
+        }
+        if (wordIndex == 0)
+        {
+            return reply;
+        }
+        return wordIndex == finalWords.Count ? string.Empty : finalText[finalWords[wordIndex].Index..];
     }
 
     // #513: re-speaks sentences a barge-in cut off before they played
@@ -150,14 +191,14 @@ internal sealed class StreamingReplyPlayer
         return PlayStreamedSentencesAsync(channel.Reader);
     }
 
-    private async Task ReadEventsAsync(string commandText, string? sessionId, string screenText, string? image, IReadOnlyList<string>? images, string? presetId, bool? thinkHarder, string? source, Action<string, string?>? onSentence, ChannelWriter<(string Text, string? Emotion, string? Character)> writer, Action<ReplyStreamEvent> onFinal, Action<ReplyStreamEvent>? onNoted, IReadOnlyList<string>? documents = null, Action<string>? onThought = null, string? thinkLevel = null)
+    private async Task ReadEventsAsync(string commandText, string? sessionId, string screenText, string? image, IReadOnlyList<string>? images, string? presetId, bool? thinkHarder, string? source, Action<string, string?>? onSentence, ChannelWriter<(string Text, string? Emotion, string? Character)> writer, Action<ReplyStreamEvent> onFinal, Action<ReplyStreamEvent>? onNoted, IReadOnlyList<string>? documents, Action<string>? onThought, string? thinkLevel, CancellationToken cancellationToken)
     {
         // #1337: steps with a textOffset; older ones are left to the poll.
         var runId = Guid.NewGuid().ToString("N");
         var steps = new List<AgentStep>();
         try
         {
-            await foreach (var evt in backendClient.ReplyStreamAsync(commandText, sessionId, screenText, image, images, presetId, thinkHarder, source, documents, thinkLevel))
+            await foreach (var evt in backendClient.ReplyStreamAsync(commandText, sessionId, screenText, image, images, presetId, thinkHarder, source, documents, thinkLevel, cancellationToken))
             {
                 if (evt.Type == "sentence" && !string.IsNullOrWhiteSpace(evt.Text))
                 {
@@ -211,7 +252,7 @@ internal sealed class StreamingReplyPlayer
     // Interrupted is true if playback was cut off by an interruption (#479
     // sub-project 3) before every streamed sentence had a chance to play;
     // Pending is then what hadn't started playing yet, in order (#513).
-    private async Task<(bool Interrupted, IReadOnlyList<string> Pending)> PlayStreamedSentencesAsync(ChannelReader<(string Text, string? Emotion, string? Character)> sentences)
+    private async Task<(bool Interrupted, IReadOnlyList<string> Pending)> PlayStreamedSentencesAsync(ChannelReader<(string Text, string? Emotion, string? Character)> sentences, List<string>? spoken = null, CancellationToken cancellationToken = default)
     {
         // The one-ahead lookahead pulls its sentence out of the channel on
         // its own (thread-pool) continuation. At interrupt time, Pending
@@ -257,19 +298,28 @@ internal sealed class StreamingReplyPlayer
                 {
                     lookaheadText = null;
                 }
-                if (!talking)
-                {
-                    talking = true;
-                    setTalking(true);
-                }
                 // Kick off synthesis of the next sentence before awaiting this
                 // one's playback -- the reason chunks play back-to-back with no
                 // audible gap instead of a synthesis-latency pause between each.
                 // Abandoned unawaited if this chunk gets interrupted below --
                 // matches the acceptable-risk call already made for this same
                 // kind of dangling in-flight synth call elsewhere in this file.
+                var nextAlreadyQueued = sentences.TryPeek(out _);
                 var nextTask = TakeAndSynthesizeNextAsync(sentences, TakeNext);
-                onSentencePlaying?.Invoke(sentence.Text, sentence.Emotion, AudioPlayer.Duration(sentence.Audio));
+                var duration = AudioPlayer.Duration(sentence.Audio);
+                if (!talking)
+                {
+                    // A short opening clip can run out before the next WAV is
+                    // ready. Give already-queued speech a small head start.
+                    if (nextAlreadyQueued && duration > TimeSpan.Zero && duration < TimeSpan.FromSeconds(2) && !nextTask.IsCompleted)
+                    {
+                        await Task.WhenAny(nextTask, Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken)).ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+                    talking = true;
+                    setTalking(true);
+                }
+                onSentencePlaying?.Invoke(sentence.Text, sentence.Emotion, duration);
                 playingCharacter = sentence.Character;
                 var completedNaturally = await playAsync(sentence.Audio).ConfigureAwait(false);
                 if (!completedNaturally)
@@ -292,6 +342,7 @@ internal sealed class StreamingReplyPlayer
                     }
                     break;
                 }
+                spoken?.Add(sentence.Text);
                 currentTask = nextTask;
             }
         }
