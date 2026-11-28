@@ -192,4 +192,6 @@ function createEmbedder(options = {}) {
   return { embed, warm, isEnabled, modelId, stop: server.stop };
 }
 
-module.exports = { createEmbedder, QUERY_PROMPT };
+const { eMeansCluster, assignNearestCentroid } = require("../utils/emeans-cluster");
+
+module.exports = { createEmbedder, QUERY_PROMPT, eMeansCluster, assignNearestCentroid };
