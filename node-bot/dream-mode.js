@@ -194,9 +194,70 @@ function reviewPlan({ processedFiles, meta, skipIfUnchanged }) {
 }
 
 const { segmentConversationTopics } = require("./utils/topic-segmenter");
+const { evaluateDurabilityGate } = require("./post-deploy-eval");
 
 function segmentSummariesByTopic(processedFiles, opts = {}) {
   return segmentConversationTopics(processedFiles, opts);
+}
+
+// Wave 3B #62 Stanford Internal Personality Modeling: extract stable communication
+// & trait patterns into Mana's internal persona model (never writes Facts/).
+function synthesizePersonalityModel(episodes = [], { existingProfile = {}, maxTraits = 12 } = {}) {
+  const counts = new Map();
+  for (const [k, v] of Object.entries(existingProfile.traitWeights || {})) {
+    counts.set(k, Number(v) || 0);
+  }
+  const traitMatchers = [
+    ["warm_teasing", /\b(teas|giggle|smirk|playful|banter|sister)\b/i],
+    ["concise_engineering", /\b(diff|build|test|commit|worktree|patch|lint)\b/i],
+    ["careful_verification", /\b(verify|gate|regression|headroom|vram|assert)\b/i],
+    ["gaming_aware", /\b(ffxiv|raid|duty|patch|game|fps)\b/i],
+  ];
+  for (const ep of episodes) {
+    const text = String(ep?.summary || ep?.text || "");
+    for (const [trait, rx] of traitMatchers) {
+      if (rx.test(text)) counts.set(trait, (counts.get(trait) || 0) + 1);
+    }
+  }
+  const sorted = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, maxTraits);
+  return {
+    updatedAt: new Date().toISOString(),
+    episodeCount: episodes.length,
+    dominantTraits: sorted.map(([trait]) => trait),
+    traitWeights: Object.fromEntries(sorted),
+  };
+}
+
+// Wave 3B #59 Google SLEEP Nightly Consolidation: segment sessions, synthesize
+// internal persona model, and gate any LoRA promotion behind DuetBench-2.
+function runSleepConsolidationCycle({
+  episodes = [],
+  evalReport = null,
+  existingProfile = {},
+  onPromoteLora = null,
+} = {}) {
+  const segmentedTopics = segmentSummariesByTopic(
+    episodes.map((ep, idx) => ({
+      text: String(ep?.summary || ep?.text || ""),
+      at: ep?.at || idx * 1000,
+    })),
+  );
+  const personalityModel = synthesizePersonalityModel(episodes, { existingProfile });
+  const gate = evalReport ? evaluateDurabilityGate(evalReport) : { passed: false, holdState: "no_eval" };
+  let promoted = false;
+  if (gate.passed && typeof onPromoteLora === "function") {
+    onPromoteLora({ personalityModel, segmentedTopics, gate });
+    promoted = true;
+  }
+  return {
+    consolidatedEpisodes: episodes.length,
+    topicSegments: segmentedTopics.length,
+    personalityModel,
+    gate,
+    promoted,
+  };
 }
 
 module.exports = {
@@ -207,4 +268,6 @@ module.exports = {
   mergeUnique,
   reviewPlan,
   segmentSummariesByTopic,
+  synthesizePersonalityModel,
+  runSleepConsolidationCycle,
 };
