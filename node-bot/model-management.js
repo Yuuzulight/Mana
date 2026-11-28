@@ -836,7 +836,7 @@ const {
   computeExactVramBudget,
   planQuantMixForBudget,
   dryRunQuantize,
-} = require("../tools/llama/exact-vram-quant-profiler");
+} = require("./utils/exact-vram-quant-profiler");
 
 function validateStateVramBudget({
   modelFootprintMb,

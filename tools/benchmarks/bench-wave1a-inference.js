@@ -9,7 +9,7 @@ const {
   computeExactVramBudget,
   planQuantMixForBudget,
   dryRunQuantize,
-} = require("../llama/exact-vram-quant-profiler");
+} = require("../../node-bot/utils/exact-vram-quant-profiler");
 const { sanitizeCodingPrompt } = require("../../node-bot/utils/prompt-hygiene");
 const { hashStaticPrefix } = require("../../node-bot/prompt-composition-report");
 

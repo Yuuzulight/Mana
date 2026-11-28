@@ -1,0 +1,120 @@
+# Mana Frontier Upgrade & Benchmark Master Ledger (Items #1–#85)
+
+**Program:** Mana Frontier Upgrade & Benchmark Program  
+**Baseline Git Commit:** `a3fee2c0` (`main`)  
+**Target Hardware:** NVIDIA GeForce RTX 5080 (16,303 MiB GDDR7, Driver `621.14`), Windows 11, Lexar NQ780 PCIe 4.0 NVMe  
+**Last Updated:** 2026-11-29  
+
+---
+
+## Wave 0 — Baseline Metrics Snapshot
+
+### Environment & Gaming Guard Telemetry (2026-11-29)
+- **GPU:** `NVIDIA GeForce RTX 5080`, `16303 MiB` total, `5120 MiB` used, `10860 MiB` free at Wave 0 capture.
+- **State 3 Gaming Guard:** `ffxiv_dx11.exe` (PID `30852`) detected active during Wave 0; large GPU model loads (`Qwen2.5-Coder-14B` / 131k `Qwen3.5-9B`) are strictly locked out while active.
+- **Obsidian Vault `Facts/` Count:** `9` `.md` files in `D:\ManaAI\Mana-Obsidian\Mana\Facts\` (immutable boundary).
+
+### Deterministic Verification Baselines (`main` @ `a3fee2c0`)
+- **C# Build (`dotnet build windows-native-launcher`):** `0 Warning(s)`, `0 Error(s)` (4.28s).
+- **C# Unit Tests (`dotnet test windows-native-launcher/ManaNativeLauncher.Tests`):** `1643 passed, 1 failed (pre-existing), 0 skipped / 1644 total` (1m 23s).
+  - Pre-existing failure on `main`: `ManaNativeLauncher.Tests.ProjectTests.ProjectEditorFitsAndRendersAtSupportedSizes(width: 480, height: 440)` (`Color [A=255, R=0, G=0, B=0]` assertion).
+- **Node.js Test Suite (`node-bot/test/*.test.js`):** `256` total test files; baseline sweep hit pre-existing external-file fail in `arcana-m2-soak.test.js` test #5 (`C:\ManaAI\Mana-soak\node-bot\data\browser-profile\arcana-events.jsonl` >3d rolling window) and hung >6m on `self-work.test.js` (`task-71` killed per timeout rule; per-file bounded check deferred to Wave 1 final gate).
+
+### Codebase Micro-Benchmarks & Canonical Model Baselines
+- **Tool-Schema Prompt Overhead (17 core+domain sources, excl. git/mcp/self-work):** `33` schemas, `24,581` chars (`~6,146` est. tokens per turn).
+- **Session Search FTS5 Latency (500-turn synthetic corpus):** `0.784 ms` (keyword FTS5 match).
+- **Canonical Doc Baseline — Resident `Qwen3.5-9B-heretic-v2-Q4_K_M`:** `~5.6 GB` weights (`5.24 GB` file), `~12.66 GB` State 1 (16k), `~9.67–9.7 GB` model+KV at `131k` f16 (`134 tok/s` measured in `2026-11-08-9b-131k-bench.md`).
+- **Canonical Doc Baseline — Coder `Qwen2.5-Coder-14B-Instruct-Q4_K_M`:** `8.37 GiB` (`8.98 GB`), `~1.3s` NVMe load, `~15.42 GB` State 2 total (`0.58 GB` headroom).
+- **Canonical Doc Baseline — Voice (`Qwen3-TTS-12Hz-0.6B-Base`):** `~2.7–3.0 GB` VRAM, `0.2–0.3s` TTFA, `0.7–0.9s` full sentence (`Mana - Active LLM, Voice, and Model Architecture.md`).
+
+---
+
+## Master Tracking Ledger (#1–#85)
+
+| # | Item | Wave | Status | Metric Delta (Latency / VRAM / Accuracy) | Branch/PR | Notes |
+|---:|---|---|---|---|---|---|
+| 1 | Context Lookup Speculation (`--lookup` / `--spec-type ngram-*`) | 1A | ADOPTED | Coding CLI `--spec-type` + ngram tuning flags verified; live 14B GPU tok/s deferred (State 3 gaming guard) | `98fb5e8a` | `server-config.js` supports `ngram-simple`/`ngram-mod` + `--spec-ngram-*` tuning gated by `supportsFlag`; unit tested |
+| 2 | `llama.cpp` Exact-VRAM Budget Quants | 1A | ADOPTED | 14B `8570 MB -> 7801 MB` (IQ4_XS) / `6341 MB` (Q3_K_S plan, `-2229 MB`); 9B `5366 MB -> 4975 MB` | `98fb5e8a` | `node-bot/utils/exact-vram-quant-profiler.js` + `model-management.js` (`validateStateVramBudget`, `llama-quantize --dry-run`) |
+| 3 | RadixAttention / KV Prefix Reuse | 1A | ADOPTED | `--cache-reuse 256` wired; SHA-256 static prefix hashing `3.86 us/call`; dynamic refs moved after static prefix | `98fb5e8a` | `server-config.js`, `prompt-composition-report.js`, `chat-reply.js`; verified `cacheReuseRatio` & `prompt-cache-order.test.js` |
+| 4 | SenseNova-Loop-9B | 2 | PENDING | — | — | Looped 32→56 layers resident brain candidate |
+| 5 | Ternary Bonsai 2.5 27B (5.9 GB) | 2 | PENDING | — | — | On-demand coder candidate |
+| 6 | NariQ 2.5-bit 27B (8.4 GB) | 2 | PENDING | — | — | On-demand coder candidate |
+| 7 | Kintsugi 27B (12 GB / 262k ctx) | 2 | PENDING | — | — | On-demand coder candidate |
+| 8 | `ttf` Ternary Qwen3.8-27B (6.74–8.20 GB) | 2 | PENDING | — | — | On-demand coder candidate |
+| 9 | Inkling 2 Mini 26B (`AD-IQ1_M`, ~7.26 GB) | 2 | PENDING | — | — | Resident brain candidate |
+| 10 | Strata / StrataFlux (2-bit engine) | 2 | PENDING | — | — | On-demand coder candidate |
+| 11 | TwIL-8B | 2 | PENDING | — | — | Sub-10B coding/logic resident candidate |
+| 12 | Quest Dynamic KV Sparsity | 3A | PENDING | — | — | 131k KV cache target ≤ 2.0 GB VRAM |
+| 13 | DuoAttention | 3A | PENDING | — | — | Dual retrieval/streaming KV compression |
+| 14 | Medusa / Lookahead Decoding | 3A | PENDING | — | — | Non-draft multi-head speculation for State 1 |
+| 15 | EAGLE / EAGLE-2 | 3A | PENDING | — | — | Feature-level draft tree speculation |
+| 16 | Multi-Token Prediction (MTP) Supported Bases | 2 | PENDING | — | — | Benchmark MTP-capable bases |
+| 17 | DeepSeek-MLA KV-Compressed Bases | 2 | PENDING | — | — | Latent KV-compressed base candidates |
+| 18 | `bitnet.cpp` (1-bit CPU) | 3A | PENDING | — | — | Zero-VRAM CPU background worker |
+| 19 | BitNet b1.58 | 3A | PENDING | — | — | Ternary CPU/GPU worker evaluation |
+| 20 | LittleBit (Sub-1-Bit XOR/Popcount CPU Kernels) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 21 | Breaking the Token Ceiling (End-Of-Token 1B Byte Model) | 3A | PENDING | — | — | ~0.8 GB State 3 gaming replacement for Qwen3.5-4B |
+| 22 | Mamba-2 Hybrid SSM Bases | 2 | PENDING | — | — | Constant-memory hybrid SSM base benchmark |
+| 23 | Infini-attention | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 24 | CPU-Bypass GPU Scheduler | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | PENDING | — | — | Closed-form Procrustes PoC spike |
+| 26 | Swarm Telepathy (SwaT) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | PENDING | — | — | Lazy tool loader (`tools__search`); target ≥60–85% schema token cut |
+| 29 | Google Harness-Only Self-Improvement | 1B | PENDING | — | — | Weight-free prompt/tool-description evolutionary eval loop |
+| 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | PENDING | — | — | Deterministic JS/TS/C# symbol index + targeted patch hunks |
+| 31 | SWE-agent & ACI | 1B | PENDING | — | — | Bounded file viewer + pre-proposal syntax validation |
+| 32 | Reflexion & Verbal RL | 1B | PENDING | — | — | Failure trace distillation + deduplicated rules |
+| 33 | Terminal-RSI | 3B | PENDING | — | — | Verifiable-reward recursive coding training |
+| 34 | DuetBench-2 Durability Gate | 1B | PENDING | — | — | Mandatory ≥92.5% + 0-regression promotion gate |
+| 35 | ToolACE / Agent-FLAN Negative Rejection | 1B | PENDING | — | — | Strict schema/type rejection + negative rejection test suite |
+| 36 | Pi Harness LoRA Adapters | 3B | PENDING | — | — | Task-specific LoRA adapter pipeline |
+| 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | PENDING | — | — | Repeated workflow detector + compiled script metadata |
+| 38 | NVIDIA Modular State vs. Long Context | 1B | PENDING | — | — | Bounded structured working-state cards for tool loops |
+| 39 | NVIDIA Semantic Data Layer | 4-Selective | PENDING | — | — | Schema glossary prototype for `analysis-tool-source.js` |
+| 40 | ReST-EM / RLVR | 3B | PENDING | — | — | Self-training on verified passing diffs |
+| 41 | GRPO / DeepSeek-R1 Distillation | 3B | PENDING | — | — | Verifiable-reward reasoning distillation |
+| 42 | s1 Test-Time Budget Forcing | 1B | PENDING | — | — | Opt-in `"Wait"` revision-token forcing for hard tasks |
+| 43 | Quiet-STaR | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 44 | RLiD | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 45 | Laya Amortized Escalation | 3B | PENDING | — | — | Distill escalated traces back into local rules/LoRAs |
+| 46 | Adversarial Multi-Model Critique | 1B | PENDING | — | — | Multi-perspective devil's-advocate critique + destructive guard |
+| 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | PENDING | — | — | Complexity/budget-aware tier routing |
+| 50 | RAW-RAG Primary Recall | 1C | PENDING | — | — | 256-tok chunking + RRF BM25/vector hybrid search |
+| 51 | Self-RAG Adaptive Retrieval Gate | 1C | PENDING | — | — | Fast pre-retrieval classifier bypassing embedder on banter |
+| 52 | `shiori-bert` Conversational Topic Segmentation | 1C | PENDING | — | — | CPU/ONNX topic boundary segmentation in maintenance & dream mode |
+| 53 | HippoRAG (Personalized PageRank) | 3B | PENDING | — | — | <10 ms CPU multi-hop graph recall |
+| 54 | Speculative RAG | 3B | PENDING | — | — | Parallel multi-draft + single verifier RAG |
+| 55 | MemGPT Tiered Context Paging | 1C | PENDING | — | — | Working vs archival paging preserving 500-char `Facts/` |
+| 56 | Generative Agents Scoring & Reflections | 1C | PENDING | — | — | Recency × importance × relevance scoring + reflections |
+| 57 | `e-means` FAISS Clustering | 3B | PENDING | — | — | 4× faster vector index builds |
+| 58 | Memorilla | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 59 | Google SLEEP Nightly Consolidation | 3B | PENDING | — | — | Nightly `dream-mode.js` consolidation + gated LoRA cycle |
+| 60 | Deletion Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 61 | Zero-Backprop / Evolutionary Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 62 | Stanford Internal Personality Modeling | 3B | PENDING | — | — | Nightly persona consolidation |
+| 63 | AtlasKV | 4-Horizon | PENDING | — | — | Needs ≥20 GB VRAM; re-evaluate on >16 GB GPU |
+| 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | PENDING | — | — | Optional external data-science skill evaluation |
+| 65 | Voice Activity Projection (VAP) | 3C | PENDING | — | — | Predictive <200 ms turn-taking |
+| 66 | SenseVoice Paralinguistic Detection | 3C | PENDING | — | — | <30 ms emotion/event logits to BargeIn & Live2D |
+| 67 | CosyVoice 2 | 2 | PENDING | — | — | Benchmark vs Qwen3-TTS 0.6B/1.7B |
+| 68 | BigVGAN v2 | 2 | PENDING | — | — | Vocoder benchmark vs Qwen3-TTS |
+| 69 | Moshi & Mimi (4-bit sidecar) | 2 | PENDING | — | — | Full-duplex voice sidecar benchmark |
+| 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | PENDING | — | — | Benchmark vs Qwen3-TTS |
+| 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | PENDING | — | — | `.motion3.json` generator/validator + reactive clips + C# xUnit tests |
+| 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | PENDING | — | — | CPU ONNX 60 FPS vowel deformer lip-sync |
+| 74 | StandRig & Fable + Opus Layer Decomposition | 3C | PENDING | — | — | Automated PSD → `.moc3` verification |
+| 75 | `SmolVLM2-256M` (~1.38 GB VRAM) | 3C | PENDING | — | — | Continuous low-VRAM screen watching (State 3 safe) |
+| 76 | OS-World / SeeAct (Set-of-Marks + Win32 UIA) | 3C | PENDING | — | — | Numbered SoM overlays on `DesktopActions.cs` |
+| 77 | OmniParser (YOLOv8 + Florence) | 3C | PENDING | — | — | Pure-vision fallback for DirectX apps/games |
+| 78 | UI-TARS | 2 | PENDING | — | — | Desktop grounding accuracy & step latency benchmark |
+| 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | PENDING | — | — | Spring physics + anime micro-VFX polish |
+| 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | PENDING | — | — | VedalAI/neuro-sdk game protocol bridge |
+| 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | PENDING | — | — | Secondary-persona prototyping evaluation |
+| 82 | Linear Representation Hypothesis / Activation Steering | 3C | PENDING | — | — | Mood/banter runtime steering vectors |
+| 83 | ICL as Implicit Mesa-Optimization | 1A | ADOPTED | Deterministic rule & exemplar prefix ordering across turns (0 prefix drift) | `98fb5e8a` | `self-work-lessons.js` canonical `standingRules()` sort + `formatMesaPrefix()` |
+| 84 | Non-Semantic Prompt-Steering Guardrails | 1A | ADOPTED | Prompt chars `100 -> 92` (`-8%` noise); 100% preservation of fenced/inline code blocks | `98fb5e8a` | `node-bot/utils/prompt-hygiene.js` wired into `coding-session.js` and `chat-reply.js` coding turns |
+| 85 | MiniMind-3 (64M PyTorch) | 4-Selective | PENDING | — | — | Tiny 64M intent/safety router experiment |
