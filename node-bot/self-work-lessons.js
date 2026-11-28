@@ -158,10 +158,16 @@ function createLessons({ file, now = () => new Date().toISOString(), approvalGat
     return { ok: true };
   }
 
+  // Wave 1A #83 (ICL as Implicit Mesa-Optimization): sort standing rules
+  // canonically (promotedAt, then id) so the static prompt prefix never
+  // shifts order across turns and preserves KV prefix cache hits.
   function standingRules() {
     const rules = [];
     let used = 0;
-    for (const l of load().filter((x) => x.status === "promoted" && x.rule)) {
+    const promoted = load()
+      .filter((x) => x.status === "promoted" && x.rule)
+      .sort((a, b) => String(a.promotedAt || "").localeCompare(String(b.promotedAt || "")) || String(a.id).localeCompare(String(b.id)));
+    for (const l of promoted) {
       if (used + l.rule.length > MAX_RULES_CHARS) break;
       rules.push(l.rule);
       used += l.rule.length;
@@ -169,7 +175,26 @@ function createLessons({ file, now = () => new Date().toISOString(), approvalGat
     return rules;
   }
 
-  return { record, forIssue, list, promote, supersede, standingRules };
+  // Orders static standing rules first (KV-cacheable prefix), then general
+  // exemplars, then issue-specific lessons (dynamic tail) for optimal ICL.
+  function formatMesaPrefix({ issue, paths = [], exemplars = [] } = {}) {
+    const sections = [];
+    const rules = standingRules();
+    if (rules.length) {
+      sections.push(`Standing rules:\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n")}`);
+    }
+    if (Array.isArray(exemplars) && exemplars.length) {
+      const sorted = [...exemplars].sort((a, b) => String(a.id || a.name || "").localeCompare(String(b.id || b.name || "")));
+      sections.push(`Canonical exemplars:\n${sorted.map((ex) => ex.text || String(ex)).join("\n")}`);
+    }
+    const issueBlock = Number.isInteger(issue) ? forIssue(issue, paths) : "";
+    if (issueBlock) {
+      sections.push(`Task-specific lessons:\n${issueBlock}`);
+    }
+    return sections.join("\n\n");
+  }
+
+  return { record, forIssue, list, promote, supersede, standingRules, formatMesaPrefix };
 }
 
 module.exports = { createLessons, ACTION };
