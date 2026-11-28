@@ -61,15 +61,15 @@
 | 26 | Swarm Telepathy (SwaT) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | ADOPTED | Schemas `31 -> 7`, est. tokens `5604 -> 1833` (`-67.3%` on casual turns); `tools__search` dynamic activation | `b61fcdea` | `ai/tool-source.js` (`buildDeferredToolPolicy`), wired in `ai/chat-reply.js` (`MANA_DEFERRED_TOOLS=0` opt-out) |
-| 29 | Google Harness-Only Self-Improvement | 1B | PENDING | — | — | Weight-free prompt/tool-description evolutionary eval loop |
-| 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | PENDING | — | — | Deterministic JS/TS/C# symbol index + targeted patch hunks |
-| 31 | SWE-agent & ACI | 1B | PENDING | — | — | Bounded file viewer + pre-proposal syntax validation |
-| 32 | Reflexion & Verbal RL | 1B | PENDING | — | — | Failure trace distillation + deduplicated rules |
+| 29 | Google Harness-Only Self-Improvement | 1B | ADOPTED | Evolutionary candidate scorer blocks any regression (`regressions > 0`) & promotes strict wins | `c1287dc4` | `ai/harness-evolver.js` (`createHarnessEvolver`), exported via `self-improvement.js` |
+| 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | ADOPTED | Zero-dep JS/TS/C#/Python symbol index + exact line ranges + targeted `edits` hunk patching | `c1287dc4` | `utils/ast-symbol-index.js` wired into `self_work__symbols` and `coding__locate_symbol` |
+| 31 | SWE-agent & ACI | 1B | ADOPTED | Bounded `coding__view_file` (120/250 lines) + pre-proposal JS/JSON syntax gate | `c1287dc4` | `ai/coding-tool-source.js` (`viewWorkspaceFile`, `validateSyntaxBeforeProposal`) |
+| 32 | Reflexion & Verbal RL | 1B | ADOPTED | Distills failures into <=160-char rules; Jaccard >=0.75 deduplication prevents store bloat | `c1287dc4` | `self-work-lessons.js` (`distillFailureTrace`) + `self-work-traces.js` (`extractFailureContext`) |
 | 33 | Terminal-RSI | 3B | PENDING | — | — | Verifiable-reward recursive coding training |
-| 34 | DuetBench-2 Durability Gate | 1B | PENDING | — | — | Mandatory ≥92.5% + 0-regression promotion gate |
+| 34 | DuetBench-2 Durability Gate | 1B | ADOPTED | Enforces `passRate >= 92.5%` and `0` regressions; fails closed to `holdState: "regressed"` | `c1287dc4` | `post-deploy-eval.js` (`evaluateDurabilityGate`, `DURABILITY_THRESHOLD = 0.925`) |
 | 35 | ToolACE / Agent-FLAN Negative Rejection | 1B | ADOPTED | 100% rejection across invalid JSON, missing required, type/enum mismatch, extra props | `b61fcdea` | Hardened `checkToolCallArgs` in `llama-server-runtime.js` + `tool-negative-rejection.test.js` + `generate_negative_rejection_samples.js` |
 | 36 | Pi Harness LoRA Adapters | 3B | PENDING | — | — | Task-specific LoRA adapter pipeline |
-| 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | PENDING | — | — | Repeated workflow detector + compiled script metadata |
+| 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | ADOPTED | SHA-256 + `vm.Script` verification + `>=3`-repeat workflow detector | `c1287dc4` | `skills-store.js` (`verifyCompiledScript`) + `skill-proposal.js` (`detectCompilableWorkflow`) |
 | 38 | NVIDIA Modular State vs. Long Context | 1B | ADOPTED | Tool dump `9056 -> 413` chars (`-95.4%`) via structured working-state cards | `b61fcdea` | `ai/tool-context-guard.js` (`compactToolResult`, `createWorkingStateTracker`), wired into `ai/llama/tool-reply.js` |
 | 39 | NVIDIA Semantic Data Layer | 4-Selective | PENDING | — | — | Schema glossary prototype for `analysis-tool-source.js` |
 | 40 | ReST-EM / RLVR | 3B | PENDING | — | — | Self-training on verified passing diffs |
@@ -78,7 +78,7 @@
 | 43 | Quiet-STaR | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 44 | RLiD | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 45 | Laya Amortized Escalation | 3B | PENDING | — | — | Distill escalated traces back into local rules/LoRAs |
-| 46 | Adversarial Multi-Model Critique | 1B | PENDING | — | — | Multi-perspective devil's-advocate critique + destructive guard |
+| 46 | Adversarial Multi-Model Critique | 1B | ADOPTED | Veto-based multi-model consensus + destructive-diff guard (`>200` deletions/protected paths) | `c1287dc4` | `ai/adversarial-verifier.js` (`isDestructiveDiff`, `runMultiPerspectiveCritique`) |
 | 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | ADOPTED | Enforces `$0` local tiers, State 3 gaming lock, `localOnly`, and daily USD budget ceiling | `b61fcdea` | `ai/local-ai.js` (`scoreTaskComplexity`, `selectCostOptimalTier`) + `api-spending.js` (`budgetRemaining`, `computeIntelligencePerDollar`) |
