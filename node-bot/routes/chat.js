@@ -293,7 +293,13 @@ context.app.post("/reply/stream", async (req, res) => {
     // status code, so nothing needs the headers held back.
     res.flushHeaders();
 
-    const writeEvent = (event) => res.write(JSON.stringify(event) + "\n");
+    const turnCancellation = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) turnCancellation.abort();
+    });
+    const writeEvent = (event) => {
+      if (!turnCancellation.signal.aborted) res.write(JSON.stringify(event) + "\n");
+    };
     const thisMessage = ++messageNumber;
 
     try {
@@ -426,6 +432,7 @@ context.app.post("/reply/stream", async (req, res) => {
         analysisFiles,
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
+        signal: turnCancellation.signal,
         onToolCall: (call) => writeEvent({ ...call, type: "tool" }),
         // #914: a relationship note she just made, for its chat line.
         onNoted: (noted) => writeEvent({ type: "noted", ...noted }),
@@ -478,6 +485,7 @@ context.app.post("/reply/stream", async (req, res) => {
             writeEvent({ type: "sentence", text: sentence, ...(emotion ? { emotion } : {}), ...who }),
         ),
       );
+      if (turnCancellation.signal.aborted) return;
 
       let finalReply = reply;
       let finalSources = null;
@@ -532,6 +540,7 @@ context.app.post("/reply/stream", async (req, res) => {
       }
       return res.end();
     } catch (e) {
+      if (turnCancellation.signal.aborted) return;
       if (e instanceof ValidationError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();

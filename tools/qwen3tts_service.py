@@ -24,7 +24,7 @@ from pydantic import BaseModel  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.environ.get("QWEN3_TTS_MODEL_DIR") or os.path.join(
-    HERE, "qwen3-tts", "models", "Qwen3-TTS-12Hz-0.6B-Base"
+    HERE, "qwen3-tts", "models", "Qwen3-TTS-12Hz-1.7B-Base"
 )
 REF_AUDIO = os.environ.get("QWEN3_TTS_REF_AUDIO") or os.environ.get("FISH_TTS_REF_AUDIO", "")
 REF_TEXT = os.environ.get("QWEN3_TTS_REF_TEXT") or os.environ.get("FISH_TTS_REF_TEXT", "")
@@ -123,6 +123,11 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
                 language=language or "auto",
                 ref_audio=ref_audio or REF_AUDIO,
                 ref_text=ref_text or REF_TEXT,
+                # Keep Alice's speaker embedding without feeding the reference
+                # audio codes into the decoder at every sentence boundary.
+                xvec_only=True,
+                non_streaming_mode=True,
+                do_sample=False,
             )
         finally:
             # Hand the generation's scratch VRAM back (peaks ~1 GB above
@@ -142,6 +147,9 @@ def load_model():
     from faster_qwen3_tts import FasterQwen3TTS
 
     tts = FasterQwen3TTS.from_pretrained(MODEL_DIR, max_seq_len=MAX_SEQ_LEN, local_files_only=True)
+    # The CUDA predictor captures its own sampling policy during warmup.
+    # Match the greedy decoding policy used by synthesize_wav.
+    tts.predictor_graph.do_sample = False
     tts.warmup(prefill_len=100)  # captures the CUDA graphs
     # Encodes and caches the clone prompt now, not on Mana's first reply.
     synthesize_wav(tts, "Ready.", "english")

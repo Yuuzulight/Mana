@@ -92,16 +92,29 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       const memory = Math.ceil((footprint + context.kvCacheMb(totalContext) * (draft >= 0 ? 2 : 1)) * 1.2);
       const cpuOnly = args.includes('-ngl') && Number(args[args.indexOf('-ngl') + 1]) === 0;
       const request = context.resourceRequest;
-      lease = await context.resourceCoordinator.acquire({ owner: `Chat model: ${context.path.basename(model)}`, kind: 'residency',
-        estimate: { ramMb: memory + cache, vramMb: cpuOnly ? 0 : memory },
-        cpuAlternative: !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + cache } : null,
-        background: !!request.background, signal, cancelled: request.cancelled, onWait: request.onWait || (event => console.log(`[resources] ${event.reason}`)),
+      const reserve = (hostCache, timeoutMs) => context.resourceCoordinator.acquire({ owner: `Chat model: ${context.path.basename(model)}`, kind: 'residency',
+        estimate: { ramMb: memory + hostCache, vramMb: cpuOnly ? 0 : memory },
+        cpuAlternative: !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
+        background: !!request.background, signal, cancelled: request.cancelled,
+        timeoutMs,
+        onWait: request.onWait || (event => console.log(`[resources] ${event.reason}`)),
         evictIdle: async () => {
           if (context.state.resourceExecuting || context.state.starting || !context.state.child) return false;
           context.stop();
           return await context.state.stopping;
         },
       });
+      try {
+        lease = await reserve(cache, request.background ? 1000 : 5000);
+      } catch (error) {
+        if (request.background || cacheIndex < 0 || cache <= 0 || error?.code !== 'RESOURCE_WAIT_TIMEOUT'
+          || !error.message.startsWith('Waiting for ramMb:')) throw error;
+        signal?.throwIfAborted();
+        // The optional host prompt cache can be disabled without reducing the
+        // context window or changing the model. Re-admit the smaller request.
+        args[cacheIndex + 1] = '0';
+        lease = await reserve(0, 3000);
+      }
       if (lease.mode === 'cpu') {
         args[args.indexOf('-ngl') + 1] = '0';
         if (args.includes('--spec-draft-ngl')) args[args.indexOf('--spec-draft-ngl') + 1] = '0';
@@ -152,7 +165,11 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     const timeoutMs = Number(context.env.LLAMA_SERVER_STARTUP_TIMEOUT_MS || 180000);
     const startedWaitingAt = context.nowMs();
     for (;;) {
-      if (signal?.aborted && context.state.busy <= 1) signal.throwIfAborted();
+      if (signal?.aborted && context.state.busy <= 1) {
+        context.stop();
+        await context.state.stopping;
+        signal.throwIfAborted();
+      }
       if (exited) {
         context.stop();
         throw new Error(
@@ -220,10 +237,24 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
 
     if (context.state.starting) {
       if (onWait) onWait();
+      const starting = context.state.starting;
+      let cancelWait;
       try {
-        await context.state.starting;
+        if (signal) {
+          const cancelled = new Promise((_, reject) => {
+            cancelWait = () => reject(signal.reason);
+            signal.addEventListener('abort', cancelWait, { once: true });
+            if (signal.aborted) cancelWait();
+          });
+          await Promise.race([starting, cancelled]);
+        } else {
+          await starting;
+        }
       } catch (e) {
+        signal?.throwIfAborted();
         // Previous start failed; fall through and retry below.
+      } finally {
+        if (cancelWait) signal.removeEventListener('abort', cancelWait);
       }
     }
 
@@ -379,7 +410,7 @@ function chatMmprojToLoad(model) {
       } catch (e) {
         signal?.throwIfAborted();
         const waitMs = Math.max(delayMs, e.retryAfterMs || 0);
-        if (context.nowMs() + waitMs <= deadline) {
+        if (e?.code !== 'RESOURCE_WAIT_TIMEOUT' && context.nowMs() + waitMs <= deadline) {
           notify();
           await context.sleep(waitMs, null, { signal });
           continue;

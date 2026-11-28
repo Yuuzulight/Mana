@@ -787,9 +787,11 @@ async function runLocalLlamaReply(
   const memory = Math.ceil(fs.statSync(model).size / 1048576 * 1.2 + Number(process.env.LLAMA_CONTEXT || process.env.LLAMA_CONTEXT_CAP || 4096) / 1024 * 128);
   lease = await resourceCoordinator.acquire({ owner: 'One-shot chat inference',
     estimate: { ramMb: memory, vramMb: process.env.LLAMA_NGL === '0' ? 0 : memory, cpu: Number(process.env.LLAMA_THREADS || 4) },
+    background: !!extraMessages?.resourceBackground,
+    timeoutMs: extraMessages?.resourceBackground ? undefined : 5000,
     signal: extraMessages?.signal });
   }
-  try { return localLlamaRuntime.runLocalAssistantReply(
+  try { return await localLlamaRuntime.runLocalAssistantReply(
     prompt,
     maxTokens,
     profile,
@@ -1731,7 +1733,7 @@ if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
               }
               if (!reply && localLlamaReplyAvailable()) {
                 try {
-                  reply = await runLocalLlamaReply(prompt, Math.min(maxTokens, 256), "default");
+                  reply = await runLocalLlamaReply(prompt, Math.min(maxTokens, 256), "default", null, { resourceBackground: true });
                 } catch (e) {
                   console.warn(
                     "Background summarizer (local) failed:",

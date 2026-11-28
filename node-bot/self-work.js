@@ -45,6 +45,7 @@ const { findSecret, runCommand, stripAttribution, testEnv } = require("./ai/git-
 const { wrapUntrusted } = require("./ai/untrusted-content");
 const { sanitizeBridgeOutput } = require("./bridge-output-sanitizer");
 const { describeUsage } = require("./api-spending");
+const { stripReplyToolMarkup } = require("./utils/reply-tool-markup");
 
 // The label that makes an issue hers to work on. I add it (or starting a
 // run from the launcher adds it for me).
@@ -116,6 +117,22 @@ const RAM_WAIT_MS = 10 * 60 * 1000;
 // A run with this many tool calls in a row and no new change and no new
 // test result is stuck (on top of goal mode's 20-round cap).
 const MAX_STEPS_WITHOUT_PROGRESS = 8;
+// #1467: the local coding model needs a small amount of workflow structure
+// around its tools. These are controller signals, not model-specific rules:
+// the same loop can be used by the local model and an escalated provider.
+const WORK_PHASES = Object.freeze(["inspect", "edit", "verify", "repair", "finish"]);
+const DUPLICATE_ACTION_LIMIT = 2;
+const INSPECTION_TOOLS = new Set(["self_work__files", "self_work__search", "self_work__read"]);
+
+function stableActionValue(value) {
+  if (Array.isArray(value)) return value.map(stableActionValue);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stableActionValue(value[key])]));
+}
+
+function actionSignature(name, args) {
+  return `${name}:${JSON.stringify(stableActionValue(args || {}))}`;
+}
 
 function systemRamPercent() {
   return Math.round((1 - os.freemem() / os.totalmem()) * 1000) / 10;
@@ -777,25 +794,28 @@ function createSelfWork(options = {}) {
       if (e?.held) return end(r, "waiting", `None of my attempts at #${r.issue} passed. ${e.held}`);
       if (e) best = e;
     }
-    const summary = stripAttribution(best.reply?.content);
+    const summary = stripReplyToolMarkup(stripAttribution(best.reply?.content));
     r.finalWords = summary; // #1385: her own words, kept only as a guess
 
     if (haltedEnd(r)) return;
     // Everything in the worktree, whoever wrote it (her tests run code too).
     await git(["add", "-A"], r.worktree);
     const changed = await namesSince(r);
-    if (!changed.length) return end(r, "no-change", `I didn't end up changing anything for #${r.issue}.${summary ? ` ${summary}` : ""}`);
+    if (!changed.length) return end(r, "no-change", `I didn't end up changing anything for #${r.issue}.`);
     // #1247: none of several attempts passed. The closest that finished
     // and ran its tests goes up as a draft; with none, no PR.
     if (best.none) {
       const tried = r.attempts.map((a) => `attempt ${a.attempt} ${a.finished ? "finished" : "didn't finish"}, ${a.passed ? "tests passing" : `${a.failures} failing`}`).join("; ");
+      if (r.attempts.some((a) => !a.passed)) {
+        return end(r, "tests-failing", `None of my ${r.attempts.length} attempts at #${r.issue} finished with its tests run and passing, so no PR (${tried}). My tests aren't passing after my last change.`);
+      }
       return end(r, "not-done", `None of my ${r.attempts.length} attempts at #${r.issue} finished with its tests run and passing, so no PR (${tried}).`);
     }
     const closest = best.failing !== undefined;
+    if (!closest && !r.lastTestPassed) return end(r, "tests-failing", `My tests aren't passing after my last change for #${r.issue}, so no PR.`);
     if (!closest && (!r.finished || /^Not done yet/i.test(summary))) {
       return end(r, "not-done", `I couldn't finish #${r.issue}. ${summary}`.trim());
     }
-    if (!closest && !r.lastTestPassed) return end(r, "tests-failing", `My tests aren't passing after my last change for #${r.issue}, so no PR.`);
     // #1213: a PR only with the tree my reviewer passed when I finished.
     if (r.reviewedTree !== (await stagedTree(r.worktree))) {
       return end(r, "needs-you", `My diff for #${r.issue} isn't the one my reviewer passed when I finished, so no PR. It's in ${r.worktree}.`);
@@ -970,14 +990,12 @@ function createSelfWork(options = {}) {
     // Her own attempt's refutation would stop each tier at its first check.
     const refuted = r.refuted;
     delete r.refuted;
-    const notes = [];
     const putBack = async () => {
       await resetWorktree(r);
       if (own) await applyPatch(r, patchFile);
       fs.rmSync(patchFile, { force: true });
       Object.assign(r, saved);
       if (refuted) r.refuted = refuted;
-      if (notes.length) r.fallbackNote = notes.join(" ");
     };
     for (const tier of tiers) {
       const gate = escalation.gate(r.issue);
@@ -992,7 +1010,7 @@ function createSelfWork(options = {}) {
       for (const key of ATTEMPT_STATE) delete r[key];
       r.round = 0;
       r.priorFacts = facts;
-      log(r, `None of my attempts at #${r.issue} passed, so I'm asking ${tier.label}.`, true);
+      log(r, `None of my attempts at #${r.issue} passed, so I'm asking ${tier.label}.`);
       const used = { cacheHit: 0, cacheMiss: 0, output: 0, reasoning: 0, usd: 0, peak: false };
       const thoughts = [];
       let runner;
@@ -1013,7 +1031,7 @@ function createSelfWork(options = {}) {
           },
         });
       } catch (e) {
-        log(r, `I couldn't reach ${tier.label}: ${e.message}`, true);
+        log(r, `I couldn't reach ${tier.label}: ${e.message}`);
         break;
       }
       let out;
@@ -1024,12 +1042,10 @@ function createSelfWork(options = {}) {
       }
       escalation.finish?.(r.issue, tier, { passed: Boolean(out.passed), usd: used.usd });
       const line = `${tier.label}: ${describeUsage(used)}${tier.thinking === null ? "" : used.peak ? ", peak" : ", off-peak"}.`;
-      notes.push(line);
       log(r, line);
       if (out.passed) {
         r.fromRemote = { label: tier.label, model: tier.model };
         fs.rmSync(patchFile, { force: true });
-        r.fallbackNote = notes.join(" ");
         return { reply: out.reply, kept: 1 };
       }
       keepThoughts(r, tier, thoughts);
@@ -1125,7 +1141,7 @@ function createSelfWork(options = {}) {
       overrideSystemPrompt:
         "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read.",
     });
-    const summary = stripAttribution(answer?.content);
+    const summary = stripReplyToolMarkup(stripAttribution(answer?.content));
     if (haltedEnd(r)) return;
     if (!r.finished || /^Not done yet/i.test(summary)) return end(r, "not-done", `I couldn't finish updating #${r.pr}. ${summary}`.trim());
     await git(["add", "-A"], r.worktree);
@@ -1165,7 +1181,9 @@ ${ci}${merged}
 ${review}
 
 How to work:
+- Work in bounded phases: inspect, edit, verify, repair, then finish. After an edit, inspect the diff, run the relevant tests against the latest tree, and only finish after those tests pass and the review passes are complete.
 - Find code with self_work__files and self_work__search, read it with self_work__read, and change it with ${CODING_EDIT_TOOL_NAME}.
+- Every tool result includes progress and a suggested next action. If an inspection call returns the same information again, move forward instead of repeating it; a repeated action without new evidence will be stopped as a stall.
 - Run the tests with ${CODING_TEST_TOOL_NAME} and fix what fails.
 - ${r.flagged ? "This PR changes your guardrails, as flagged when it was made; change only what's needed there." : "Your guardrails (approval gate, hooks, tool risk, local-only mode, admin key, redaction) are off limits; writes there are refused."}
 - When the tests pass, review your diff with self_work__review (correctness, edge cases, scope), then call ${SESSION_GOAL_FINISH_TOOL_NAME} and reply with a short first-person summary of what you changed.`;
@@ -1320,6 +1338,10 @@ How to work:
   // The end of a run that halted, was stopped, or had a write refuted;
   // false when it goes on.
   function haltedEnd(r) {
+    // A local no-progress halt is recoverable when an escalation tier is
+    // available. Keep the worktree alive long enough for the existing
+    // escalation path to inspect the failure and try a different model.
+    if (r.halt?.state === "stuck" && escalation && remoteLoop) return false;
     if (r.halt) end(r, r.halt.state, `${r.halt.text} My work so far is in ${r.worktree}.`);
     else if (r.stopRequested) end(r, "stopped", "I stopped, as you asked. My work so far is in the worktree.");
     else if (r.refuted) {
@@ -1416,6 +1438,21 @@ Before it can be a PR:
     let progressed = false;
     let lastTestOutcome = null;
     const looked = new Set();
+    const actionCounts = new Map();
+    const phaseState = {
+      phase: "inspect",
+      lastAction: null,
+      lastProgress: null,
+      duplicate: null,
+      milestones: {
+        inspected: false,
+        edited: false,
+        testedAfterLatestEdit: false,
+        reviewedAfterLatestEdit: false,
+      },
+    };
+    r.agentPhase = phaseState.phase;
+    r.agentMilestones = phaseState.milestones;
     // #1245: lines read before her first edit, and whether she's made one.
     let readLines = 0;
     // A review round (#1259) reviews an attempt's edits, so its reads aren't budgeted.
@@ -1428,6 +1465,31 @@ Before it can be a PR:
     // (#1259: an attempt's review round goes on counting from its attempt).
     const refutations = (extra.mustReview && r.refutations) || new Map();
     r.refutations = refutations;
+
+    function setPhase(phase, detail = null) {
+      phaseState.phase = WORK_PHASES.includes(phase) ? phase : phaseState.phase;
+      phaseState.lastProgress = detail || phaseState.lastProgress;
+      r.agentPhase = phaseState.phase;
+      r.agentMilestones = phaseState.milestones;
+      r.agentProgress = {
+        phase: phaseState.phase,
+        stepsWithoutProgress,
+        lastAction: phaseState.lastAction,
+        lastProgress: phaseState.lastProgress,
+        duplicate: phaseState.duplicate,
+      };
+    }
+
+    function feedback(name, args, { progress = null, next = null } = {}) {
+      phaseState.lastAction = name;
+      if (progress) phaseState.lastProgress = progress;
+      return {
+        phase: phaseState.phase,
+        progress: progress || null,
+        stepsWithoutProgress,
+        nextAction: next || null,
+      };
+    }
 
     // Inside the worktree by name and by real path: a link (node_modules)
     // can't carry a write out of it.
@@ -1442,6 +1504,8 @@ Before it can be a PR:
     const posix = (full) => path.relative(root, full).split(path.sep).join("/");
 
     async function files({ contains }) {
+      setPhase("inspect");
+      phaseState.milestones.inspected = true;
       const needle = String(contains || "").toLowerCase();
       // A glob without a folder matches the file name, like .gitignore.
       const glob = /[*?]/.test(needle) && globRe(needle);
@@ -1452,6 +1516,8 @@ Before it can be a PR:
     }
 
     async function search({ text, path: where, regex }) {
+      setPhase("inspect");
+      phaseState.milestones.inspected = true;
       if (!text) throw new Error("text is required");
       const args = ["grep", "-n", "-I", regex === true ? "-E" : "-F", "-e", String(text)];
       if (where) args.push("--", posix(inside(where)));
@@ -1463,6 +1529,8 @@ Before it can be a PR:
     }
 
     function read({ path: rel, start_line, end_line }) {
+      setPhase("inspect");
+      phaseState.milestones.inspected = true;
       const full = inside(rel);
       if (isCredentialPath(path.basename(full))) throw new Error("refusing to read a credential file");
       const budgeted = !isRefresh(r) && !madeEdit;
@@ -1484,6 +1552,7 @@ Before it can be a PR:
     // #1211: her plan, on the run (so status() shows it) and with each edit.
     const planText = () => r.plan.map((s, i) => `${s.done ? "[x]" : "[ ]"} ${i + 1}. ${s.text}`).join("\n");
     function plan({ steps, done, no_test: noTest }) {
+      setPhase("inspect", "plan recorded");
       if (String(noTest || "").trim()) r.noTestReason = String(noTest).trim();
       if (steps !== undefined) {
         const clean = [].concat(steps).map((s) => String(s).trim()).filter(Boolean);
@@ -1548,6 +1617,12 @@ Before it can be a PR:
       r.lastTestPassed = false;
       if (next !== original) {
         progressed = true;
+        setPhase("edit", `edited ${relPath}`);
+        phaseState.milestones.edited = true;
+        phaseState.milestones.testedAfterLatestEdit = false;
+        phaseState.milestones.reviewedAfterLatestEdit = false;
+        phaseState.duplicate = null;
+        actionCounts.clear();
         madeEdit = true;
         // A new change needs reviewing again.
         reviewed.clear();
@@ -1558,6 +1633,10 @@ Before it can be a PR:
         status: "ok",
         relativePath: relPath,
         diff: proposal.diff.slice(0, 2000),
+        feedback: feedback(CODING_EDIT_TOOL_NAME, { path: relPath }, {
+          progress: next !== original ? `changed ${relPath}` : "no file change",
+          next: CODING_TEST_TOOL_NAME,
+        }),
         plan: r.plan ? planText() : undefined,
         warning: untested
           ? `Test first: you changed code without a test for it yet. Write or find a test for the behaviour and run it with ${CODING_TEST_TOOL_NAME}; your change goes up as a PR only once the tests pass after your last edit. If the issue has nothing a test can check, say why in self_work__plan's no_test.`
@@ -1568,6 +1647,7 @@ Before it can be a PR:
     const diffNow = (...paths) => worktreeDiff(root, ...paths);
 
     async function review({ pass }) {
+      setPhase("finish", `review pass: ${pass}`);
       if (!reviewPasses[pass]) throw new Error(`pass is one of: ${Object.keys(reviewPasses).join(", ")}`);
       const diff = await diffNow();
       if (!diff) throw new Error("there's no change to review yet");
@@ -1575,6 +1655,7 @@ Before it can be a PR:
       // it repeats an earlier call word for word.
       if (!reviewed.has(pass)) progressed = true;
       reviewed.add(pass);
+      phaseState.milestones.reviewedAfterLatestEdit = true;
       const left = Object.keys(reviewPasses).filter((p) => !reviewed.has(p));
       log(r, `Reviewing my diff: ${pass}.`);
       const next = left.length
@@ -1593,11 +1674,29 @@ Before it can be a PR:
     // and the third on one file stops the run and asks me. A note doesn't
     // block.
     async function finish(args) {
+      setPhase("finish");
       if (edited.size || extra.mustReview) {
         const left = Object.keys(reviewPasses).filter((p) => !reviewed.has(p));
         if (left.length) {
           throw new Error(`Before you finish, review your diff with self_work__review: ${left.join(", then ")}. Fix what you find.`);
         }
+      }
+      if (edited.size && !r.lastTestPassed) {
+        r.finishBlocked = true;
+        // Keep this attempt eligible for the existing closest-failure report.
+        // The outer work() gate still refuses a clean PR while lastTestPassed
+        // is false, so this is bookkeeping rather than permission to hand it in.
+        r.finished = true;
+        // Preserve the reviewed tree for the existing closest-failure draft
+        // path; it is still labelled as failing and cannot be a clean PR.
+        if (!isRefresh(r)) r.reviewedTree = await stagedTree(root);
+        return JSON.stringify({
+          status: "blocked",
+          error: `Before you finish, run ${CODING_TEST_TOOL_NAME}; the latest edit has not passed its tests.`,
+          feedback: feedback(SESSION_GOAL_FINISH_TOOL_NAME, args, {
+            next: CODING_TEST_TOOL_NAME,
+          }),
+        });
       }
       await git(["add", "-A", "-N"], root);
       const changed = isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
@@ -1639,6 +1738,7 @@ Before it can be a PR:
     }
 
     async function tests({ path: rel, estimate, execution }) {
+      setPhase("verify");
       let target = rel ? posix(inside(rel)) : "";
       // #1420: test/x.test.js without node-bot/ means hers, unless the repo root has it.
       if (/^test\/[\w.-]+\.test\.js$/.test(target) && !fs.existsSync(path.join(root, target)) && fs.existsSync(path.join(root, "node-bot", target))) {
@@ -1669,6 +1769,9 @@ Before it can be a PR:
       });
       const passed = result.exitCode === 0 && !result.timedOut;
       r.lastTestPassed = passed;
+      phaseState.milestones.testedAfterLatestEdit = passed;
+      phaseState.milestones.reviewedAfterLatestEdit = false;
+      setPhase(passed ? "verify" : "repair", passed ? "tests passed" : "tests failed");
       if (!passed) r.sawFailingTest = true;
       const outcome = `${passed}|${result.output}`;
       if (outcome !== lastTestOutcome) progressed = true;
@@ -1680,7 +1783,10 @@ Before it can be a PR:
         (r.judgeModes ||= new Map()).set(command, execution || 'sandbox');
       }
       log(r, `${command}: ${passed ? "passed" : "failed"}`);
-      return JSON.stringify({ status: "ok", command, passed, ...result });
+      return JSON.stringify({ status: "ok", command, passed, feedback: feedback(CODING_TEST_TOOL_NAME, { path: target }, {
+        progress: `tests ${passed ? "passed" : "failed"}`,
+        next: passed ? "self_work__review" : CODING_EDIT_TOOL_NAME,
+      }), ...result });
     }
 
     const executors = {
@@ -1716,7 +1822,34 @@ Before it can be a PR:
         if (r.halt) return JSON.stringify({ status: "blocked", error: r.halt.text });
         if (isGaming()) return halt("paused", "A game started, so I stopped.");
         if (stepsWithoutProgress >= MAX_STEPS_WITHOUT_PROGRESS) {
+          r.escalationReason = `no progress for ${MAX_STEPS_WITHOUT_PROGRESS} tool actions`;
           return halt("stuck", `I went ${MAX_STEPS_WITHOUT_PROGRESS} steps without anything new, so I stopped.`);
+        }
+        const signature = actionSignature(name, args);
+        const count = (actionCounts.get(signature) || 0) + 1;
+        actionCounts.set(signature, count);
+        if (INSPECTION_TOOLS.has(name) && count > DUPLICATE_ACTION_LIMIT) {
+          if (stepsWithoutProgress >= MAX_STEPS_WITHOUT_PROGRESS) {
+            r.escalationReason = `no progress for ${MAX_STEPS_WITHOUT_PROGRESS} tool actions after repeated ${name}`;
+            return halt("stuck", `I went ${MAX_STEPS_WITHOUT_PROGRESS} steps without anything new, so I stopped.`);
+          }
+          stepsWithoutProgress += 1;
+          phaseState.duplicate = { tool: name, count, signature };
+          r.escalationReason = `repeated ${name} without a new edit or test result`;
+          const next = phaseState.phase === "inspect" ? CODING_EDIT_TOOL_NAME :
+            phaseState.phase === "repair" ? CODING_EDIT_TOOL_NAME : CODING_TEST_TOOL_NAME;
+          const duplicate = {
+            status: "stalled",
+            error: "duplicate_action",
+            tool: name,
+            count,
+            nextAction: next,
+            feedback: feedback(name, args, {
+              progress: null,
+              next,
+            }),
+          };
+          return JSON.stringify(duplicate);
         }
         stepsWithoutProgress += 1;
         progressed = false;
@@ -1727,6 +1860,13 @@ Before it can be a PR:
           progressed = true;
         }
         if (progressed) stepsWithoutProgress = 0;
+        r.agentProgress = {
+          phase: phaseState.phase,
+          stepsWithoutProgress,
+          lastAction: name,
+          lastProgress: phaseState.lastProgress,
+          duplicate: phaseState.duplicate,
+        };
         return result;
       },
     };

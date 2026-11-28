@@ -170,6 +170,7 @@ internal sealed class ManaProcessManager : IDisposable
         backendTask = StartAndReport("backend", backendHealthUrl, () => Task.FromResult<Process?>(isBackendLocal ? StartBackend() : null));
         async Task<(Process? Process, bool Available)> StartFishSpeechIfUsedAsync()
         {
+            if (UsesHostedFishAudio()) return (null, false);
             // #1076: TTS_PROVIDER unset -- node-bot picks the voice, so wait
             // for its answer instead of guessing, and never start Fish next
             // to a backend that speaks through Kokoro. Its row then gets no
@@ -274,7 +275,7 @@ internal sealed class ManaProcessManager : IDisposable
     // as StartFishSpeech()'s own non-fatal degrade path.
     public async Task RestartFishSpeech()
     {
-        if (fishRestarting) return;
+        if (fishRestarting || UsesHostedFishAudio()) return;
         fishRestarting = true;
         try
         {
@@ -550,6 +551,10 @@ internal sealed class ManaProcessManager : IDisposable
     // relative to cwd) and takes no arguments of its own -- it hardcodes
     // `--compile` internally before handing off to the vendored
     // api_server.py.
+    private static bool UsesHostedFishAudio() =>
+        Uri.TryCreate(Environment.GetEnvironmentVariable("FISH_TTS_URL"), UriKind.Absolute, out var url)
+        && url.Scheme == Uri.UriSchemeHttps && url.Host == "api.fish.audio" && url.IsDefaultPort;
+
     private Process? StartFishSpeech()
     {
         var fishDir = Path.Combine(RootDirectory, "tools", "fish-speech");
