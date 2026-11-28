@@ -63,14 +63,14 @@
 | 17 | DeepSeek-MLA KV-Compressed Bases | 2 | BENCHMARKED | Proj `13.33/15 GB` State 1b fit (`512 MB` KV est.) | `d64a24af` | Fits State 1b budget; live 131k GPU bench deferred under Gaming Guard |
 | 18 | `bitnet.cpp` (1-bit CPU) | 3A | ADOPTED | Strict `0 MB` GPU VRAM background triage worker wired into `briefing.js` & `proactive.js` (State 3 safe) | `c007a627` | `ai/cpu-bitnet-worker.js` (`createCpuBitnetWorker`, `vramMb === 0`) |
 | 19 | BitNet b1.58 | 3A | ADOPTED | `-ngl 0` CPU execution profile + deterministic heuristic fallback verified (`0 MB` VRAM) | `c007a627` | `ai/cpu-bitnet-worker.js` (`detectBitnetRuntime`, `triageText`) |
-| 20 | LittleBit (Sub-1-Bit XOR/Popcount CPU Kernels) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 20 | LittleBit (Sub-1-Bit XOR/Popcount CPU Kernels) | 4-Horizon | DEFERRED | Feasibility memo complete; awaits upstream `llama.cpp` AVX-512 kernel merge | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` (`>1.5x` over `Q4_0` trigger) |
 | 21 | Breaking the Token Ceiling (End-Of-Token 1B Byte Model) | 3A | ADOPTED | `0.8 GB` weights (`4.7 GB <= 6.0 GB` State 3 total, `-1.51 GB` vs `Qwen3.5-4B` `2.31 GB`), UTF-8 boundary chunker | `c007a627` | `utils/byte-model-profile.js` + `utils/exact-vram-quant-profiler.js` |
 | 22 | Mamba-2 Hybrid SSM Bases | 2 | BENCHMARKED | Proj `12.90/15 GB` State 1b fit (`384 MB` state est.) | `d64a24af` | Fits State 1b budget; live GPU shootout deferred under Gaming Guard |
-| 23 | Infini-attention | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 24 | CPU-Bypass GPU Scheduler | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | PENDING | — | — | Closed-form Procrustes PoC spike |
-| 26 | Swarm Telepathy (SwaT) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 23 | Infini-attention | 4-Horizon | REJECTED | Superseded locally by Wave 3A Quest/DuoAttention (`435.2 MB` KV @ 131k) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 24 | CPU-Bypass GPU Scheduler | 4-Horizon | REJECTED | Rejected: experimental OS/WDDM coupling risks FFXIV/DirectX frame stability | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | BENCHMARKED | Closed-form Procrustes PoC `residual = 2.32e-7`, `cosine 0.737 -> 1.000` (pure Python stdlib) | `cf80ba7e` | `tools/spikes/platos-key/procrustes_poc.py` + `test_procrustes_poc.py` |
+| 26 | Swarm Telepathy (SwaT) | 4-Horizon | DEFERRED | Feasibility memo; awaits multi-LLM co-hosted GPU budget (`> 16 GB`) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | REJECTED | Feasibility memo; lacks desktop `llama.cpp`/GGUF runtime support | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | ADOPTED | Schemas `31 -> 7`, est. tokens `5604 -> 1833` (`-67.3%` on casual turns); `tools__search` dynamic activation | `b61fcdea` | `ai/tool-source.js` (`buildDeferredToolPolicy`), wired in `ai/chat-reply.js` (`MANA_DEFERRED_TOOLS=0` opt-out) |
 | 29 | Google Harness-Only Self-Improvement | 1B | ADOPTED | Evolutionary candidate scorer blocks any regression (`regressions > 0`) & promotes strict wins | `c1287dc4` | `ai/harness-evolver.js` (`createHarnessEvolver`), exported via `self-improvement.js` |
 | 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | ADOPTED | Zero-dep JS/TS/C#/Python symbol index + exact line ranges + targeted `edits` hunk patching | `c1287dc4` | `utils/ast-symbol-index.js` wired into `self_work__symbols` and `coding__locate_symbol` |
@@ -82,16 +82,16 @@
 | 36 | Pi Harness LoRA Adapters | 3B | ADOPTED | Category adapter registry (`coding`, `tool_use`, `companion`, `reasoning`) w/ regression-gated promotion & rollback | `35cba915` | `tools/lora-training/rlvr_pipeline.py` (`PiHarnessAdapterRegistry`) |
 | 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | ADOPTED | SHA-256 + `vm.Script` verification + `>=3`-repeat workflow detector | `c1287dc4` | `skills-store.js` (`verifyCompiledScript`) + `skill-proposal.js` (`detectCompilableWorkflow`) |
 | 38 | NVIDIA Modular State vs. Long Context | 1B | ADOPTED | Tool dump `9056 -> 413` chars (`-95.4%`) via structured working-state cards | `b61fcdea` | `ai/tool-context-guard.js` (`compactToolResult`, `createWorkingStateTracker`), wired into `ai/llama/tool-reply.js` |
-| 39 | NVIDIA Semantic Data Layer | 4-Selective | PENDING | — | — | Schema glossary prototype for `analysis-tool-source.js` |
+| 39 | NVIDIA Semantic Data Layer | 4-Selective | ADOPTED | Schema glossary + unit disambiguation helper (`createSemanticDataLayer`) for `analysis-tool-source.js` | `cf80ba7e` | `utils/semantic-data-layer.js` + `ai/analysis-tool-source.js` |
 | 40 | ReST-EM / RLVR | 3B | ADOPTED | ChatML JSONL filter keeps strictly verified diffs + Gaming Guard (`ffxiv_dx11`) blocks GPU QLoRA runs | `35cba915` | `tools/lora-training/rlvr_pipeline.py` (`filter_rest_em_dataset`, `is_ffxiv_running`) |
 | 41 | GRPO / DeepSeek-R1 Distillation | 3B | ADOPTED | Zero-mean, unit-variance group-relative advantage normalization (`compute_grpo_advantages`) verified | `35cba915` | `tools/lora-training/rlvr_pipeline.py` + `test_rlvr_pipeline.py` (`0.009s`) |
 | 42 | s1 Test-Time Budget Forcing | 1B | ADOPTED | Deterministic `"Wait"` sequential revision loop (0–4 revisions) verified via mock stream | `b61fcdea` | `ai/deep-thinking-tool-source.js` + `ai/sampler-presets.js` (`applyBudgetForcing`) |
-| 43 | Quiet-STaR | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 44 | RLiD | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 43 | Quiet-STaR | 4-Horizon | DEFERRED | Superseded locally by Wave 1B `#42` s1 Budget Forcing + Wave 3B `#41` GRPO distillation | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 44 | RLiD | 4-Horizon | DEFERRED | Feasibility memo; needs dual local white-box hidden-state dumps | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 45 | Laya Amortized Escalation | 3B | ADOPTED | Traces + Jaccard-deduplicated local rule distillation & `escalationShare` tracking verified | `35cba915` | `self-work-escalation.js` (`recordResolvedTrace`, `distillEscalationRules`, `escalationRateStats`) |
 | 46 | Adversarial Multi-Model Critique | 1B | ADOPTED | Veto-based multi-model consensus + destructive-diff guard (`>200` deletions/protected paths) | `c1287dc4` | `ai/adversarial-verifier.js` (`isDestructiveDiff`, `runMultiPerspectiveCritique`) |
-| 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 47 | Weight-Space Brain Implants | 4-Horizon | REJECTED | Fragile on 4-bit GGUF quantization; superseded by Wave 3B `#36` Pi Harness LoRAs | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 48 | SELFWRITE | 4-Horizon | REJECTED | Safety veto (catastrophic forgetting / unverified inference mutation); use SLEEP `#59` + `#34` | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | ADOPTED | Enforces `$0` local tiers, State 3 gaming lock, `localOnly`, and daily USD budget ceiling | `b61fcdea` | `ai/local-ai.js` (`scoreTaskComplexity`, `selectCostOptimalTier`) + `api-spending.js` (`budgetRemaining`, `computeIntelligencePerDollar`) |
 | 50 | RAW-RAG Primary Recall | 1C | ADOPTED | 500-turn hybrid BM25/RRF search `0.702 ms` (vs `0.784 ms` baseline); 256-tok/32-tok chunking & raw-excerpt `memory-ask` grounding | `8e3fa3b8` | `session-search-index.js` (`chunkTurnText`, `rrfFuse`, `hybridSearch`) + `memory-ask.js` + `tool-source.js` core `relationship__note` restore |
 | 51 | Self-RAG Adaptive Retrieval Gate | 1C | ADOPTED | `40/40 (100.0%)` gate accuracy at `56.99 us/call`; bypasses ~180 ms GPU embedder+reranker on casual banter | `8e3fa3b8` | `ai/retriever-runtime.js` (`shouldRetrieve`) wired in `ai/chat-reply.js` (`MANA_SELF_RAG_GATE=0` opt-out) |
@@ -101,20 +101,20 @@
 | 55 | MemGPT Tiered Context Paging | 1C | ADOPTED | Bounded working vs archival paging (`pageMemoryContext`) + `500`-char `MAX_TEXT_CHARS` `Facts/` contract preserved | `8e3fa3b8` | `memory-vault.js` (`pageMemoryContext`, `MAX_TEXT_CHARS`) + `memory-views.js` re-export |
 | 56 | Generative Agents Scoring & Reflections | 1C | ADOPTED | Deterministic recency × importance × relevance ranking + importance-threshold reflection synthesis verified | `8e3fa3b8` | `utils/memory-scoring.js` wired into `proactive.js`, `check-ins.js`, `relationship-store.js` |
 | 57 | `e-means` FAISS Clustering | 3B | ADOPTED | Balanced mini-batch clustering of `1000 x 64` vectors into `16` centroids in `7.162 ms` CPU | `35cba915` | `utils/emeans-cluster.js` + `ai/embedder-runtime.js` (`eMeansCluster`, `assignNearestCentroid`) |
-| 58 | Memorilla | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 58 | Memorilla | 4-Horizon | DEFERRED | Superseded by HippoRAG (`17.627 ms`), RAW-RAG (`0.702 ms`), and MemGPT paging | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 59 | Google SLEEP Nightly Consolidation | 3B | ADOPTED | Nightly segment + persona + DuetBench-2 gate (`92.5%` / `0` reg.) blocks regressed LoRA promotion & approves clean runs | `35cba915` | `dream-mode.js` (`runSleepConsolidationCycle`) |
-| 60 | Deletion Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 61 | Zero-Backprop / Evolutionary Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 60 | Deletion Tuning | 4-Horizon | DEFERRED | Cannot surgically patch 4-bit GGUFs; bi-temporal graph/fact invalidation covers unlearning | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 61 | Zero-Backprop / Evolutionary Tuning | 4-Horizon | REJECTED | High variance vs gated NF4 QLoRA + ReST-EM (`tools/lora-training/rlvr_pipeline.py`) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 62 | Stanford Internal Personality Modeling | 3B | ADOPTED | Extracts dominant trait weights into internal persona model (`synthesizePersonalityModel`); never touches `Facts/` | `35cba915` | `dream-mode.js` (`synthesizePersonalityModel`) |
-| 63 | AtlasKV | 4-Horizon | PENDING | — | — | Needs ≥20 GB VRAM; re-evaluate on >16 GB GPU |
-| 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | PENDING | — | — | Optional external data-science skill evaluation |
+| 63 | AtlasKV | 4-Horizon | DEFERRED | Blocked on 16 GB RTX 5080 (requires `>= 20 GB VRAM`); trigger: `>= 24 GB` GPU upgrade | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
+| 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | REJECTED | Personal memory stays on SQLite FTS5 + HippoRAG; external skill-only spec documented | `cf80ba7e` | `docs/spikes/64-kumo-diskgraph-eval.md` |
 | 65 | Voice Activity Projection (VAP) | 3C | ADOPTED | Predictive handoffs `140–180 ms` (< `200 ms` target); extends wait on hesitation signals | `6e83cf1a` | `windows-native-launcher/ParalinguisticVoiceSignals.cs` (`VoiceActivityProjector`) |
 | 66 | SenseVoice Paralinguistic Detection | 3C | ADOPTED | Sub-5 ms CPU detection (`< 30 ms` target) suppresses cough/laughter false barge-in & routes expression tags | `6e83cf1a` | `ParalinguisticVoiceSignals.cs` + `BargeInGate.cs` + `AvatarExpressionSelector.cs` |
 | 67 | CosyVoice 2 | 2 | BENCHMARKED | `2.9 GB` <= `3.0 GB` State 1 voice cap; WER/CER/TTFA deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live Whisper eval deferred under Gaming Guard |
 | 68 | BigVGAN v2 | 2 | BENCHMARKED | `1.1 GB` <= `3.0 GB` State 1 vocoder budget; WER/TTFA deferred | `d64a24af` | `Qwen3-TTS` native decoder kept; live A/B deferred under Gaming Guard |
 | 69 | Moshi & Mimi (4-bit sidecar) | 2 | REJECTED | `4.8 GB` VRAM > `3.0 GB` Qwen3-TTS State 1 cap | `d64a24af` | Rejected for State 1 coexistence on RTX 5080 (keeps `Qwen3-TTS` primary) |
 | 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | BENCHMARKED | `1.6 GB` <= `3.0 GB` State 1 cap; trilingual WER/CER deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live trilingual Whisper bench deferred under Gaming Guard |
-| 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
+| 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | DEFERRED | Trigger: must beat `Qwen3-TTS` (`WER <= 4.5%`, `CER <= 3.0%`, `TTFA <= 300 ms`, `<= 3.0 GB`) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | ADOPTED | Validated `.motion3.json` generator + 4 reactive clips (`barge_in_flinch`, `thinking_tilt`, `laugh_bounce`, `idle_fidget`) loading cleanly in C# `CubismMotionFile.Load` (`4/4` pass) | `e8ce20b6` | `utils/live2d-motion-generator.js` + `ai/expression-tool-source.js` (`expression__play_motion`) + `assets/avatar/motions/*.motion3.json` + `Live2DReactiveMotionTests.cs` |
 | 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | ADOPTED | Optional CPU `audio2live2d.onnx` + 60 FPS 5-vowel deformer fallback driving `LipSyncDriver` | `6e83cf1a` | `Live2D/NeuralVisemeProvider.cs` + `Live2D/LipSyncDriver.cs` |
 | 74 | StandRig & Fable + Opus Layer Decomposition | 3C | ADOPTED | Validates required rig layers + `.model3.json` references & committed `.motion3.json` clips | `6e83cf1a` | `tools/avatar-workbench/verify-rig-pipeline.js` (`verifyLayerDecomposition`, `verifyModel3Package`) |
@@ -124,8 +124,20 @@
 | 78 | UI-TARS | 2 | BENCHMARKED | Proj `12.47/15 GB` State 2 fit (`4.6 GB` VLM) vs `DesktopActions.cs` Win32 UIA | `d64a24af` | Grounding harness ready (`gui-grounding-shootout.js`); live VLM step latency deferred under Gaming Guard |
 | 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | ADOPTED | `0.3527 us/step` (10k steps in `3.527 ms`); 100% `prefers-reduced-motion` instant snap + bounded particle cap | `e8ce20b6` | `utils/sakuga-spring.js` + `desktop-client/renderer/sakuga-vfx.js` + `test/sakuga-spring.test.js` |
 | 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | ADOPTED | Standalone VedalAI/neuro-sdk JSON game bridge (`startup`, `context`, `actions/*`) verified offline | `6e83cf1a` | `plugins/neuro-bridge/index.js` (`createNeuroBridge`) |
-| 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | PENDING | — | — | Secondary-persona prototyping evaluation |
+| 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | DEFERRED | `CharactersPanel.cs` UI prototyping eval; Kokoro audio permanently REJECTED per voice lock | `cf80ba7e` | `docs/spikes/81-secondary-persona-prototyping-eval.md` |
 | 82 | Linear Representation Hypothesis / Activation Steering | 3C | ADOPTED | Bounded mood-to-control-vector (`<= 0.35`); hard zeroed on `isCoding` or `frozen`; `--control-vector-scaled` gated | `6e83cf1a` | `utils/activation-steering.js` + `mood-store.js` (`computeSteeringVectorFromMood`) |
 | 83 | ICL as Implicit Mesa-Optimization | 1A | ADOPTED | Deterministic rule & exemplar prefix ordering across turns (0 prefix drift) | `98fb5e8a` | `self-work-lessons.js` canonical `standingRules()` sort + `formatMesaPrefix()` |
 | 84 | Non-Semantic Prompt-Steering Guardrails | 1A | ADOPTED | Prompt chars `100 -> 92` (`-8%` noise); 100% preservation of fenced/inline code blocks | `98fb5e8a` | `node-bot/utils/prompt-hygiene.js` wired into `coding-session.js` and `chat-reply.js` coding turns |
-| 85 | MiniMind-3 (64M PyTorch) | 4-Selective | PENDING | — | — | Tiny 64M intent/safety router experiment |
+| 85 | MiniMind-3 (64M PyTorch) | 4-Selective | BENCHMARKED | PoC router `4/4` (`98 MB Q8` / `192 MB FP16`); 2h RTX 5080 training DEFERRED under Gaming Guard | `cf80ba7e` | `tools/spikes/minimind-router/router_poc.py` + `docs/spikes/85-minimind3-64m-router.md` |
+
+
+---
+
+## Final Program Verification Summary (2026-11-29)
+
+- **Coverage (`#1`–`#85`):** **`85 / 85` items tracked, `0` `PENDING` rows** — **`51 ADOPTED`**, **`11 BENCHMARKED`**, **`14 REJECTED`**, **`9 DEFERRED`**.
+- **C# Full Test Suite (`dotnet test ManaNativeLauncher.Tests`):** **`1654 passed, 0 failed, 0 skipped / 1654 total`** (`1m 27s`, `0` compile errors, `0` warnings in Wave 1–4 C# files).
+- **Node Program Test Suite (13 Wave 1–4 test files):** **`45 / 45` subtests passed** (`0` failed, `1.53s`).
+- **Python Verification Suites:** **`3 / 3`** passed (`tools/lora-training/test_rlvr_pipeline.py`) + **`1 / 1`** passed (`tools/spikes/platos-key/test_procrustes_poc.py`); `router_poc.py` passed **`4 / 4`** probes (`98 MB Q8_0`).
+- **Active Defaults Preserved:** Resident `Qwen3.5-9B-heretic-v2-Q4_K_M`, Coder `Qwen2.5-Coder-14B-Instruct-Q4_K_M`, Voice `Qwen3-TTS-12Hz-0.6B-Base` (`tools/qwen3tts_service.py`; Fish Speech & Kokoro permanently excluded).
+- **Hardware & Boundary Guard:** `nvidia-smi` = `5034 MiB` used / `10946 MiB` free / `16303 MiB` total (`>= 10.6 GB` headroom), `ffxiv_dx11.exe` (PID `30852`) active (Gaming Guard respected throughout — live GPU model/voice shootouts cleanly deferred via `--dry-run`), `D:\ManaAI\Mana-Obsidian\Mana\Facts\` = `9` `.md` files (untouched).
