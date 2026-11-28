@@ -104,14 +104,14 @@
 | 69 | Moshi & Mimi (4-bit sidecar) | 2 | PENDING | — | — | Full-duplex voice sidecar benchmark |
 | 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | PENDING | — | — | Benchmark vs Qwen3-TTS |
 | 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | PENDING | — | — | `.motion3.json` generator/validator + reactive clips + C# xUnit tests |
+| 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | ADOPTED | Validated `.motion3.json` generator + 4 reactive clips (`barge_in_flinch`, `thinking_tilt`, `laugh_bounce`, `idle_fidget`) loading cleanly in C# `CubismMotionFile.Load` (`4/4` pass) | `e8ce20b6` | `utils/live2d-motion-generator.js` + `ai/expression-tool-source.js` (`expression__play_motion`) + `assets/avatar/motions/*.motion3.json` + `Live2DReactiveMotionTests.cs` |
 | 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | PENDING | — | — | CPU ONNX 60 FPS vowel deformer lip-sync |
 | 74 | StandRig & Fable + Opus Layer Decomposition | 3C | PENDING | — | — | Automated PSD → `.moc3` verification |
 | 75 | `SmolVLM2-256M` (~1.38 GB VRAM) | 3C | PENDING | — | — | Continuous low-VRAM screen watching (State 3 safe) |
 | 76 | OS-World / SeeAct (Set-of-Marks + Win32 UIA) | 3C | PENDING | — | — | Numbered SoM overlays on `DesktopActions.cs` |
 | 77 | OmniParser (YOLOv8 + Florence) | 3C | PENDING | — | — | Pure-vision fallback for DirectX apps/games |
 | 78 | UI-TARS | 2 | PENDING | — | — | Desktop grounding accuracy & step latency benchmark |
-| 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | PENDING | — | — | Spring physics + anime micro-VFX polish |
+| 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | ADOPTED | `0.3527 us/step` (10k steps in `3.527 ms`); 100% `prefers-reduced-motion` instant snap + bounded particle cap | `e8ce20b6` | `utils/sakuga-spring.js` + `desktop-client/renderer/sakuga-vfx.js` + `test/sakuga-spring.test.js` |
 | 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | PENDING | — | — | VedalAI/neuro-sdk game protocol bridge |
 | 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | PENDING | — | — | Secondary-persona prototyping evaluation |
 | 82 | Linear Representation Hypothesis / Activation Steering | 3C | PENDING | — | — | Mood/banter runtime steering vectors |
