@@ -82,13 +82,13 @@
 | 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | ADOPTED | Enforces `$0` local tiers, State 3 gaming lock, `localOnly`, and daily USD budget ceiling | `b61fcdea` | `ai/local-ai.js` (`scoreTaskComplexity`, `selectCostOptimalTier`) + `api-spending.js` (`budgetRemaining`, `computeIntelligencePerDollar`) |
-| 50 | RAW-RAG Primary Recall | 1C | PENDING | — | — | 256-tok chunking + RRF BM25/vector hybrid search |
-| 51 | Self-RAG Adaptive Retrieval Gate | 1C | PENDING | — | — | Fast pre-retrieval classifier bypassing embedder on banter |
-| 52 | `shiori-bert` Conversational Topic Segmentation | 1C | PENDING | — | — | CPU/ONNX topic boundary segmentation in maintenance & dream mode |
+| 50 | RAW-RAG Primary Recall | 1C | ADOPTED | 500-turn hybrid BM25/RRF search `0.702 ms` (vs `0.784 ms` baseline); 256-tok/32-tok chunking & raw-excerpt `memory-ask` grounding | `8e3fa3b8` | `session-search-index.js` (`chunkTurnText`, `rrfFuse`, `hybridSearch`) + `memory-ask.js` + `tool-source.js` core `relationship__note` restore |
+| 51 | Self-RAG Adaptive Retrieval Gate | 1C | ADOPTED | `40/40 (100.0%)` gate accuracy at `56.99 us/call`; bypasses ~180 ms GPU embedder+reranker on casual banter | `8e3fa3b8` | `ai/retriever-runtime.js` (`shouldRetrieve`) wired in `ai/chat-reply.js` (`MANA_SELF_RAG_GATE=0` opt-out) |
+| 52 | `shiori-bert` Conversational Topic Segmentation | 1C | ADOPTED | 100-turn CPU TF-IDF cosine + time-gap segmentation in `1.769 ms` (`7` segments, 0 LLM calls); optional ONNX hook ready | `8e3fa3b8` | `utils/topic-segmenter.js` wired into `memory-maintenance.js` (`segmentSessionTurns`) + `dream-mode.js` (`segmentSummariesByTopic`) |
 | 53 | HippoRAG (Personalized PageRank) | 3B | PENDING | — | — | <10 ms CPU multi-hop graph recall |
 | 54 | Speculative RAG | 3B | PENDING | — | — | Parallel multi-draft + single verifier RAG |
-| 55 | MemGPT Tiered Context Paging | 1C | PENDING | — | — | Working vs archival paging preserving 500-char `Facts/` |
-| 56 | Generative Agents Scoring & Reflections | 1C | PENDING | — | — | Recency × importance × relevance scoring + reflections |
+| 55 | MemGPT Tiered Context Paging | 1C | ADOPTED | Bounded working vs archival paging (`pageMemoryContext`) + `500`-char `MAX_TEXT_CHARS` `Facts/` contract preserved | `8e3fa3b8` | `memory-vault.js` (`pageMemoryContext`, `MAX_TEXT_CHARS`) + `memory-views.js` re-export |
+| 56 | Generative Agents Scoring & Reflections | 1C | ADOPTED | Deterministic recency × importance × relevance ranking + importance-threshold reflection synthesis verified | `8e3fa3b8` | `utils/memory-scoring.js` wired into `proactive.js`, `check-ins.js`, `relationship-store.js` |
 | 57 | `e-means` FAISS Clustering | 3B | PENDING | — | — | 4× faster vector index builds |
 | 58 | Memorilla | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 59 | Google SLEEP Nightly Consolidation | 3B | PENDING | — | — | Nightly `dream-mode.js` consolidation + gated LoRA cycle |
