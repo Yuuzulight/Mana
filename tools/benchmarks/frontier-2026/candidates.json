@@ -1,0 +1,203 @@
+{
+  "program": "Mana Frontier 2026 Shootout",
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5080",
+    "totalMiB": 16303,
+    "minFreeMiB": 1024,
+    "stateMaxGb": {
+      "state1": 14.5,
+      "state1b": 15.0,
+      "state2": 15.0,
+      "state3": 6.0
+    }
+  },
+  "baselines": {
+    "resident_brain": {
+      "name": "Qwen3.5-9B-heretic-v2-Q4_K_M",
+      "weightsGb": 5.24,
+      "ggufPattern": "Qwen3.5-9B-heretic-v2-Q4_K_M",
+      "state": "state1",
+      "tokPerSec131k": 134,
+      "measuredNotes": "12.66 GB State 1 (16k), ~9.67 GB model+KV @ 131k f16"
+    },
+    "coder_ondemand": {
+      "name": "Qwen2.5-Coder-14B-Instruct-Q4_K_M",
+      "weightsGb": 8.37,
+      "ggufPattern": "Qwen2.5-Coder-14B-Instruct-Q4_K_M",
+      "state": "state2",
+      "state2TotalGb": 15.42,
+      "measuredNotes": "8.37 GiB weights, ~1.3s NVMe load, 0/40 self-work non-thinking baseline"
+    },
+    "voice": {
+      "name": "Qwen3-TTS-12Hz-0.6B-Base",
+      "vramGb": 3.0,
+      "werMax": 0.045,
+      "cerMax": 0.03,
+      "ttfaMsMax": 300,
+      "fullTurnSec": 0.8,
+      "measuredNotes": "Locked primary TTS baseline (~2.7-3.0 GB VRAM, 0.2-0.3s TTFA)"
+    },
+    "gui_grounding": {
+      "name": "DesktopActions.cs (Win32 UIA)",
+      "accuracyPct": 85.0,
+      "stepLatencyMs": 45,
+      "vramGb": 0.0
+    }
+  },
+  "candidates": [
+    {
+      "id": 4,
+      "name": "SenseNova-Loop-9B",
+      "track": "resident_brain",
+      "state": "state1",
+      "weightsGb": 5.4,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "SenseNova-Loop-9B",
+      "notes": "Looped 32->56 effective layers resident brain candidate"
+    },
+    {
+      "id": 5,
+      "name": "Ternary Bonsai 2.5 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "weightsGb": 5.9,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "Bonsai-2\\.5-27B|Ternary-Bonsai",
+      "priorMeasuredNotes": "Bonsai 2 27B PQ2_0 (7.21 GB) bench docs/plans/2026-11-05-bonsai-2-27b-bench.md (~73-80 tok/s 4090/A100); requires PrismML fork for PQ2_0",
+      "notes": "On-demand coder candidate (5.9 GB target)"
+    },
+    {
+      "id": 6,
+      "name": "NariQ 2.5-bit 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "weightsGb": 8.4,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "NariQ.*27B",
+      "notes": "2.5-bit quantized 27B coder candidate"
+    },
+    {
+      "id": 7,
+      "name": "Kintsugi 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "weightsGb": 12.0,
+      "kvMbEstimate16k": 2048,
+      "ggufPattern": "Kintsugi.*27B",
+      "notes": "12 GB / 262k ctx coder candidate (requires unloading resident TTS/STT/embedder to fit <= 15 GB)"
+    },
+    {
+      "id": 8,
+      "name": "ttf Ternary Qwen3.8-27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "weightsGb": 7.4,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "ttf.*Qwen3\\.8-27B",
+      "notes": "6.74-8.20 GB ternary 27B coder candidate"
+    },
+    {
+      "id": 9,
+      "name": "Inkling 2 Mini 26B (AD-IQ1_M)",
+      "track": "resident_brain",
+      "state": "state1",
+      "weightsGb": 7.26,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "Inkling-2-Mini-26B",
+      "notes": "26B AD-IQ1_M resident brain candidate (tight in State 1 beside TTS+Whisper+Live2D)"
+    },
+    {
+      "id": 10,
+      "name": "Strata / StrataFlux (2-bit)",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "weightsGb": 6.8,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "Strata.*2bit",
+      "notes": "2-bit custom engine coder candidate"
+    },
+    {
+      "id": 11,
+      "name": "TwIL-8B",
+      "track": "resident_brain",
+      "state": "state1",
+      "weightsGb": 4.9,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "TwIL-8B",
+      "notes": "Sub-10B coding/logic resident brain candidate"
+    },
+    {
+      "id": 16,
+      "name": "Multi-Token Prediction (MTP) Base",
+      "track": "resident_brain",
+      "state": "state1",
+      "weightsGb": 5.3,
+      "kvMbEstimate16k": 1229,
+      "ggufPattern": "MTP.*GGUF",
+      "notes": "MTP-enabled native multi-token draft base candidate"
+    },
+    {
+      "id": 17,
+      "name": "DeepSeek-MLA KV-Compressed Base",
+      "track": "resident_brain",
+      "state": "state1b",
+      "weightsGb": 5.5,
+      "kvMbEstimate16k": 512,
+      "ggufPattern": "DeepSeek-MLA",
+      "notes": "Latent KV compression base reducing State 1b KV footprint"
+    },
+    {
+      "id": 22,
+      "name": "Mamba-2 Hybrid SSM Base",
+      "track": "resident_brain",
+      "state": "state1b",
+      "weightsGb": 5.2,
+      "kvMbEstimate16k": 384,
+      "ggufPattern": "Mamba-2|Mamba2",
+      "notes": "Constant-memory recurrent state hybrid SSM base"
+    },
+    {
+      "id": 67,
+      "name": "CosyVoice 2",
+      "track": "voice",
+      "state": "state1",
+      "vramGb": 2.9,
+      "serviceScript": "tools/cosyvoice3_service.py",
+      "notes": "Streaming multilingual TTS candidate vs Qwen3-TTS 0.6B/1.7B"
+    },
+    {
+      "id": 68,
+      "name": "BigVGAN v2",
+      "track": "voice",
+      "state": "state1",
+      "vramGb": 1.1,
+      "notes": "Neural vocoder candidate vs Qwen3-TTS native 12Hz decoder"
+    },
+    {
+      "id": 69,
+      "name": "Moshi & Mimi (4-bit sidecar)",
+      "track": "voice",
+      "state": "state1",
+      "vramGb": 4.8,
+      "notes": "Full-duplex 4-bit speech sidecar candidate (exceeds 3.0 GB State 1 voice allocation)"
+    },
+    {
+      "id": 70,
+      "name": "AivisSpeech / Style-Bert-VITS2",
+      "track": "voice",
+      "state": "state1",
+      "vramGb": 1.6,
+      "notes": "JA/EN/ZH expressive anime TTS dataset & model candidate vs Qwen3-TTS"
+    },
+    {
+      "id": 78,
+      "name": "UI-TARS",
+      "track": "gui_grounding",
+      "state": "state2",
+      "weightsGb": 4.6,
+      "vramGb": 4.6,
+      "ggufPattern": "UI-TARS",
+      "notes": "Desktop GUI visual grounding accuracy & step latency vs Win32 UIA"
+    }
+  ]
+}
