@@ -299,6 +299,8 @@ function createRelationshipToolSource({ store, onNoted = () => {} }) {
   };
 }
 
+const { scoreMemoryItem, synthesizeReflectionCandidates } = require("./utils/memory-scoring");
+
 module.exports = {
   MAX_MILESTONES,
   MAX_NOTES,
@@ -306,4 +308,6 @@ module.exports = {
   createRelationshipToolSource,
   findForgetRequest,
   relationshipPromptBlock,
+  scoreMemoryItem,
+  synthesizeReflectionCandidates,
 };
