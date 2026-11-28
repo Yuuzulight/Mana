@@ -108,24 +108,24 @@
 | 62 | Stanford Internal Personality Modeling | 3B | ADOPTED | Extracts dominant trait weights into internal persona model (`synthesizePersonalityModel`); never touches `Facts/` | `35cba915` | `dream-mode.js` (`synthesizePersonalityModel`) |
 | 63 | AtlasKV | 4-Horizon | PENDING | — | — | Needs ≥20 GB VRAM; re-evaluate on >16 GB GPU |
 | 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | PENDING | — | — | Optional external data-science skill evaluation |
-| 65 | Voice Activity Projection (VAP) | 3C | PENDING | — | — | Predictive <200 ms turn-taking |
-| 66 | SenseVoice Paralinguistic Detection | 3C | PENDING | — | — | <30 ms emotion/event logits to BargeIn & Live2D |
+| 65 | Voice Activity Projection (VAP) | 3C | ADOPTED | Predictive handoffs `140–180 ms` (< `200 ms` target); extends wait on hesitation signals | `6e83cf1a` | `windows-native-launcher/ParalinguisticVoiceSignals.cs` (`VoiceActivityProjector`) |
+| 66 | SenseVoice Paralinguistic Detection | 3C | ADOPTED | Sub-5 ms CPU detection (`< 30 ms` target) suppresses cough/laughter false barge-in & routes expression tags | `6e83cf1a` | `ParalinguisticVoiceSignals.cs` + `BargeInGate.cs` + `AvatarExpressionSelector.cs` |
 | 67 | CosyVoice 2 | 2 | BENCHMARKED | `2.9 GB` <= `3.0 GB` State 1 voice cap; WER/CER/TTFA deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live Whisper eval deferred under Gaming Guard |
 | 68 | BigVGAN v2 | 2 | BENCHMARKED | `1.1 GB` <= `3.0 GB` State 1 vocoder budget; WER/TTFA deferred | `d64a24af` | `Qwen3-TTS` native decoder kept; live A/B deferred under Gaming Guard |
 | 69 | Moshi & Mimi (4-bit sidecar) | 2 | REJECTED | `4.8 GB` VRAM > `3.0 GB` Qwen3-TTS State 1 cap | `d64a24af` | Rejected for State 1 coexistence on RTX 5080 (keeps `Qwen3-TTS` primary) |
 | 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | BENCHMARKED | `1.6 GB` <= `3.0 GB` State 1 cap; trilingual WER/CER deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live trilingual Whisper bench deferred under Gaming Guard |
 | 71 | Multimodal Native Speech-to-Speech Codecs | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 72 | AI-Authored JSON Live2D Motions (`live2d-add-motion-sample-web-ui`) | 1D | ADOPTED | Validated `.motion3.json` generator + 4 reactive clips (`barge_in_flinch`, `thinking_tilt`, `laugh_bounce`, `idle_fidget`) loading cleanly in C# `CubismMotionFile.Load` (`4/4` pass) | `e8ce20b6` | `utils/live2d-motion-generator.js` + `ai/expression-tool-source.js` (`expression__play_motion`) + `assets/avatar/motions/*.motion3.json` + `Live2DReactiveMotionTests.cs` |
-| 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | PENDING | — | — | CPU ONNX 60 FPS vowel deformer lip-sync |
-| 74 | StandRig & Fable + Opus Layer Decomposition | 3C | PENDING | — | — | Automated PSD → `.moc3` verification |
-| 75 | `SmolVLM2-256M` (~1.38 GB VRAM) | 3C | PENDING | — | — | Continuous low-VRAM screen watching (State 3 safe) |
-| 76 | OS-World / SeeAct (Set-of-Marks + Win32 UIA) | 3C | PENDING | — | — | Numbered SoM overlays on `DesktopActions.cs` |
-| 77 | OmniParser (YOLOv8 + Florence) | 3C | PENDING | — | — | Pure-vision fallback for DirectX apps/games |
+| 73 | Live2D Neural Visemes (`Audio2Live2D` ONNX) | 3C | ADOPTED | Optional CPU `audio2live2d.onnx` + 60 FPS 5-vowel deformer fallback driving `LipSyncDriver` | `6e83cf1a` | `Live2D/NeuralVisemeProvider.cs` + `Live2D/LipSyncDriver.cs` |
+| 74 | StandRig & Fable + Opus Layer Decomposition | 3C | ADOPTED | Validates required rig layers + `.model3.json` references & committed `.motion3.json` clips | `6e83cf1a` | `tools/avatar-workbench/verify-rig-pipeline.js` (`verifyLayerDecomposition`, `verifyModel3Package`) |
+| 75 | `SmolVLM2-256M` (~1.38 GB VRAM) | 3C | ADOPTED | `1.38 GB` State 3 safe glance profile + `allowLowVramGamingGlance` preserving strict private-window block | `6e83cf1a` | `ScreenSensingGlance.cs` + `vision-capture-bridge.js` (`SMOLVLM2_PROFILE`) + `screen-intents.js` |
+| 76 | OS-World / SeeAct (Set-of-Marks + Win32 UIA) | 3C | ADOPTED | Reading-order SoM numbering + center resolution (`ResolveMarkCenter`) wired on UIA & `DesktopActions.cs` | `6e83cf1a` | `SetOfMarksGrounder.cs` + `AccessibilityTreeOutputParser.cs` + `DesktopActions.cs` (`list_som_marks`) |
+| 77 | OmniParser (YOLOv8 + Florence) | 3C | ADOPTED | Seamless DirectX/empty-UIA vision mark fallback (`Source = "omniparser"`) via `MergeUiaWithOmniParserFallback` | `6e83cf1a` | `windows-native-launcher/SetOfMarksGrounder.cs` |
 | 78 | UI-TARS | 2 | BENCHMARKED | Proj `12.47/15 GB` State 2 fit (`4.6 GB` VLM) vs `DesktopActions.cs` Win32 UIA | `d64a24af` | Grounding harness ready (`gui-grounding-shootout.js`); live VLM step latency deferred under Gaming Guard |
 | 79 | `sakuga-vfx` Anime Spring UI & SFX | 1D | ADOPTED | `0.3527 us/step` (10k steps in `3.527 ms`); 100% `prefers-reduced-motion` instant snap + bounded particle cap | `e8ce20b6` | `utils/sakuga-spring.js` + `desktop-client/renderer/sakuga-vfx.js` + `test/sakuga-spring.test.js` |
-| 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | PENDING | — | — | VedalAI/neuro-sdk game protocol bridge |
+| 80 | LivLiv `@livliv-dev/neuro-bridge` | 3C | ADOPTED | Standalone VedalAI/neuro-sdk JSON game bridge (`startup`, `context`, `actions/*`) verified offline | `6e83cf1a` | `plugins/neuro-bridge/index.js` (`createNeuroBridge`) |
 | 81 | `Layer2D` / `Yumina` / `Kokoro-Engine` | 4-Selective | PENDING | — | — | Secondary-persona prototyping evaluation |
-| 82 | Linear Representation Hypothesis / Activation Steering | 3C | PENDING | — | — | Mood/banter runtime steering vectors |
+| 82 | Linear Representation Hypothesis / Activation Steering | 3C | ADOPTED | Bounded mood-to-control-vector (`<= 0.35`); hard zeroed on `isCoding` or `frozen`; `--control-vector-scaled` gated | `6e83cf1a` | `utils/activation-steering.js` + `mood-store.js` (`computeSteeringVectorFromMood`) |
 | 83 | ICL as Implicit Mesa-Optimization | 1A | ADOPTED | Deterministic rule & exemplar prefix ordering across turns (0 prefix drift) | `98fb5e8a` | `self-work-lessons.js` canonical `standingRules()` sort + `formatMesaPrefix()` |
 | 84 | Non-Semantic Prompt-Steering Guardrails | 1A | ADOPTED | Prompt chars `100 -> 92` (`-8%` noise); 100% preservation of fenced/inline code blocks | `98fb5e8a` | `node-bot/utils/prompt-hygiene.js` wired into `coding-session.js` and `chat-reply.js` coding turns |
 | 85 | MiniMind-3 (64M PyTorch) | 4-Selective | PENDING | — | — | Tiny 64M intent/safety router experiment |
