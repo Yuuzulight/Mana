@@ -7,6 +7,8 @@ const { stripReplyToolMarkup } = require("../utils/reply-tool-markup");
 const { createAnalysisToolSource } = require('./analysis-tool-source');
 const { createFileToolSource } = require('./file-creation-tool-source');
 const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
+const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
+const { hashStaticPrefix } = require("../prompt-composition-report");
 
 function createChatReply(context) {
 function buildScreenAwarePrompt(transcript, screenText, marketText = "") {
@@ -248,7 +250,6 @@ async function buildAssistantReply(
     const projectBlock = sessionId ? context.activeProjectsStore?.promptBlockForSession(sessionId) || '' : '';
     if (projectBlock) selectedSystemPrompt += `\n\n${projectBlock}`;
     const projectReferenceText = projectSearch.results.length ? wrapUntrusted('project references', projectSearch.results.map(result => `Reference: ${result.label}\n${result.snippet}`).join('\n\n')) : '';
-    if (projectReferenceText) selectedSystemPrompt += `\n\n${projectReferenceText}`;
 
     // Small server log for selected mode
     try {
@@ -345,6 +346,16 @@ async function buildAssistantReply(
       if (sessionGoal) {
         selectedSystemPrompt = `${selectedSystemPrompt}\n\nSession goal: ${sessionGoal}\nIf you believe this goal has been fully achieved, call session_goal__finish instead of continuing to use more tools.`;
       }
+    }
+    // Wave 1A #3: dynamic per-turn project references go AFTER static blocks
+    // (BACKGROUND_MEMORY_BLOCK, TOOL_NARRATION_PROMPT, skillsIndexBlock, sessionGoal)
+    // and right before modeText so the static prefix remains byte-identical.
+    if (projectReferenceText) {
+      selectedSystemPrompt = `${selectedSystemPrompt}\n\n${projectReferenceText}`;
+    }
+    // Wave 1A #84: strip decorative emojis/spurious formatting noise on coding turns.
+    if (mode === "coding" || mode === "developer") {
+      selectedSystemPrompt = sanitizeCodingPrompt(selectedSystemPrompt);
     }
     selectedSystemPrompt = `${selectedSystemPrompt}\n\n${modeText}`;
     // Issue #677: plugin onUserInput system patches are per turn, so they go
@@ -495,6 +506,7 @@ async function buildAssistantReply(
     };
     let compositionRecord = null;
     try {
+      const staticPrefixHash = hashStaticPrefix([systemPromptText, projectBlock, skillsIndexText]);
       compositionRecord = context.recordPromptComposition(sessionId, [
         { name: "system-prompt", chars: systemPromptText.length, dropped: null },
         { name: "project-instructions", chars: projectBlock.length, dropped: null },
@@ -507,7 +519,7 @@ async function buildAssistantReply(
           dropped: { truncated: relatedFactsTruncated, ...(relatedFactsRecall ? { recall: relatedFactsRecall } : {}) },
         },
         { name: "mood", chars: moodText.length, dropped: null },
-      ]);
+      ], { staticPrefixHash });
     } catch (compErr) {
       // Diagnostic-only; never blocks a reply.
       console.warn("Failed to record prompt composition:", compErr.message);

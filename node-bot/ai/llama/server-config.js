@@ -138,7 +138,7 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
       }
     }
 
-    // Issue #660: llama-server keeps a host-RAM prompt cache (b10507
+    // Issue #660 / Wave 1A #3: llama-server keeps a host-RAM prompt cache (b10507
     // default 8 GiB). Uncapped, its working set grew 0.9 -> 4.6 GB over one
     // session. The in-slot KV cache (VRAM) already gives turn-to-turn prefix
     // reuse; the host cache only helps when requests hop slots or sessions,
@@ -150,6 +150,22 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
       const [setting, fallback] = context.state.gamingModel ? [context.env.MANA_GAMING_CACHE_RAM, 256] : [context.env.LLAMA_CACHE_RAM, 1024];
       const cacheRam = Number(String(setting || "").trim() || fallback);
       args.push("--cache-ram", String(Number.isInteger(cacheRam) && cacheRam >= -1 ? cacheRam : fallback));
+    }
+    // Wave 1A #3 (RadixAttention / KV Prefix Reuse): enable KV shifting reuse
+    // on supported llama-server builds so static system/tool prefixes hit near-0ms
+    // prefill even across partial suffix changes.
+    if (context.supportsFlag(bin, "--cache-reuse")) {
+      const rawReuse = String(context.env.LLAMA_CACHE_REUSE ?? "256").trim();
+      const cacheReuse = Number(rawReuse);
+      if (Number.isInteger(cacheReuse) && cacheReuse > 0) {
+        args.push("--cache-reuse", String(cacheReuse));
+      }
+    }
+    if (context.env.LLAMA_SLOT_PROMPT_SIMILARITY && context.supportsFlag(bin, "--slot-prompt-similarity")) {
+      const sim = Number(context.env.LLAMA_SLOT_PROMPT_SIMILARITY);
+      if (Number.isFinite(sim) && sim >= 0 && sim <= 1) {
+        args.push("--slot-prompt-similarity", sim.toFixed(2));
+      }
     }
 
     // Same opt-in hardware flags as the llama-cli path.
@@ -209,7 +225,27 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
           ? false
           : Boolean(profileDefaults.enableSpecNgram);
     if (specNgramEnabled) {
-      specTypes.push(context.env.LLAMA_SPEC_NGRAM_TYPE || "ngram-simple");
+      const ngramType = context.env.LLAMA_SPEC_NGRAM_TYPE || "ngram-simple";
+      specTypes.push(ngramType);
+      // Wave 1A #1: Context Lookup Speculation tuning flags (gated via supportsFlag)
+      if (ngramType === "ngram-mod") {
+        if (context.env.LLAMA_SPEC_NGRAM_MIN && context.supportsFlag(bin, "--spec-ngram-mod-n-min")) {
+          args.push("--spec-ngram-mod-n-min", String(Number(context.env.LLAMA_SPEC_NGRAM_MIN)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MAX && context.supportsFlag(bin, "--spec-ngram-mod-n-max")) {
+          args.push("--spec-ngram-mod-n-max", String(Number(context.env.LLAMA_SPEC_NGRAM_MAX)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MATCH && context.supportsFlag(bin, "--spec-ngram-mod-n-match")) {
+          args.push("--spec-ngram-mod-n-match", String(Number(context.env.LLAMA_SPEC_NGRAM_MATCH)));
+        }
+      } else if (ngramType === "ngram-simple") {
+        if (context.env.LLAMA_SPEC_NGRAM_MIN && context.supportsFlag(bin, "--spec-ngram-simple-size-n")) {
+          args.push("--spec-ngram-simple-size-n", String(Number(context.env.LLAMA_SPEC_NGRAM_MIN)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MAX && context.supportsFlag(bin, "--spec-ngram-simple-size-m")) {
+          args.push("--spec-ngram-simple-size-m", String(Number(context.env.LLAMA_SPEC_NGRAM_MAX)));
+        }
+      }
     }
     if (context.env.LLAMA_SPEC_DRAFT_MODEL) {
       specTypes.push("draft-simple");
