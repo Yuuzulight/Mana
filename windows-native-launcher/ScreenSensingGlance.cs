@@ -30,6 +30,7 @@ internal sealed class ScreenSensingGlance
     private readonly Action<string> surface;
     private readonly long presenceIdleMs;
     private readonly Func<string?> blockReason;
+    private readonly bool allowLowVramGamingGlance;
     private bool running;
     private string lastSent = "";
 
@@ -42,9 +43,11 @@ internal sealed class ScreenSensingGlance
         Func<string> captureScreen,
         Action<string> surface,
         long presenceIdleMs,
-        Func<string?>? blockReason = null)
+        Func<string?>? blockReason = null,
+        bool allowLowVramGamingGlance = false)
     {
         this.blockReason = blockReason ?? (() => null);
+        this.allowLowVramGamingGlance = allowLowVramGamingGlance;
         this.backendClient = backendClient;
         this.voiceIdle = voiceIdle;
         this.gamingModeActive = gamingModeActive;
@@ -59,7 +62,8 @@ internal sealed class ScreenSensingGlance
     // throws: a failed glance is logged and the next tick tries again.
     public async Task RunOnceAsync()
     {
-        if (running || !voiceIdle() || gamingModeActive() || idleMilliseconds() >= presenceIdleMs)
+        var gamingBlocked = gamingModeActive() && !allowLowVramGamingGlance;
+        if (running || !voiceIdle() || gamingBlocked || idleMilliseconds() >= presenceIdleMs)
         {
             return;
         }

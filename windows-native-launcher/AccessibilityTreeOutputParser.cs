@@ -46,4 +46,27 @@ internal static class AccessibilityTreeOutputParser
         }
         return lineCount >= MinUsableLines && value.Length >= MinUsableChars;
     }
+
+    // Wave 3C #76: parses "ROLE | NAME | x,y,w,h" UIA lines into numbered Set-of-Marks elements.
+    public static IReadOnlyList<GroundedElement> ParseNumberedMarks(string stdout)
+    {
+        var raw = Parse(stdout).Text;
+        if (string.IsNullOrWhiteSpace(raw)) return [];
+        var parsed = new List<GroundedElement>();
+        foreach (var line in raw.Split('\n'))
+        {
+            var parts = line.Split('|').Select(p => p.Trim()).ToArray();
+            if (parts.Length < 3) continue;
+            var coords = parts[2].Split(',').Select(s => s.Trim()).ToArray();
+            if (coords.Length != 4) continue;
+            if (int.TryParse(coords[0], out var x) &&
+                int.TryParse(coords[1], out var y) &&
+                int.TryParse(coords[2], out var w) &&
+                int.TryParse(coords[3], out var h))
+            {
+                parsed.Add(new GroundedElement(0, parts[0], parts[1], x, y, w, h, "uia"));
+            }
+        }
+        return SetOfMarksGrounder.AssignNumberedMarks(parsed);
+    }
 }
