@@ -74,7 +74,7 @@ function list(text) {
 // runLocalReply: (prompt, maxTokens) -> text, or null when no model is
 // loaded. calendar: optional () -> lines (today's events, unread mail).
 // offer: the proactive engine's.
-function createBriefing({ filePath, listFacts, listJobs, searchWeb, runLocalReply, calendar, offer, now = Date.now }) {
+function createBriefing({ filePath, listFacts, listJobs, searchWeb, runLocalReply, calendar, offer, cpuWorker = null, now = Date.now }) {
   const data = { ...DEFAULTS, lastDay: "" };
   let loadError = null;
   try {
@@ -196,6 +196,12 @@ function createBriefing({ filePath, listFacts, listJobs, searchWeb, runLocalRepl
       text = await runLocalReply(prompt, 200);
     } catch (e) {
       console.warn("briefing: the model call failed, sending the plain notes:", e.message);
+    }
+    if (!String(text || "").trim() && cpuWorker && typeof cpuWorker.triageText === "function") {
+      try {
+        const cpuOut = await cpuWorker.triageText(notes(sections), { maxTokens: 120 });
+        if (cpuOut?.text) text = cpuOut.text;
+      } catch {}
     }
     return (
       String(text || "").trim() ||

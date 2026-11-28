@@ -8,9 +8,16 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { BYTE_MODEL_PROFILE, evaluateState3GamingFit } = require("./byte-model-profile");
 
 const RTX_5080_TOTAL_MB = 16303;
 const DEFAULT_HARD_CEILING_MB = 15000;
+const STATE_BUDGETS = Object.freeze({
+  state1MaxGb: 14.5,
+  state1bMaxGb: 15.0,
+  state2MaxGb: 15.0,
+  state3MaxGb: 6.0,
+});
 
 const STATE_BUDGET_PRESETS = Object.freeze({
   state1: {
@@ -203,11 +210,18 @@ function dryRunQuantize({ quantizeBin, modelPath, targetQuant = "IQ4_XS", tensor
   }
 }
 
+function evaluateByteModelState3(opts = {}) {
+  return evaluateState3GamingFit(opts);
+}
+
 module.exports = {
   RTX_5080_TOTAL_MB,
   DEFAULT_HARD_CEILING_MB,
+  STATE_BUDGETS,
   STATE_BUDGET_PRESETS,
+  BYTE_MODEL_PROFILE,
   computeExactVramBudget,
   planQuantMixForBudget,
   dryRunQuantize,
+  evaluateByteModelState3,
 };
