@@ -269,4 +269,14 @@ function createMoodStore(options = {}) {
   return { get, record, recordTurn, reset, setFrozen };
 }
 
-module.exports = { DEFAULTS, EVENTS, createMoodStore, levelWord, moodEmotion, moodPromptBlock };
+const { computeSteeringVectorFromMood } = require("./utils/activation-steering");
+
+module.exports = {
+  DEFAULTS,
+  EVENTS,
+  createMoodStore,
+  levelWord,
+  moodEmotion,
+  moodPromptBlock,
+  computeSteeringVectorFromMood,
+};
