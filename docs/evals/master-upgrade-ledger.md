@@ -55,16 +55,16 @@
 | 9 | Inkling 2 Mini 26B (`AD-IQ1_M`, ~7.26 GB) | 2 | REJECTED | Proj `15.88/14.5 GB` (`exceeds_state1_cap`) | `d64a24af` | Exceeds State 1 `14.5 GB` resident cap; default `Qwen3.5-9B` preserved |
 | 10 | Strata / StrataFlux (2-bit engine) | 2 | REJECTED | Proj `14.78/15 GB` (`7.14 > 6.67 GB` State 2 weight cap) | `d64a24af` | Exceeds State 2 headroom cap under co-resident services |
 | 11 | TwIL-8B | 2 | BENCHMARKED | Proj `13.41/14.5 GB` State 1 fit (`4.9 GB` weights) | `d64a24af` | Fits State 1 budget; live GGUF shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
-| 12 | Quest Dynamic KV Sparsity | 3A | PENDING | — | — | 131k KV cache target ≤ 2.0 GB VRAM |
-| 13 | DuoAttention | 3A | PENDING | — | — | Dual retrieval/streaming KV compression |
-| 14 | Medusa / Lookahead Decoding | 3A | PENDING | — | — | Non-draft multi-head speculation for State 1 |
-| 15 | EAGLE / EAGLE-2 | 3A | PENDING | — | — | Feature-level draft tree speculation |
+| 12 | Quest Dynamic KV Sparsity | 3A | ADOPTED | 131k KV `16384 MB -> 435.2 MB` (`q8_0` + `0.05` sparsity <= `2048 MB` target); `--cache-type-k`/`-v`/`--swa-full` wired | `c007a627` | `utils/kv-sparsity-policy.js` (`selectKvCacheConfigForBudget`) + `ai/llama/server-config.js` (`--swa-full` gated) |
+| 13 | DuoAttention | 3A | ADOPTED | Retrieval/streaming split (`0.25/0.75`, `128+2048` window -> `0.05` density) keeping 131k KV `<= 435.2 MB` | `c007a627` | `utils/kv-sparsity-policy.js` (`buildDuoAttentionPolicy`) + `wave3a-inference.test.js` (`188/188` pass) |
+| 14 | Medusa / Lookahead Decoding | 3A | ADOPTED | `selectSpeculativeStrategy` selects `ngram-map-k` + `--draft-max`/`--draft-min`/`--draft-p-min` gated by `supportsFlag` | `c007a627` | `ai/llama/server-config.js` (`LLAMA_SPEC_LOOKAHEAD`, `LLAMA_SPEC_DRAFT_*`) |
+| 15 | EAGLE / EAGLE-2 | 3A | ADOPTED | `selectSpeculativeStrategy` prefers `eagle2` (`draft-eagle3`, `--model-draft`) when free VRAM `>= 1200 MB` | `c007a627` | `ai/llama/server-config.js` (`LLAMA_SPEC_EAGLE`) |
 | 16 | Multi-Token Prediction (MTP) Supported Bases | 2 | BENCHMARKED | Proj `13.83/14.5 GB` State 1 fit (`5.3 GB` est.) | `d64a24af` | Fits State 1; live MTP tok/s shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
 | 17 | DeepSeek-MLA KV-Compressed Bases | 2 | BENCHMARKED | Proj `13.33/15 GB` State 1b fit (`512 MB` KV est.) | `d64a24af` | Fits State 1b budget; live 131k GPU bench deferred under Gaming Guard |
-| 18 | `bitnet.cpp` (1-bit CPU) | 3A | PENDING | — | — | Zero-VRAM CPU background worker |
-| 19 | BitNet b1.58 | 3A | PENDING | — | — | Ternary CPU/GPU worker evaluation |
+| 18 | `bitnet.cpp` (1-bit CPU) | 3A | ADOPTED | Strict `0 MB` GPU VRAM background triage worker wired into `briefing.js` & `proactive.js` (State 3 safe) | `c007a627` | `ai/cpu-bitnet-worker.js` (`createCpuBitnetWorker`, `vramMb === 0`) |
+| 19 | BitNet b1.58 | 3A | ADOPTED | `-ngl 0` CPU execution profile + deterministic heuristic fallback verified (`0 MB` VRAM) | `c007a627` | `ai/cpu-bitnet-worker.js` (`detectBitnetRuntime`, `triageText`) |
 | 20 | LittleBit (Sub-1-Bit XOR/Popcount CPU Kernels) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 21 | Breaking the Token Ceiling (End-Of-Token 1B Byte Model) | 3A | PENDING | — | — | ~0.8 GB State 3 gaming replacement for Qwen3.5-4B |
+| 21 | Breaking the Token Ceiling (End-Of-Token 1B Byte Model) | 3A | ADOPTED | `0.8 GB` weights (`4.7 GB <= 6.0 GB` State 3 total, `-1.51 GB` vs `Qwen3.5-4B` `2.31 GB`), UTF-8 boundary chunker | `c007a627` | `utils/byte-model-profile.js` + `utils/exact-vram-quant-profiler.js` |
 | 22 | Mamba-2 Hybrid SSM Bases | 2 | BENCHMARKED | Proj `12.90/15 GB` State 1b fit (`384 MB` state est.) | `d64a24af` | Fits State 1b budget; live GPU shootout deferred under Gaming Guard |
 | 23 | Infini-attention | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 24 | CPU-Bypass GPU Scheduler | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
