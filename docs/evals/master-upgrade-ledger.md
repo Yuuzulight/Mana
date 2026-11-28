@@ -76,19 +76,19 @@
 | 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | ADOPTED | Zero-dep JS/TS/C#/Python symbol index + exact line ranges + targeted `edits` hunk patching | `c1287dc4` | `utils/ast-symbol-index.js` wired into `self_work__symbols` and `coding__locate_symbol` |
 | 31 | SWE-agent & ACI | 1B | ADOPTED | Bounded `coding__view_file` (120/250 lines) + pre-proposal JS/JSON syntax gate | `c1287dc4` | `ai/coding-tool-source.js` (`viewWorkspaceFile`, `validateSyntaxBeforeProposal`) |
 | 32 | Reflexion & Verbal RL | 1B | ADOPTED | Distills failures into <=160-char rules; Jaccard >=0.75 deduplication prevents store bloat | `c1287dc4` | `self-work-lessons.js` (`distillFailureTrace`) + `self-work-traces.js` (`extractFailureContext`) |
-| 33 | Terminal-RSI | 3B | PENDING | — | — | Verifiable-reward recursive coding training |
+| 33 | Terminal-RSI | 3B | ADOPTED | Deterministic RLVR gate (`dotnet` + `node --test` + `duetbench >= 92.5%` + `0` reg.) filters trajectories cleanly | `35cba915` | `tools/lora-training/rlvr_pipeline.py` (`verify_trajectory`) + `test_rlvr_pipeline.py` (`3/3` pass) |
 | 34 | DuetBench-2 Durability Gate | 1B | ADOPTED | Enforces `passRate >= 92.5%` and `0` regressions; fails closed to `holdState: "regressed"` | `c1287dc4` | `post-deploy-eval.js` (`evaluateDurabilityGate`, `DURABILITY_THRESHOLD = 0.925`) |
 | 35 | ToolACE / Agent-FLAN Negative Rejection | 1B | ADOPTED | 100% rejection across invalid JSON, missing required, type/enum mismatch, extra props | `b61fcdea` | Hardened `checkToolCallArgs` in `llama-server-runtime.js` + `tool-negative-rejection.test.js` + `generate_negative_rejection_samples.js` |
-| 36 | Pi Harness LoRA Adapters | 3B | PENDING | — | — | Task-specific LoRA adapter pipeline |
+| 36 | Pi Harness LoRA Adapters | 3B | ADOPTED | Category adapter registry (`coding`, `tool_use`, `companion`, `reasoning`) w/ regression-gated promotion & rollback | `35cba915` | `tools/lora-training/rlvr_pipeline.py` (`PiHarnessAdapterRegistry`) |
 | 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | ADOPTED | SHA-256 + `vm.Script` verification + `>=3`-repeat workflow detector | `c1287dc4` | `skills-store.js` (`verifyCompiledScript`) + `skill-proposal.js` (`detectCompilableWorkflow`) |
 | 38 | NVIDIA Modular State vs. Long Context | 1B | ADOPTED | Tool dump `9056 -> 413` chars (`-95.4%`) via structured working-state cards | `b61fcdea` | `ai/tool-context-guard.js` (`compactToolResult`, `createWorkingStateTracker`), wired into `ai/llama/tool-reply.js` |
 | 39 | NVIDIA Semantic Data Layer | 4-Selective | PENDING | — | — | Schema glossary prototype for `analysis-tool-source.js` |
-| 40 | ReST-EM / RLVR | 3B | PENDING | — | — | Self-training on verified passing diffs |
-| 41 | GRPO / DeepSeek-R1 Distillation | 3B | PENDING | — | — | Verifiable-reward reasoning distillation |
+| 40 | ReST-EM / RLVR | 3B | ADOPTED | ChatML JSONL filter keeps strictly verified diffs + Gaming Guard (`ffxiv_dx11`) blocks GPU QLoRA runs | `35cba915` | `tools/lora-training/rlvr_pipeline.py` (`filter_rest_em_dataset`, `is_ffxiv_running`) |
+| 41 | GRPO / DeepSeek-R1 Distillation | 3B | ADOPTED | Zero-mean, unit-variance group-relative advantage normalization (`compute_grpo_advantages`) verified | `35cba915` | `tools/lora-training/rlvr_pipeline.py` + `test_rlvr_pipeline.py` (`0.009s`) |
 | 42 | s1 Test-Time Budget Forcing | 1B | ADOPTED | Deterministic `"Wait"` sequential revision loop (0–4 revisions) verified via mock stream | `b61fcdea` | `ai/deep-thinking-tool-source.js` + `ai/sampler-presets.js` (`applyBudgetForcing`) |
 | 43 | Quiet-STaR | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 44 | RLiD | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 45 | Laya Amortized Escalation | 3B | PENDING | — | — | Distill escalated traces back into local rules/LoRAs |
+| 45 | Laya Amortized Escalation | 3B | ADOPTED | Traces + Jaccard-deduplicated local rule distillation & `escalationShare` tracking verified | `35cba915` | `self-work-escalation.js` (`recordResolvedTrace`, `distillEscalationRules`, `escalationRateStats`) |
 | 46 | Adversarial Multi-Model Critique | 1B | ADOPTED | Veto-based multi-model consensus + destructive-diff guard (`>200` deletions/protected paths) | `c1287dc4` | `ai/adversarial-verifier.js` (`isDestructiveDiff`, `runMultiPerspectiveCritique`) |
 | 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
@@ -96,16 +96,16 @@
 | 50 | RAW-RAG Primary Recall | 1C | ADOPTED | 500-turn hybrid BM25/RRF search `0.702 ms` (vs `0.784 ms` baseline); 256-tok/32-tok chunking & raw-excerpt `memory-ask` grounding | `8e3fa3b8` | `session-search-index.js` (`chunkTurnText`, `rrfFuse`, `hybridSearch`) + `memory-ask.js` + `tool-source.js` core `relationship__note` restore |
 | 51 | Self-RAG Adaptive Retrieval Gate | 1C | ADOPTED | `40/40 (100.0%)` gate accuracy at `56.99 us/call`; bypasses ~180 ms GPU embedder+reranker on casual banter | `8e3fa3b8` | `ai/retriever-runtime.js` (`shouldRetrieve`) wired in `ai/chat-reply.js` (`MANA_SELF_RAG_GATE=0` opt-out) |
 | 52 | `shiori-bert` Conversational Topic Segmentation | 1C | ADOPTED | 100-turn CPU TF-IDF cosine + time-gap segmentation in `1.769 ms` (`7` segments, 0 LLM calls); optional ONNX hook ready | `8e3fa3b8` | `utils/topic-segmenter.js` wired into `memory-maintenance.js` (`segmentSessionTurns`) + `dream-mode.js` (`segmentSummariesByTopic`) |
-| 53 | HippoRAG (Personalized PageRank) | 3B | PENDING | — | — | <10 ms CPU multi-hop graph recall |
-| 54 | Speculative RAG | 3B | PENDING | — | — | Parallel multi-draft + single verifier RAG |
+| 53 | HippoRAG (Personalized PageRank) | 3B | ADOPTED | 500-node / ~1500-edge multi-hop PPR in `17.627 ms` (`topHits=10`, 20 iterations) cleanly retrieving 2-hop links | `35cba915` | `memory-graph.js` (`personalizedPageRank`) + `wave3b-learning-memory.test.js` |
+| 54 | Speculative RAG | 3B | ADOPTED | Diverse session chunk partitioning (`partitionChunksDiverse`) + parallel draft + groundedness verifier (`0.93` win) | `35cba915` | `utils/speculative-rag.js` (`speculativeRagDraftAndVerify`) |
 | 55 | MemGPT Tiered Context Paging | 1C | ADOPTED | Bounded working vs archival paging (`pageMemoryContext`) + `500`-char `MAX_TEXT_CHARS` `Facts/` contract preserved | `8e3fa3b8` | `memory-vault.js` (`pageMemoryContext`, `MAX_TEXT_CHARS`) + `memory-views.js` re-export |
 | 56 | Generative Agents Scoring & Reflections | 1C | ADOPTED | Deterministic recency × importance × relevance ranking + importance-threshold reflection synthesis verified | `8e3fa3b8` | `utils/memory-scoring.js` wired into `proactive.js`, `check-ins.js`, `relationship-store.js` |
-| 57 | `e-means` FAISS Clustering | 3B | PENDING | — | — | 4× faster vector index builds |
+| 57 | `e-means` FAISS Clustering | 3B | ADOPTED | Balanced mini-batch clustering of `1000 x 64` vectors into `16` centroids in `7.162 ms` CPU | `35cba915` | `utils/emeans-cluster.js` + `ai/embedder-runtime.js` (`eMeansCluster`, `assignNearestCentroid`) |
 | 58 | Memorilla | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 59 | Google SLEEP Nightly Consolidation | 3B | PENDING | — | — | Nightly `dream-mode.js` consolidation + gated LoRA cycle |
+| 59 | Google SLEEP Nightly Consolidation | 3B | ADOPTED | Nightly segment + persona + DuetBench-2 gate (`92.5%` / `0` reg.) blocks regressed LoRA promotion & approves clean runs | `35cba915` | `dream-mode.js` (`runSleepConsolidationCycle`) |
 | 60 | Deletion Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 61 | Zero-Backprop / Evolutionary Tuning | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 62 | Stanford Internal Personality Modeling | 3B | PENDING | — | — | Nightly persona consolidation |
+| 62 | Stanford Internal Personality Modeling | 3B | ADOPTED | Extracts dominant trait weights into internal persona model (`synthesizePersonalityModel`); never touches `Facts/` | `35cba915` | `dream-mode.js` (`synthesizePersonalityModel`) |
 | 63 | AtlasKV | 4-Horizon | PENDING | — | — | Needs ≥20 GB VRAM; re-evaluate on >16 GB GPU |
 | 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | PENDING | — | — | Optional external data-science skill evaluation |
 | 65 | Voice Activity Projection (VAP) | 3C | PENDING | — | — | Predictive <200 ms turn-taking |
