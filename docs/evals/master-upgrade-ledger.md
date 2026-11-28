@@ -60,28 +60,28 @@
 | 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | PENDING | — | — | Closed-form Procrustes PoC spike |
 | 26 | Swarm Telepathy (SwaT) | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | PENDING | — | — | Lazy tool loader (`tools__search`); target ≥60–85% schema token cut |
+| 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | ADOPTED | Schemas `31 -> 7`, est. tokens `5604 -> 1833` (`-67.3%` on casual turns); `tools__search` dynamic activation | `b61fcdea` | `ai/tool-source.js` (`buildDeferredToolPolicy`), wired in `ai/chat-reply.js` (`MANA_DEFERRED_TOOLS=0` opt-out) |
 | 29 | Google Harness-Only Self-Improvement | 1B | PENDING | — | — | Weight-free prompt/tool-description evolutionary eval loop |
 | 30 | Agentless (AST Symbol Localization + Direct Diffs) | 1B | PENDING | — | — | Deterministic JS/TS/C# symbol index + targeted patch hunks |
 | 31 | SWE-agent & ACI | 1B | PENDING | — | — | Bounded file viewer + pre-proposal syntax validation |
 | 32 | Reflexion & Verbal RL | 1B | PENDING | — | — | Failure trace distillation + deduplicated rules |
 | 33 | Terminal-RSI | 3B | PENDING | — | — | Verifiable-reward recursive coding training |
 | 34 | DuetBench-2 Durability Gate | 1B | PENDING | — | — | Mandatory ≥92.5% + 0-regression promotion gate |
-| 35 | ToolACE / Agent-FLAN Negative Rejection | 1B | PENDING | — | — | Strict schema/type rejection + negative rejection test suite |
+| 35 | ToolACE / Agent-FLAN Negative Rejection | 1B | ADOPTED | 100% rejection across invalid JSON, missing required, type/enum mismatch, extra props | `b61fcdea` | Hardened `checkToolCallArgs` in `llama-server-runtime.js` + `tool-negative-rejection.test.js` + `generate_negative_rejection_samples.js` |
 | 36 | Pi Harness LoRA Adapters | 3B | PENDING | — | — | Task-specific LoRA adapter pipeline |
 | 37 | NVIDIA LLM-to-CPU-Code Skill Compilation | 1B | PENDING | — | — | Repeated workflow detector + compiled script metadata |
-| 38 | NVIDIA Modular State vs. Long Context | 1B | PENDING | — | — | Bounded structured working-state cards for tool loops |
+| 38 | NVIDIA Modular State vs. Long Context | 1B | ADOPTED | Tool dump `9056 -> 413` chars (`-95.4%`) via structured working-state cards | `b61fcdea` | `ai/tool-context-guard.js` (`compactToolResult`, `createWorkingStateTracker`), wired into `ai/llama/tool-reply.js` |
 | 39 | NVIDIA Semantic Data Layer | 4-Selective | PENDING | — | — | Schema glossary prototype for `analysis-tool-source.js` |
 | 40 | ReST-EM / RLVR | 3B | PENDING | — | — | Self-training on verified passing diffs |
 | 41 | GRPO / DeepSeek-R1 Distillation | 3B | PENDING | — | — | Verifiable-reward reasoning distillation |
-| 42 | s1 Test-Time Budget Forcing | 1B | PENDING | — | — | Opt-in `"Wait"` revision-token forcing for hard tasks |
+| 42 | s1 Test-Time Budget Forcing | 1B | ADOPTED | Deterministic `"Wait"` sequential revision loop (0–4 revisions) verified via mock stream | `b61fcdea` | `ai/deep-thinking-tool-source.js` + `ai/sampler-presets.js` (`applyBudgetForcing`) |
 | 43 | Quiet-STaR | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 44 | RLiD | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 45 | Laya Amortized Escalation | 3B | PENDING | — | — | Distill escalated traces back into local rules/LoRAs |
 | 46 | Adversarial Multi-Model Critique | 1B | PENDING | — | — | Multi-perspective devil's-advocate critique + destructive guard |
 | 47 | Weight-Space Brain Implants | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
 | 48 | SELFWRITE | 4-Horizon | PENDING | — | — | Feasibility spike / memo |
-| 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | PENDING | — | — | Complexity/budget-aware tier routing |
+| 49 | Muse Ember Intelligence-per-Dollar Routing | 1B | ADOPTED | Enforces `$0` local tiers, State 3 gaming lock, `localOnly`, and daily USD budget ceiling | `b61fcdea` | `ai/local-ai.js` (`scoreTaskComplexity`, `selectCostOptimalTier`) + `api-spending.js` (`budgetRemaining`, `computeIntelligencePerDollar`) |
 | 50 | RAW-RAG Primary Recall | 1C | PENDING | — | — | 256-tok chunking + RRF BM25/vector hybrid search |
 | 51 | Self-RAG Adaptive Retrieval Gate | 1C | PENDING | — | — | Fast pre-retrieval classifier bypassing embedder on banter |
 | 52 | `shiori-bert` Conversational Topic Segmentation | 1C | PENDING | — | — | CPU/ONNX topic boundary segmentation in maintenance & dream mode |
