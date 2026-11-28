@@ -115,4 +115,49 @@ function formatReviewHeader(review) {
   return `# Adversarial review (#622): ${review.verdict.toUpperCase()}${detail ? ` -- ${detail}` : ""}\n`;
 }
 
-module.exports = { refuteEdit, formatReviewHeader, isReviewableFile };
+// Wave 1B #46: Adversarial Multi-Model Critique & Destructive Guard.
+function isDestructiveDiff(diff, relativePath = "") {
+  const text = String(diff || "");
+  const rel = String(relativePath || "");
+  if (!text && !rel) return false;
+  if (/^deleted file mode \d+/m.test(text) || /^---\s+a\/.*\n\+\+\+\s+\/dev\/null/m.test(text)) return true;
+  if (/(protected-paths|approval-gate|tool-risk|request-guard|facts\.json)/i.test(`${rel}\n${text}`)) return true;
+  const removedLines = (text.match(/^-[^-].*$/gm) || []).length;
+  return removedLines > 200;
+}
+
+async function runMultiPerspectiveCritique({
+  relativePath,
+  diff,
+  summary,
+  intent,
+  runLocalReply,
+  runSecondaryReply = null,
+  env = process.env,
+} = {}) {
+  const destructive = isDestructiveDiff(diff, relativePath);
+  const primary = await refuteEdit({ relativePath, diff, summary, intent, runLocalReply, env });
+  const secondary = typeof runSecondaryReply === "function"
+    ? await refuteEdit({ relativePath, diff, summary, intent, runLocalReply: runSecondaryReply, env })
+    : null;
+
+  const reviews = [primary, secondary].filter(Boolean);
+  if (!reviews.length) return null;
+
+  const refuted = reviews.find((r) => r.verdict === "refuted");
+  if (refuted) {
+    return {
+      ...refuted,
+      destructive,
+      consensus: reviews.every((r) => r.verdict === "refuted") ? "unanimous_refuted" : "veto_refuted",
+      perspectives: reviews.length,
+    };
+  }
+  const note = reviews.find((r) => r.verdict === "note");
+  if (note) {
+    return { ...note, destructive, consensus: "advisory_note", perspectives: reviews.length };
+  }
+  return { ...(primary || secondary), destructive, consensus: "holds", perspectives: reviews.length };
+}
+
+module.exports = { refuteEdit, formatReviewHeader, isReviewableFile, isDestructiveDiff, runMultiPerspectiveCritique };
