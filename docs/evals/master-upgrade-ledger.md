@@ -29,6 +29,17 @@
 
 ---
 
+## Wave 1 — Final Verification Gate (`main` @ `c6cef47b`)
+
+- **Wave 1 Items Completed & Merged (24 / 24):** Wave 1A (`#1, #2, #3, #83, #84` @ `98fb5e8a` / `2d760ecf`), Wave 1B-1 (`#28, #38, #35, #42, #49` @ `8f2b4614` / `fc808ac7`), Wave 1B-2 (`#29, #30, #31, #32, #34, #37, #46` @ `7dccac1b` / `97288f20`), Wave 1C (`#50, #51, #52, #55, #56` @ `b12dba66` / `130039fd`), Wave 1D (`#72, #79` @ `15fd26b9` / `c6cef47b`).
+- **C# Build (`dotnet build windows-native-launcher`):** `0 Error(s)`, `5` pre-existing warnings (`CaptionOverlayForm.cs` x2, `BrowserTool.cs`, `ManaApplicationContext.cs` x2; zero warnings from Wave 1 files).
+- **C# Full Test Suite (`dotnet test windows-native-launcher/ManaNativeLauncher.Tests`):** **`1649 passed, 0 failed, 0 skipped / 1649 total`** (`1m 22s`) — includes all `Live2DReactiveMotionTests` (4/4 `.motion3.json` clips + real model timeline apply) and `CubismMotionFileTests`.
+- **Node Wave 1 Explicit Tests:** `26 / 26` subtests passed (`prompt-cache-order.test.js`, `wave1b-tools-state.test.js`, `tool-negative-rejection.test.js`, `wave1b2-harness.test.js`, `wave1c-memory.test.js`, `live2d-motion-generator.test.js`, `sakuga-spring.test.js`, `expression-tool-source.test.js`), plus `151 passed / 0 failed / 1 skipped` in Wave 1C suite (`relationship-store.test.js` restored to pass via core `relationship__note`).
+- **Node Bounded Full-Suite Sweep (`263` `.test.js` files, `25s` timeout/file):** `251` files passed completely; `6` timed out (`folio-update`, `git-tool-source`, `script-runner`, `self-work-bench`, `self-work-ci-watch`, `self-work`); `6` failed (`arcana-m2-soak` external file, `analysis-tool-source` local llama missing, `persona` spelling pre-existing, `reply-tool-events` TypeError `.status` on undefined, `self-work-escalation` billing line regex, `transcribe-partial-real-whisper` `401 !== 200`).
+- **Hardware & Boundary Integrity:** `nvidia-smi` = `5042 MiB` used / `10938 MiB` free / `16303 MiB` total (`>= 10.6 GB` headroom), `ffxiv_dx11.exe` (PID `30852`) active (Gaming Guard preserved), `D:\ManaAI\Mana-Obsidian\Mana\Facts\` = `9` `.md` files (untouched).
+
+---
+
 ## Master Tracking Ledger (#1–#85)
 
 | # | Item | Wave | Status | Metric Delta (Latency / VRAM / Accuracy) | Branch/PR | Notes |
