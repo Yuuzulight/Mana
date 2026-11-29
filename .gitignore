@@ -189,3 +189,7 @@ node-bot/runtime/arcana/
 
 # Verified Folio source and native build intermediates (not shipped).
 windows-native-launcher/.folio-build/
+
+# Standalone release packaging output and staging trees (scripts/build-release.ps1).
+release-artifacts/
+tmp/release-stage-*/

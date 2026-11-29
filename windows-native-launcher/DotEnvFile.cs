@@ -22,6 +22,11 @@ internal static class DotEnvFile
         var updated = lines.Where(line => !Parse(line).Any(entry => entry.Key == name))
             .Append($"{name}={value}");
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
         try
         {
             File.WriteAllLines(temporary, updated);

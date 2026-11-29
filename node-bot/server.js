@@ -64,9 +64,10 @@ This server aims to avoid Python. You must download and place the whisper.cpp an
 // tools/retriever-index.js's USE_EMBEDDINGS). Only when run as the server:
 // tests that require() this file keep their own environment.
 if (require.main === module) {
-  const loadedEnvKeys = require("./load-env").loadEnvFile();
+  const envFileOverride = process.env.MANA_ENV_FILE || undefined;
+  const loadedEnvKeys = require("./load-env").loadEnvFile(envFileOverride);
   if (loadedEnvKeys.length) {
-    console.log(`Loaded ${loadedEnvKeys.length} settings from node-bot/.env`);
+    console.log(`Loaded ${loadedEnvKeys.length} settings from ${envFileOverride || "node-bot/.env"}`);
   }
   // #670: before anything below can open a connection.
   const localOnly = require("./local-only");
@@ -836,7 +837,9 @@ const characterStore = createCharacterStore({
   activeFilePath:
     process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT
       ? null
-      : path.join(__dirname, "data", "active-character.json"),
+      : process.env.MANA_USER_DATA_DIR
+        ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "active-character.json")
+        : path.join(__dirname, "data", "active-character.json"),
   onSwitch: (character) => notifyTray(characterEvent(character)),
   // #1426: a character deleted in Settings takes her own files with her
   // (her personality, mood, notes and milestones). Read when it happens,

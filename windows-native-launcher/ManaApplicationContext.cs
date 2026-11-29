@@ -58,6 +58,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
     private bool swapPending;
     private readonly Rectangle? restoreChat;
     private bool updateRunning;
+    private readonly VelopackUpdateService velopackUpdates = new();
     // #689: Doctor's latest warn/fail ("label: message"), kept in the tray
     // tooltip until the Doctor panel is opened.
     private string? doctorAlert;
@@ -556,8 +557,15 @@ internal sealed class ManaApplicationContext : ApplicationContext
             upkeep.DropDownItems.Add(restartFishItem);
         }
         upkeep.DropDownItems.Add(new ToolStripSeparator());
-        upkeep.DropDownItems.Add("Update now", null, (_, _) => _ = RunUpdateScriptAsync()); // #995
-        upkeep.DropDownItems.Add("Try a PR...", null, (_, _) => PromptTryPr()); // #1010
+        if (velopackUpdates.IsInstalled)
+        {
+            upkeep.DropDownItems.Add("Check for updates...", null, (_, _) => _ = RunVelopackUpdateAsync());
+        }
+        else
+        {
+            upkeep.DropDownItems.Add("Update now", null, (_, _) => _ = RunUpdateScriptAsync()); // #995
+            upkeep.DropDownItems.Add("Try a PR...", null, (_, _) => PromptTryPr()); // #1010
+        }
         return upkeep;
     }
 
@@ -1327,6 +1335,60 @@ internal sealed class ManaApplicationContext : ApplicationContext
     // (update-mana.ps1 -Now). Mana keeps running while it builds.
     private Task RunUpdateScriptAsync() =>
         RunLauncherScriptAsync("update-mana.ps1", ["-Now"], "Updating Mana", "Mana's update failed", "update.log");
+
+    // #692: check GitHub Releases via Velopack for packaged installs, prompt
+    // the user, cleanly stop child services, then swap and relaunch.
+    private async Task RunVelopackUpdateAsync()
+    {
+        if (updateRunning)
+        {
+            return;
+        }
+        updateRunning = true;
+        try
+        {
+            var check = await velopackUpdates.CheckForUpdatesAsync();
+            if (check.Error is not null)
+            {
+                ShowBalloon("Mana update check failed", check.Error, ToolTipIcon.Warning);
+                return;
+            }
+            if (!check.UpdateAvailable || check.Info is null)
+            {
+                var current = velopackUpdates.CurrentVersion ?? "current";
+                ShowBalloon("Mana is up to date", $"You're already on Mana {current}.", ToolTipIcon.Info);
+                return;
+            }
+
+            var answer = MessageBox.Show(
+                $"Mana {check.TargetVersion} is available (currently {velopackUpdates.CurrentVersion ?? "unknown"}).\n\nDownload and restart Mana to install the update now?",
+                "Mana Update Available",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Information);
+            if (answer != DialogResult.Yes)
+            {
+                return;
+            }
+
+            ShowBalloon("Downloading Mana update", $"Downloading Mana {check.TargetVersion} in the background...", ToolTipIcon.Info);
+            await velopackUpdates.DownloadAndApplyAsync(
+                check.Info,
+                beforeRestartAsync: async () =>
+                {
+                    voiceLoop.Stop();
+                    await processManager.StopAllAsync();
+                    trayIcon.Visible = false;
+                });
+        }
+        catch (Exception ex)
+        {
+            ShowBalloon("Mana update failed", ex.Message, ToolTipIcon.Error);
+        }
+        finally
+        {
+            updateRunning = false;
+        }
+    }
 
     // #1010: what try-pr.ps1 left running instead of main ("PR #1020", or
     // #1011's "the previous build"), from bin/trying-pr; null on main.

@@ -171,6 +171,7 @@
          AppNotificationManager needs packaging identity this project
          doesn't have. -->
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
   <ItemGroup>

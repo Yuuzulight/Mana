@@ -26,9 +26,37 @@ internal static class CubismModelLocator
 
     public static string? Find(string rootDirectory, string? explicitPath)
     {
+        string? installedUserAvatars =
+            File.Exists(Path.Combine(rootDirectory, ManaPaths.InstalledMarkerFile))
+            || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ManaPaths.UserDataDirVar))
+                ? ManaPaths.UserAvatarsDirectory(
+                    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ManaPaths.UserDataDirVar))
+                        ? null
+                        : ManaPaths.UserDataDirectory(rootDirectory))
+                : null;
+        return Find(rootDirectory, explicitPath, installedUserAvatars);
+    }
+
+    public static string? FindForApp(string rootDirectory, string? explicitPath, string? userAvatarsDirectory = null) =>
+        Find(rootDirectory, explicitPath, userAvatarsDirectory ?? ManaPaths.UserAvatarsDirectory(
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ManaPaths.UserDataDirVar))
+                ? null
+                : ManaPaths.UserDataDirectory(rootDirectory)));
+
+    public static string? Find(string rootDirectory, string? explicitPath, string? userAvatarsDirectory)
+    {
         if (!string.IsNullOrWhiteSpace(explicitPath))
         {
             return File.Exists(explicitPath) ? explicitPath : null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(userAvatarsDirectory) && Directory.Exists(userAvatarsDirectory))
+        {
+            var userModel = EnumerateFirstModel(userAvatarsDirectory);
+            if (userModel is not null)
+            {
+                return userModel;
+            }
         }
 
         var modelDirectory = ModelDirectory(rootDirectory);
@@ -37,10 +65,15 @@ internal static class CubismModelLocator
             return null;
         }
 
+        return EnumerateFirstModel(modelDirectory);
+    }
+
+    private static string? EnumerateFirstModel(string directory)
+    {
         try
         {
             return Directory
-                .EnumerateFiles(modelDirectory, "*.model3.json", SearchOption.AllDirectories)
+                .EnumerateFiles(directory, "*.model3.json", SearchOption.AllDirectories)
                 .OrderBy(path => path, StringComparer.Ordinal)
                 .FirstOrDefault();
         }

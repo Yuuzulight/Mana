@@ -425,7 +425,7 @@ internal sealed class AvatarOverlayForm : Form
     // reported as a warning), not fatal to the model load it belongs to.
     private static CubismLoadResult TryLoadCubismModel(string rootDirectory, string? explicitPath)
     {
-        var model3JsonPath = CubismModelLocator.Find(rootDirectory, explicitPath);
+        var model3JsonPath = CubismModelLocator.FindForApp(rootDirectory, explicitPath);
         if (model3JsonPath is null)
         {
             return NotAvailable(problem: CubismModelDiagnostics.DescribeNoModel(rootDirectory, explicitPath));

@@ -1563,7 +1563,7 @@ internal sealed class SettingsPanel : UserControl
     private static SettingsRow BuildFishAudioKeyRow()
     {
         const string name = "FISH_TTS_API_KEY";
-        var path = System.IO.Path.Combine(ManaApplicationContext.FindRootDirectory(), "node-bot", ".env");
+        var path = ManaPaths.EnvFilePath(ManaApplicationContext.FindRootDirectory());
         var field = new SettingsField { UseSystemPasswordChar = true, AccessibleName = "Fish Audio API key" };
         var status = SettingsRows.Status();
         status.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)) ? "No key configured" : "Key configured";
