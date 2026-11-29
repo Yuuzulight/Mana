@@ -1,0 +1,336 @@
+import type {
+  BrowserAutomationActivity,
+  ChatTurn,
+  DoctorReport,
+  ManaSessionSummary,
+} from "../types/mana";
+
+export class ManaBackendClient {
+  private baseUrl: string;
+  private launcherKey: string;
+
+  constructor(baseUrl = "http://127.0.0.1:5005", launcherKey = "") {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.launcherKey = launcherKey;
+  }
+
+  public configure(baseUrl: string, launcherKey: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.launcherKey = launcherKey;
+  }
+
+  private headers(extra?: Record<string, string>): Record<string, string> {
+    const h: Record<string, string> = { ...extra };
+    if (this.launcherKey) {
+      h["x-admin-token"] = this.launcherKey;
+    }
+    return h;
+  }
+
+  private async requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: this.headers(init?.headers as Record<string, string> | undefined),
+    });
+    if (!res.ok) {
+      let msg = `${res.status} ${res.statusText}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) msg = body.error;
+      } catch {
+        // ignore JSON parse errors
+      }
+      throw new Error(msg);
+    }
+    return (await res.json()) as T;
+  }
+
+  async getHealth(): Promise<{ ok: boolean; ttsProvider?: string; model?: string }> {
+    return this.requestJson("/health");
+  }
+
+  async getDoctor(): Promise<DoctorReport> {
+    const res = await fetch(`${this.baseUrl}/doctor`, { headers: this.headers() });
+    if (!res.ok && res.status !== 503) {
+      throw new Error(`Doctor request failed (${res.status})`);
+    }
+    return (await res.json()) as DoctorReport;
+  }
+
+  async getPerformanceStatus(sessionId?: string): Promise<Record<string, unknown>> {
+    const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    return this.requestJson(`/perf/status${q}`);
+  }
+
+  async getResourcesStatus(): Promise<Record<string, unknown>> {
+    return this.requestJson("/resources/status");
+  }
+
+  async getGamingStatus(): Promise<{ gamingAppRunning: boolean; matchedProcesses?: string[] }> {
+    return this.requestJson("/gaming/status");
+  }
+
+  async listSessions(query = ""): Promise<ManaSessionSummary[]> {
+    const q = query ? `?q=${encodeURIComponent(query)}` : "";
+    const data = await this.requestJson<{ sessions?: ManaSessionSummary[] }>(`/sessions${q}`);
+    return data.sessions ?? [];
+  }
+
+  async getSessionDetail(sessionId: string, limit = 60): Promise<{
+    sessionId: string;
+    title?: string;
+    recentTurns: ChatTurn[];
+    summary?: string;
+  }> {
+    return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}?limit=${limit}`);
+  }
+
+  async exportSession(sessionId: string, format: "markdown" | "json" = "markdown"): Promise<string> {
+    const res = await fetch(
+      `${this.baseUrl}/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+      { headers: this.headers() }
+    );
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    return res.text();
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.requestJson(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+  }
+
+  async forkSession(sessionId: string, upToTurn: number): Promise<{ sessionId: string }> {
+    return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}/fork`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ upToTurn }),
+    });
+  }
+
+  async truncateSessionTurns(sessionId: string, keepTurns: number): Promise<void> {
+    await this.requestJson(`/sessions/${encodeURIComponent(sessionId)}/truncate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keepTurns }),
+    });
+  }
+
+  async streamReply(
+    payload: {
+      message: string;
+      sessionId?: string;
+      presetId?: string | null;
+      thinkingLevel?: string;
+      imageBase64?: string;
+    },
+    onEvent: (ev: {
+      type: string;
+      sentence?: string;
+      reply?: string;
+      sessionId?: string;
+      expression?: string;
+      step?: string;
+      error?: string;
+    }) => void,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/reply/stream`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Reply stream failed (${res.status})`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          onEvent(JSON.parse(trimmed));
+        } catch {
+          // skip partial/malformed lines
+        }
+      }
+    }
+    if (buffer.trim()) {
+      try {
+        onEvent(JSON.parse(buffer.trim()));
+      } catch {
+        // ignore trailing fragment
+      }
+    }
+  }
+
+  async synthesize(text: string): Promise<ArrayBuffer> {
+    const res = await fetch(`${this.baseUrl}/synthesize`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error(`Synthesize failed (${res.status})`);
+    return res.arrayBuffer();
+  }
+
+  async transcribeAudio(audioBlob: Blob): Promise<{ text: string; reply?: string }> {
+    const form = new FormData();
+    form.append("file", audioBlob, "mic.wav");
+    const res = await fetch(`${this.baseUrl}/transcribe`, {
+      method: "POST",
+      headers: this.headers(),
+      body: form,
+    });
+    if (!res.ok) throw new Error(`Transcribe failed (${res.status})`);
+    return (await res.json()) as { text: string; reply?: string };
+  }
+
+  async getModelStatus(): Promise<Record<string, unknown>> {
+    return this.requestJson("/models/status");
+  }
+
+  async setModelProfile(profile: string): Promise<void> {
+    await this.requestJson("/models/active-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile }),
+    });
+  }
+
+  async setModelPath(path: string, profile?: string): Promise<void> {
+    await this.requestJson("/models/path", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, profile }),
+    });
+  }
+
+  async scanModelsOnBackend(roots?: string[]): Promise<Record<string, unknown>> {
+    return this.requestJson("/models/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ roots }),
+    });
+  }
+
+  async getMemoryFacts(): Promise<{ facts: Record<string, unknown>[] }> {
+    return this.requestJson("/admin/memory/facts");
+  }
+
+  async archiveMemoryFact(key: string): Promise<void> {
+    await this.requestJson(`/admin/memory/facts/${encodeURIComponent(key)}/archive`, {
+      method: "POST",
+    });
+  }
+
+  async getMemoryGraph(): Promise<{ nodes: unknown[]; edges: unknown[] }> {
+    return this.requestJson("/admin/memory/graph");
+  }
+
+  async getVaultStatus(): Promise<Record<string, unknown>> {
+    return this.requestJson("/admin/memory/vault");
+  }
+
+  async syncVault(): Promise<Record<string, unknown>> {
+    return this.requestJson("/admin/memory/vault/sync", { method: "POST" });
+  }
+
+  async triggerMemoryMaintenance(): Promise<Record<string, unknown>> {
+    return this.requestJson("/admin/memory/maintenance/run", { method: "POST" });
+  }
+
+  async startDeepResearch(topic: string): Promise<Record<string, unknown>> {
+    return this.requestJson("/research/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ topic }),
+    });
+  }
+
+  async getDeepResearchJob(jobId: string): Promise<Record<string, unknown>> {
+    return this.requestJson(`/research/${encodeURIComponent(jobId)}`);
+  }
+
+  async getPlugins(): Promise<{ plugins: Record<string, unknown>[] }> {
+    return this.requestJson("/plugins");
+  }
+
+  async setPluginEnabled(key: string, enabled: boolean): Promise<void> {
+    await this.requestJson(`/plugins/${encodeURIComponent(key)}/enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async getSkills(): Promise<{ skills: Record<string, unknown>[] }> {
+    return this.requestJson("/skills");
+  }
+
+  async getPresets(): Promise<{ presets: Record<string, unknown>[] }> {
+    return this.requestJson("/presets");
+  }
+
+  async getApprovals(): Promise<{ pending: Record<string, unknown>[] }> {
+    return this.requestJson("/approvals/pending");
+  }
+
+  async decideApproval(id: string, approved: boolean): Promise<void> {
+    await this.requestJson(`/approvals/${encodeURIComponent(id)}/decide`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: approved ? "approve" : "deny" }),
+    });
+  }
+
+  async getBackgroundTasks(): Promise<{ tasks: Record<string, unknown>[] }> {
+    return this.requestJson("/background-tasks");
+  }
+
+  async cancelBackgroundTask(id: string): Promise<void> {
+    await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+
+  async getEditorProposals(): Promise<{ proposals: Record<string, unknown>[] }> {
+    return this.requestJson("/editors/workspace/proposals");
+  }
+
+  async getBrowserActivity(): Promise<BrowserAutomationActivity> {
+    return this.requestJson("/browser-automation/activity");
+  }
+
+  async getBrowserSiteTest(): Promise<Record<string, unknown>> {
+    return this.requestJson("/browser-automation/site-test");
+  }
+
+  async stopBrowserAutomation(): Promise<void> {
+    await this.requestJson("/browser-automation/stop", { method: "POST" });
+  }
+
+  async takeOverBrowser(): Promise<{ token?: string; url?: string }> {
+    return this.requestJson("/browser-automation/take-over", { method: "POST" });
+  }
+
+  async handBackBrowser(): Promise<void> {
+    await this.requestJson("/browser-automation/hand-back", { method: "POST" });
+  }
+
+  async sendBrowserInput(payload: Record<string, unknown>): Promise<void> {
+    await this.requestJson("/browser-automation/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getMood(): Promise<{ summary?: string; valence?: number }> {
+    return this.requestJson("/mood");
+  }
+}

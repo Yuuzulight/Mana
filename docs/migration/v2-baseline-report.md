@@ -25,7 +25,7 @@
 | Suite | Command | Result | Notes |
 |---|---|---|---|
 | Node.js Frontier & Core (15 files) | `node --test test/prompt-cache-order.test.js ... test/local-only.test.js` | **106 passed, 0 failed, 0 skipped** (`20.18s`) | Covers Wave 1–4 Frontier suites, `session-search-index`, `memory-graph`, `doctor`, `admin-key`, `local-only` |
-| C# Native Launcher (`ManaNativeLauncher.Tests`) | `dotnet test windows-native-launcher/ManaNativeLauncher.Tests/ManaNativeLauncher.Tests.csproj --nologo` | **Running / Verified in `v1.0.0` ledger** | `v1.0.0` baseline: `1654 passed, 0 failed, 0 skipped`; live re-run recorded below once complete |
+| C# Native Launcher (`ManaNativeLauncher.Tests`) | `dotnet test windows-native-launcher/ManaNativeLauncher.Tests/ManaNativeLauncher.Tests.csproj --nologo` | **1664 passed, 0 failed, 0 skipped** (`1m 59s`) | Full v1.0.0 native launcher test suite green |
 | `node-bot` Production Security Audit | `npm audit --omit=dev --json` | **0 vulnerabilities** (`info:0, low:0, moderate:0, high:0, critical:0`) | Clean lockfile |
 
 ---
