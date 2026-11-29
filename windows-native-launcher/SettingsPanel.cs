@@ -2754,8 +2754,8 @@ internal sealed class SettingsPanel : UserControl
     // TTS_OVERRIDE_PROVIDERS allow-lists -- selecting it clears the
     // override rather than sending an invalid extra value.
     private const string AutoProviderLabel = "Auto (gaming-based)";
-    private static readonly string[] TtsProviders = { AutoProviderLabel, "cosyvoice3", "qwen3tts", "fish", "kokoro", "gpt_sovits", "cli" };
-    private static readonly string[] TtsProviderLabels = { "Automatic", "CosyVoice3", "Qwen3-TTS", "Fish Speech", "Kokoro", "GPT-SoVITS", "Command line" };
+    private static readonly string[] TtsProviders = { AutoProviderLabel, "qwen3tts", "fish", "kokoro", "gpt_sovits", "cli" };
+    private static readonly string[] TtsProviderLabels = { "Automatic", "Qwen3-TTS", "Fish Speech", "Kokoro", "GPT-SoVITS", "Command line" };
 
     // Starts the chosen local voice (and stops the other one) before the
     // backend is told to use it; false when it didn't come up. Set by
@@ -3359,7 +3359,7 @@ internal sealed class SettingsPanel : UserControl
         voiceProviderCombo.Enabled = false; // a local voice can take a minute to load
         UseWaitCursor = true;
         voiceStatusRound++; // stops an older status read from overwriting this
-        if (provider is null or "cosyvoice3" or "qwen3tts")
+        if (provider is null or "qwen3tts")
         {
             SetVoiceStatus("warming");
         }
@@ -3367,7 +3367,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (EnsureVoiceService is { } ensure && !await ensure(provider))
             {
-                MessageBox.Show(this, "That voice didn't start. Its log is in tools\\cosyvoice or tools\\qwen3-tts (service.err.log).", "Voice", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "That voice didn't start. Its log is in tools\\qwen3-tts (service.err.log) or logs.", "Voice", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 await RefreshVoiceTabAsync();
                 return;
             }

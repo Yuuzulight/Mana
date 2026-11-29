@@ -179,6 +179,7 @@ internal sealed partial class SessionListForm : Form
         messageBoxFont = new Font("Segoe UI", 10.5F);
 
         Text = "Mana";
+        AutoScaleMode = AutoScaleMode.Dpi;
         Width = 900;
         Height = 600;
         StartPosition = FormStartPosition.CenterScreen;

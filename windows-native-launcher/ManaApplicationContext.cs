@@ -537,6 +537,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         var upkeep = new ToolStripMenuItem("Maintenance");
         upkeep.DropDownItems.Add("Show status", null, (_, _) => ShowStatus());
         upkeep.DropDownItems.Add("Doctor", null, (_, _) => ShowDoctorPanel());
+        upkeep.DropDownItems.Add("Setup wizard...", null, (_, _) => ShowSetupWizard());
         if (processManager.IsBackendLocal)
         {
             upkeep.DropDownItems.Add(new ToolStripSeparator());
@@ -635,6 +636,63 @@ internal sealed class ManaApplicationContext : ApplicationContext
                 sessionListForm.Bounds = bounds;
                 ShowSessionList();
             }
+            _ = MaybeOpenFirstRunWizardAsync();
+        }
+    }
+
+    private FirstRunWizardForm? wizardForm;
+
+    private void ShowSetupWizard()
+    {
+        if (wizardForm is { IsDisposed: false })
+        {
+            wizardForm.WindowState = FormWindowState.Normal;
+            wizardForm.Activate();
+            return;
+        }
+        wizardForm = new FirstRunWizardForm(
+            rootDir,
+            backendClient,
+            onAvatarImported: modelPath =>
+            {
+                avatarOverlay.LoadModel(modelPath);
+                ReportAvatarModelProblem();
+                SyncAvatarWithChat();
+            });
+        wizardForm.FormClosed += (_, _) => wizardForm = null;
+        wizardForm.Show();
+    }
+
+    private async Task MaybeOpenFirstRunWizardAsync()
+    {
+        if (!ManaPaths.IsInstalledLayout(rootDir)
+            || ManaSettingsStore.Load().FirstRunWizardDismissed
+            || string.Equals(Environment.GetEnvironmentVariable("MANA_SKIP_FIRST_RUN_WIZARD"), "1", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var needsSetup = !Mana.NativeLauncher.Live2D.CubismCoreLibrary.IsAvailable(rootDir)
+            || Mana.NativeLauncher.Live2D.CubismModelLocator.FindForApp(rootDir, Environment.GetEnvironmentVariable(Mana.NativeLauncher.Live2D.CubismModelLocator.EnvVar)) is null;
+        if (!needsSetup)
+        {
+            try
+            {
+                var models = await backendClient.GetModelStatusAsync();
+                var hasLocalModel = !string.IsNullOrWhiteSpace(models.SelectedModelPath) && File.Exists(models.SelectedModelPath);
+                var hasAvailableProfile = models.Profiles.Values.Any(p => p.Available);
+                var hasCloudBrain = models.BrainType != "local" && !string.IsNullOrWhiteSpace(models.BrainModel);
+                needsSetup = !hasLocalModel && !hasAvailableProfile && !hasCloudBrain;
+            }
+            catch
+            {
+                needsSetup = true;
+            }
+        }
+
+        if (needsSetup && !isShuttingDown)
+        {
+            RunOnUi(ShowSetupWizard);
         }
     }
 

@@ -197,6 +197,9 @@ internal sealed class ManaSettingsStore
     public string? SettingsWindowBounds { get; set; }
     public string? SettingsGroup { get; set; }
 
+    // #692: First-Run Setup Wizard auto-prompt suppression.
+    public bool FirstRunWizardDismissed { get; set; }
+
     // filePath: null (every real call site) uses the real per-user
     // settings file. Tests pass a temp file path to exercise
     // load/save/corruption handling without touching LocalApplicationData.

@@ -59,6 +59,7 @@ internal static class Program
         DarkTheme.ApplyPreset(theme.Preset, theme.AccentHex);
         GlassSurface.WallpaperGlass = theme.WallpaperGlass;
 
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         ApplicationConfiguration.Initialize();
         using var context = new ManaApplicationContext(LauncherUpdate.ChatBoundsFrom(args));
         if (updated)

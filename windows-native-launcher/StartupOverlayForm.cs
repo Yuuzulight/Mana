@@ -25,6 +25,7 @@ internal sealed class StartupOverlayForm : Form
     public StartupOverlayForm(string title, string subtitle, IReadOnlyList<(string Key, string Label)> rowDefs)
     {
         FormBorderStyle = FormBorderStyle.None;
+        AutoScaleMode = AutoScaleMode.Dpi;
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
