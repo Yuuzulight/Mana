@@ -1,6 +1,6 @@
 (function initManaSakugaVfx(root, factory) {
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("../../node-bot/utils/sakuga-spring"));
+    module.exports = factory(require("./sakuga-spring"));
   } else {
     root.ManaSakugaVfx = factory(root.ManaSakugaSpring || null);
   }
@@ -12,11 +12,6 @@
     return { finalValue: to, settled: true, steps: 1, samples: [from, to] };
   }
 
-  /**
-   * Create a lightweight anime micro-VFX & synthesized WebAudio SFX controller
-   * honoring `prefers-reduced-motion` and capping simultaneous particles so
-   * desktop overlay WinForms/Direct3D frame pacing never degrades.
-   */
   function createSakugaController({
     reducedMotion = false,
     maxConcurrentParticles = 16,

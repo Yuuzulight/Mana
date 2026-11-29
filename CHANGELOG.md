@@ -9,6 +9,21 @@ it at a release level until now. Earlier work isn't reconstructed
 retroactively; `0.1.0` below is a short baseline description, not a full
 accounting.
 
+## [2.0.0-rc.1] - Unreleased
+
+Cross-platform desktop architecture migration to **Tauri 2.x** (`mana-desktop/`, zero Electron), supporting Windows, macOS (Apple Silicon & Intel), and Linux (X11 & Wayland) with hardware-aware inference (`CUDA`, `Metal`, `ROCm`, `Vulkan`, `CPU`).
+
+### Added
+- **Unified Tauri 2.x Desktop Shell (`mana-desktop/`):** Rust native lifecycle, single-instance lock, system tray, global shortcuts, cross-platform `ManaPaths` (`%LOCALAPPDATA%\Mana` on Windows, `~/Library/Application Support/Mana` on macOS, XDG dirs on Linux), process-tree supervision (`JobObject` / POSIX signals), OS keyring integration (`keyring`), and `tauri-plugin-updater`.
+- **Shared Cross-Platform Frontend (React 18 + TypeScript + Tailwind):** Full 3-pane chat shell, all 6 `DarkTheme` presets (`mana`, `manaNight`, `violet`, `neutral`, `light`, `highContrast`), 9-group searchable Settings with Undo, Memory & Dream Mode controls, Deep Research, Background Tasks/Proposals, and Doctor/Resource diagnostics.
+- **Unified Live2D Companion & Voice Pipeline:** Dedicated transparent always-on-top `companion` and `captions` windows, WebGL2 `pixi-live2d-display` + animated fallback, scoped `mana-avatar://` asset protocol, Rust `Live2DZipImporter` (guided DeepSeek-chan UTF-8 preset & Cubism Core import), 1-ahead streaming TTS playback queue, and 60 FPS viseme lip-sync.
+- **Hardware-Aware Cross-Platform AI & Onboarding:** Automatic OS/CPU/GPU/VRAM/Apple unified memory detection in Rust and `node-bot/utils/platform-adapter.js`, GGUF header & VRAM compatibility validation, non-destructive `v1.0.0` -> `v2.0.0` data migration with pre-migration backups and DPAPI token decryption, and portable cross-platform ZIP backup/restore.
+- **Folio & Arcana Isolation:** Opaque-origin `<iframe sandbox="allow-scripts">` (`connect-src 'none'`) and empty-privilege `artifact-viewer` capability for Folio artifacts; cross-platform Edge/Chrome/Chromium discovery and interactive Take-Over panel for Arcana.
+- **Cross-Platform Packaging & CI/CD:** `scripts/build-v2-release.ps1`, `scripts/build-v2-release.sh`, `.github/workflows/v2-ci.yml`, and `.github/workflows/v2-release.yml` (preserving AGPL-3.0 `tools/searxng` and proprietary Live2D exclusions).
+
+### Removed / Retired
+- **Retired Electron Applications:** Removed obsolete `windows-launcher/` and `desktop-client/` Electron applications and decoupled shared helper scripts (`scripts/prepare-portable-python.js`, `node-bot/utils/sakuga-vfx.js`).
+
 ## [1.0.0] - 2026-11-29
 
 First public Windows release (`v1.0.0`), bringing standalone packaging, guided onboarding, and the completed 85-item Frontier Upgrade & Benchmark Program to `windows-native-launcher` and `node-bot`.

@@ -194,7 +194,8 @@ windows-native-launcher/.folio-build/
 release-artifacts/
 tmp/release-stage-*/
 
-# Mana v2.0.0 Tauri 2.x build outputs
+# Mana v2.0.0 Tauri 2.x build outputs & relocated portable Python runtime
+/portable-python/
 mana-desktop/dist/
 mana-desktop/src-tauri/target/
 mana-desktop/src-tauri/gen/schemas/

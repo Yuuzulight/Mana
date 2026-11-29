@@ -9,24 +9,28 @@
 
 ## Milestone Status
 
-| Phase | Name | Status | Scope & Notes | Commit |
-|---:|---|---|---|---|
-| 0 | Repository Audit & Baseline | `IN_PROGRESS` | Branch `feat/v2-tauri-migration` created from `v1.0.0`; Node 106/106 baseline green; C# suite running; parity & baseline docs authored | — |
-| 1 | Architecture & Technical Validation | `PENDING` | ADRs 001–007, Tauri 2.x shell design, WebView parity notes, Live2D WebGL2 + scoped protocol, Folio sandbox, Arcana cross-platform design | — |
-| 2 | Application Foundation (`mana-desktop/`) | `PENDING` | Tauri 2.x Rust backend, least-privilege capabilities, `ManaPaths`, `ServiceManager`, `hardware`, `live2d/importer`, `migration`, `settings`, `voice` | — |
-| 3 | UI, Folio & Arcana Migration | `PENDING` | React 18 + TS + Tailwind design system (all 6 `DarkTheme` presets), 3-pane chat, 9-group Settings, Folio sandboxed viewer, Arcana Browser Tool | — |
-| 4 | Live2D Companion & Voice Pipeline | `PENDING` | Transparent always-on-top `companion` window, `captions`, `pixi-live2d-display` + PNG fallback, WebAudio VAD/barge-in, 1-ahead streaming TTS, MFCC/5-vowel lip-sync | — |
-| 5 | Cross-Platform Inference & `node-bot` | `PENDING` | `platform-adapter.js`, macOS/Linux Keychain/SecretService, CUDA/Metal/ROCm/Vulkan/CPU detection, cross-platform process/browser/gaming adapters | — |
-| 6 | Onboarding & Safe v1.0.0 Migration | `PENDING` | Hardware-aware `FirstRunWizard`, GGUF validator, Live2D SDK/DeepSeek-chan importer, versioned resumable v1.0.0 -> v2.0.0 migration + backup/restore | — |
-| 7 | Packaging, Updater & CI/CD | `PENDING` | Windows/macOS/Linux release scripts, `tauri-plugin-updater`, multi-OS GitHub Actions CI & release workflows, AGPL-3.0/Live2D exclusion checks | — |
-| 8 | Validation, Benchmarks & Security Audit | `PENDING` | Full Rust/UI/Node/C# regression runs, startup/RAM/size comparison vs v1.0.0, security boundary audit, platform compatibility matrix | — |
-| 9 | Cleanup & Release Candidate Prep | `PENDING` | Retire active Electron refs safely (preserving v1.0.0 buildability or relocating helpers), update README/CHANGELOG/guides, final migration report | — |
+| Phase | Name | Status | Scope & Verification |
+|---:|---|---|---|
+| 0 | Repository Audit & Baseline | `DONE` | Branch `feat/v2-tauri-migration` created from `v1.0.0`; C# `1664/1664` + Node `106/106` baselines recorded; `v2-baseline-report.md` & `v2-feature-parity-matrix.md` committed (`42cd7ddd`) |
+| 1 | Architecture & Technical Validation | `DONE` | ADRs 001–007, WebView2/WKWebView/WebKitGTK matrix, security boundaries authored in `v2-architecture.md` (`093c6274`) |
+| 2 | Application Foundation (`mana-desktop/`) | `DONE` | Tauri 2.x Rust shell, capabilities, `ManaPaths`, `ServiceManager`, `hardware`, `live2d/importer`, `migration`, `settings`, `voice` — `cargo test` `11/11` pass (`50abbe06`) |
+| 3 | UI, Folio & Arcana Migration | `DONE` | React 18 + TS + Tailwind (all 6 `DarkTheme` presets), 3-pane chat, 9-group Settings, Folio opaque sandbox, Arcana Browser Tool — `vite build` + Vitest `6/6` pass (`a75f4219`) |
+| 4 | Live2D Companion & Voice Pipeline | `DONE` | Transparent always-on-top `companion` & `captions` windows, `pixi-live2d-display` + PNG fallback, `AvatarStateArbiter`, 1-ahead streaming TTS, 60 FPS viseme lip-sync (`a75f4219`) |
+| 5 | Cross-Platform Inference & `node-bot` | `DONE` | `platform-adapter.js`, macOS/Linux Keychain/SecretService, CUDA/Metal/ROCm/Vulkan/CPU detection, cross-platform Arcana/Whisper/Llama discovery — `112/112` Node tests pass (`13b9756b`) |
+| 6 | Onboarding & Safe v1.0.0 Migration | `DONE` | Hardware-aware `FirstRunWizard`, GGUF validator, Live2D SDK/DeepSeek-chan importer, non-destructive `v1.0.0` -> `v2.0.0` migration + backup/restore (`a75f4219`) |
+| 7 | Packaging, Updater & CI/CD | `DONE` | `scripts/build-v2-release.{ps1,sh}`, `tauri-plugin-updater`, `.github/workflows/v2-ci.yml`, `v2-release.yml` (`23d1f619`) |
+| 8 | Validation, Benchmarks & Security Audit | `DONE` | `cargo build --release` (`17.91 MB` exe), Arcana `151/151`, `0` prod npm vulns, `v2-security-audit.md`, `v2-performance-comparison.md`, `v2-platform-compatibility-matrix.md` (`b33db58c`) |
+| 9 | Cleanup & Release Candidate Prep | `DONE` | Relocated shared helpers, retired `windows-launcher/` & `desktop-client/`, updated `README.md`, `CHANGELOG.md`, `docs/v2-architecture-guide.md`, `v2-migration-report.md` |
 
 ---
 
-## Active Decisions & Risks Log
+## Verified Test Summary (Final)
 
-- **Gaming Guard Active During Execution:** `ffxiv_dx11.exe` (PID `34684`) is running on the RTX 5080 host; heavy live GPU model/TTS benchmarks are deferred/respected per State 3 Gaming Guard (`>= 10 GB` VRAM headroom preserved). Deterministic/unit/build/startup/RAM measurements run cleanly.
-- **Rust / MSVC Toolchain Verified:** `rustc 1.99.0` (`stable-x86_64-pc-windows-msvc`), Visual Studio 18 BuildTools (`VC.Tools.x86.x64`), `node v22.23.4`, `dotnet 10.0.403`, `cmake 4.4.4`.
-- **Untracked User Files Guard:** Workspace contains local untracked files (`assets/`, `marketing/`, `docs/plans/`, etc.). All git commits MUST use explicit file paths (`git add <paths>`), never `git add -A` or `git clean`.
-- **Electron Helper Coupling:** `windows-native-launcher/ManaNativeLauncher.csproj` line 158 references `../desktop-client/scripts/prepare-portable-python.js`. Phase 9 cleanup must relocate or preserve this helper before retiring `desktop-client/`.
+- **Rust (`cargo test`):** `11 passed, 0 failed`
+- **Rust Release Build (`cargo build --release`):** `Finished` (`mana-desktop.exe` = `17.91 MB`)
+- **Frontend (`npm run build && npm test`):** `tsc --noEmit` + `vite build` (`4.21 MB`) + Vitest `6 passed, 0 failed`
+- **Node.js Frontier + Core + Cross-Platform (16 suites):** `112 passed, 0 failed`
+- **Node.js Decoupled Helper Tests (`sakuga-spring` + `analysis-runtime-provision`):** `5 passed, 0 failed`
+- **Arcana Browser Plugin (`plugins/browser-automation`):** `151 passed, 0 failed, 9 skipped (live Chromium)`
+- **C# Legacy Baseline (`ManaNativeLauncher.Tests`):** `1664 passed, 0 failed`; `dotnet build` (`0 Error(s)`) after decoupling `prepare-portable-python.js`
+- **Production Security Audit (`npm audit --omit=dev`):** `0` vulnerabilities in `mana-desktop` and `node-bot`
