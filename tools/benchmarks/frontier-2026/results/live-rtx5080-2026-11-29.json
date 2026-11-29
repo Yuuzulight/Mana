@@ -1,0 +1,404 @@
+{
+  "generatedAt": "2026-11-29T01:59:39.950Z",
+  "idleGpu": {
+    "usedMiB": 1465,
+    "freeMiB": 14515,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "endGpu": {
+    "usedMiB": 2045,
+    "freeMiB": 13935,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "llmResults": [
+    {
+      "label": "#1 coder14b_baseline",
+      "ok": true,
+      "model": "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+      "loadMs": 9089,
+      "peakUsedMiB": 13190,
+      "vramDeltaMiB": 11725,
+      "minFreeMiB": 2790,
+      "requests": [
+        {
+          "name": "diff_fix",
+          "wallMs": 10870,
+          "promptTokens": 145,
+          "cacheTokens": 0,
+          "promptMs": 9061.4,
+          "promptTokPerSec": 16,
+          "predictedTokens": 135,
+          "predictedMs": 1710.8,
+          "predictedTokPerSec": 78.3
+        }
+      ]
+    },
+    {
+      "label": "#1 coder14b_ngram_simple",
+      "ok": true,
+      "model": "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+      "loadMs": 2811,
+      "peakUsedMiB": 13214,
+      "vramDeltaMiB": 11641,
+      "minFreeMiB": 2766,
+      "requests": [
+        {
+          "name": "diff_fix",
+          "wallMs": 1321,
+          "promptTokens": 145,
+          "cacheTokens": 0,
+          "promptMs": 120.9,
+          "promptTokPerSec": 1199.8,
+          "predictedTokens": 135,
+          "predictedMs": 1112,
+          "predictedTokPerSec": 120.5
+        }
+      ]
+    },
+    {
+      "label": "#1 coder14b_ngram_mod",
+      "ok": true,
+      "model": "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+      "loadMs": 2811,
+      "peakUsedMiB": 13255,
+      "vramDeltaMiB": 11648,
+      "minFreeMiB": 2725,
+      "requests": [
+        {
+          "name": "diff_fix",
+          "wallMs": 1600,
+          "promptTokens": 145,
+          "cacheTokens": 0,
+          "promptMs": 119.3,
+          "promptTokPerSec": 1215.2,
+          "predictedTokens": 135,
+          "predictedMs": 1403.7,
+          "predictedTokPerSec": 95.5
+        }
+      ]
+    },
+    {
+      "label": "#3 resident9b_16k_prefix_reuse",
+      "ok": true,
+      "model": "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+      "loadMs": 6854,
+      "peakUsedMiB": 7569,
+      "vramDeltaMiB": 5961,
+      "minFreeMiB": 8411,
+      "requests": [
+        {
+          "name": "cold_turn",
+          "wallMs": 646,
+          "promptTokens": 1084,
+          "cacheTokens": 0,
+          "promptMs": 510.1,
+          "promptTokPerSec": 2125.3,
+          "predictedTokens": 3,
+          "predictedMs": 47.9,
+          "predictedTokPerSec": 41.8
+        },
+        {
+          "name": "warm_turn",
+          "wallMs": 258,
+          "promptTokens": 21,
+          "cacheTokens": 1065,
+          "promptMs": 116.1,
+          "promptTokPerSec": 180.8,
+          "predictedTokens": 5,
+          "predictedMs": 45.1,
+          "predictedTokPerSec": 88.8
+        }
+      ]
+    },
+    {
+      "label": "#12/#13 resident9b_131k_f16",
+      "ok": true,
+      "model": "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+      "loadMs": 2812,
+      "peakUsedMiB": 11341,
+      "vramDeltaMiB": 9602,
+      "minFreeMiB": 4639,
+      "requests": [
+        {
+          "name": "ctx_131k_probe",
+          "wallMs": 607,
+          "promptTokens": 981,
+          "cacheTokens": 0,
+          "promptMs": 287.3,
+          "promptTokPerSec": 3414.3,
+          "predictedTokens": 27,
+          "predictedMs": 242.9,
+          "predictedTokPerSec": 107
+        }
+      ]
+    },
+    {
+      "label": "#12/#13 resident9b_131k_q8_0",
+      "ok": true,
+      "model": "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+      "loadMs": 2807,
+      "peakUsedMiB": 9863,
+      "vramDeltaMiB": 8160,
+      "minFreeMiB": 6117,
+      "requests": [
+        {
+          "name": "ctx_131k_probe",
+          "wallMs": 635,
+          "promptTokens": 981,
+          "cacheTokens": 0,
+          "promptMs": 339.4,
+          "promptTokPerSec": 2890.8,
+          "predictedTokens": 25,
+          "predictedMs": 228.7,
+          "predictedTokPerSec": 104.9
+        }
+      ]
+    },
+    {
+      "label": "#12/#13 resident9b_131k_q4_0",
+      "ok": true,
+      "model": "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+      "loadMs": 6556,
+      "peakUsedMiB": 8837,
+      "vramDeltaMiB": 7143,
+      "minFreeMiB": 7143,
+      "requests": [
+        {
+          "name": "ctx_131k_probe",
+          "wallMs": 651,
+          "promptTokens": 981,
+          "cacheTokens": 0,
+          "promptMs": 359.4,
+          "promptTokPerSec": 2729.4,
+          "predictedTokens": 27,
+          "predictedMs": 232.7,
+          "predictedTokPerSec": 111.7
+        }
+      ]
+    },
+    {
+      "label": "state3_gaming_qwen35_4b",
+      "ok": true,
+      "model": "Qwen3.5-4B-IQ4_XS.gguf",
+      "loadMs": 3742,
+      "peakUsedMiB": 4801,
+      "vramDeltaMiB": 3107,
+      "minFreeMiB": 11179,
+      "requests": [
+        {
+          "name": "gaming_ping",
+          "wallMs": 538,
+          "promptTokens": 19,
+          "cacheTokens": 0,
+          "promptMs": 286.2,
+          "promptTokPerSec": 66.4,
+          "predictedTokens": 29,
+          "predictedMs": 178.6,
+          "predictedTokPerSec": 156.8
+        }
+      ]
+    }
+  ],
+  "voiceResults": [
+    {
+      "id": "qwen3_tts_0.6b",
+      "ok": true,
+      "startupMs": 84823,
+      "peakUsedMiB": 4466,
+      "vramDeltaMiB": 2709,
+      "minFreeMiB": 11514,
+      "clips": [
+        {
+          "id": "en1",
+          "lang": "en",
+          "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_0.6b-en1.wav",
+          "synthMs": 1538,
+          "durationSec": 5.077,
+          "sampleRate": 24000,
+          "rtf": 0.303,
+          "transcript": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wer": 0
+        },
+        {
+          "id": "en2",
+          "lang": "en",
+          "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_0.6b-en2.wav",
+          "synthMs": 18963,
+          "durationSec": 76.692,
+          "sampleRate": 24000,
+          "rtf": 0.247,
+          "transcript": "Thank you. Thank you. Thank you.",
+          "wer": 1
+        },
+        {
+          "id": "ja1",
+          "lang": "ja",
+          "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_0.6b-ja1.wav",
+          "synthMs": 1469,
+          "durationSec": 5.308,
+          "sampleRate": 24000,
+          "rtf": 0.277,
+          "transcript": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+          "cer": 0
+        },
+        {
+          "id": "ja2",
+          "lang": "ja",
+          "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_0.6b-ja2.wav",
+          "synthMs": 1382,
+          "durationSec": 5,
+          "sampleRate": 24000,
+          "rtf": 0.276,
+          "transcript": "ちょっと待ってね今のコードをもう少しだけ確認してみるよ",
+          "cer": 0
+        }
+      ],
+      "summary": {
+        "avgSynthMs": 5838,
+        "avgRtf": 0.276,
+        "meanEnWer": 0.5,
+        "meanJaCer": 0,
+        "passesWerGate": false,
+        "passesCerGate": true
+      }
+    },
+    {
+      "id": "qwen3_tts_1.7b",
+      "ok": true,
+      "startupMs": 30296,
+      "peakUsedMiB": 6407,
+      "vramDeltaMiB": 4618,
+      "minFreeMiB": 9573,
+      "clips": [
+        {
+          "id": "en1",
+          "lang": "en",
+          "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_1.7b-en1.wav",
+          "synthMs": 1706,
+          "durationSec": 5.231,
+          "sampleRate": 24000,
+          "rtf": 0.326,
+          "transcript": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wer": 0
+        },
+        {
+          "id": "en2",
+          "lang": "en",
+          "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_1.7b-en2.wav",
+          "synthMs": 1202,
+          "durationSec": 3.385,
+          "sampleRate": 24000,
+          "rtf": 0.355,
+          "transcript": "Wait a second. Let me check that diff before we merge it into main.",
+          "wer": 0
+        },
+        {
+          "id": "ja1",
+          "lang": "ja",
+          "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_1.7b-ja1.wav",
+          "synthMs": 21111,
+          "durationSec": 76.308,
+          "sampleRate": 24000,
+          "rtf": 0.277,
+          "transcript": "おはようお姉ちゃんご視聴ありがとうございましたご視聴ありがとうございました",
+          "cer": 1.0769
+        },
+        {
+          "id": "ja2",
+          "lang": "ja",
+          "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\qwen3_tts_1.7b-ja2.wav",
+          "synthMs": 1516,
+          "durationSec": 4.846,
+          "sampleRate": 24000,
+          "rtf": 0.313,
+          "transcript": "ちょっと待ってね今のコードをもう少しだけ確認してみるよ",
+          "cer": 0
+        }
+      ],
+      "summary": {
+        "avgSynthMs": 6384,
+        "avgRtf": 0.318,
+        "meanEnWer": 0,
+        "meanJaCer": 0.5384,
+        "passesWerGate": true,
+        "passesCerGate": false
+      }
+    },
+    {
+      "id": "cosyvoice3_0.5b",
+      "ok": true,
+      "startupMs": 82276,
+      "peakUsedMiB": 6568,
+      "vramDeltaMiB": 4777,
+      "minFreeMiB": 9412,
+      "clips": [
+        {
+          "id": "en1",
+          "lang": "en",
+          "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\cosyvoice3_0.5b-en1.wav",
+          "synthMs": 3379,
+          "durationSec": 5.962,
+          "sampleRate": 24000,
+          "rtf": 0.567,
+          "transcript": "Good morning all. Local tests passed and the GPU still has plenty of headroom.",
+          "wer": 0
+        },
+        {
+          "id": "en2",
+          "lang": "en",
+          "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\cosyvoice3_0.5b-en2.wav",
+          "synthMs": 2937,
+          "durationSec": 5.654,
+          "sampleRate": 24000,
+          "rtf": 0.519,
+          "transcript": "Wait a second. Let me check that diff before we merge it into main.",
+          "wer": 0
+        },
+        {
+          "id": "ja1",
+          "lang": "ja",
+          "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\cosyvoice3_0.5b-ja1.wav",
+          "synthMs": 2669,
+          "durationSec": 4.731,
+          "sampleRate": 24000,
+          "rtf": 0.564,
+          "transcript": "おはようお姉ちゃんオーノビルドもテストもチャンボだったよ",
+          "cer": 0.3077
+        },
+        {
+          "id": "ja2",
+          "lang": "ja",
+          "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-bKsEY1\\cosyvoice3_0.5b-ja2.wav",
+          "synthMs": 2462,
+          "durationSec": 4.154,
+          "sampleRate": 24000,
+          "rtf": 0.593,
+          "transcript": "ちょっと待ってね今のコードをもう星だけ確認してみるよ",
+          "cer": 0.0741
+        }
+      ],
+      "summary": {
+        "avgSynthMs": 2862,
+        "avgRtf": 0.561,
+        "meanEnWer": 0,
+        "meanJaCer": 0.1909,
+        "passesWerGate": true,
+        "passesCerGate": false
+      }
+    }
+  ]
+}
