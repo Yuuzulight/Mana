@@ -44,6 +44,9 @@ function resolveBrowserCandidates(platform = process.platform, env = process.env
 }
 
 function resolveBrowserExecutable(env = process.env, fsLike = require("node:fs"), platform = process.platform) {
+  if (env.MANA_BROWSER_EXECUTABLE_PATH) {
+    return env.MANA_BROWSER_EXECUTABLE_PATH;
+  }
   const candidates = resolveBrowserCandidates(platform, env);
   return candidates.find((p) => p && fsLike.existsSync(p)) || null;
 }
