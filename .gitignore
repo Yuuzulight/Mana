@@ -193,3 +193,8 @@ windows-native-launcher/.folio-build/
 # Standalone release packaging output and staging trees (scripts/build-release.ps1).
 release-artifacts/
 tmp/release-stage-*/
+
+# Mana v2.0.0 Tauri 2.x build outputs
+mana-desktop/dist/
+mana-desktop/src-tauri/target/
+mana-desktop/src-tauri/gen/schemas/
