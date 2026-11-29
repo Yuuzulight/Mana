@@ -26,6 +26,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run Cross-Platform & Frontier Suites
         working-directory: ./node-bot
+        shell: bash
         run: |
           node --test \
             test/cross-platform-adapters.test.js \
