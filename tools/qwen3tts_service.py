@@ -104,8 +104,15 @@ def change_rate(audio, rate):
 
 
 def max_reasonable_audio_sec(text: str) -> float:
-    """Upper bound on plausible speech duration for `text` to catch greedy EOS loops."""
-    return max(12.0, min(45.0, len(text.strip()) * 0.45 + 4.0))
+    """Script-aware upper bound on plausible speech duration to prevent EOS loops."""
+    s = text.strip()
+    est = sum(0.40 if ord(ch) > 127 else 0.18 for ch in s) + 4.0
+    return max(8.0, min(45.0, est))
+
+
+def max_new_tokens_for_sec(max_sec: float) -> int:
+    """Bounded 12.5 Hz codec token cap matching max_reasonable_audio_sec."""
+    return min(MAX_SEQ_LEN - 128, max(64, int(round(max_sec * 12.5))))
 
 
 def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=None):
@@ -122,8 +129,9 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
     max_sec = max_reasonable_audio_sec(text)
+    token_cap = max_new_tokens_for_sec(max_sec)
 
-    def _run_once(do_sample: bool):
+    def _run_once(temperature: float, top_k: int, top_p: float, repetition_penalty: float):
         try:
             wavs, sample_rate = tts.generate_voice_clone(
                 text=text,
@@ -134,7 +142,12 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
                 # audio codes into the decoder at every sentence boundary.
                 xvec_only=True,
                 non_streaming_mode=True,
-                do_sample=do_sample,
+                do_sample=True,
+                max_new_tokens=token_cap,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty,
             )
             audio_arr = np.concatenate([np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs])
             return audio_arr, sample_rate
@@ -144,10 +157,10 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
             torch.cuda.empty_cache()
 
     with lock:
-        audio, sample_rate = _run_once(do_sample=False)
+        audio, sample_rate = _run_once(temperature=0.6, top_k=30, top_p=0.9, repetition_penalty=1.08)
         duration_sec = len(audio) / max(1, sample_rate)
-        if duration_sec > max_sec:
-            retry_audio, retry_rate = _run_once(do_sample=True)
+        if duration_sec >= max_sec - 0.25:
+            retry_audio, retry_rate = _run_once(temperature=0.8, top_k=50, top_p=0.95, repetition_penalty=1.10)
             retry_dur = len(retry_audio) / max(1, retry_rate)
             if retry_dur < duration_sec:
                 audio, sample_rate = retry_audio, retry_rate
@@ -168,9 +181,8 @@ def load_model():
     from faster_qwen3_tts import FasterQwen3TTS
 
     tts = FasterQwen3TTS.from_pretrained(MODEL_DIR, max_seq_len=MAX_SEQ_LEN, local_files_only=True)
-    # The CUDA predictor captures its own sampling policy during warmup.
-    # Match the greedy decoding policy used by synthesize_wav.
-    tts.predictor_graph.do_sample = False
+    # Match upstream sampled decoding policy so the captured CUDA predictor graph does not lock into greedy EOS collapse.
+    tts.predictor_graph.do_sample = True
     tts.warmup(prefill_len=100)  # captures the CUDA graphs
     # Encodes and caches the clone prompt now, not on Mana's first reply.
     synthesize_wav(tts, "Ready.", "english")

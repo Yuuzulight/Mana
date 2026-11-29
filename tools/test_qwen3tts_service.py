@@ -96,7 +96,10 @@ def run():
     # checked too (nothing to trim off Windows).
     assert svc.trim_working_set() is (os.name == "nt")
 
-    # Runaway greedy EOS guard: >max_reasonable_audio_sec retries once with do_sample=True
+    # Script-aware duration guard & token cap + controlled-sampling retry
+    assert 15.0 < svc.max_reasonable_audio_sec("Wait a second, let me check that diff before we merge it into main.") < 17.0
+    assert svc.max_new_tokens_for_sec(16.0) == 200
+
     class RunawayTts:
         def __init__(self, always_long=False):
             self.calls = []
@@ -104,7 +107,7 @@ def run():
 
         def generate_voice_clone(self, **kwargs):
             self.calls.append(kwargs)
-            if not kwargs["do_sample"] or self.always_long:
+            if kwargs["temperature"] == 0.6 or self.always_long:
                 return [np.zeros(24000 * 60, dtype=np.float32)], 24000
             return [np.zeros(24000 * 2, dtype=np.float32)], 24000
 
@@ -112,7 +115,9 @@ def run():
         svc.model = RunawayTts(always_long=False)
         res = client.post("/synthesize", json={"text": "Wait a second.", "language": "english"})
         assert res.status_code == 200 and len(svc.model.calls) == 2
-        assert svc.model.calls[0]["do_sample"] is False and svc.model.calls[1]["do_sample"] is True
+        assert svc.model.calls[0]["do_sample"] is True and svc.model.calls[0]["temperature"] == 0.6
+        assert svc.model.calls[1]["do_sample"] is True and svc.model.calls[1]["temperature"] == 0.8
+        assert svc.model.calls[0]["max_new_tokens"] == svc.max_new_tokens_for_sec(svc.max_reasonable_audio_sec("Wait a second."))
         audio, sr = sf.read(io.BytesIO(res.content))
         assert len(audio) == sr * 2
 

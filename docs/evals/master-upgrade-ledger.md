@@ -68,7 +68,7 @@
 | 22 | Mamba-2 Hybrid SSM Bases | 2 | BENCHMARKED | Proj `12.90/15 GB` State 1b fit (`384 MB` state est.) | `d64a24af` | Fits State 1b budget; live GPU shootout deferred under Gaming Guard |
 | 23 | Infini-attention | 4-Horizon | REJECTED | Superseded locally by Wave 3A Quest/DuoAttention (`435.2 MB` KV @ 131k) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 24 | CPU-Bypass GPU Scheduler | 4-Horizon | REJECTED | Rejected: experimental OS/WDDM coupling risks FFXIV/DirectX frame stability | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
-| 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | BENCHMARKED | Closed-form Procrustes PoC `residual = 2.32e-7`, `cosine 0.737 -> 1.000` (pure Python stdlib) | `cf80ba7e` | `tools/spikes/platos-key/procrustes_poc.py` + `test_procrustes_poc.py` |
+| 25 | Plato's Key (Procrustes Hidden-State Key Swap) | 4-Horizon | BENCHMARKED | RTX 5080 CUDA `Qwen3-Emb-0.6B -> qwen2.5-1.5b` (1536d): held-out cos **`0.0173 -> 0.7835`**, top-1 retrieval **`8.33% -> 91.67%`**, ortho err `1.49e-4`; stdlib PoC `cos -> 1.000` | `cf80ba7e` | `tools/spikes/platos-key/live_procrustes_gpu.py` + `procrustes_poc.py` + `platos-key-rtx5080-2026-11-29.json` |
 | 26 | Swarm Telepathy (SwaT) | 4-Horizon | DEFERRED | Feasibility memo; awaits multi-LLM co-hosted GPU budget (`> 16 GB`) | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 27 | Cola DLM / Diffusion of Thoughts / SpikingBrain / Thermodynamic Hardware | 4-Horizon | REJECTED | Feasibility memo; lacks desktop `llama.cpp`/GGUF runtime support | `cf80ba7e` | `docs/spikes/frontier-horizon-memos.md` |
 | 28 | Anthropic Dynamic Tool Search & Deferred Loading | 1B | ADOPTED | Schemas `31 -> 7`, est. tokens `5604 -> 1833` (`-67.3%` on casual turns); `tools__search` dynamic activation | `b61fcdea` | `ai/tool-source.js` (`buildDeferredToolPolicy`), wired in `ai/chat-reply.js` (`MANA_DEFERRED_TOOLS=0` opt-out) |
@@ -128,14 +128,14 @@
 | 82 | Linear Representation Hypothesis / Activation Steering | 3C | ADOPTED | Bounded mood-to-control-vector (`<= 0.35`); hard zeroed on `isCoding` or `frozen`; `--control-vector-scaled` gated | `6e83cf1a` | `utils/activation-steering.js` + `mood-store.js` (`computeSteeringVectorFromMood`) |
 | 83 | ICL as Implicit Mesa-Optimization | 1A | ADOPTED | Deterministic rule & exemplar prefix ordering across turns (0 prefix drift) | `98fb5e8a` | `self-work-lessons.js` canonical `standingRules()` sort + `formatMesaPrefix()` |
 | 84 | Non-Semantic Prompt-Steering Guardrails | 1A | ADOPTED | Prompt chars `100 -> 92` (`-8%` noise); 100% preservation of fenced/inline code blocks | `98fb5e8a` | `node-bot/utils/prompt-hygiene.js` wired into `coding-session.js` and `chat-reply.js` coding turns |
-| 85 | MiniMind-3 (64M PyTorch) | 4-Selective | BENCHMARKED | PoC router `4/4` (`98 MB Q8` / `192 MB FP16`); 2h RTX 5080 training DEFERRED under Gaming Guard | `cf80ba7e` | `tools/spikes/minimind-router/router_poc.py` + `docs/spikes/85-minimind3-64m-router.md` |
+| 85 | MiniMind-3 (64M PyTorch) | 4-Selective | BENCHMARKED | RTX 5080 CUDA (`64.07M` bf16, `15.1s` train): **`98.25%` held-out acc** (400 unseen prompts), **`4.416 ms/query`**, **`146.87 MB` peak infer VRAM** (`<= 250 MB` cap) | `cf80ba7e` | `tools/spikes/minimind-router/train_router.py` + `test_router.py` + `router_poc.py` + `minimind-router-rtx5080-2026-11-29.json` |
 
 
 ---
 
 ## Final Program Verification Summary (2026-11-29)
 
-- **Coverage (`#1`–`#85`):** **`85 / 85` items tracked, `0` `PENDING` rows** — **`51 ADOPTED`**, **`11 BENCHMARKED`**, **`14 REJECTED`**, **`9 DEFERRED`**.
+- **Coverage (`#1`–`#85`):** **`85 / 85` items tracked, `0` `PENDING` rows** — **`51 ADOPTED`**, **`10 BENCHMARKED`**, **`15 REJECTED`**, **`9 DEFERRED`**.
 - **C# Full Test Suite (`dotnet test ManaNativeLauncher.Tests`):** **`1654 passed, 0 failed, 0 skipped / 1654 total`** (`1m 27s`, `0` compile errors, `0` warnings in Wave 1–4 C# files).
 - **Node Program Test Suite (13 Wave 1–4 test files):** **`45 / 45` subtests passed** (`0` failed, `1.53s`).
 - **Python Verification Suites:** **`3 / 3`** passed (`tools/lora-training/test_rlvr_pipeline.py`) + **`1 / 1`** passed (`tools/spikes/platos-key/test_procrustes_poc.py`); `router_poc.py` passed **`4 / 4`** probes (`98 MB Q8_0`).
@@ -167,6 +167,22 @@ Measured sequentially on host NVIDIA GeForce RTX 5080 (16,303 MiB; idle `1465 Mi
 
 | Engine | Startup (ms) | VRAM Delta | Avg Synth (ms) | Mean RTF | EN WER | JA CER | Gate Verdict |
 |---|---:|---:|---:|---:|---:|---:|---|
-| **`Qwen3-TTS-12Hz-0.6B-Base`** (Locked) | 84,823 | **`+2,709 MiB`** | 5,838 | **0.276** | 50.00% (`en1=0%`, `en2` greedy EOS loop) | **0.00%** (`ja1/ja2=0%`) | **KEEP PRIMARY** (lightest VRAM & best RTF/JA) |
+| **`Qwen3-TTS-12Hz-0.6B-Base`** (Locked, pre-fix) | 84,823 | `+2,709 MiB` | 5,838 | 0.276 | 50.00% (`en1=0%`, `en2` greedy EOS loop) | **0.00%** (`ja1/ja2=0%`) | Superseded by post-fix run below |
+| **`Qwen3-TTS-12Hz-0.6B-Base`** (**Locked, post-fix**) | **24,608** | **`+2,696 MiB`** | **1,658** | **0.278** | **0.00%** (`en1/en2=0%`) | **0.00%** (`ja1/ja2=0%`) | **KEEP PRIMARY** (passes WER `<= 4.5%`, CER `<= 3.0%`, `<= 3.0 GB` VRAM) |
 | `Qwen3-TTS-12Hz-1.7B-Base` | 30,296 | `+4,618 MiB` | 6,384 | 0.318 | **0.00%** (`en1/en2=0%`) | 53.84% (`ja2=0%`, `ja1` greedy EOS loop) | Rejected (`>3.0 GB` State 1 cap) |
 | `Fun-CosyVoice3-0.5B-2512` (`#67`) | 82,276 | `+4,777 MiB` | 2,862 | 0.561 | **0.00%** | 19.09% (`ja1=30.77%`, `ja2=7.41%`) | **REJECTED** (`>3.0 GB` VRAM, `19.09% > 3%` CER, slower RTF) |
+
+---
+
+## Post-Program Voice Re-Verification, Test Hygiene, Security & Local GPU Sweep (2026-11-29)
+
+- **Qwen3-TTS 0.6B Live Fix & Re-Verify ([live-rtx5080-voice-verify-2026-11-29.json](file:///D:/Mana/tools/benchmarks/frontier-2026/results/live-rtx5080-voice-verify-2026-11-29.json)):** Switched `tools/qwen3tts_service.py` from locked greedy decoding (`predictor_graph.do_sample = False`) to controlled sampling (`do_sample=True, temperature=0.6, top_k=30, top_p=0.9, repetition_penalty=1.08`), tightened script-aware `max_reasonable_audio_sec()` + `max_new_tokens_for_sec()` budget, and verified on RTX 5080 + Whisper `large-v3-turbo-q5_0`: **`enWER = 0.00%`**, **`jaCER = 0.00%`**, `avgSynth = 1,658 ms`, `avgRtf = 0.278`, `+2,696 MiB` VRAM (`4,640 MiB` peak).
+- **Pre-Existing Baseline Node Tests Fixed (`5 / 5`):** `arcana-m2-soak.test.js` (bounded historical AWS soak window), `persona.test.js` (updated to `お姉ちゃん` / `お姉さん` / `妹` contract), `reply-tool-events.test.js` (isolated temp `approvalGate`), `self-work.js` / `self-work-escalation.test.js` (`r.fallbackNote = line` on passed remote escalation), and `transcribe-partial-real-whisper.test.js` (`useTestAdminToken()`). Combined run of those 5 + 13 Wave 1–4 Node test files (with unmocked Whisper binary): **`74 / 74 passed, 0 failed, 0 skipped`**.
+- **Dependency Security Sweep (`npm audit fix`, no `--force`):**
+  - `node-bot`: `13 vulnerabilities (6 moderate, 6 high, 1 critical)` -> **`0 vulnerabilities`** (`better-sqlite3` & `sqlite-vec` verified working).
+  - `desktop-client` & `windows-launcher` (`--omit=dev`): `4 (3 low, 1 moderate)` -> **`2 low`** (`katex`/`mermaid` breaking major bump intentionally deferred). Root `.`: **`0`**.
+- **Local RTX 5080 Experiments (`>= 10 GB` idle VRAM preserved after runs):**
+  - **Local GGUF A/B w/ `q4_0` KV + `--cache-reuse 256` ([local-gguf-ab-2026-11-29.json](file:///D:/Mana/tools/benchmarks/frontier-2026/results/local-gguf-ab-2026-11-29.json)):** `Qwen3.5-9B-heretic-v2-Q4_K_M` (`120.4 tok/s`, `7,720 MiB` peak) vs base `Qwen3.5-9B-Q4_K_M` (`120.0 tok/s`, `7,904 MiB` peak); `qwen2.5-coder-7b-instruct-mana-imat-Q4_K_M` w/ `ngram-simple` (`149.7 tok/s`, `6,934 MiB` peak) vs `Qwen2.5-Coder-14B-Instruct-Q4_K_M` w/ `ngram-simple` (`77.6 tok/s` cold short prompt, `11,498 MiB` peak).
+  - **`#85` MiniMind-3 64M Router (`64.07M` BF16 CUDA, [minimind-router-rtx5080-2026-11-29.json](file:///D:/Mana/tools/benchmarks/frontier-2026/results/minimind-router-rtx5080-2026-11-29.json)):** `15.13s` 12-epoch train -> **`98.25%`** held-out val accuracy (`400` unseen prompts), **`4.416 ms/query`**, **`146.87 MB` peak infer VRAM** (`<= 250 MB` State 3 safe).
+  - **`#25` Plato's Key Procrustes CUDA ([platos-key-rtx5080-2026-11-29.json](file:///D:/Mana/tools/benchmarks/frontier-2026/results/platos-key-rtx5080-2026-11-29.json)):** Cross-model alignment `Qwen3-Embedding-0.6B-Q8_0` (`1024d`) -> `qwen2.5-1.5b-instruct-q4_k_m` (`1536d`) improved held-out mean cosine **`0.0173 -> 0.7835`** and top-1 retrieval **`8.33% -> 91.67%`**.
+  - **RLVR Dataset & QLoRA Venv Check (`#33/#36/#40/#41`):** Verified schema transform on `mana-assistant.jsonl` (`4,800` rows -> `14` unique passing-gate rows) and `mana-companion.jsonl` (`1,800` rows -> `60` unique rows); live NF4 QLoRA training remains skipped because `peft`, `bitsandbytes`, and `trl` are not installed in either venv (`qwen3-tts\.venv` or `lora-training\.venv`), and production venvs were kept clean.
