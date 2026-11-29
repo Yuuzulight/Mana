@@ -9,6 +9,11 @@
          requires a versioned Windows SDK target. 10.0.19041.0 is a
          common, safely-below-current-Windows floor for that. -->
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Version>1.0.0-rc.1</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Mana</Product>
+    <Company>Mashiron Labs</Company>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

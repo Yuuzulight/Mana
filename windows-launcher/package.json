@@ -33,10 +33,20 @@
     "three": "^0.185.1"
   },
   "overrides": {
+    "@electron/universal": {
+      "minimatch": "^11.0.1"
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.1"
+    },
     "brace-expansion": "^5.0.12",
     "dompurify": "^3.4.16",
     "fast-uri": "^3.1.8",
     "gh-pages": "^6.3.0",
+    "katex": "^0.18.2",
+    "nodemon": {
+      "minimatch": "^11.0.1"
+    },
     "undici": "^7.30.0"
   },
   "build": {

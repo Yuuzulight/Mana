@@ -29,7 +29,14 @@
     "pixi.js": "^6.5.10"
   },
   "overrides": {
-    "gh-pages": "^6.3.0"
+    "@electron/universal": {
+      "minimatch": "^11.0.1"
+    },
+    "app-builder-lib": {
+      "minimatch": "^11.0.1"
+    },
+    "gh-pages": "^6.3.0",
+    "katex": "^0.18.2"
   },
   "build": {
     "appId": "com.mana.ai",
@@ -89,19 +96,6 @@
         "filter": [
           "**/*"
         ]
-      },
-      {
-        "from": "../tools/searxng",
-        "to": "tools/searxng",
-        "filter": [
-          "**/*",
-          "!venv/**",
-          "!__pycache__/**"
-        ]
-      },
-      {
-        "from": "../tools/mana-searxng-settings.yml",
-        "to": "tools/mana-searxng-settings.yml"
       },
       {
         "from": "../tts-service",
