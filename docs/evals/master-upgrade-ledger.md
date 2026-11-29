@@ -44,9 +44,9 @@
 
 | # | Item | Wave | Status | Metric Delta (Latency / VRAM / Accuracy) | Branch/PR | Notes |
 |---:|---|---|---|---|---|---|
-| 1 | Context Lookup Speculation (`--lookup` / `--spec-type ngram-*`) | 1A | ADOPTED | Coding CLI `--spec-type` + ngram tuning flags verified; live 14B GPU tok/s deferred (State 3 gaming guard) | `98fb5e8a` | `server-config.js` supports `ngram-simple`/`ngram-mod` + `--spec-ngram-*` tuning gated by `supportsFlag`; unit tested |
+| 1 | Context Lookup Speculation (`--lookup` / `--spec-type ngram-*`) | 1A | ADOPTED | Live 14B 16k: `78.3 -> 120.5 tok/s` (**`+53.9%`** w/ `ngram-simple`, `13214 MiB` peak); `95.5 tok/s` w/ `ngram-mod` | `98fb5e8a` | `server-config.js` + live RTX 5080 A/B (`live-rtx5080-2026-11-29.json`, `2766 MiB` free) |
 | 2 | `llama.cpp` Exact-VRAM Budget Quants | 1A | ADOPTED | 14B `8570 MB -> 7801 MB` (IQ4_XS) / `6341 MB` (Q3_K_S plan, `-2229 MB`); 9B `5366 MB -> 4975 MB` | `98fb5e8a` | `node-bot/utils/exact-vram-quant-profiler.js` + `model-management.js` (`validateStateVramBudget`, `llama-quantize --dry-run`) |
-| 3 | RadixAttention / KV Prefix Reuse | 1A | ADOPTED | `--cache-reuse 256` wired; SHA-256 static prefix hashing `3.86 us/call`; dynamic refs moved after static prefix | `98fb5e8a` | `server-config.js`, `prompt-composition-report.js`, `chat-reply.js`; verified `cacheReuseRatio` & `prompt-cache-order.test.js` |
+| 3 | RadixAttention / KV Prefix Reuse | 1A | ADOPTED | Live 9B 16k (`--cache-reuse 256`): cold `510.1 ms` -> warm **`116.1 ms` (`-77.2%`)**, `1065/1086` tokens cached | `98fb5e8a` | `server-config.js`, `prompt-composition-report.js`, `chat-reply.js`; SHA-256 `3.86 us/call` |
 | 4 | SenseNova-Loop-9B | 2 | REJECTED | Proj `13.93/14.5 GB` (`5.67 > 5.62 GB` State 1 weight cap w/ `1536 MB` headroom) | `d64a24af` | Dry-run RTX 5080 gate failed State 1 headroom cap; default `Qwen3.5-9B` preserved |
 | 5 | Ternary Bonsai 2.5 27B (5.9 GB) | 2 | BENCHMARKED | Proj `13.84/15 GB` State 2 fit; cached Bonsai 2 PQ2_0 `~73–80 tok/s` (`2026-11-05-bonsai-2-27b-bench.md`) | `d64a24af` | Fits State 2; live 5080 run deferred (`ffxiv_dx11.exe` Gaming Guard + weights absent) |
 | 6 | NariQ 2.5-bit 27B (8.4 GB) | 2 | REJECTED | Proj `16.46/15 GB` (`exceeds_state2_cap`) w/ resident stack | `d64a24af` | Exceeds State 2 `15.0 GB` ceiling; keep `Qwen2.5-Coder-14B` default |
@@ -55,8 +55,8 @@
 | 9 | Inkling 2 Mini 26B (`AD-IQ1_M`, ~7.26 GB) | 2 | REJECTED | Proj `15.88/14.5 GB` (`exceeds_state1_cap`) | `d64a24af` | Exceeds State 1 `14.5 GB` resident cap; default `Qwen3.5-9B` preserved |
 | 10 | Strata / StrataFlux (2-bit engine) | 2 | REJECTED | Proj `14.78/15 GB` (`7.14 > 6.67 GB` State 2 weight cap) | `d64a24af` | Exceeds State 2 headroom cap under co-resident services |
 | 11 | TwIL-8B | 2 | BENCHMARKED | Proj `13.41/14.5 GB` State 1 fit (`4.9 GB` weights) | `d64a24af` | Fits State 1 budget; live GGUF shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
-| 12 | Quest Dynamic KV Sparsity | 3A | ADOPTED | 131k KV `16384 MB -> 435.2 MB` (`q8_0` + `0.05` sparsity <= `2048 MB` target); `--cache-type-k`/`-v`/`--swa-full` wired | `c007a627` | `utils/kv-sparsity-policy.js` (`selectKvCacheConfigForBudget`) + `ai/llama/server-config.js` (`--swa-full` gated) |
-| 13 | DuoAttention | 3A | ADOPTED | Retrieval/streaming split (`0.25/0.75`, `128+2048` window -> `0.05` density) keeping 131k KV `<= 435.2 MB` | `c007a627` | `utils/kv-sparsity-policy.js` (`buildDuoAttentionPolicy`) + `wave3a-inference.test.js` (`188/188` pass) |
+| 12 | Quest Dynamic KV Sparsity | 3A | ADOPTED | Live 9B 131k: `f16` `11341 MiB` (`107 tok/s`) -> `q8_0` `9863 MiB` -> **`q4_0` `8837 MiB` (`-2504 MiB`, `111.7 tok/s`)**; policy `435.2 MB` | `c007a627` | `kv-sparsity-policy.js` + `server-config.js` (`live-rtx5080-2026-11-29.json`, `7143 MiB` free) |
+| 13 | DuoAttention | 3A | ADOPTED | Retrieval/streaming split (`0.25/0.75`, `0.05` density -> `435.2 MB` @ 131k) paired w/ live `q4_0` KV `-2.45 GiB` verified | `c007a627` | `utils/kv-sparsity-policy.js` (`buildDuoAttentionPolicy`) + `wave3a-inference.test.js` (`188/188` pass) |
 | 14 | Medusa / Lookahead Decoding | 3A | ADOPTED | `selectSpeculativeStrategy` selects `ngram-map-k` + `--draft-max`/`--draft-min`/`--draft-p-min` gated by `supportsFlag` | `c007a627` | `ai/llama/server-config.js` (`LLAMA_SPEC_LOOKAHEAD`, `LLAMA_SPEC_DRAFT_*`) |
 | 15 | EAGLE / EAGLE-2 | 3A | ADOPTED | `selectSpeculativeStrategy` prefers `eagle2` (`draft-eagle3`, `--model-draft`) when free VRAM `>= 1200 MB` | `c007a627` | `ai/llama/server-config.js` (`LLAMA_SPEC_EAGLE`) |
 | 16 | Multi-Token Prediction (MTP) Supported Bases | 2 | BENCHMARKED | Proj `13.83/14.5 GB` State 1 fit (`5.3 GB` est.) | `d64a24af` | Fits State 1; live MTP tok/s shootout deferred (`ffxiv_dx11.exe` active & weights absent) |
@@ -110,7 +110,7 @@
 | 64 | NVIDIA Kumo Engine (DiskGraph) | 4-Selective | REJECTED | Personal memory stays on SQLite FTS5 + HippoRAG; external skill-only spec documented | `cf80ba7e` | `docs/spikes/64-kumo-diskgraph-eval.md` |
 | 65 | Voice Activity Projection (VAP) | 3C | ADOPTED | Predictive handoffs `140–180 ms` (< `200 ms` target); extends wait on hesitation signals | `6e83cf1a` | `windows-native-launcher/ParalinguisticVoiceSignals.cs` (`VoiceActivityProjector`) |
 | 66 | SenseVoice Paralinguistic Detection | 3C | ADOPTED | Sub-5 ms CPU detection (`< 30 ms` target) suppresses cough/laughter false barge-in & routes expression tags | `6e83cf1a` | `ParalinguisticVoiceSignals.cs` + `BargeInGate.cs` + `AvatarExpressionSelector.cs` |
-| 67 | CosyVoice 2 | 2 | BENCHMARKED | `2.9 GB` <= `3.0 GB` State 1 voice cap; WER/CER/TTFA deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live Whisper eval deferred under Gaming Guard |
+| 67 | CosyVoice 2 | 2 | REJECTED | Live `Fun-CosyVoice3-0.5B`: **`+4777 MiB`** (`>3 GB`), RTF `0.561`, EN WER `0%`, **JA CER `19.09%`** (`>3%`) vs `Qwen3-TTS 0.6B` (`+2709 MiB`, `0.276` RTF) | `694e1815` | Live Whisper `large-v3-turbo` shootout (`live-rtx5080-2026-11-29.json`); keeps `Qwen3-TTS 0.6B` primary |
 | 68 | BigVGAN v2 | 2 | BENCHMARKED | `1.1 GB` <= `3.0 GB` State 1 vocoder budget; WER/TTFA deferred | `d64a24af` | `Qwen3-TTS` native decoder kept; live A/B deferred under Gaming Guard |
 | 69 | Moshi & Mimi (4-bit sidecar) | 2 | REJECTED | `4.8 GB` VRAM > `3.0 GB` Qwen3-TTS State 1 cap | `d64a24af` | Rejected for State 1 coexistence on RTX 5080 (keeps `Qwen3-TTS` primary) |
 | 70 | AivisSpeech / Style-Bert-VITS2 JA/EN/ZH Datasets | 2 | BENCHMARKED | `1.6 GB` <= `3.0 GB` State 1 cap; trilingual WER/CER deferred | `d64a24af` | `Qwen3-TTS 0.6B` default kept; live trilingual Whisper bench deferred under Gaming Guard |
@@ -141,3 +141,32 @@
 - **Python Verification Suites:** **`3 / 3`** passed (`tools/lora-training/test_rlvr_pipeline.py`) + **`1 / 1`** passed (`tools/spikes/platos-key/test_procrustes_poc.py`); `router_poc.py` passed **`4 / 4`** probes (`98 MB Q8_0`).
 - **Active Defaults Preserved:** Resident `Qwen3.5-9B-heretic-v2-Q4_K_M`, Coder `Qwen2.5-Coder-14B-Instruct-Q4_K_M`, Voice `Qwen3-TTS-12Hz-0.6B-Base` (`tools/qwen3tts_service.py`; Fish Speech & Kokoro permanently excluded).
 - **Hardware & Boundary Guard:** `nvidia-smi` = `5034 MiB` used / `10946 MiB` free / `16303 MiB` total (`>= 10.6 GB` headroom), `ffxiv_dx11.exe` (PID `30852`) active (Gaming Guard respected throughout — live GPU model/voice shootouts cleanly deferred via `--dry-run`), `D:\ManaAI\Mana-Obsidian\Mana\Facts\` = `9` `.md` files (untouched).
+
+
+---
+
+## Live RTX 5080 Hardware Shootout Results (2026-11-29 — FFXIV Closed)
+
+Measured sequentially on host NVIDIA GeForce RTX 5080 (16,303 MiB; idle `1465 MiB` used / `14515 MiB` free; end `2045 MiB` used / `13935 MiB` free) using [live-rtx5080-bench.js](file:///D:/Mana/tools/benchmarks/frontier-2026/live-rtx5080-bench.js). Full raw JSON: [live-rtx5080-2026-11-29.json](file:///D:/Mana/tools/benchmarks/frontier-2026/results/live-rtx5080-2026-11-29.json).
+
+### Live LLM, Prefix Cache & 131k KV Shootout (`llama-b10507`)
+
+| Item / Case | Config | Load (ms) | Peak VRAM (MiB) | Min Free (MiB) | Prompt Prefill (ms) | Cache Reused | Gen Speed (`tok/s`) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `#1` `Qwen2.5-Coder-14B` (`16k`) | Baseline (no spec) | 9,089 | 13,190 | 2,790 | 9,061.4 (cold JIT) | 0 | 78.3 |
+| `#1` `Qwen2.5-Coder-14B` (`16k`) | **`--spec-type ngram-simple`** | 2,811 | 13,214 | 2,766 | 120.9 | 0 | **120.5 (`+53.9%`)** |
+| `#1` `Qwen2.5-Coder-14B` (`16k`) | `--spec-type ngram-mod` | 2,811 | 13,255 | 2,725 | 119.3 | 0 | 95.5 (`+22.0%`) |
+| `#3` `Qwen3.5-9B` (`16k`) | `--cache-reuse 256` Cold | 6,854 | 7,569 | 8,411 | 510.1 (1084 tok) | 0 | 41.8 |
+| `#3` `Qwen3.5-9B` (`16k`) | **`--cache-reuse 256` Warm** | 6,854 | 7,569 | 8,411 | **116.1 (`-77.2%`)** | **1,065 / 1,086** | 88.8 |
+| `#12/#13` `Qwen3.5-9B` (`131k`) | `-ctk f16 -ctv f16` | 2,812 | 11,341 | 4,639 | 287.3 | 0 | 107.0 |
+| `#12/#13` `Qwen3.5-9B` (`131k`) | `-ctk q8_0 -ctv q8_0` | 2,807 | 9,863 | 6,117 | 339.4 | 0 | 104.9 |
+| `#12/#13` `Qwen3.5-9B` (`131k`) | **`-ctk q4_0 -ctv q4_0`** | 6,556 | **8,837 (`-2,504`)** | **7,143** | 359.4 | 0 | **111.7** |
+| State 3 `Qwen3.5-4B-IQ4_XS` (`8k`) | `-ctk q8_0 -ctv q8_0` | 3,742 | 4,801 (`+3,107`) | 11,179 | 286.2 | 0 | 156.8 |
+
+### Live Voice Shootout + Whisper `large-v3-turbo-q5_0` Evaluation (`alice-ref.wav`)
+
+| Engine | Startup (ms) | VRAM Delta | Avg Synth (ms) | Mean RTF | EN WER | JA CER | Gate Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`Qwen3-TTS-12Hz-0.6B-Base`** (Locked) | 84,823 | **`+2,709 MiB`** | 5,838 | **0.276** | 50.00% (`en1=0%`, `en2` greedy EOS loop) | **0.00%** (`ja1/ja2=0%`) | **KEEP PRIMARY** (lightest VRAM & best RTF/JA) |
+| `Qwen3-TTS-12Hz-1.7B-Base` | 30,296 | `+4,618 MiB` | 6,384 | 0.318 | **0.00%** (`en1/en2=0%`) | 53.84% (`ja2=0%`, `ja1` greedy EOS loop) | Rejected (`>3.0 GB` State 1 cap) |
+| `Fun-CosyVoice3-0.5B-2512` (`#67`) | 82,276 | `+4,777 MiB` | 2,862 | 0.561 | **0.00%** | 19.09% (`ja1=30.77%`, `ja2=7.41%`) | **REJECTED** (`>3.0 GB` VRAM, `19.09% > 3%` CER, slower RTF) |
