@@ -109,7 +109,7 @@ internal sealed class BrowserTool : Panel
         reportButton.Click += (_, _) =>
         {
             ShowReader(true);
-            _ = reader.ShowSiteTestAsync();
+            _ = reader?.ShowSiteTestAsync();
         };
         giveFileButton.Click += async (_, _) => await GiveFilesAsync();
         stopButton.Click += async (_, _) => await StopAsync();

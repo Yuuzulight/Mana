@@ -21,6 +21,8 @@ const WATCHED_GAMES = Object.freeze([
   "ffxiv_dx11",
   "ffxiv_dx11.exe",
   "ffxiv",
+  "League of Legends.exe",
+  "LeagueClientUx.exe",
 ]);
 
 function defaultExec(cmd, args) {
@@ -29,10 +31,11 @@ function defaultExec(cmd, args) {
 
 function isGamingActive(execFn = defaultExec) {
   try {
-    const out = String(
-      execFn("tasklist", ["/FI", "IMAGENAME eq ffxiv_dx11.exe", "/NH"]) || "",
-    );
-    return /ffxiv_dx11\.exe/i.test(out);
+    const out = String(execFn("tasklist", ["/NH"]) || "");
+    if (/ffxiv_dx11\.exe|League of Legends\.exe|LeagueClientUx\.exe/i.test(out)) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
