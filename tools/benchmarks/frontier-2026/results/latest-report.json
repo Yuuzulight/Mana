@@ -1,0 +1,322 @@
+{
+  "generatedAt": "2026-11-28T20:13:27.966Z",
+  "mode": "dry-run",
+  "gamingActive": true,
+  "gpu": {
+    "usedMiB": 4937,
+    "freeMiB": 11043,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "totalCandidates": 16,
+  "counts": {
+    "benchmarked": 9,
+    "adopted": 0,
+    "rejected": 7,
+    "deferred": 0
+  },
+  "results": [
+    {
+      "id": 4,
+      "name": "SenseNova-Loop-9B",
+      "track": "resident_brain",
+      "state": "state1",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state1",
+        "weightsMb": 5530,
+        "projectedTotalGb": 13.93,
+        "limitGb": 14.5,
+        "maxModelWeightsGb": 5.62,
+        "freeHeadroomGb": 1.99,
+        "reason": "exceeds_state1_headroom_cap (projWeights 5.67GB > max 5.62GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state1_headroom_cap (projWeights 5.67GB > max 5.62GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 5,
+      "name": "Ternary Bonsai 2.5 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "localGguf": null,
+      "vram": {
+        "ok": true,
+        "state": "state2",
+        "weightsMb": 6042,
+        "projectedTotalGb": 13.84,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.67,
+        "freeHeadroomGb": 2.08,
+        "reason": "fits_rtx5080_budget"
+      },
+      "gamingBlocked": true,
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "Dry-run VRAM/architecture profiled; live GPU run deferred (ffxiv_dx11 active & weights not downloaded)",
+      "priorMeasuredNotes": "Bonsai 2 27B PQ2_0 (7.21 GB) bench docs/plans/2026-11-05-bonsai-2-27b-bench.md (~73-80 tok/s 4090/A100); requires PrismML fork for PQ2_0"
+    },
+    {
+      "id": 6,
+      "name": "NariQ 2.5-bit 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state2",
+        "weightsMb": 8602,
+        "projectedTotalGb": 16.46,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.67,
+        "freeHeadroomGb": -0.54,
+        "reason": "exceeds_state2_cap (16.46GB > 15.00GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state2_cap (16.46GB > 15.00GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 7,
+      "name": "Kintsugi 27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state2",
+        "weightsMb": 12288,
+        "projectedTotalGb": 21.04,
+        "limitGb": 15,
+        "maxModelWeightsGb": 5.91,
+        "freeHeadroomGb": -5.12,
+        "reason": "exceeds_state2_cap (21.04GB > 15.00GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state2_cap (21.04GB > 15.00GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 8,
+      "name": "ttf Ternary Qwen3.8-27B",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state2",
+        "weightsMb": 7578,
+        "projectedTotalGb": 15.41,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.67,
+        "freeHeadroomGb": 0.51,
+        "reason": "exceeds_state2_cap (15.41GB > 15.00GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state2_cap (15.41GB > 15.00GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 9,
+      "name": "Inkling 2 Mini 26B (AD-IQ1_M)",
+      "track": "resident_brain",
+      "state": "state1",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state1",
+        "weightsMb": 7434,
+        "projectedTotalGb": 15.88,
+        "limitGb": 14.5,
+        "maxModelWeightsGb": 5.62,
+        "freeHeadroomGb": 0.04,
+        "reason": "exceeds_state1_cap (15.88GB > 14.50GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state1_cap (15.88GB > 14.50GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 10,
+      "name": "Strata / StrataFlux (2-bit)",
+      "track": "coder_ondemand",
+      "state": "state2",
+      "localGguf": null,
+      "vram": {
+        "ok": false,
+        "state": "state2",
+        "weightsMb": 6963,
+        "projectedTotalGb": 14.78,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.67,
+        "freeHeadroomGb": 1.14,
+        "reason": "exceeds_state2_headroom_cap (projWeights 7.14GB > max 6.67GB)"
+      },
+      "gamingBlocked": true,
+      "status": "REJECTED",
+      "promoted": false,
+      "reason": "VRAM budget failure: exceeds_state2_headroom_cap (projWeights 7.14GB > max 6.67GB)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 11,
+      "name": "TwIL-8B",
+      "track": "resident_brain",
+      "state": "state1",
+      "localGguf": null,
+      "vram": {
+        "ok": true,
+        "state": "state1",
+        "weightsMb": 5018,
+        "projectedTotalGb": 13.41,
+        "limitGb": 14.5,
+        "maxModelWeightsGb": 5.62,
+        "freeHeadroomGb": 2.52,
+        "reason": "fits_rtx5080_budget"
+      },
+      "gamingBlocked": true,
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "Dry-run VRAM/architecture profiled; live GPU run deferred (ffxiv_dx11 active & weights not downloaded)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 16,
+      "name": "Multi-Token Prediction (MTP) Base",
+      "track": "resident_brain",
+      "state": "state1",
+      "localGguf": null,
+      "vram": {
+        "ok": true,
+        "state": "state1",
+        "weightsMb": 5427,
+        "projectedTotalGb": 13.83,
+        "limitGb": 14.5,
+        "maxModelWeightsGb": 5.62,
+        "freeHeadroomGb": 2.1,
+        "reason": "fits_rtx5080_budget"
+      },
+      "gamingBlocked": true,
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "Dry-run VRAM/architecture profiled; live GPU run deferred (ffxiv_dx11 active & weights not downloaded)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 17,
+      "name": "DeepSeek-MLA KV-Compressed Base",
+      "track": "resident_brain",
+      "state": "state1b",
+      "localGguf": null,
+      "vram": {
+        "ok": true,
+        "state": "state1b",
+        "weightsMb": 5632,
+        "projectedTotalGb": 13.33,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.75,
+        "freeHeadroomGb": 2.59,
+        "reason": "fits_rtx5080_budget"
+      },
+      "gamingBlocked": true,
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "Dry-run VRAM/architecture profiled; live GPU run deferred (ffxiv_dx11 active & weights not downloaded)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 22,
+      "name": "Mamba-2 Hybrid SSM Base",
+      "track": "resident_brain",
+      "state": "state1b",
+      "localGguf": null,
+      "vram": {
+        "ok": true,
+        "state": "state1b",
+        "weightsMb": 5325,
+        "projectedTotalGb": 12.9,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.87,
+        "freeHeadroomGb": 3.03,
+        "reason": "fits_rtx5080_budget"
+      },
+      "gamingBlocked": true,
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "Dry-run VRAM/architecture profiled; live GPU run deferred (ffxiv_dx11 active & weights not downloaded)",
+      "priorMeasuredNotes": null
+    },
+    {
+      "id": 67,
+      "name": "CosyVoice 2",
+      "track": "voice",
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "vramGb": 2.9,
+      "reason": "Fits <=3.0 GB State 1 voice cap; live Whisper WER/CER/TTFA gate deferred until Gaming Guard clears"
+    },
+    {
+      "id": 68,
+      "name": "BigVGAN v2",
+      "track": "voice",
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "vramGb": 1.1,
+      "reason": "Fits <=3.0 GB State 1 voice cap; live Whisper WER/CER/TTFA gate deferred until Gaming Guard clears"
+    },
+    {
+      "id": 69,
+      "name": "Moshi & Mimi (4-bit sidecar)",
+      "track": "voice",
+      "status": "REJECTED",
+      "promoted": false,
+      "vramGb": 4.8,
+      "reason": "Estimated VRAM 4.80 GB exceeds Qwen3-TTS 3.00 GB State 1 ceiling"
+    },
+    {
+      "id": 70,
+      "name": "AivisSpeech / Style-Bert-VITS2",
+      "track": "voice",
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "vramGb": 1.6,
+      "reason": "Fits <=3.0 GB State 1 voice cap; live Whisper WER/CER/TTFA gate deferred until Gaming Guard clears"
+    },
+    {
+      "id": 78,
+      "name": "UI-TARS",
+      "track": "gui_grounding",
+      "vram": {
+        "ok": true,
+        "state": "state2",
+        "weightsMb": 4710,
+        "projectedTotalGb": 12.47,
+        "limitGb": 15,
+        "maxModelWeightsGb": 6.67,
+        "freeHeadroomGb": 3.45,
+        "reason": "fits_rtx5080_budget"
+      },
+      "baselineUia": {
+        "total": 2,
+        "hits": 2,
+        "accuracyPct": 100,
+        "meanLatencyMs": 40
+      },
+      "status": "BENCHMARKED",
+      "promoted": false,
+      "reason": "VRAM budget verified against Win32 UIA baseline; live VLM step-latency shootout deferred under Gaming Guard"
+    }
+  ]
+}
