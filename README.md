@@ -45,7 +45,7 @@ Released on 29 November 2026 for Windows 10/11 (x64).
 - Guided first-run setup for local models, voice services and Live2D avatar imports.
 - Per-monitor high-DPI scaling.
 
-**[Download Mana](https://github.com/Yuuzulight/Mana/releases/latest)** · [Release changelog](CHANGELOG.md) · [Frontier upgrade ledger](docs/evals/master-upgrade-ledger.md)
+**[Download Mana](https://github.com/Yuuzulight/Mana/releases/latest)** · [Release changelog](CHANGELOG.md)
 
 Electron is not required by the supported v1.0 release. Windows is the currently supported desktop platform; macOS and Linux are not part of this release.
 
@@ -247,7 +247,6 @@ Common troubleshooting:
 - [Deep Research roadmap](docs/roadmap/issue-47-deep-research.md): multi-step, multi-source research with a cited report.
 - [Discord bot roadmap](docs/roadmap/issue-185-discord-bot.md) and [Discord voice channels roadmap](docs/roadmap/issue-187-discord-voice-channels.md): remote messaging and voice-channel companion support.
 - [Release changelog](CHANGELOG.md): native installer, Velopack updates, onboarding and v1.0 changes.
-- [Frontier upgrade ledger](docs/evals/master-upgrade-ledger.md): evaluation results and adopted upgrades.
 
 ## Backend API
 
