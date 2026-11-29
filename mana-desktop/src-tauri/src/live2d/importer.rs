@@ -62,7 +62,61 @@ pub struct InstalledAvatarInfo {
     pub slug: String,
     pub model3_relative_path: String,
     pub model3_url: String,
+    pub preview_image_url: Option<String>,
     pub has_preset: bool,
+}
+
+pub fn avatar_protocol_url(rel: &str) -> String {
+    let clean = rel.trim_start_matches('/');
+    #[cfg(target_os = "windows")]
+    {
+        format!("http://mana-avatar.localhost/{clean}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        format!("mana-avatar://localhost/{clean}")
+    }
+}
+
+fn find_preview_image_url(model3_path: &Path, avatars_root: &Path) -> Option<String> {
+    let parent = model3_path.parent()?;
+    let file_name = model3_path.file_name()?.to_string_lossy();
+    let lower = file_name.to_lowercase();
+    let stem = lower
+        .strip_suffix(".model3.json")
+        .map(|s| &file_name[..s.len()])
+        .or_else(|| model3_path.file_stem().and_then(|s| s.to_str()));
+
+    let mut chosen: Option<PathBuf> = None;
+    if let Some(stem_name) = stem {
+        let preferred = parent.join(format!("{stem_name}.png"));
+        if preferred.is_file() {
+            chosen = Some(preferred);
+        }
+    }
+
+    if chosen.is_none() {
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            let mut pngs: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|x| x.to_str())
+                            .map(|x| x.eq_ignore_ascii_case("png"))
+                            .unwrap_or(false)
+                })
+                .collect();
+            pngs.sort();
+            chosen = pngs.into_iter().next();
+        }
+    }
+
+    let png_path = chosen?;
+    let rel = png_path.strip_prefix(avatars_root).ok()?;
+    let rel_slash = rel.to_string_lossy().replace('\\', "/");
+    Some(avatar_protocol_url(&format!("avatars/{rel_slash}")))
 }
 
 pub fn get_live2d_status(
@@ -97,7 +151,8 @@ pub fn get_live2d_status(
                     avatars.push(InstalledAvatarInfo {
                         slug,
                         model3_relative_path: rel_slash.clone(),
-                        model3_url: format!("mana-avatar://localhost/avatars/{rel_slash}"),
+                        model3_url: avatar_protocol_url(&format!("avatars/{rel_slash}")),
+                        preview_image_url: find_preview_image_url(&model3, avatars_root),
                         has_preset,
                     });
                 }
@@ -108,7 +163,7 @@ pub fn get_live2d_status(
     Live2DStatus {
         web_core_installed: web_core,
         native_core_installed: native_core,
-        web_core_url: web_core.then(|| "mana-avatar://localhost/cubism-core/live2dcubismcore.min.js".to_string()),
+        web_core_url: web_core.then(|| avatar_protocol_url("cubism-core/live2dcubismcore.min.js")),
         avatars,
         active_avatar_slug: active_slug.map(|s| s.to_string()),
     }
@@ -714,6 +769,7 @@ mod tests {
             &[
                 ("大肥鱼/大肥鱼.model3.json", b"{}"),
                 ("大肥鱼/大肥鱼.moc3", b"MOC3"),
+                ("大肥鱼/大肥鱼.png", b"PNG"),
                 ("大肥鱼/Exp3/爱心眼.exp3.json", b"{}"),
                 ("大肥鱼/Animation/IDLE.motion3.json", b"{}"),
             ],
@@ -723,6 +779,13 @@ mod tests {
         assert!(res.success, "expected success, got {:?}", res.error);
         assert_eq!(res.avatar_name.as_deref(), Some("deepseek-chan"));
         assert!(res.preset_written);
+
+        let status = get_live2d_status(&avatars_dir, &tmp.path().join("core"), Some("deepseek-chan"));
+        let expected_preview = avatar_protocol_url("avatars/deepseek-chan/大肥鱼.png");
+        assert_eq!(
+            status.avatars.first().and_then(|a| a.preview_image_url.as_deref()),
+            Some(expected_preview.as_str())
+        );
 
         let preset = std::fs::read_to_string(avatars_dir.join("deepseek-chan").join("mana-avatar.json")).unwrap();
         assert!(preset.contains("爱心眼"));

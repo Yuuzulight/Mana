@@ -24,6 +24,7 @@ pub fn run() {
     let services = Arc::new(ServiceManager::new(paths.clone(), &settings));
 
     let avatars_root = paths.user_avatars_dir();
+    let fallback_avatars_root = paths.repo_fallback_avatars_dir();
     let cubism_root = paths.user_cubism_core_dir();
 
     tauri::Builder::default()
@@ -43,7 +44,12 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .register_uri_scheme_protocol("mana-avatar", move |_ctx, request| {
             let path = request.uri().path();
-            if let Some(resolved) = resolve_scoped_avatar_asset(path, &avatars_root, &cubism_root) {
+            let resolved = resolve_scoped_avatar_asset(path, &avatars_root, &cubism_root).or_else(|| {
+                fallback_avatars_root
+                    .as_ref()
+                    .and_then(|fb| resolve_scoped_avatar_asset(path, fb, &cubism_root))
+            });
+            if let Some(resolved) = resolved {
                 if let Ok(bytes) = std::fs::read(&resolved) {
                     let mime = guess_mime(&resolved);
                     return Response::builder()

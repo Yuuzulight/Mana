@@ -110,6 +110,7 @@ export interface InstalledAvatarInfo {
   slug: string;
   model3RelativePath: string;
   model3Url: string;
+  previewImageUrl?: string | null;
   hasPreset: boolean;
 }
 

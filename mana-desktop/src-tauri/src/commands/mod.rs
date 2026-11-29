@@ -187,7 +187,7 @@ pub fn get_audio_devices() -> AudioDevicesReport {
 pub fn get_live2d_status_cmd(state: State<'_, AppState>) -> Live2DStatus {
     let settings = state.settings.lock().unwrap();
     get_live2d_status(
-        &state.paths.user_avatars_dir(),
+        &state.paths.active_avatars_dir(),
         &state.paths.user_cubism_core_dir(),
         settings.active_avatar_slug.as_deref(),
     )

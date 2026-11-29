@@ -24,6 +24,7 @@ import {
   Pencil,
   Paperclip,
   PanelRightClose,
+  Maximize2,
 } from "lucide-react";
 import { ManaBackendClient } from "./api/backendClient";
 import {
@@ -31,6 +32,7 @@ import {
   getAudioDevices,
   getBackendConnection,
   getHardwareProfile,
+  getLive2DStatus,
   getMigrationStatus,
   getServiceStatus,
   getSettings,
@@ -55,6 +57,7 @@ import type {
   ChatTurn,
   DetectedArtifact,
   HardwareProfile,
+  Live2DStatus,
   ManaSessionSummary,
   ManaSettings,
   MigrationStatus,
@@ -76,6 +79,7 @@ export default function App() {
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [audioDevices, setAudioDevices] = useState<AudioDevicesReport | null>(null);
   const [migrationStatus, setMigrationStatus] = useState<MigrationStatus | null>(null);
+  const [live2dStatus, setLive2dStatus] = useState<Live2DStatus | null>(null);
 
   const [sessions, setSessions] = useState<ManaSessionSummary[]>([]);
   const [sessionSearch, setSessionSearch] = useState("");
@@ -97,13 +101,14 @@ export default function App() {
     let active = true;
     async function boot() {
       try {
-        const [conn, s, svc, hw, aud, mig] = await Promise.allSettled([
+        const [conn, s, svc, hw, aud, mig, l2d] = await Promise.allSettled([
           getBackendConnection(),
           isTauriRuntime() ? getSettings() : Promise.reject("web"),
           getServiceStatus(),
           isTauriRuntime() ? getHardwareProfile() : Promise.reject("web"),
           isTauriRuntime() ? getAudioDevices() : Promise.reject("web"),
           isTauriRuntime() ? getMigrationStatus() : Promise.reject("web"),
+          isTauriRuntime() ? getLive2DStatus() : Promise.reject("web"),
         ]);
 
         if (!active) return;
@@ -131,6 +136,7 @@ export default function App() {
         if (hw.status === "fulfilled") setHardware(hw.value);
         if (aud.status === "fulfilled") setAudioDevices(aud.value);
         if (mig.status === "fulfilled") setMigrationStatus(mig.value);
+        if (l2d.status === "fulfilled") setLive2dStatus(l2d.value);
       } catch {
         applyThemePreset("mana");
       }
@@ -159,10 +165,14 @@ export default function App() {
     const u3 = listen<{ text?: string }>("quick-entry-submit", (ev) => {
       if (ev.payload?.text) void handleSend(ev.payload.text);
     });
+    const u4 = listen("live2d-updated", () => {
+      void getLive2DStatus().then(setLive2dStatus).catch(() => {});
+    });
     return () => {
       void u1.then((f) => f());
       void u2.then((f) => f());
       void u3.then((f) => f());
+      void u4.then((f) => f());
     };
   }, [activeSessionId]);
 
@@ -311,6 +321,31 @@ export default function App() {
 
   const greetingName = settings?.userName ? `, ${settings.userName}` : "";
 
+  const activeAvatar = useMemo(() => {
+    if (!live2dStatus?.avatars.length) return null;
+    return (
+      live2dStatus.avatars.find(
+        (a) => a.slug === (settings?.activeAvatarSlug ?? live2dStatus.activeAvatarSlug)
+      ) ?? live2dStatus.avatars[0]
+    );
+  }, [live2dStatus, settings?.activeAvatarSlug]);
+  const activeAvatarPreviewUrl = activeAvatar?.previewImageUrl ?? null;
+
+  const framing = settings?.avatarFraming || "waist";
+  const sidebarAvatarImgClass =
+    framing === "bust"
+      ? "w-full h-full object-cover object-top scale-125 origin-top transition-transform"
+      : framing === "full"
+      ? "w-full h-full object-contain transition-transform"
+      : "w-full h-full object-cover object-top scale-105 origin-top transition-transform";
+
+  const cycleAvatarFraming = () => {
+    if (!settings) return;
+    const order = ["bust", "waist", "full"];
+    const next = order[(order.indexOf(framing) + 1) % order.length];
+    void handleUpdateSettings({ ...settings, avatarFraming: next });
+  };
+
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-[var(--mana-bg)] text-[var(--mana-text)] text-xs">
       {showStartup && (
@@ -327,29 +362,50 @@ export default function App() {
 
       {/* Left Sidebar: Live Avatar Mini-Card + Session List */}
       <aside className="w-64 shrink-0 border-r border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col">
-        <div className="p-3 border-b border-[var(--mana-border)] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-full bg-[var(--mana-accent)]/20 border border-[var(--mana-accent)] flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-[var(--mana-accent)]" />
+        <div className="p-2.5 border-b border-[var(--mana-border)]">
+          <div className="rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel2)]/50 overflow-hidden">
+            <div className="h-44 relative flex items-end justify-center overflow-hidden bg-gradient-to-b from-[var(--mana-accent)]/15 to-[var(--mana-panel2)]">
+              {activeAvatarPreviewUrl ? (
+                <img
+                  src={activeAvatarPreviewUrl}
+                  alt={activeAvatar?.slug || "Mana avatar"}
+                  className={sidebarAvatarImgClass}
+                />
+              ) : (
+                <div className="w-16 h-16 mb-12 rounded-full bg-[var(--mana-accent)]/20 border border-[var(--mana-accent)] flex items-center justify-center">
+                  <Sparkles className="w-7 h-7 text-[var(--mana-accent)]" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={cycleAvatarFraming}
+                className="absolute top-1.5 right-1.5 p-1 rounded bg-[var(--mana-panel)]/85 border border-[var(--mana-border)] text-[var(--mana-muted)] hover:text-[var(--mana-text)]"
+                title={`Avatar framing: ${framing} (click to cycle)`}
+                aria-label="Cycle avatar framing"
+              >
+                <Maximize2 className="w-3 h-3" />
+              </button>
             </div>
-            <div className="min-w-0">
-              <div className="font-semibold text-sm truncate">Mana</div>
-              <div className="text-[11px] text-[var(--mana-muted)] truncate">{moodSummary}</div>
+            <div className="px-2.5 py-2 bg-[var(--mana-panel)] border-t border-[var(--mana-border)] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-semibold text-sm truncate">Mana</div>
+                <div className="text-[11px] text-[var(--mana-muted)] truncate">{moodSummary}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!settings) return;
+                  const next = !settings.showAvatar;
+                  void handleUpdateSettings({ ...settings, showAvatar: next });
+                  void setCompanionVisible(next);
+                }}
+                className="px-2 py-1 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[10px] shrink-0"
+                title="Toggle floating companion"
+              >
+                {settings?.showAvatar ? "Avatar On" : "Avatar Off"}
+              </button>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (!settings) return;
-              const next = !settings.showAvatar;
-              void handleUpdateSettings({ ...settings, showAvatar: next });
-              void setCompanionVisible(next);
-            }}
-            className="px-2 py-1 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[10px]"
-            title="Toggle floating companion"
-          >
-            {settings?.showAvatar ? "Avatar On" : "Avatar Off"}
-          </button>
         </div>
 
         <div className="p-2.5 space-y-2 border-b border-[var(--mana-border)]">
@@ -470,6 +526,13 @@ export default function App() {
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {turns.length === 0 && (
             <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
+              {activeAvatarPreviewUrl && (
+                <img
+                  src={activeAvatarPreviewUrl}
+                  alt={activeAvatar?.slug || "Mana avatar"}
+                  className="w-44 h-44 object-contain mb-1"
+                />
+              )}
               <div className="text-lg font-semibold">Good to see you{greetingName}~</div>
               <p className="text-[var(--mana-muted)]">
                 Ask anything, paste code or HTML for Folio artifacts, run Deep Research, or talk hands-free with local Whisper &amp; Qwen3-TTS.

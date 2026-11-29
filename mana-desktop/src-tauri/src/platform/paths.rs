@@ -95,6 +95,41 @@ impl ManaPaths {
         }
     }
 
+    pub fn repo_fallback_avatars_dir(&self) -> Option<PathBuf> {
+        if self.is_installed {
+            return None;
+        }
+        let candidate = self
+            .root_dir
+            .join("windows-native-launcher")
+            .join("assets")
+            .join("avatar")
+            .join("model");
+        if candidate.is_dir() {
+            Some(candidate)
+        } else {
+            None
+        }
+    }
+
+    pub fn active_avatars_dir(&self) -> PathBuf {
+        let primary = self.user_avatars_dir();
+        if self.is_installed {
+            return primary;
+        }
+        let has_user_avatar = std::fs::read_dir(&primary)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'));
+        if has_user_avatar {
+            primary
+        } else {
+            self.repo_fallback_avatars_dir().unwrap_or(primary)
+        }
+    }
+
     pub fn user_cubism_core_dir(&self) -> PathBuf {
         if self.is_installed {
             self.user_data_dir.join("native").join("cubism-core")

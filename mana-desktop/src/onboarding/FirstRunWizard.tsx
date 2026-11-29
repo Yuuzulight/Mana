@@ -107,6 +107,11 @@ export function FirstRunWizard({
     await refresh();
   };
 
+  const activeAvatar =
+    live2d?.avatars.find((a) => a.slug === (settings.activeAvatarSlug ?? live2d.activeAvatarSlug)) ??
+    live2d?.avatars[0] ??
+    null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-[var(--mana-border)] bg-[var(--mana-bg)] text-[var(--mana-text)] shadow-2xl overflow-hidden text-xs">
@@ -214,9 +219,18 @@ export function FirstRunWizard({
                 {live2d?.avatars.length ? `${live2d.avatars.length} avatar(s)` : "No Live2D ZIP yet"}
               </span>
             </div>
-            <p className="text-[11px] text-[var(--mana-muted)]">
-              DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download from the creator&apos;s page and import the ZIP; UTF-8 expression presets (IDLE, 爱心眼, 流泪, 黑脸, 屑屑眼, EyeSmile) are wired automatically.
-            </p>
+            <div className="flex items-start gap-3">
+              {activeAvatar?.previewImageUrl && (
+                <img
+                  src={activeAvatar.previewImageUrl}
+                  alt={activeAvatar.slug}
+                  className="w-10 h-10 rounded-lg object-contain border border-[var(--mana-border)] bg-[var(--mana-panel2)] shrink-0"
+                />
+              )}
+              <p className="text-[11px] text-[var(--mana-muted)]">
+                DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download from the creator&apos;s page and import the ZIP; UTF-8 expression presets (IDLE, 爱心眼, 流泪, 黑脸, 屑屑眼, EyeSmile) are wired automatically.
+              </p>
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"

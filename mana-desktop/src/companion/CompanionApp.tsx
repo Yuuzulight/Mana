@@ -145,13 +145,30 @@ export default function CompanionApp() {
     }
   };
 
+  const activeAvatar =
+    live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
+    live2dStatus?.avatars[0] ??
+    null;
+
   return (
     <div
       onMouseDown={(e) => void handleMouseDown(e)}
       className="w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
     >
       <div ref={canvasHostRef} className={usingWebGl ? "w-full h-full" : "hidden"} />
-      {!usingWebGl && (
+      {!usingWebGl && activeAvatar?.previewImageUrl && (
+        <div className="flex flex-col items-center pb-2 pointer-events-none">
+          <img
+            src={activeAvatar.previewImageUrl}
+            alt={activeAvatar.slug}
+            className="w-72 h-72 object-contain drop-shadow-2xl select-none pointer-events-none transition-transform duration-75"
+            style={{
+              transform: mouthOpen > 0.08 ? "scale(1.02) translateY(-2px)" : "scale(1)",
+            }}
+          />
+        </div>
+      )}
+      {!usingWebGl && !activeAvatar?.previewImageUrl && (
         <div className="flex flex-col items-center pb-3 pointer-events-none">
           <div className="w-36 h-48 rounded-3xl bg-gradient-to-b from-[#6a5fb8]/90 to-[#221f33]/90 border-2 border-[#a99ef0]/70 shadow-2xl flex flex-col items-center justify-center gap-3 backdrop-blur-md">
             <div className="flex gap-5">

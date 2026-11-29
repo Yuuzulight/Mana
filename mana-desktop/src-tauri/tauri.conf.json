@@ -81,7 +81,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' mana-avatar:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mana-avatar: http://127.0.0.1:* http://localhost:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; frame-src 'self' blob: data:; worker-src 'self' blob:",
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' mana-avatar: http://mana-avatar.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mana-avatar: http://mana-avatar.localhost http://127.0.0.1:* http://localhost:*; connect-src 'self' mana-avatar: http://mana-avatar.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; frame-src 'self' blob: data:; worker-src 'self' blob:",
       "capabilities": ["main-window", "companion-window", "artifact-viewer"]
     }
   },
