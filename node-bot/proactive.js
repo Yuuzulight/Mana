@@ -374,6 +374,7 @@ function registerRoutes(app, p = proactive) {
   });
 }
 
+const { scoreMemoryItem, rankMemoryItems, synthesizeReflectionCandidates } = require("./utils/memory-scoring");
 const { createCpuBitnetWorker } = require("./ai/cpu-bitnet-worker");
 
 async function triageCandidateWithCpuWorker(candidateText, cpuWorker = createCpuBitnetWorker()) {
@@ -396,5 +397,8 @@ module.exports = {
   inQuietHours,
   react: proactive.react,
   DAILY_BUDGET,
+  scoreMemoryItem,
+  rankMemoryItems,
+  synthesizeReflectionCandidates,
   triageCandidateWithCpuWorker,
 };

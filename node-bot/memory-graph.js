@@ -271,7 +271,89 @@ function createMemoryGraph(options = {}) {
     return db.backup(destPath);
   }
 
-  return { reinforce, getNeighbors, listStrongestEdges, getHistorySize, countHistoryBefore, pruneHistoryBefore, backup, close };
+  // Wave 3B #53 HippoRAG Personalized PageRank: fast <10ms in-memory power
+  // iteration over live edges returning multi-hop associative entities.
+  const allLiveEdgesStmt = db.prepare(
+    "SELECT node_a, node_b, weight FROM memory_graph_edges WHERE invalidated_at IS NULL",
+  );
+  function personalizedPageRank(
+    seedNodes = [],
+    { damping = 0.85, iterations = 20, topK = 10, includeSeeds = false } = {},
+  ) {
+    const seeds = Array.from(
+      new Set(
+        (Array.isArray(seedNodes) ? seedNodes : [seedNodes])
+          .map((s) => String(s || "").trim().toLowerCase())
+          .filter(Boolean),
+      ),
+    );
+    if (!seeds.length) return [];
+
+    const adj = new Map();
+    const outWeight = new Map();
+    const addEdge = (u, v, w) => {
+      if (!adj.has(u)) adj.set(u, []);
+      adj.get(u).push([v, w]);
+      outWeight.set(u, (outWeight.get(u) || 0) + w);
+    };
+
+    for (const row of allLiveEdgesStmt.all()) {
+      const w = Math.max(0.001, Number(row.weight) || 1);
+      addEdge(row.node_a, row.node_b, w);
+      addEdge(row.node_b, row.node_a, w);
+    }
+
+    const seedPresent = seeds.filter((s) => adj.has(s));
+    if (!seedPresent.length) return [];
+
+    const seedMass = 1 / seedPresent.length;
+    let rank = new Map();
+    for (const s of seedPresent) rank.set(s, seedMass);
+
+    const alpha = Math.min(0.99, Math.max(0.1, Number(damping) || 0.85));
+    const steps = Math.max(1, Math.min(50, Number(iterations) || 20));
+
+    for (let it = 0; it < steps; it += 1) {
+      const next = new Map();
+      for (const s of seedPresent) {
+        next.set(s, (next.get(s) || 0) + (1 - alpha) * seedMass);
+      }
+      for (const [u, score] of rank.entries()) {
+        const neighbors = adj.get(u);
+        const denom = outWeight.get(u) || 0;
+        if (!neighbors || denom <= 0) {
+          for (const s of seedPresent) {
+            next.set(s, (next.get(s) || 0) + alpha * score * seedMass);
+          }
+          continue;
+        }
+        const flow = alpha * score;
+        for (const [v, w] of neighbors) {
+          next.set(v, (next.get(v) || 0) + flow * (w / denom));
+        }
+      }
+      rank = next;
+    }
+
+    const seedSet = new Set(seedPresent);
+    return [...rank.entries()]
+      .filter(([node]) => includeSeeds || !seedSet.has(node))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, Math.max(1, Number(topK) || 10))
+      .map(([node, score]) => ({ node, score: Number(score.toFixed(6)) }));
+  }
+
+  return {
+    reinforce,
+    getNeighbors,
+    personalizedPageRank,
+    listStrongestEdges,
+    getHistorySize,
+    countHistoryBefore,
+    pruneHistoryBefore,
+    backup,
+    close,
+  };
 }
 
 module.exports = {

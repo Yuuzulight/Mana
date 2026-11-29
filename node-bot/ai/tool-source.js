@@ -42,6 +42,7 @@ const TOOLS_SEARCH_NAME = "tools__search";
 const DEFAULT_CORE_TOOL_NAMES = new Set([
   "memory__remember",
   "memory__recall",
+  "relationship__note",
   "session_search__query",
   "expression__set",
   "deep_thinking__set",
