@@ -1,0 +1,62 @@
+{
+  "item": 68,
+  "model": "nvidia/bigvgan_v2_24khz_100band_256x",
+  "ok": true,
+  "loadMs": 2127.6,
+  "peakCudaAllocMiB": 630.7,
+  "preGpu": {
+    "usedMiB": 1925,
+    "freeMiB": 14055,
+    "totalMiB": 16303
+  },
+  "postGpu": {
+    "usedMiB": 3153,
+    "freeMiB": 12827,
+    "totalMiB": 16303
+  },
+  "meanVocodeRtf": 0.2283,
+  "meanEnWer": 0.0,
+  "meanJaCer": 0.0192,
+  "clips": [
+    {
+      "id": "en1",
+      "lang": "en",
+      "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+      "transcript": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+      "durationSec": 5.845,
+      "vocodeMs": 4795.5,
+      "vocodeRtf": 0.8204,
+      "wer": 0.0
+    },
+    {
+      "id": "en2",
+      "lang": "en",
+      "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+      "transcript": "Wait a second! Let me check that diff before we merge it into Main!",
+      "durationSec": 8.608,
+      "vocodeMs": 126.1,
+      "vocodeRtf": 0.0146,
+      "wer": 0.0
+    },
+    {
+      "id": "ja1",
+      "lang": "ja",
+      "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+      "transcript": "おはようお姉ちゃん今日のビルドもテストも全部凍ったよ",
+      "durationSec": 5.152,
+      "vocodeMs": 113.2,
+      "vocodeRtf": 0.022,
+      "cer": 0.0385
+    },
+    {
+      "id": "ja2",
+      "lang": "ja",
+      "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+      "transcript": "ちょっと待ってね今のコードをもう少しだけ確認してみるよ",
+      "durationSec": 4.299,
+      "vocodeMs": 242.0,
+      "vocodeRtf": 0.0563,
+      "cer": 0.0
+    }
+  ]
+}

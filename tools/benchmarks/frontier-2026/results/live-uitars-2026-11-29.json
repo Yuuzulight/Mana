@@ -1,0 +1,118 @@
+{
+  "item": 78,
+  "model": "UI-TARS-1.5-7B.Q4_K_M.gguf",
+  "mmproj": "UI-TARS-1.5-7B.mmproj-Q8_0.gguf",
+  "ok": true,
+  "loadMs": 3464,
+  "peakUsedMiB": 8293,
+  "vramDeltaMiB": 6352,
+  "minFreeMiB": 7687,
+  "accuracyPct": 0,
+  "correctCount": 0,
+  "totalCases": 6,
+  "meanLatencyMs": 582,
+  "steps": [
+    {
+      "id": "save_btn",
+      "targetLabel": "Save Config",
+      "bbox": [
+        980,
+        610,
+        1180,
+        670
+      ],
+      "reply": "1\nassistant91",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 700
+    },
+    {
+      "id": "run_tests_btn",
+      "targetLabel": "Run Tests",
+      "bbox": [
+        80,
+        90,
+        260,
+        145
+      ],
+      "reply": "assistant\n1 Tests",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 510
+    },
+    {
+      "id": "search_input",
+      "targetLabel": "Search box",
+      "bbox": [
+        380,
+        35,
+        900,
+        85
+      ],
+      "reply": "`\n\n\nassistantassistant\n\n\n\n\\assistant\n(1x",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 613
+    },
+    {
+      "id": "settings_gear",
+      "targetLabel": "Settings icon in top right",
+      "bbox": [
+        1190,
+        25,
+        1250,
+        75
+      ],
+      "reply": "assistant\n\n\nassistant",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 523
+    },
+    {
+      "id": "approve_pr",
+      "targetLabel": "Approve PR button",
+      "bbox": [
+        520,
+        340,
+        760,
+        405
+      ],
+      "reply": "assistant\n\n\n\n\nassistant\nassistant\n\nassistant",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 575
+    },
+    {
+      "id": "close_modal",
+      "targetLabel": "Close X button",
+      "bbox": [
+        860,
+        150,
+        910,
+        195
+      ],
+      "reply": "assistant\nassistant\n<()1(1(",
+      "parsed": null,
+      "inPixelBox": false,
+      "inNorm1000Box": false,
+      "correct": false,
+      "latencyMs": 568
+    }
+  ],
+  "baselineComparison": {
+    "name": "DesktopActions.cs (Win32 UIA)",
+    "accuracyPct": 85,
+    "stepLatencyMs": 45,
+    "vramDeltaMiB": 0
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "item": 70,
+  "model": "litagin/style_bert_vits2_jvnv (jvnv-F1-jp)",
+  "ok": true,
+  "loadMs": 6171.2,
+  "peakCudaAllocMiB": 1719.4,
+  "vramDeltaMiB": 2095,
+  "meanRtf": 0.3758,
+  "meanEnWer": 1.0,
+  "meanJaCer": 0.0,
+  "zeroShotAliceCloningSupported": false,
+  "clips": [
+    {
+      "id": "en1",
+      "lang": "en",
+      "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+      "transcript": "",
+      "synthMs": 0.1,
+      "durationSec": 1.0,
+      "rtf": 0.0001,
+      "error": "The model is trained with JP-Extra, but the language is not JP",
+      "wer": 1.0
+    },
+    {
+      "id": "en2",
+      "lang": "en",
+      "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+      "transcript": "",
+      "synthMs": 0.2,
+      "durationSec": 1.0,
+      "rtf": 0.0002,
+      "error": "The model is trained with JP-Extra, but the language is not JP",
+      "wer": 1.0
+    },
+    {
+      "id": "ja1",
+      "lang": "ja",
+      "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+      "transcript": "おはようお姉ちゃん。今日のビルドもテストも全部通ったよ。",
+      "synthMs": 4955.5,
+      "durationSec": 3.971,
+      "rtf": 1.2479,
+      "error": null,
+      "cer": 0.0
+    },
+    {
+      "id": "ja2",
+      "lang": "ja",
+      "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+      "transcript": "ちょっと待ってね。今のコードをもう少しだけ確認してみるよ。",
+      "synthMs": 1084.0,
+      "durationSec": 4.249,
+      "rtf": 0.2551,
+      "error": null,
+      "cer": 0.0
+    }
+  ]
+}
