@@ -42,6 +42,7 @@ internal static class DesktopActions
         "move_files" => MoveFiles(StringList(args, "from"), RequiredString(args, "to"),
             IsTrue(args, "exact"), AllowedFolders(folders), IsTrue(args, "new_folder")),
         "remove_empty_folder" => RemoveEmptyFolder(RequiredString(args, "path"), AllowedFolders(folders)),
+        "list_som_marks" => AccessibilityTreeOutputParser.ParseNumberedMarks(OptionalString(args, "uia_output") ?? ""),
         _ => throw new ArgumentException($"unknown desktop action: {action}"),
     };
 
