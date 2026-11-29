@@ -155,18 +155,42 @@ impl ManaPaths {
     }
 
     pub fn node_executable_path(&self) -> String {
-        let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
-        for rel in [
-            Path::new("node_bin").join(bin_name),
-            Path::new("node-bin").join(bin_name),
-            Path::new("resources").join("node_bin").join(bin_name),
-        ] {
-            let candidate = self.root_dir.join(&rel);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().to_string();
+        if let Ok(explicit) = std::env::var("MANA_NODE_BIN") {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() && Path::new(trimmed).is_file() {
+                return trimmed.to_string();
             }
         }
-        "node".to_string()
+
+        let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
+        let bundled: Vec<String> = [
+            Path::new("resources").join("node_bin").join(bin_name),
+            Path::new("node_bin").join(bin_name),
+            Path::new("node-bin").join(bin_name),
+        ]
+        .into_iter()
+        .map(|rel| self.root_dir.join(&rel))
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+
+        if !self.is_installed {
+            if probe_node_major("node").unwrap_or(0) >= 20 {
+                return "node".to_string();
+            }
+            if let Some(modern) = bundled.iter().find(|p| probe_node_major(p).unwrap_or(0) >= 20) {
+                return modern.clone();
+            }
+        } else {
+            if let Some(modern) = bundled.iter().find(|p| probe_node_major(p).unwrap_or(0) >= 20) {
+                return modern.clone();
+            }
+            if probe_node_major("node").unwrap_or(0) >= 20 {
+                return "node".to_string();
+            }
+        }
+
+        bundled.into_iter().next().unwrap_or_else(|| "node".to_string())
     }
 
     pub fn node_bot_dir(&self) -> PathBuf {
@@ -317,6 +341,26 @@ pub fn discover_root_directory() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+pub fn parse_node_major(version_stdout: &str) -> Option<u32> {
+    let trimmed = version_stdout.trim().trim_start_matches(['v', 'V']);
+    trimmed.split('.').next()?.parse::<u32>().ok()
+}
+
+fn probe_node_major(bin: &str) -> Option<u32> {
+    let mut cmd = std::process::Command::new(bin);
+    cmd.arg("--version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_node_major(&String::from_utf8_lossy(&out.stdout))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +398,12 @@ mod tests {
             env.get("MANA_USER_DATA_DIR").unwrap(),
             &paths.user_data_dir.to_string_lossy().to_string()
         );
+    }
+
+    #[test]
+    fn parses_node_major_versions() {
+        assert_eq!(parse_node_major("v22.23.4\n"), Some(22));
+        assert_eq!(parse_node_major("v18.18.0"), Some(18));
+        assert_eq!(parse_node_major("invalid"), None);
     }
 }
