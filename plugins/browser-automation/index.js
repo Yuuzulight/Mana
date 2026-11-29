@@ -15,16 +15,10 @@ const { isCredentialPath, trimEnd } = require("../../node-bot/ai/tool-policy");
 // asking the user to separately install one. MANA_BROWSER_EXECUTABLE_PATH
 // overrides this (e.g. to point at Chrome, or a `playwright install
 // chromium`-downloaded browser) for anyone who wants something else.
-const DEFAULT_EDGE_PATHS = [
-  "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-  "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-];
+const { resolveBrowserExecutable } = require("../../node-bot/utils/platform-adapter");
 
-function resolveExecutablePath(env, fsLike = fs) {
-  if (env.MANA_BROWSER_EXECUTABLE_PATH) {
-    return env.MANA_BROWSER_EXECUTABLE_PATH;
-  }
-  return DEFAULT_EDGE_PATHS.find((p) => fsLike.existsSync(p)) || null;
+function resolveExecutablePath(env, fsLike = fs, platform = process.platform) {
+  return resolveBrowserExecutable(env, fsLike, platform);
 }
 
 // Module-level singleton -- one ongoing browser session shared across

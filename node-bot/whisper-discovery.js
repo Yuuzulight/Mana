@@ -9,10 +9,12 @@
 // disagreeing (see issue #123).
 const path = require("node:path");
 const { collectFilesRecursively } = require("./ai/local-ai");
+const { resolveBinaryName } = require("./utils/platform-adapter");
 
 function findWhisperBin(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
+  const platform = options.platform || process.platform;
   const toolsDir =
     options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
 
@@ -20,10 +22,12 @@ function findWhisperBin(options = {}) {
   if (env.WHISPER_BIN) {
     candidates.push(env.WHISPER_BIN);
   }
+  const whisperCli = resolveBinaryName("whisper-cli", platform);
+  const whisperMain = resolveBinaryName("main", platform);
   candidates.push(
-    path.join(toolsDir, "Release", "whisper-cli.exe"),
-    path.join(toolsDir, "whisper-cli.exe"),
-    path.join(toolsDir, "main.exe"),
+    path.join(toolsDir, "Release", whisperCli),
+    path.join(toolsDir, whisperCli),
+    path.join(toolsDir, whisperMain),
   );
 
   return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
