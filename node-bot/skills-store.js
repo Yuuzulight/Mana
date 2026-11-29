@@ -8,6 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const zlib = require("node:zlib");
+const crypto = require("node:crypto");
 const { resolveExecutable } = require("./ai/tool-risk");
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
@@ -1056,8 +1057,25 @@ function createSkillsStore(options = {}) {
   };
 }
 
+// Wave 1B #37: NVIDIA LLM-to-CPU-Code Skill Compilation verification.
+function verifyCompiledScript(codeOrBuffer, expectedSha256 = null) {
+  const code = String(codeOrBuffer || "");
+  if (!code.trim()) return { ok: false, error: "empty compiled script" };
+  const sha256 = crypto.createHash("sha256").update(code, "utf8").digest("hex");
+  if (expectedSha256 && sha256 !== String(expectedSha256).toLowerCase()) {
+    return { ok: false, sha256, error: "compiled script sha256 mismatch" };
+  }
+  try {
+    new vm.Script(`(async () => {\n${code}\n})()`, { filename: "compiled-skill.js" });
+    return { ok: true, sha256 };
+  } catch (e) {
+    return { ok: false, sha256, error: e.message || String(e) };
+  }
+}
+
 module.exports = {
   verifySkillScript,
+  verifyCompiledScript,
   createSkillsStore,
   parseSkillFile,
   serializeSkillFile,

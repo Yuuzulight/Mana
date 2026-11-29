@@ -9,6 +9,7 @@ const { createFileToolSource } = require('./file-creation-tool-source');
 const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
 const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
 const { hashStaticPrefix } = require("../prompt-composition-report");
+const { buildDeferredToolPolicy } = require("./tool-source");
 
 function createChatReply(context) {
 function buildScreenAwarePrompt(transcript, screenText, marketText = "") {
@@ -986,7 +987,12 @@ async function buildAssistantReply(
           // #1158: files whose full path I write in my own chat message are
           // the ones her browser may upload (never ones she picks herself).
           if (userChat) context.browserAutomationPlugin.offerFilesFromMessage(transcript);
-          let mergedToolPolicy = await context.buildToolPolicy(context.activeToolPolicy, [
+          const deferredEnabled = String((context.deps.env || process.env).MANA_DEFERRED_TOOLS ?? "1") !== "0";
+          const corePrefixes = (mode === "coding" || mode === "developer") ? ["coding__", "session_goal__"] : ["session_goal__"];
+          const policyComposer = deferredEnabled && context.buildToolPolicy === require("./tool-source").buildToolPolicy
+            ? (base, srcs) => buildDeferredToolPolicy(base, srcs, { queryText: transcript, corePrefixes, enabled: true })
+            : context.buildToolPolicy;
+          let mergedToolPolicy = await policyComposer(context.activeToolPolicy, [
             context.activeMcpClientRegistry,
             context.createMemoryToolSource({
               acpMemoryStore: context.acpMemoryStore,
@@ -1066,7 +1072,7 @@ async function buildAssistantReply(
             // already backs the /editors/* admin routes, just stops short
             // of ever calling approveEditProposal.
             // #787: approvalGate enables coding__run_tests (asks first).
-            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit }),
+            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit, includeAciTools: true }),
             ...(context.isPluginEnabled(context.browserAutomationPlugin, context.activePluginSettingsStore)
               ? [context.activeBrowserAutomationToolSource.forSession?.(sessionId) || context.activeBrowserAutomationToolSource]
               : []),

@@ -117,4 +117,35 @@ function createPostDeployEval({ lifecycle, repoRoot, stateFile, blocked, notify 
   return { maybeRun, running: () => running !== null };
 }
 
-module.exports = { createPostDeployEval, latestBaseline };
+const DURABILITY_THRESHOLD = 0.925;
+
+// Wave 1B #34: DuetBench-2 mandatory durability gate. Fails closed if passRate
+// falls below 92.5% OR any regression is present.
+function evaluateDurabilityGate({ passRate, regressions = [], threshold = DURABILITY_THRESHOLD } = {}) {
+  const rate = Number(passRate);
+  const regList = Array.isArray(regressions) ? regressions : [];
+  if (!Number.isFinite(rate)) {
+    return { passed: false, holdState: "regressed", blockedReason: "missing or non-numeric passRate", passRate: null, regressions: regList };
+  }
+  if (regList.length > 0) {
+    return {
+      passed: false,
+      holdState: "regressed",
+      blockedReason: `detected ${regList.length} regression(s): ${regList.slice(0, 3).join("; ")}`,
+      passRate: rate,
+      regressions: regList,
+    };
+  }
+  if (rate < threshold) {
+    return {
+      passed: false,
+      holdState: "regressed",
+      blockedReason: `passRate ${(rate * 100).toFixed(1)}% below ${(threshold * 100).toFixed(1)}% DuetBench-2 threshold`,
+      passRate: rate,
+      regressions: regList,
+    };
+  }
+  return { passed: true, holdState: null, blockedReason: null, passRate: rate, regressions: regList };
+}
+
+module.exports = { createPostDeployEval, latestBaseline, evaluateDurabilityGate, DURABILITY_THRESHOLD };
