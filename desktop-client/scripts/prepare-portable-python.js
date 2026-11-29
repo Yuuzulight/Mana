@@ -138,7 +138,10 @@ async function buildAt(name, cfg, dir) {
   console.log(`[${name}] downloading embeddable Python ${PY_VERSION}...`);
   const zipPath = path.join(dir, '_embed.zip');
   await download(EMBED_URL, zipPath);
-  run('powershell', ['-NoProfile', '-Command', `Expand-Archive -Path '${zipPath}' -DestinationPath '${dir}' -Force`]);
+  // Windows' built-in bsdtar supports ZIP and reports extraction failures
+  // via its exit code. Expand-Archive can emit a non-terminating error.
+  const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  run(tar, ['-xf', zipPath, '-C', dir]);
   fs.unlinkSync(zipPath);
 
   // The embeddable distro ships with `import site` commented out in its
@@ -146,6 +149,7 @@ async function buildAt(name, cfg, dir) {
   // and (b) blocks pip from working. Also spell out Lib/site-packages
   // explicitly rather than relying on site.py to infer it.
   const pthFile = fs.readdirSync(dir).find((f) => f.endsWith('._pth'));
+  if (!pthFile) throw new Error(`[${name}] embedded Python archive is missing its ._pth file`);
   const pthPath = path.join(dir, pthFile);
   let pth = fs.readFileSync(pthPath, 'utf8').replace('#import site', 'import site');
   if (!pth.includes('Lib\\site-packages')) pth += '\nLib\\site-packages\n';
