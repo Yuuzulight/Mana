@@ -44,7 +44,6 @@ Released on 29 November 2026 for Windows 10/11 (x64).
 - Native installer and portable distribution, with Velopack delta updates.
 - Guided first-run setup for local models, voice services and Live2D avatar imports.
 - Per-monitor high-DPI scaling.
-- Completed 85-item Frontier Upgrade & Benchmark Program, with 52 adopted improvements covering inference, memory retrieval, tool discovery, speech stability and reactive avatar physics.
 
 **[Download Mana](https://github.com/Yuuzulight/Mana/releases/latest)** · [Release changelog](CHANGELOG.md) · [Frontier upgrade ledger](docs/evals/master-upgrade-ledger.md)
 
