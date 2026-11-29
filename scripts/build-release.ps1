@@ -59,18 +59,41 @@ dotnet publish $launcherProject `
     --nologo
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)." }
 
-# 3. Bundle portable Node binary into stage\node_bin\node.exe.
+# 3. Bundle portable Node binary (matching requested major version) into stage\node_bin\node.exe.
 $stageNodeBin = Join-Path $stageDir 'node_bin'
 New-Item -ItemType Directory -Path $stageNodeBin -Force | Out-Null
+$targetMajor = ($NodeVersion -split '\.')[0]
 $existingNode = Join-Path $repoRoot 'node-bin\node.exe'
-if (-not (Test-Path -LiteralPath $existingNode)) {
-    $fetchNodeScript = Join-Path $repoRoot 'scripts\fetch_node_bin.ps1'
-    $arch = if ($Runtime -eq 'win-arm64') { 'arm64' } else { 'x64' }
-    Write-Host "[build-release] Fetching portable Node v$NodeVersion ($arch)..."
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $fetchNodeScript -Version $NodeVersion -Arch $arch -Force
-    if ($LASTEXITCODE -ne 0) { throw "fetch_node_bin.ps1 failed ($LASTEXITCODE)." }
+$cachedNode = Join-Path $repoRoot "tmp\release-node-$Runtime\node.exe"
+$selectedNode = $null
+foreach ($candidateNode in @($existingNode, $cachedNode)) {
+    if (Test-Path -LiteralPath $candidateNode) {
+        $ver = (& $candidateNode -v 2>$null | Out-String).Trim()
+        if ($ver -match "^v$targetMajor\.") {
+            $selectedNode = $candidateNode
+            break
+        }
+    }
 }
-Copy-Item -LiteralPath $existingNode -Destination (Join-Path $stageNodeBin 'node.exe') -Force
+if (-not $selectedNode) {
+    $arch = if ($Runtime -eq 'win-arm64') { 'arm64' } else { 'x64' }
+    $fileName = "node-v$NodeVersion-win-$arch.zip"
+    $nodeUrl = "https://nodejs.org/dist/v$NodeVersion/$fileName"
+    $nodeCacheDir = Join-Path $repoRoot "tmp\release-node-$Runtime"
+    $tmpNodeZip = Join-Path $repoRoot "tmp\$fileName"
+    New-Item -ItemType Directory -Path $nodeCacheDir -Force | Out-Null
+    Write-Host "[build-release] Downloading portable Node v$NodeVersion ($arch)..."
+    Invoke-WebRequest -Uri $nodeUrl -OutFile $tmpNodeZip -UseBasicParsing
+    $extractTmp = Join-Path $repoRoot "tmp\node-extract-$Runtime"
+    if (Test-Path -LiteralPath $extractTmp) { Remove-Item -LiteralPath $extractTmp -Recurse -Force }
+    Expand-Archive -LiteralPath $tmpNodeZip -DestinationPath $extractTmp -Force
+    $extractedExe = Get-ChildItem -LiteralPath $extractTmp -Recurse -Filter 'node.exe' | Select-Object -First 1
+    if (-not $extractedExe) { throw "Could not find node.exe inside $fileName" }
+    Copy-Item -LiteralPath $extractedExe.FullName -Destination (Join-Path $nodeCacheDir 'node.exe') -Force
+    Remove-Item -LiteralPath $extractTmp, $tmpNodeZip -Recurse -Force -ErrorAction SilentlyContinue
+    $selectedNode = Join-Path $nodeCacheDir 'node.exe'
+}
+Copy-Item -LiteralPath $selectedNode -Destination (Join-Path $stageNodeBin 'node.exe') -Force
 
 function Copy-FilteredTree {
     param(
@@ -139,6 +162,10 @@ foreach ($f in @('kokoro_service.py', 'requirements.txt')) {
 
 New-Item -ItemType Directory -Path (Join-Path $stageDir 'tools\qwen3-tts') -Force | Out-Null
 foreach ($pair in @(
+    @('tools\arcana.lock.json', 'tools\arcana.lock.json'),
+    @('tools\read-accessibility-tree.ps1', 'tools\read-accessibility-tree.ps1'),
+    @('tools\retriever_service.py', 'tools\retriever_service.py'),
+    @('tools\retriever.py', 'tools\retriever.py'),
     @('tools\qwen3tts_service.py', 'tools\qwen3tts_service.py'),
     @('tools\qwen3-tts\requirements.txt', 'tools\qwen3-tts\requirements.txt')
 )) {

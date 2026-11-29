@@ -9,6 +9,19 @@ it at a release level until now. Earlier work isn't reconstructed
 retroactively; `0.1.0` below is a short baseline description, not a full
 accounting.
 
+## [1.0.0] - 2026-11-29
+
+First public Windows release (`v1.0.0`), bringing standalone packaging, guided onboarding, and the completed 85-item Frontier Upgrade & Benchmark Program to `windows-native-launcher` and `node-bot`.
+
+### Added
+- **Standalone Native Installer & Delta Auto-Updater (`#692`):** Packaged `windows-native-launcher` (self-contained .NET 10 `win-x64` + Folio host + portable Node 22 + `node-bot` + `plugins`) with Velopack (`scripts/build-release.ps1`, `.github/workflows/release.yml`), cleanly separating read-only app binaries from `%LOCALAPPDATA%\Mana` user state (`ManaPaths.cs`, `VelopackUpdateService.cs`).
+- **Native First-Run Setup Wizard & Guided DeepSeek-chan Live2D ZIP Import:** `FirstRunWizardForm` + `Live2DZipImporter` verify local GGUF/Whisper/TTS setup, import proprietary `Live2DCubismCore.dll` / SDK ZIPs under Live2D's terms, and accept drag-and-drop **DeepSeek-chan (大肥鱼)** Live2D ZIP archives directly into `%LOCALAPPDATA%\Mana\avatars` with automatic UTF-8 expression preset wiring (`IDLE`, `爱心眼`, `流泪`, `黑脸`, `屑屑眼`, `EyeSmile`) and creator attribution (`神宫凉子`, `霓虹猫_NeonNeko`).
+- **Completed 85-Item Frontier Upgrade Program (`docs/evals/master-upgrade-ledger.md`):** `52 ADOPTED` upgrades across prompt caching, `q4_0` KV compression, `ngram-simple` speculative decoding, deferred tool discovery, Self-RAG gating, hybrid lexical/vector/Hebbian recall, `Qwen3-TTS 0.6B` EOS-collapse guard (`0.00%` EN WER / `0.00%` JA CER), and Live2D reactive Sakuga physics.
+
+### Changed / Fixed
+- **Per-Monitor V2 High-DPI Scaling:** Enabled `HighDpiMode.PerMonitorV2` in `app.manifest` and `Program.cs` alongside `AutoScaleMode.Dpi` across primary launcher dialogs.
+- **AGPL-3.0 Installer Exclusion & Security Hygiene (`#363`):** Excluded AGPL-3.0 `tools/searxng` from packaged installers, retired `tools/cosyvoice/requirements.txt`, updated npm lockfiles (`0` production vulnerabilities), and removed retired `CosyVoice3` UI options.
+
 ## [Unreleased]
 
 - Fixed semantic session search never working (issue #263): `node-bot/.npmrc`'s

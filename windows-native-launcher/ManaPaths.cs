@@ -131,6 +131,7 @@ internal static class ManaPaths
             ["MANA_TALK_BUDGET_DIR"] = dataRoot,
             ["MANA_PLUGIN_SETTINGS_DIR"] = dataRoot,
             ["MANA_PROJECTS_DIR"] = Path.Combine(dataRoot, "projects"),
+            ["MANA_MODEL_SETTINGS_DIR"] = dataRoot,
             ["MANA_USER_DATA_DIR"] = userDataRoot,
         };
     }

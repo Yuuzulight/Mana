@@ -109,6 +109,7 @@ public class ManaPathsTests : IDisposable
         Assert.Equal(dataRoot, env["MANA_TALK_BUDGET_DIR"]);
         Assert.Equal(dataRoot, env["MANA_PLUGIN_SETTINGS_DIR"]);
         Assert.Equal(Path.Combine(dataRoot, "projects"), env["MANA_PROJECTS_DIR"]);
+        Assert.Equal(dataRoot, env["MANA_MODEL_SETTINGS_DIR"]);
     }
 
     [Fact]

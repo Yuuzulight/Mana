@@ -1,86 +1,35 @@
-Developer Preview - Mana v0.2.0
+# Mana v1.0.0
 
-Label: Developer Preview
+First public release of **Mana** — a local-first Windows AI companion built around the C#/.NET 10 WinForms native launcher (`windows-native-launcher`) and local Node.js backend (`node-bot`).
 
-SHA256 (Mana Setup 0.2.0.exe): 30c214af9520f6f3273a0aa8e6c8cc1d73859596417922e916937f9c6943cbc5
+## Install (Windows 10/11 x64)
 
-Short install & test instructions
+1. Download **`Mana-win-Setup.exe`** (Velopack installer with delta auto-updates) or **`Mana-1.0.0-win-x64-portable.zip`** from this release.
+2. *(Recommended)* Verify the SHA-256 hash against `SHA256SUMS.txt`:
+   ```powershell
+   Get-FileHash .\Mana-win-Setup.exe -Algorithm SHA256
+   ```
+3. **Unsigned installer notice:** This release is **not code-signed**, so Windows SmartScreen will show *"Windows protected your PC — Unknown Publisher"*. Click **More info → Run anyway** to install and launch.
+4. Launch **Mana** — user data, settings (`mana.env`), chat history, memory, models, and avatars are stored under `%LOCALAPPDATA%\Mana\` so updates preserve your data.
 
-1) Standalone installer (recommended)
-   - Download "Mana Setup 0.2.0.exe" from this release's assets.
-   - Verify the SHA256 checksum above matches the downloaded file, then run
-     the installer on a Windows 10/11 machine.
-   - Launch Mana from the Start menu or Desktop shortcut. This build bundles
-     a Node runtime and should start the local backend automatically without
-     requiring Node.js on the target machine.
+## First-Run Setup Wizard & DeepSeek-chan Live2D Avatar
 
-2) Manual setup (if not using the standalone installer)
-   - Install Node.js v18 (LTS) and ensure `node` is on PATH.
-   - From the repo: `cd node-bot && npm ci` then `cd ../desktop-client && npm ci`
-   - Start the app in dev: `cd desktop-client && npm start`
-   - Or `tools\setup-mana.ps1` automates npm installs, `.env` scaffolding,
-     and a doctor report across all three subprojects.
+On first launch (or anytime via **Tray → Maintenance → Setup wizard...**):
 
-Quick smoke test
+1. **Local AI & Voice:** Scan your PC for `.gguf` models or choose your local GGUF file (and place/verify Whisper binaries + local TTS: `Qwen3-TTS 0.6B` on CUDA GPUs or `Kokoro` fallback).
+2. **Live2D Cubism Core (optional):** Live2D Cubism Core is proprietary and not bundled. Click **Open Live2D SDK Page** to download the official SDK under Live2D's terms, then drag-and-drop the SDK `.zip` or `Live2DCubismCore.dll` onto the wizard.
+3. **DeepSeek-chan Live2D Avatar (optional guided import):** Mana ships with a clean built-in PNG fallback and never redistributes third-party Live2D model files directly. Click **Open Creator Page (神宫凉子)** to fetch the free **DeepSeek-chan (大肥鱼)** model from its official release page, then import or drag-and-drop the `.zip` into the wizard. Mana automatically wires its animations and UTF-8 expression presets (`IDLE`, `爱心眼`, `流泪`, `黑脸`, `屑屑眼`, `EyeSmile`).
+   - *Model credits:* Art & rigging layers by **神宫凉子**; Live2D modeling by **霓虹猫_NeonNeko**.
 
-- On app start, confirm the status indicator shows the backend is running.
-- Press "Hold to Talk" and speak a short phrase.
-- Verify transcript appears and a reply is generated. If a reply is
-  returned, TTS should play, and the Live2D avatar (if the Cubism runtime
-  and a model are present — see below) should lip sync and react.
+## Highlights in v1.0.0
 
-What's new since v0.1.0-beta
+- **Standalone Native Installer & Delta Auto-Updater (`#692`):** Self-contained .NET 10 `win-x64` launcher + Folio artifact host + bundled portable Node 22 + `node-bot` packaged with Velopack, cleanly separated from `%LOCALAPPDATA%\Mana` user state.
+- **First-Run Setup Wizard & Guided DeepSeek-chan ZIP Import:** Zero-terminal onboarding with zip-slip validation and automatic expression preset wiring.
+- **Per-Monitor V2 High-DPI Scaling & UI Polish:** Sharp rendering across 100%–175%+ Windows displays, 9-group searchable Settings window (`#1426`), Soft Glass / Mana Night themes (`#1516`), conversation branching & editing (`#1322`), document attachments (`#1325`), and full data export/delete (`#1336`).
+- **Frontier AI, Memory & Voice Stack:** Prompt caching + `q4_0` KV cache compression, `ngram-simple` speculative decoding, deferred tool discovery, Self-RAG retrieval gate, hybrid lexical/vector/Hebbian memory recall, live `Qwen3-TTS 0.6B` EOS-collapse protection (`0.00%` EN WER / `0.00%` JA CER in bench), and Live2D reactive Sakuga physics.
+- **Licensing & Security Hygiene (`#363`):** Excluded AGPL-3.0 `tools/searxng` from packaged releases under Apache-2.0, retired legacy CosyVoice pins, updated npm/Python lockfiles (`0` npm runtime vulnerabilities).
 
-- Built-in Live2D avatar with lip sync, emotion reactions, zoom framing,
-  and per-model tuning (`windows-launcher`), now also ported into this
-  installer-packaged desktop client — see "Avatar notice" below.
-- Silence-based voice endpointing, multilingual TTS with per-language voice
-  profiles, and spoken-text normalization for emoji/kaomoji/interjections.
-- GPT-SoVITS wired as an opt-in trial voice-cloning provider.
-- Self-hosted web search/wiki/page-reading via a local SearXNG instance.
-- Persistent llama-server runtime (replacing spawn-per-request calls) and
-  hourly, hash-skipping background memory indexing.
-- Local vision support (screen/image description via a local Qwen2.5-VL
-  model).
-- Relicensed the code from PolyForm Noncommercial to Apache License 2.0.
-- A setup automation script (`tools\setup-mana.ps1`) for first-run npm
-  installs, `.env` scaffolding, and a doctor report.
+## Known Notes
 
-Full detail: see CHANGELOG.md's [0.2.0] entry.
-
-Avatar notice
-
-The Live2D avatar bundled in this build renders a **temporary testing
-placeholder model**, not Mana's final avatar. Its character design rights
-belong to miHoYo/HoYoverse (see `desktop-client/AVATAR_NOTICE.md` in the
-repo). It is not included in this installer's `resources` — the avatar
-falls back gracefully to the existing PNG sprite UI unless you separately
-fetch the Cubism runtime and place a model, per
-`docs/live2d_avatar_setup.md`. A 3D model option is planned as a future
-alternative avatar format.
-
-Known issues & caveats
-
-- Developer Preview: this is an early release for developers and testers.
-  Expect rough edges and manual setup steps for models/binaries not
-  bundled in the installer.
-- Code signing: the installer is unsigned. Unsigned installers may trigger
-  Windows SmartScreen warnings — this is expected for a preview build.
-- Models & large binaries: this repo/installer does not include model
-  weights (LLAMA, GGUF, whisper models) or some native bindings. Download
-  those separately as documented in THIRD_PARTY.md and BUILD_DESKTOP.md.
-- Antivirus / SmartScreen: some AV/SmartScreen products may flag unsigned
-  installers or executables — expected for preview builds.
-- Artwork: sprites/images in `sprites/` and any Live2D avatar model files
-  are proprietary and are NOT licensed under Apache-2.0; see
-  LICENSE-ARTWORK. The bundled testing avatar model is additionally a
-  third-party placeholder — see the avatar notice above.
-- FAISS/native bindings: if FAISS or other native bindings are not present
-  on the target, the server falls back to JS/JSON adapters (functional but
-  slower).
-
-Contact / Feedback
-
-- Report issues on GitHub Issues (use the "Contribution request" template
-  for contribution proposals).
-- For CLA or contributor inquiries, contact: yuuzulight@gmail.com
+- **Unsigned binaries:** Expect Windows SmartScreen prompts on install and updates until a code-signing certificate is added.
+- **Model weights & optional Python extras:** GGUF LLM weights, Whisper binaries/models, and optional Python CUDA TTS virtual environments are downloaded separately by the user to keep the installer lightweight (~500 MB) and license-clean.

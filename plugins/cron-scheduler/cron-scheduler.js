@@ -75,7 +75,10 @@ function computeNextRun(schedule, nowMs) {
 
 function createCronScheduler(options = {}) {
   const dataDir =
-    options.dataDir || path.join(__dirname, "..", "..", "node-bot", "data", "cron-scheduler");
+    options.dataDir ||
+    (process.env.MANA_USER_DATA_DIR
+      ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "cron-scheduler")
+      : path.join(__dirname, "..", "..", "node-bot", "data", "cron-scheduler"));
   const jobsPath = path.join(dataDir, "jobs.json");
   const now = options.now || (() => Date.now());
   const makeId = options.makeId || (() => crypto.randomUUID());

@@ -32,7 +32,7 @@
 
 Talking to a cloud AI assistant means handing your voice, your screen, and every conversation to someone else's servers. Character platforms and cloud VTuber stacks get you a voice and a face, but the moment their servers go down or the subscription lapses, so does the companion. Mana takes the other path: transcription, replies, TTS, memory, and screen awareness all run on your own Windows PC, so the assistant is actually yours — it works offline, it doesn't meter you, and nothing you say to it leaves the machine unless you explicitly turn that on.
 
-Mana is a personal project: it's built for one Windows setup, with local models by default, clear setup checks, and optional companion features when you want phone access or avatar control. It's shared openly, and it's meant to grow into something other people can install. That's future work, not a promise.
+Mana is a local-first AI companion built for Windows, with local models by default, guided first-run setup checks, and optional companion features when you want phone access or avatar control.
 
 ### Why Mana?
 
@@ -68,7 +68,15 @@ https://github.com/user-attachments/assets/639fd9b4-3f1e-4a58-aa02-79b56572306c
 </p>
 <p align="center"><sub>The retired Electron launcher (left, kept as a fallback; see <a href="docs/legacy_launcher.md">the legacy launcher notes</a>) and desktop-client (right).</sub></p>
 
-## Quick Start
+## Install (Windows 10/11 — Recommended)
+
+Download **`Mana-win-Setup.exe`** (or **`Mana-1.0.0-win-x64-portable.zip`**) from [GitHub Releases](https://github.com/Yuuzulight/Mana/releases), verify against `SHA256SUMS.txt` if desired, and run it — no `.NET SDK`, `Node.js`, or `git` checkout required.
+
+> **Unsigned installer note:** Public releases are currently **unsigned**. When Windows SmartScreen shows *"Windows protected your PC"*, click **More info → Run anyway**.
+
+On first launch, Mana opens the **Setup Wizard** (also reachable via **Tray → Maintenance → Setup wizard...**) to help you pick a local `.gguf` model, import Live2D Cubism Core under Live2D's terms, and optionally import the **DeepSeek-chan (大肥鱼)** Live2D avatar ZIP directly from its creator's official page (*Art: 神宫凉子, Live2D: 霓虹猫_NeonNeko*). User settings and data live safely in `%LOCALAPPDATA%\Mana\`.
+
+## Quick Start (Build From Source)
 
 The current supported path is the native Windows launcher plus the local Node backend. Run these from the repo root, wherever you cloned it:
 
@@ -91,7 +99,7 @@ For the full setup flow, including model paths, Whisper, TTS services, gaming mo
 - **Local AI by default**: Mana uses local `llama.cpp` models unless remote AI is explicitly enabled. See [Model Stack](#model-stack).
 - **Voice loop**: she answers everything while she's listening, no wake word. Settings > Voice > Wake word brings it back: say `Mana` or `wake up` once, then keep talking.
 - **Voice barge-in**: interrupt Mana mid-reply with a hotkey or just by talking over her, on by default. See [docs/roadmap/issue-219-voice-barge-in.md](docs/roadmap/issue-219-voice-barge-in.md).
-- **Local transcription and speech output**: audio goes through `whisper.cpp`, and replies are spoken locally. Fish Speech is the default TTS provider; see [docs/fish_speech_tts.md](docs/fish_speech_tts.md).
+- **Local transcription and speech output**: audio goes through `whisper.cpp`, and replies are spoken locally (`Qwen3-TTS 0.6B` on CUDA GPUs, `Kokoro` fallback, or optional Fish Speech / GPT-SoVITS; see [docs/qwen3_tts.md](docs/qwen3_tts.md)).
 - **Screen text awareness**: after Mana is awake, the launcher can capture the primary display and read the text on it locally.
 - **Look-at-my-screen hotkey**: press `Ctrl+Alt+Shift+M` (remappable in Settings > Hotkeys) to have Mana describe the screen and speak the answer. See [docs/vision_setup.md](docs/vision_setup.md).
 - **Desktop avatar support**: Mana emotes through a built-in Live2D avatar with lip sync and emotion reactions. See [docs/live2d_avatar_setup.md](docs/live2d_avatar_setup.md).
@@ -150,7 +158,7 @@ These are the variables most setups change. [`node-bot/.env.sample`](node-bot/.e
 | `LLAMA_BIN` | Path to the `llama.cpp` binary used for local replies |
 | `LLAMA_MODEL` | Path to the active GGUF model; unset, Mana picks one from [Model Stack](#model-stack) |
 | `WHISPER_BIN` / `WHISPER_MODEL` | Path to the `whisper.cpp` binary and its model |
-| `TTS_PROVIDER` | TTS backend: `fish` (default), `kokoro`, `gpt-sovits`, or `qwen3tts` |
+| `TTS_PROVIDER` | TTS backend: auto (`qwen3tts` / `kokoro`), `qwen3tts`, `fish`, `kokoro`, or `gpt_sovits` |
 | `MANA_ALLOW_REMOTE_AI` | Set to `1` to opt into remote AI; unset or `0` keeps everything local |
 | `OPENAI_API_KEY` | Remote AI key, ignored unless `MANA_ALLOW_REMOTE_AI=1` |
 | `MANA_BIND_HOST` | Address the backend listens on; loopback only by default. Read the note in `.env.sample` before changing it |
@@ -223,9 +231,8 @@ Common troubleshooting:
 - [Live2D avatar setup](docs/live2d_avatar_setup.md): built-in VTuber avatar with lip sync.
 - [VTube Studio setup](docs/vtube_studio_setup.md): avatar hotkeys and reactions.
 - [GPT-SoVITS setup](docs/gpt_sovits_setup.md): trial anime-style voice-cloning provider.
-- [Qwen3-TTS](docs/qwen3_tts.md): lighter voice-cloning provider (`TTS_PROVIDER=qwen3tts`).
-- [CosyVoice3](docs/cosyvoice3_tts.md): voice-cloning provider (`TTS_PROVIDER=cosyvoice3`); Settings > Voice swaps between it and Qwen3-TTS.
-- [Fish Speech TTS](docs/fish_speech_tts.md): the default speech provider.
+- [Qwen3-TTS](docs/qwen3_tts.md): primary local CUDA voice provider (`TTS_PROVIDER=qwen3tts`).
+- [Fish Speech TTS](docs/fish_speech_tts.md): optional high-expressiveness speech provider.
 - [Market analysis helper](docs/market_analysis_helper.md): stock-market helper setup.
 - [Vision setup](docs/vision_setup.md): local image understanding with a vision GGUF.
 - [Web access setup](docs/web_access_setup.md): local search (SearXNG), wiki lookups, and page reading.
