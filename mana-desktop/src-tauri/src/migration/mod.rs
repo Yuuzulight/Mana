@@ -381,4 +381,44 @@ mod tests {
         assert!(restore_dir.join("v2-settings.json").is_file());
         assert!(restore_dir.join("node-bot-data").join("facts.json").is_file());
     }
+
+    #[test]
+    fn maps_all_real_v1_settings_fields_non_destructively() {
+        let tmp = TempDir::new().unwrap();
+        let data_dir = tmp.path().join("Mana");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let v1_path = data_dir.join("native-launcher-settings.json");
+        std::fs::write(
+            &v1_path,
+            r#"{
+                "BackendBaseUrl": "http://127.0.0.1:5005",
+                "OverlayFraming": "upperHalf",
+                "OverlayScale": 1.5,
+                "AvatarLeft": 1994,
+                "AvatarTop": 1143,
+                "GamingModeDetection": true,
+                "HoldSpeechDuringAudio": true,
+                "RailTool": "artifacts",
+                "SettingsGroup": "models",
+                "SeenChats": {"abc": "2026-11-10T18:12:50.769Z"},
+                "FirstRunWizardDismissed": false
+            }"#,
+        )
+        .unwrap();
+        let v2_path = data_dir.join("v2-settings.json");
+        let res = run_v1_to_v2_migration(&data_dir, &v1_path, &v2_path);
+        assert!(res.success);
+
+        let loaded = ManaSettings::load(&v2_path);
+        assert_eq!(loaded.overlay_framing, "upperHalf");
+        assert!((loaded.overlay_scale - 1.5).abs() < 0.01);
+        assert_eq!(loaded.avatar_left, Some(1994));
+        assert_eq!(loaded.avatar_top, Some(1143));
+        assert!(loaded.gaming_mode_detection);
+        assert!(loaded.hold_speech_during_audio);
+        assert_eq!(loaded.rail_tool.as_deref(), Some("artifacts"));
+        assert_eq!(loaded.settings_group, "models");
+        assert_eq!(loaded.seen_chats.get("abc").map(String::as_str), Some("2026-11-10T18:12:50.769Z"));
+        assert!(!loaded.first_run_wizard_dismissed);
+    }
 }

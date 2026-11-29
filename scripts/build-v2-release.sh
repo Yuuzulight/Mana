@@ -40,5 +40,9 @@ OS_TAG="$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m)"
 tar -czf "$OUT_DIR/Mana-2.0.0-backend-$OS_TAG.tar.gz" -C "$STAGE_DIR" .
 
 cd "$OUT_DIR"
-shasum -a 256 * 2>/dev/null || sha256sum * > SHA256SUMS.txt
+if command -v shasum >/dev/null 2>&1; then
+  shasum -a 256 * > SHA256SUMS.txt
+else
+  sha256sum * > SHA256SUMS.txt
+fi
 echo "[build-v2-release] Artifacts written to $OUT_DIR"

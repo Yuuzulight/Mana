@@ -87,6 +87,13 @@ impl ManaPaths {
         default_windows_or_os_v1_data_root().join("native-launcher-settings.json")
     }
 
+    pub fn migration_state_dir(&self) -> PathBuf {
+        self.v2_settings_path()
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| self.user_data_dir.clone())
+    }
+
     pub fn user_avatars_dir(&self) -> PathBuf {
         if self.is_installed {
             self.user_data_dir.join("avatars")

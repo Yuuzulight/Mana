@@ -59,7 +59,7 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
           - label: macOS Intel
-            os: macos-13
+            os: macos-latest
             target: x86_64-apple-darwin
           - label: Linux x64 (WebKitGTK)
             os: ubuntu-22.04
@@ -90,7 +90,13 @@ jobs:
           npm test
       - name: Run Rust unit tests
         working-directory: ./mana-desktop/src-tauri
-        run: cargo test --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "macOS" && "${{ matrix.target }}" == "x86_64-apple-darwin" && "$(uname -m)" == "arm64" ]]; then
+            cargo test --no-run --target ${{ matrix.target }}
+          else
+            cargo test --target ${{ matrix.target }}
+          fi
       - name: Verify Tauri release binary compiles
         working-directory: ./mana-desktop
         run: npx tauri build --no-bundle --target ${{ matrix.target }}

@@ -226,13 +226,16 @@ pub fn import_cubism_core_cmd(
 
 #[tauri::command]
 pub fn get_migration_status_cmd(state: State<'_, AppState>) -> MigrationStatus {
-    inspect_v1_migration_status(&state.paths.user_data_dir, &state.paths.v1_settings_path())
+    inspect_v1_migration_status(
+        &state.paths.migration_state_dir(),
+        &state.paths.v1_settings_path(),
+    )
 }
 
 #[tauri::command]
 pub fn run_v1_migration_cmd(state: State<'_, AppState>) -> MigrationResult {
     let res = run_v1_to_v2_migration(
-        &state.paths.user_data_dir,
+        &state.paths.migration_state_dir(),
         &state.paths.v1_settings_path(),
         &state.paths.v2_settings_path(),
     );

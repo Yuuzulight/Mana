@@ -20,7 +20,19 @@ use tauri::{http::Response, Manager, WindowEvent};
 pub fn run() {
     let root_dir = discover_root_directory();
     let paths = ManaPaths::resolve(&root_dir);
-    let settings = ManaSettings::load(&paths.v2_settings_path());
+    let v2_settings_path = paths.v2_settings_path();
+    let v1_settings_path = paths.v1_settings_path();
+    if !v2_settings_path.is_file() && v1_settings_path.is_file() {
+        let mig = migration::run_v1_to_v2_migration(
+            &paths.migration_state_dir(),
+            &v1_settings_path,
+            &v2_settings_path,
+        );
+        if !mig.success {
+            eprintln!("[mana-desktop] auto v1->v2 migration warning: {:?}", mig.error);
+        }
+    }
+    let settings = ManaSettings::load(&v2_settings_path);
     let services = Arc::new(ServiceManager::new(paths.clone(), &settings));
 
     let avatars_root = paths.user_avatars_dir();

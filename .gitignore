@@ -190,9 +190,11 @@ node-bot/runtime/arcana/
 # Verified Folio source and native build intermediates (not shipped).
 windows-native-launcher/.folio-build/
 
-# Standalone release packaging output and staging trees (scripts/build-release.ps1).
+# Standalone release packaging output and staging trees (scripts/build-release.ps1 & build-v2-release).
 release-artifacts/
+release-artifacts-v2/
 tmp/release-stage-*/
+tmp/v2-stage-*/
 
 # Mana v2.0.0 Tauri 2.x build outputs & relocated portable Python runtime
 /portable-python/

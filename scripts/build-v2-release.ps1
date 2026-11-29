@@ -32,12 +32,28 @@ try {
     Pop-Location
 }
 
-# 2. Stage portable Node.js 22 runtime
+# 2. Stage portable Node.js 22 runtime (strictly major >= 20 to match native addons)
+function Get-NodeMajor([string]$ExePath) {
+    if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) { return 0 }
+    try {
+        $ver = (& $ExePath --version 2>$null | Out-String).Trim().TrimStart('v', 'V')
+        return [int]($ver.Split('.')[0])
+    } catch {
+        return 0
+    }
+}
+
 $nodeBinDir = Join-Path $stageDir 'node_bin'
 New-Item -ItemType Directory -Path $nodeBinDir -Force | Out-Null
 $localNode = Join-Path $repoRoot 'node-bin\node.exe'
-if (Test-Path -LiteralPath $localNode) {
+$systemNodeCmd = Get-Command node -ErrorAction SilentlyContinue
+$systemNode = if ($systemNodeCmd) { $systemNodeCmd.Source } else { '' }
+$hostIsX64 = ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64')
+
+if (($archSlug -eq 'x64') -and $hostIsX64 -and ((Get-NodeMajor $localNode) -ge 20)) {
     Copy-Item -LiteralPath $localNode -Destination (Join-Path $nodeBinDir 'node.exe') -Force
+} elseif (($archSlug -eq 'x64') -and $hostIsX64 -and ((Get-NodeMajor $systemNode) -ge 20)) {
+    Copy-Item -LiteralPath $systemNode -Destination (Join-Path $nodeBinDir 'node.exe') -Force
 } else {
     $zipName = "node-v$NodeVersion-win-$archSlug.zip"
     $tmpZip = Join-Path $repoRoot "tmp\$zipName"
@@ -80,8 +96,13 @@ foreach ($forbidden in @(
 Set-Content -LiteralPath (Join-Path $stageDir '.installed') -Value '2.0.0' -NoNewline
 
 $tauriExe = Join-Path $desktopDir "src-tauri\target\$Target\release\mana-desktop.exe"
+if (-not (Test-Path -LiteralPath $tauriExe)) {
+    $tauriExe = Join-Path $desktopDir "src-tauri\target\release\mana-desktop.exe"
+}
 if (Test-Path -LiteralPath $tauriExe) {
     Copy-Item -LiteralPath $tauriExe -Destination (Join-Path $stageDir 'Mana.exe') -Force
+} else {
+    throw "Expected built binary not found at $tauriExe"
 }
 
 $bundleRoot = Join-Path $desktopDir "src-tauri\target\$Target\release\bundle"
