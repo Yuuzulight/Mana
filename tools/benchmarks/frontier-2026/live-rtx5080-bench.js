@@ -411,9 +411,12 @@ async function main() {
     },
   ];
 
+  const voiceQwen06bOnly = process.argv.includes("--voice-qwen06b-only");
   const llmResults = [];
-  for (const c of llmCases) {
-    llmResults.push(await runLlamaServerCase(c));
+  if (!voiceQwen06bOnly) {
+    for (const c of llmCases) {
+      llmResults.push(await runLlamaServerCase(c));
+    }
   }
 
   const wavTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-voice-shootout-"));
@@ -424,11 +427,11 @@ async function main() {
     { id: "ja2", language: "japanese", langCode: "ja", text: "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。" },
   ];
 
-  const voiceConfigs = [
+  const allVoiceConfigs = [
     {
       id: "qwen3_tts_0.6b",
       pythonBin: "D:\\Mana\\tools\\qwen3-tts\\.venv\\Scripts\\python.exe",
-      scriptPath: "D:\\Mana\\tools\\qwen3tts_service.py",
+      scriptPath: path.resolve(__dirname, "..", "..", "qwen3tts_service.py"),
       port: 15012,
       envVars: {
         QWEN3_TTS_URL: "http://127.0.0.1:15012",
@@ -440,7 +443,7 @@ async function main() {
     {
       id: "qwen3_tts_1.7b",
       pythonBin: "D:\\Mana\\tools\\qwen3-tts\\.venv\\Scripts\\python.exe",
-      scriptPath: "D:\\Mana\\tools\\qwen3tts_service.py",
+      scriptPath: path.resolve(__dirname, "..", "..", "qwen3tts_service.py"),
       port: 15012,
       envVars: {
         QWEN3_TTS_URL: "http://127.0.0.1:15012",
@@ -462,6 +465,7 @@ async function main() {
       },
     },
   ];
+  const voiceConfigs = voiceQwen06bOnly ? [allVoiceConfigs[0]] : allVoiceConfigs;
 
   const voiceResults = [];
   for (const vc of voiceConfigs) {
@@ -512,7 +516,10 @@ async function main() {
     llmResults,
     voiceResults,
   };
-  const outPath = path.join(__dirname, "results", "live-rtx5080-2026-11-29.json");
+  const outFile = voiceQwen06bOnly
+    ? "live-rtx5080-voice-verify-2026-11-29.json"
+    : "live-rtx5080-2026-11-29.json";
+  const outPath = path.join(__dirname, "results", outFile);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
 

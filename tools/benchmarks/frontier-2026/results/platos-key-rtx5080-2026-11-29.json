@@ -1,0 +1,28 @@
+{
+  "item": 25,
+  "device": "NVIDIA GeForce RTX 5080",
+  "model_a": {
+    "model": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "dim": 1024,
+    "load_ms": 15586.7,
+    "embed_ms": 5791.6
+  },
+  "model_b": {
+    "model": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "dim": 1536,
+    "load_ms": 7711.6,
+    "embed_ms": 413.1
+  },
+  "shared_dim": 1536,
+  "train_count": 28,
+  "val_count": 12,
+  "svd_ms": 7953.98,
+  "ortho_residual": 0.000149,
+  "train_mean_cosine_before": 0.0034,
+  "train_mean_cosine_after": 0.9163,
+  "val_mean_cosine_before": 0.0173,
+  "val_mean_cosine_after": 0.7835,
+  "val_top1_retrieval_before": 0.0833,
+  "val_top1_retrieval_after": 0.9167,
+  "stdlib_16d_sample_cos": 0.7576
+}

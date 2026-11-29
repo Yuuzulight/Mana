@@ -1054,6 +1054,7 @@ function createSelfWork(options = {}) {
       log(r, line);
       if (out.passed) {
         r.fromRemote = { label: tier.label, model: tier.model };
+        r.fallbackNote = line;
         fs.rmSync(patchFile, { force: true });
         return { reply: out.reply, kept: 1 };
       }
