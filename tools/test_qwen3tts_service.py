@@ -95,6 +95,33 @@ def run():
     # #904: a real call on this process, so the ctypes signatures are
     # checked too (nothing to trim off Windows).
     assert svc.trim_working_set() is (os.name == "nt")
+
+    # Runaway greedy EOS guard: >max_reasonable_audio_sec retries once with do_sample=True
+    class RunawayTts:
+        def __init__(self, always_long=False):
+            self.calls = []
+            self.always_long = always_long
+
+        def generate_voice_clone(self, **kwargs):
+            self.calls.append(kwargs)
+            if not kwargs["do_sample"] or self.always_long:
+                return [np.zeros(24000 * 60, dtype=np.float32)], 24000
+            return [np.zeros(24000 * 2, dtype=np.float32)], 24000
+
+    with mock.patch("torch.cuda.empty_cache"):
+        svc.model = RunawayTts(always_long=False)
+        res = client.post("/synthesize", json={"text": "Wait a second.", "language": "english"})
+        assert res.status_code == 200 and len(svc.model.calls) == 2
+        assert svc.model.calls[0]["do_sample"] is False and svc.model.calls[1]["do_sample"] is True
+        audio, sr = sf.read(io.BytesIO(res.content))
+        assert len(audio) == sr * 2
+
+        svc.model = RunawayTts(always_long=True)
+        res_trim = client.post("/synthesize", json={"text": "Wait a second.", "language": "english"})
+        assert res_trim.status_code == 200 and len(svc.model.calls) == 2
+        audio_trim, sr_trim = sf.read(io.BytesIO(res_trim.content))
+        assert len(audio_trim) == int(svc.max_reasonable_audio_sec("Wait a second.") * sr_trim)
+
     print("qwen3tts_service self-check passed")
 
 

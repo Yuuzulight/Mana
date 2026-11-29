@@ -103,6 +103,11 @@ def change_rate(audio, rate):
     return (np.fft.irfft(np.fft.rfft(audio), n) * (n / len(audio))).astype(np.float32)
 
 
+def max_reasonable_audio_sec(text: str) -> float:
+    """Upper bound on plausible speech duration for `text` to catch greedy EOS loops."""
+    return max(12.0, min(45.0, len(text.strip()) * 0.45 + 4.0))
+
+
 def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=None):
     """One clone generation -> WAV bytes. faster-qwen3-tts caches the encoded
     reference per (ref_audio, ref_text), so only the first call pays for it."""
@@ -116,7 +121,9 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         ref_audio = os.path.realpath(ref_audio)
         if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
-    with lock:
+    max_sec = max_reasonable_audio_sec(text)
+
+    def _run_once(do_sample: bool):
         try:
             wavs, sample_rate = tts.generate_voice_clone(
                 text=text,
@@ -127,13 +134,27 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
                 # audio codes into the decoder at every sentence boundary.
                 xvec_only=True,
                 non_streaming_mode=True,
-                do_sample=False,
+                do_sample=do_sample,
             )
+            audio_arr = np.concatenate([np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs])
+            return audio_arr, sample_rate
         finally:
             # Hand the generation's scratch VRAM back (peaks ~1 GB above
             # resident) instead of letting torch's caching allocator keep it.
             torch.cuda.empty_cache()
-    audio = np.concatenate([np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs])
+
+    with lock:
+        audio, sample_rate = _run_once(do_sample=False)
+        duration_sec = len(audio) / max(1, sample_rate)
+        if duration_sec > max_sec:
+            retry_audio, retry_rate = _run_once(do_sample=True)
+            retry_dur = len(retry_audio) / max(1, retry_rate)
+            if retry_dur < duration_sec:
+                audio, sample_rate = retry_audio, retry_rate
+                duration_sec = retry_dur
+        if duration_sec > max_sec:
+            audio = audio[: int(max_sec * sample_rate)]
+
     audio = change_rate(audio, EMOTION_RATES.get(emotion, 1.0))
     buffer = io.BytesIO()
     sf.write(buffer, audio, sample_rate, format="WAV")

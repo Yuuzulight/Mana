@@ -470,9 +470,9 @@ internal sealed class ChatBubblesForm : Form
     // minimized, and itself the top window at one of five points across it.
     // ponytail: sampled, so a window covered except for a sliver may count
     // as covered; a region test (GetWindowRgn/DWM) if that ever misfires.
-    internal static bool InView(Form form)
+    internal static bool InView(Form? form)
     {
-        if (!form.Visible || form.WindowState == FormWindowState.Minimized || !form.IsHandleCreated)
+        if (form is null || !form.Visible || form.WindowState == FormWindowState.Minimized || !form.IsHandleCreated)
         {
             return false;
         }

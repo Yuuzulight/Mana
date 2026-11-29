@@ -64,7 +64,7 @@ const DOMAIN_INTENT_RULES = [
   { prefix: "browser__", pattern: /\b(browser|webpage|website|url|http|click|navigate|tab|scrape|search the web)\b/i },
   { prefix: "git__", pattern: /\b(git|github|branch|commit|pull request|pr\b|diff|merge)\b/i },
   { prefix: "github__", pattern: /\b(github|issue|pull request|pr\b)\b/i },
-  { prefix: "analysis__", pattern: /\b(python|plot|chart|graph|csv|spreadsheet|dataframe|analyze data|compute)\b/i },
+  { prefix: "analysis__", pattern: /\b(python|plot|chart|graph|csv|spreadsheet|dataframe|analyze data|compute|calculate|calculation|mean|average|median|stats|statistics|formula|math)\b/i },
   { prefix: "files__", pattern: /\b(create file|export|write file|generate pdf|docx)\b/i },
   { prefix: "snapshot__", pattern: /\b(snapshot|rollback|restore point|undo edit)\b/i },
   { prefix: "vision__", pattern: /\b(screen|screenshot|see my|camera|look at)\b/i },
