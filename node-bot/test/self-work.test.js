@@ -555,6 +555,19 @@ test("starts and ends are notices; the steps between aren't", async () => {
   assert.ok(events.some((e) => !e.notice && /Changed node-bot\/util\.js/.test(e.text)));
 });
 
+test("a no-change notice uses the run outcome instead of the model transcript", async () => {
+  const repos = makeRepos();
+  const notices = [];
+  const { sw } = selfWork(repos, {
+    calls: [],
+    answer: "Not done yet: coding__propose_edit never succeeded.\n<tool_call><function=selfwork_plan><parameter=steps>Internal plan</parameter></function></tool_call>",
+    onEvent: (run, text, notice) => notice && notices.push(text),
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(notices.at(-1), "I didn't end up changing anything for #7.");
+});
+
 // #1009: guardrail changes only through a run I flag, as a labelled draft.
 const loosenGuard = ["coding__propose_edit", { path: "node-bot/approval-gate.js", old_text: "// guard", new_text: "// guard, reworded" }];
 
@@ -1058,7 +1071,7 @@ test("#1247: with no attempt that finished, no PR, and the run says how each wen
   await sw.start(7);
   await sw._current().done;
 
-  assert.equal(sw.status().state, "not-done");
+  assert.equal(sw.status().state, "tests-failing");
   assert.match(sw.status().step, /None of my 2 attempts at #7 finished with its tests run and passing, so no PR \(attempt 1 didn't finish, 3 failing; attempt 2 didn't finish, 1 failing\)/);
   assert.equal(prCreate(ghCalls), undefined);
 });
@@ -1191,7 +1204,7 @@ test("#1213: she finishes only after three passes over her diff since her last e
   const seen = [];
   const reviewed = [];
   const addTest = ["coding__propose_edit", { path: "node-bot/test/util.test.js", new_text: "// add(2, 3) is 5\n" }];
-  const calls = [plan, fix, finish, ...reviews, addTest, finish, ...reviews, finish];
+  const calls = [plan, fix, finish, ...reviews, addTest, finish, ...reviews, runTests, finish];
   const { sw } = selfWork(repos, { calls, plans: false, seen, reviewEdit: async (p) => (reviewed.push(p), { verdict: "holds" }) });
   await sw.start(7);
   await sw._current().done;
@@ -1201,7 +1214,7 @@ test("#1213: she finishes only after three passes over her diff since her last e
   assert.match(results[3], /^Pass: correctness\. [\s\S]*Passes left: edge cases, scope\.[\s\S]*\+  return a \+ b;/);
   assert.match(results[7], /^Before you finish/, "her new test file needs reviewing again");
   assert.match(results[8], /\+\/\/ add\(2, 3\) is 5/, "a new file is in the diff");
-  assert.equal(JSON.parse(results[11]).finished, true);
+  assert.equal(JSON.parse(results[12]).finished, true);
   // The reviewer reads each changed file's whole diff, once, at the end.
   assert.deepEqual(reviewed.map((p) => p.relativePath).sort(), ["node-bot/test/util.test.js", "node-bot/util.js"]);
   assert.match(reviewed.find((p) => p.relativePath === "node-bot/util.js").diff, /-  return a - b;\n\+  return a \+ b;/);
@@ -1212,7 +1225,7 @@ test("MANA_SELF_WORK_REVIEW_PASSES=5 adds tests and regressions, and any edit st
   const seen = [];
   const fivePasses = [...reviews, ["self_work__review", { pass: "tests" }], ["self_work__review", { pass: "regressions" }]];
   const addTest = ["coding__propose_edit", { path: "node-bot/test/util.test.js", new_text: "// add(2, 3) is 5\n" }];
-  const calls = [plan, fix, finish, ...fivePasses.slice(0, 3), addTest, finish, ...fivePasses, finish];
+  const calls = [plan, fix, finish, ...fivePasses.slice(0, 3), addTest, finish, ...fivePasses, runTests, finish];
   const { sw } = selfWork(repos, {
     calls,
     plans: false,
@@ -1359,7 +1372,7 @@ test("#1420: re-reviewing after a fix is progress, so it can't make her stuck", 
   const seen = [];
   const addTest = ["coding__propose_edit", { path: "node-bot/test/util.test.js", new_text: "// add(2, 3) is 5\n" }];
   // Each repeat of a review is a call she's made before; with 6 repeat reads after it that was 9 steps without progress.
-  const calls = [plan, read, fix, ...reviews, addTest, ...reviews, ...Array(6).fill(read), finish];
+  const calls = [plan, read, fix, ...reviews, addTest, ...reviews, runTests, ...Array(6).fill(read), finish];
   const { sw } = selfWork(repos, { calls, plans: false, seen, reviewEdit: async () => ({ verdict: "holds" }) });
   await sw.start(7);
   await sw._current().done;
@@ -1367,6 +1380,76 @@ test("#1420: re-reviewing after a fix is progress, so it can't make her stuck", 
   assert.notEqual(sw.status().state, "stuck");
   assert.match(results[5], /That's every pass\. If your tests pass and there's nothing left to fix, call session_goal__finish now\./);
   assert.equal(JSON.parse(results.at(-1)).finished, true);
+});
+
+test("#1467: repeated identical inspection calls return a structured stall and next action", async () => {
+  const repos = makeRepos();
+  const seen = [];
+  const { sw } = selfWork(repos, {
+    calls: [plan, read, read, read],
+    plans: false,
+    seen,
+  });
+  await sw.start(7);
+  await sw._current().done;
+  const stalled = seen
+    .filter((s) => s.name === "self_work__read")
+    .map((s) => {
+      try { return JSON.parse(s.result); } catch { return null; }
+    })
+    .find((r) => r?.status === "stalled");
+  assert.ok(stalled);
+  assert.equal(stalled.error, "duplicate_action");
+  assert.equal(stalled.nextAction, "coding__propose_edit");
+  assert.equal(sw.status().agentPhase, "inspect");
+});
+
+test("#1467: finishing after an edit without a passing latest test is refused", async () => {
+  const repos = makeRepos();
+  const seen = [];
+  const { sw } = selfWork(repos, {
+    calls: [plan, fix, ...reviews, finish],
+    plans: false,
+    seen,
+  });
+  await sw.start(7);
+  await sw._current().done;
+  const finishCall = seen.find((s) => s.name === "session_goal__finish");
+  assert.match(finishCall.result, /run coding__run_tests/);
+  assert.equal(sw.status().state, "tests-failing");
+});
+
+test("#1467: edit and test results carry phase, progress and next-action feedback", async () => {
+  const repos = makeRepos();
+  const seen = [];
+  const { sw } = selfWork(repos, {
+    calls: [plan, fix, runTests, ...reviews, finish],
+    seen,
+  });
+  await sw.start(7);
+  await sw._current().done;
+  const editResult = JSON.parse(seen.find((s) => s.name === "coding__propose_edit").result);
+  const testResult = JSON.parse(seen.find((s) => s.name === "coding__run_tests").result);
+  assert.equal(editResult.feedback.phase, "edit");
+  assert.equal(editResult.feedback.nextAction, "coding__run_tests");
+  assert.equal(testResult.feedback.phase, "verify");
+  assert.equal(testResult.feedback.nextAction, "self_work__review");
+  assert.equal(sw.status().agentPhase, "finish");
+});
+
+test("#1467: a no-progress halt records why escalation should be considered", async () => {
+  const repos = makeRepos();
+  const seen = [];
+  const repeatedPlan = ["self_work__plan", { steps: ["inspect", "finish"] }];
+  const { sw } = selfWork(repos, {
+    calls: Array.from({ length: 11 }, () => repeatedPlan),
+    plans: false,
+    seen,
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(sw.status().state, "stuck");
+  assert.match(sw.status().escalationReason, /no progress/);
 });
 
 test("#1420: test/x.test.js without node-bot/ runs her test, unless the repo root has that file", async () => {
