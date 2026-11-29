@@ -1,0 +1,96 @@
+name: Mana v2.0.0 Cross-Platform CI
+
+on:
+  push:
+    branches: [feat/v2-tauri-migration, main]
+  pull_request:
+    branches: [feat/v2-tauri-migration, main]
+
+jobs:
+  node-cross-platform-and-frontier:
+    name: Node.js Cross-Platform & Frontier Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: node-bot/package-lock.json
+      - name: Install node-bot deps
+        working-directory: ./node-bot
+        run: npm ci --no-audit --no-fund
+      - name: Run Cross-Platform & Frontier Suites
+        working-directory: ./node-bot
+        run: |
+          node --test \
+            test/cross-platform-adapters.test.js \
+            test/prompt-cache-order.test.js \
+            test/wave1b-tools-state.test.js \
+            test/tool-negative-rejection.test.js \
+            test/wave1b2-harness.test.js \
+            test/wave1c-memory.test.js \
+            test/live2d-motion-generator.test.js \
+            test/sakuga-spring.test.js \
+            test/expression-tool-source.test.js \
+            test/wave3a-inference.test.js \
+            test/wave3b-learning-memory.test.js \
+            test/session-search-index.test.js \
+            test/memory-graph.test.js \
+            test/doctor.test.js \
+            test/admin-key.test.js \
+            test/local-only.test.js
+
+  tauri-desktop-matrix:
+    name: Tauri 2.x Build & Tests (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - label: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+          - label: macOS Intel
+            os: macos-13
+            target: x86_64-apple-darwin
+          - label: Linux x64 (WebKitGTK)
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: mana-desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: mana-desktop/src-tauri
+      - name: Install Linux WebKitGTK & audio deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsecret-1-dev
+      - name: Install frontend dependencies & run Vitest + build
+        working-directory: ./mana-desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          npm test
+      - name: Run Rust unit tests
+        working-directory: ./mana-desktop/src-tauri
+        run: cargo test --target ${{ matrix.target }}
+      - name: Verify Tauri release binary compiles
+        working-directory: ./mana-desktop
+        run: npx tauri build --no-bundle --target ${{ matrix.target }}
