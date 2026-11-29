@@ -112,6 +112,7 @@
   },
   "plugins": {
     "updater": {
+      "pubkey": "",
       "endpoints": [
         "https://github.com/Yuuzulight/Mana/releases/latest/download/latest.json"
       ]
