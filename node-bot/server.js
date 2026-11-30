@@ -133,7 +133,7 @@ const {
   createResearchJobStore,
   deepResearchCapability,
 } = require("./capabilities/deep-research-capability");
-const { backgroundTasksCapability, listBackgroundTasks } = require("./capabilities/background-tasks-capability");
+const { backgroundTasksCapability, createExternalTasks, listBackgroundTasks } = require("./capabilities/background-tasks-capability");
 const {
   backgroundMemoryCapability,
 } = require("./capabilities/background-memory-capability");
@@ -2834,6 +2834,8 @@ function registerRoutes(app, upload, deps = {}) {
       llama: llamaServerRuntime,
       llamaBuilds: deps.llamaBuilds || llamaBuilds,
       fishWarmup: () => ttsRuntime.getFishWarmupStatus(),
+      // #1569: jobs started outside Mana that report in.
+      externalTasks: createExternalTasks(),
     },
     // #1265: the cron scheduler's script jobs. folioUpdater is built
     // further down; the job only runs after startup.

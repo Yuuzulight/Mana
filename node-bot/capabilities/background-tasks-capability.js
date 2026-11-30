@@ -20,13 +20,17 @@
 // Sources come in as context.backgroundTaskSources (server.js); any of
 // them may be missing, and one that throws is left out of the list rather
 // than failing it.
+//
+// #1569: GET /background-tasks/events pushes the list as it changes, and
+// jobs started outside Mana report in with POST /background-tasks/external.
+const crypto = require("node:crypto");
 const rateLimit = require("express-rate-limit");
 const { cancelResearchJob } = require("./deep-research-capability");
 const { sanitizeDescription } = require("../ai/step-description");
 
 // server.js's app-wide limiter already covers these; a route-local one is
-// what CodeQL can see (same as memory-facts-capability.js). The panel polls
-// every 3 s, well under it.
+// what CodeQL can see (same as memory-facts-capability.js). Panels get pushes
+// (#1569) and only poll while those are down; reporters post per step.
 const backgroundTasksRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: Number(process.env.MANA_RATE_LIMIT_MAX || 300),
@@ -94,7 +98,168 @@ function researchSteps(job) {
   });
 }
 
+// #1569: long jobs started outside Mana (benchmarks, merge watchers) report
+// in with POST /background-tasks/external[/:id] (tools/mana-task.js). Kept
+// in memory: a backend restart forgets them until their next report. One
+// that names its pid fails once that process is gone; one without fails
+// after EXTERNAL_STALE_MS without a report. Ended ones stay listed for
+// EXTERNAL_KEEP_MS. Stop is cooperative: the reporter hears cancelRequested
+// on its next report and stops itself; Mana never kills it.
+const EXTERNAL_STALE_MS = 10 * 60 * 1000;
+const EXTERNAL_KEEP_MS = 60 * 60 * 1000;
+const EXTERNAL_STATUSES = new Set(["running", "waiting", "done", "failed"]);
+const STEP_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);
+
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+const text = (value, max) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+
+function createExternalTasks({ now = Date.now, isAlive = pidAlive } = {}) {
+  const jobs = new Map();
+  const open = (job) => job.status === "running" || job.status === "waiting";
+
+  function sweep(t) {
+    for (const [id, job] of jobs) {
+      if (!open(job)) {
+        if (t - job.endedAt > EXTERNAL_KEEP_MS) jobs.delete(id);
+      } else if (job.pid ? !isAlive(job.pid) : t - job.reportedAt > EXTERNAL_STALE_MS) {
+        Object.assign(job, {
+          status: "failed",
+          endedAt: t,
+          detail: job.pid ? "Its process exited without finishing" : "Stopped reporting",
+        });
+      }
+    }
+  }
+
+  // Create or update a job; returns it, or an error message.
+  function report(id, body = {}) {
+    const t = now();
+    let job = jobs.get(id);
+    if (!job) {
+      if (!text(body.title, 200)) return "title is required";
+      job = { id, status: "running", startedAt: t, cancelRequested: false };
+      jobs.set(id, job);
+    }
+    if (text(body.title, 200)) job.title = text(body.title, 200);
+    if (EXTERNAL_STATUSES.has(body.status)) {
+      const wasOpen = open(job);
+      job.status = body.status;
+      if (wasOpen && !open(job)) job.endedAt = t;
+      if (open(job)) job.endedAt = undefined;
+    }
+    if ("progress" in body) job.progress = progressOf(Number(body.progress?.done), Number(body.progress?.total), text(body.progress?.unit, 20));
+    if (Array.isArray(body.steps)) {
+      job.steps = body.steps
+        .slice(0, 30)
+        .map((s) => ({ title: text(s?.title, 120), status: STEP_STATUSES.has(s?.status) ? s.status : "pending" }))
+        .filter((s) => s.title);
+    }
+    if ("currentAction" in body) job.currentAction = text(body.currentAction, 300);
+    if ("detail" in body) job.detail = text(body.detail, 300);
+    if (Number.isInteger(body.pid) && body.pid > 0) job.pid = body.pid;
+    if (typeof body.cancellable === "boolean") job.cancellable = body.cancellable;
+    job.reportedAt = t;
+    return job;
+  }
+
+  function list() {
+    const t = now();
+    sweep(t);
+    return [...jobs.values()].map((job) => {
+      const running = job.status === "running";
+      return {
+        id: `external:${job.id}`,
+        kind: "external",
+        title: job.title,
+        status: job.status,
+        startedAt: iso(job.startedAt),
+        endedAt: iso(job.endedAt),
+        progress: job.progress,
+        etaSeconds: running && job.progress ? etaSeconds(job.startedAt, job.progress.done, job.progress.total, t) : undefined,
+        currentAction: running ? job.currentAction : undefined,
+        detail: open(job) && job.cancelRequested ? "Stopping..." : job.detail,
+        steps: job.steps?.length ? job.steps : undefined,
+        canCancel: open(job) && job.cancellable === true && !job.cancelRequested,
+      };
+    });
+  }
+
+  // true, false (ended, not stoppable, or already asked), or null (no such job).
+  function cancel(id) {
+    sweep(now());
+    const job = jobs.get(id);
+    if (!job) return null;
+    if (!open(job) || job.cancellable !== true || job.cancelRequested) return false;
+    job.cancelRequested = true;
+    return true;
+  }
+
+  return { report, list, cancel };
+}
+
+// #1569: the list pushed as NDJSON lines ({ tasks }) on
+// GET /background-tasks/events. One in-process check runs every checkMs
+// while anyone listens and sends when the list changed, ignoring what only
+// the clock moves (ETAs, countdowns); it also sends every refreshMs
+// regardless, so those still tick over and a dead connection shows up.
+const PUSH_CHECK_MS = 1000;
+const PUSH_REFRESH_MS = 15000;
+
+function changeKey(tasks) {
+  return JSON.stringify(tasks.map(({ etaSeconds: _eta, ...task }) => (task.progress?.unit === "ms" ? { ...task, progress: undefined } : task)));
+}
+
+function createTaskPush(list, { checkMs = PUSH_CHECK_MS, refreshMs = PUSH_REFRESH_MS, now = Date.now } = {}) {
+  const clients = new Set();
+  let timer;
+  let lastKey = "";
+  let sentAt = 0;
+
+  function check() {
+    const tasks = list();
+    const key = changeKey(tasks);
+    if (key === lastKey && now() - sentAt < refreshMs) return;
+    lastKey = key;
+    sentAt = now();
+    const line = `${JSON.stringify({ tasks })}\n`;
+    for (const res of clients) res.write(line);
+  }
+
+  return {
+    // A new listener gets the list now (so does everyone else; harmless).
+    add(res) {
+      clients.add(res);
+      lastKey = "";
+      check();
+      if (!timer) {
+        timer = setInterval(check, checkMs);
+        timer.unref?.();
+      }
+    },
+    remove(res) {
+      clients.delete(res);
+      if (clients.size === 0 && timer) {
+        clearInterval(timer);
+        timer = undefined;
+      }
+    },
+    check,
+  };
+}
+
 const collectors = {
+  external({ externalTasks }) {
+    return externalTasks ? externalTasks.list() : [];
+  },
+
   cron({ cron }, t) {
     const scheduler = cron?.();
     if (!scheduler) return [];
@@ -399,6 +564,8 @@ function cancelBackgroundTask(sources = {}, id) {
     }
     case "agent":
       return sources.agentActivity ? sources.agentActivity.stop(key) || null : null;
+    case "external":
+      return sources.externalTasks ? sources.externalTasks.cancel(key) : null;
     default:
       return listBackgroundTasks(sources).some((task) => task.id === id) ? false : null;
   }
@@ -413,6 +580,27 @@ function registerBackgroundTasksRoutes(app, context = {}) {
     if (!checkAdminAuth(req, res)) return;
     return res.json({ tasks: listBackgroundTasks(sources) });
   });
+
+  const push = createTaskPush(() => listBackgroundTasks(sources));
+  app.get("/background-tasks/events", backgroundTasksRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache", "X-Accel-Buffering": "no" });
+    push.add(res);
+    req.on("close", () => push.remove(res));
+  });
+
+  if (sources.externalTasks) {
+    app.post(["/background-tasks/external", "/background-tasks/external/:id"], backgroundTasksRateLimiter, (req, res) => {
+      if (!checkAdminAuth(req, res)) return;
+      const id = req.params.id || crypto.randomUUID().slice(0, 8);
+      if (!/^[\w.-]{1,64}$/.test(id)) return res.status(400).json({ error: "id must be 1-64 letters, digits, '.', '_' or '-'" });
+      const job = sources.externalTasks.report(id, req.body || {});
+      if (typeof job === "string") return res.status(400).json({ error: job });
+      // A change shows up on the next push check; send it now instead.
+      push.check();
+      return res.json({ id, taskId: `external:${id}`, cancelRequested: job.cancelRequested });
+    });
+  }
 
   app.get("/background-tasks/:id/transcript", backgroundTasksRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
@@ -439,6 +627,8 @@ module.exports = {
   backgroundTaskTranscript,
   backgroundTasksCapability,
   cancelBackgroundTask,
+  createExternalTasks,
+  createTaskPush,
   etaSeconds,
   listBackgroundTasks,
   registerBackgroundTasksRoutes,

@@ -14,6 +14,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { JOBS, downloads, UPLOAD, site } = require("./arcana-gate-jobs");
 const { startSite } = require("./arcana-fixture-site");
+const { startManaTask } = require("./mana-task");
 
 const ROOT = path.resolve(__dirname, "..");
 const DATA = process.env.ARCANA_GATE_DIR || path.join(ROOT, "node-bot", "data", "arcana-gate");
@@ -49,8 +50,11 @@ async function main() {
   const only = (process.env.ARCANA_GATE_ONLY || "").toLowerCase();
   const at = new Date().toISOString();
   const results = [];
-  for (const [site, job, covers, steps, options = {}] of JOBS) {
-    if (only && !`${site} ${job}`.toLowerCase().includes(only)) continue;
+  const picked = JOBS.filter(([site, job]) => !only || `${site} ${job}`.toLowerCase().includes(only));
+  // #1569: a live card in Mana's Tasks rail while it runs.
+  const task = await startManaTask({ title: only ? `Arcana gate (${only})` : "Arcana gate", total: picked.length, unit: "jobs" });
+  for (const [site, job, covers, steps, options = {}] of picked) {
+    await task.update({ done: results.length, currentAction: `${site} - ${job}` });
     plugin._resetForTests();
     downloads.length = 0;
     if (covers.includes("upload")) plugin.offerFiles([UPLOAD]);
@@ -105,6 +109,7 @@ async function main() {
       ? `GATE PASSED: ${passed} of ${counted.length} jobs on ${sites.size} sites, every browser action covered${trackedOnly.length ? ` except ${trackedOnly.join(", ")} (tracked)` : ""}. The 7-day soak may start.`
       : `GATE CLOSED: ${passed} of ${counted.length} jobs passed${uncovered.length ? `; no passing job yet for: ${uncovered.join(", ")}` : ""}.`;
   console.log(`\n${verdict}`);
+  await (full || only ? task.finish(verdict) : task.fail(verdict));
   const tracked = results.filter((r) => r.tracked);
   if (tracked.length) console.log(`Tracked, not counted: ${tracked.map((r) => `${r.site} ${r.pass ? "passes" : "fails"} (${r.tracked})`).join("; ")}`);
 

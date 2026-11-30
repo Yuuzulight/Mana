@@ -26,6 +26,7 @@ const KIND: Record<string, string> = {
   reminder: "Reminder",
   cron: "Scheduled job",
   embeddings: "Memory index",
+  external: "Outside job",
 };
 
 // "45s", "12m 03s", "2h 05m"
