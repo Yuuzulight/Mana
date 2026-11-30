@@ -36,16 +36,20 @@ def open_page(p):
 
 
 def stills(page, data):
+    """One still per screen, or with --at 2.5,11.8,... one per given time."""
     out = HERE / "debut_stills"
     out.mkdir(exist_ok=True)
+    if "--at" in sys.argv:
+        shots = [(f"t{float(x):06.2f}", float(x)) for x in sys.argv[sys.argv.index("--at") + 1].split(",")]
+    else:
+        shots = [(f"{i + 1:02d}-{s['key']}", s["start"] + 0.75 * (s["end"] - s["start"])) for i, s in enumerate(data["screens"])]
     t = 0.0
-    for i, s in enumerate(data["screens"]):
-        target = s["start"] + 0.75 * (s["end"] - s["start"])
+    for name, target in sorted(shots, key=lambda x: x[1]):
         while t < target:  # step in order so hair physics settle naturally
             t = min(target, t + 1 / 30)
             page.evaluate("t => window.seek(t)", t)
-        page.screenshot(path=str(out / f"{i + 1:02d}-{s['key']}.png"))
-        print(f"{i + 1:02d} {s['key']:<11} t={t:6.2f}s", flush=True)
+        page.screenshot(path=str(out / f"{name}.png"))
+        print(f"{name:<14} t={t:6.2f}s", flush=True)
 
 
 def full(page, data):

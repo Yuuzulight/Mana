@@ -2,7 +2,7 @@
 
 ## Debut video (current): v2, Mana 1.0
 
-A ~93s VTuber-debut-style launch video for Mana 1.0, 1920x1080/60fps
+A ~95s VTuber-debut-style launch video for Mana 1.0, 1920x1080/60fps
 (`debut_final.mp4`). The avatar is the DeepSeek-chan (大肥鱼) Live2D model
 (art 神宫凉子, Live2D 霓虹猫_NeonNeko), loaded from the main checkout's
 `windows-native-launcher/assets/avatar/model/deepseek-chan/` and never copied
@@ -13,17 +13,25 @@ The narration is one continuous Fish Audio take (`audio/narration/v2.mp3`),
 script in `debut-v2-script.md`. Everything is
 timed to that take: whisper word timestamps (`v2-words.json`) put each screen
 on its cue phrase and each pop-in, expression and button press on its word
-(`timeline.json`). A new take needs only a new whisper pass (see
+(`timeline.json`). The take starts one bar in (`intro`), after the crystal
+burst and her white-silhouette materialise. A new take needs only a new whisper pass (see
 `build_debut.py`'s docstring), then:
 
 ```powershell
 python mix_narration.py            # music bed ducked under the take -> audio/narration-mix.wav
 python build_debut.py              # debut/index.html + debut/data.json
 python render_debut.py --stills    # one still per screen -> debut_stills/
-python render_debut.py             # ~5 min -> debut_final.mp4
+python render_debut.py --stills --at 3.0,11.7   # stills at given seconds
+python render_debut.py             # ~6 min -> debut_final.mp4
 ```
 
 (run `build_debut.py` before `mix_narration.py` on a new take: the mix reads its duration)
+
+Her acting lives in `timeline.json`: `events` set an expression on a word (the
+pose names are defined in `debut/engine.js`), `gestures` play the model's own
+arm animations (raised finger, hand on chest) between two phrases, and `nods`
+dip her head on a word. `ParamMouthForm` is what actually curves this model's
+mouth; its VBridger `MouthSmile_*` inputs barely show.
 
 - `serve.py` serves this folder plus the main checkout (Live2D runtime,
   node_modules, model; override with `MANA_ROOT`). It also serves a patched

@@ -72,7 +72,8 @@ def main():
     tl = json.loads((HERE / "timeline.json").read_text(encoding="utf-8"))
     total = json.loads((HERE / "debut" / "data.json").read_text(encoding="utf-8"))["duration"]
     voice, _ = librosa.load(HERE / tl["narration"], sr=SR, mono=True)
-    voice = np.concatenate([voice, np.zeros(int(total * SR) + SR)])[:int(total * SR)]
+    intro = int(tl.get("intro", 0.0) * SR)  # music-only opening while the crystal charges
+    voice = np.concatenate([np.zeros(intro), voice, np.zeros(int(total * SR) + SR)])[:int(total * SR)]
     voice = sosfilt(butter(2, 80, "highpass", fs=SR, output="sos"), voice)  # Fish Audio's take is clean: no polish(), just rumble out
     # set loudness, not peak
     speech = np.abs(voice) > 0.01 * np.abs(voice).max()
@@ -83,6 +84,8 @@ def main():
     active = moving_avg((np.abs(voice) > 0.01).astype(float), int(0.25 * SR)) > 0
     env = moving_avg(active.astype(float), int(0.12 * SR))
     gain = db(-10) * (1 - env) + db(-19) * env
+    if intro:  # the bed opens 4dB hotter, easing down just before her first word
+        gain[:intro] *= np.interp(np.arange(intro), [0, intro - 0.4 * SR, intro], [db(4), db(4), 1])
     fade = np.ones_like(music)
     n = int(1.5 * SR)
     fade[-n:] = np.linspace(1, 0, n)  # music fades out under the end card
