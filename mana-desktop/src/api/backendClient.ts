@@ -1,8 +1,11 @@
 import type {
+  BackgroundTask,
   BrowserAutomationActivity,
   ChatTurn,
   DoctorReport,
   ManaSessionSummary,
+  ReplyStreamEvent,
+  TaskChecklistStep,
 } from "../types/mana";
 
 export class ManaBackendClient {
@@ -122,21 +125,20 @@ export class ManaBackendClient {
       thinkingLevel?: string;
       imageBase64?: string;
     },
-    onEvent: (ev: {
-      type: string;
-      sentence?: string;
-      reply?: string;
-      sessionId?: string;
-      expression?: string;
-      step?: string;
-      error?: string;
-    }) => void,
+    onEvent: (ev: ReplyStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
     const res = await fetch(`${this.baseUrl}/reply/stream`, {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        text: payload.message,
+        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+        ...(payload.presetId !== undefined ? { presetId: payload.presetId } : {}),
+        ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
+        ...(payload.imageBase64 ? { image: payload.imageBase64 } : {}),
+        source: "typed",
+      }),
       signal,
     });
     if (!res.ok || !res.body) {
@@ -290,7 +292,7 @@ export class ManaBackendClient {
     });
   }
 
-  async getBackgroundTasks(): Promise<{ tasks: Record<string, unknown>[] }> {
+  async getBackgroundTasks(): Promise<{ tasks: BackgroundTask[] }> {
     return this.requestJson("/background-tasks");
   }
 
@@ -332,5 +334,14 @@ export class ManaBackendClient {
 
   async getMood(): Promise<{ summary?: string; valence?: number }> {
     return this.requestJson("/mood");
+  }
+
+  async getAgentActivity(): Promise<{
+    runId?: string | null;
+    running?: boolean;
+    steps?: { label?: string; description?: string; status?: string }[];
+    planSteps?: TaskChecklistStep[];
+  }> {
+    return this.requestJson("/agent/activity");
   }
 }

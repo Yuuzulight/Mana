@@ -30,6 +30,7 @@ function createAgentActivity({ now = Date.now } = {}) {
       lastTool: null,
       stopRequested: false,
       steps: [],
+      planSteps: [],
       // #1318: bumped when reply text shows between tool rounds, so the chat
       // starts a new step group after that text.
       segment: 0,
@@ -44,7 +45,7 @@ function createAgentActivity({ now = Date.now } = {}) {
   function finish(run) {
     runs.delete(run.id);
     run.endedAt = now();
-    if (run.toolCount === 0) return;
+    if (run.toolCount === 0 && (!run.planSteps || run.planSteps.length === 0)) return;
     recent.unshift(run);
     recent.length = Math.min(recent.length, MAX_RECENT);
   }
@@ -147,9 +148,35 @@ function createAgentActivity({ now = Date.now } = {}) {
   }
 
   // The current (else last) chat reply's steps, for the chat's step lines.
+  function setPlanSteps(runOrId, nextSteps) {
+    const run =
+      runOrId && typeof runOrId === "object"
+        ? runOrId
+        : runs.get(runOrId) || recent.find((r) => r.id === runOrId);
+    if (!run || !Array.isArray(nextSteps)) return [];
+    run.planSteps = nextSteps
+      .slice(0, 12)
+      .map((step) => ({
+        title: String(step?.title || "").trim().slice(0, 120),
+        status: String(step?.status || "pending"),
+      }))
+      .filter((step) => step.title);
+    return run.planSteps.map((step) => ({ ...step }));
+  }
+
+  function planSteps(id) {
+    const run = runs.get(id) || recent.find((r) => r.id === id);
+    return run ? (run.planSteps || []).map((step) => ({ ...step })) : null;
+  }
+
   function latestSteps() {
-    if (!latest) return { runId: null, running: false, steps: [] };
-    return { runId: latest.id, running: runs.has(latest.id), steps: steps(latest.id) || [] };
+    if (!latest) return { runId: null, running: false, steps: [], planSteps: [] };
+    return {
+      runId: latest.id,
+      running: runs.has(latest.id),
+      steps: steps(latest.id) || [],
+      planSteps: planSteps(latest.id) || [],
+    };
   }
 
   // A run's step log (live or recently finished), or null.
@@ -158,7 +185,21 @@ function createAgentActivity({ now = Date.now } = {}) {
     return run ? run.steps.map((step) => ({ ...step, detail: step.detail && { ...step.detail } })) : null;
   }
 
-  return { start, finish, toolStarted, toolWaiting, toolEnded, textShown, stop, list, listRecent, latestSteps, steps };
+  return {
+    start,
+    finish,
+    toolStarted,
+    toolWaiting,
+    toolEnded,
+    textShown,
+    stop,
+    list,
+    listRecent,
+    latestSteps,
+    steps,
+    setPlanSteps,
+    planSteps,
+  };
 }
 
 module.exports = { createAgentActivity };

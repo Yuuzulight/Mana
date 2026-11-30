@@ -8,6 +8,7 @@ import { LipSyncAnalyzer } from "../voice/lipSync";
 import { stepSpring } from "../utils/sakugaSpring";
 import { shouldHoldTurnForHesitation } from "../voice/voicePipeline";
 import { SettingsView } from "../components/SettingsView";
+import { TaskProgressCard, normalizeChecklistSteps } from "../components/TaskProgressCard";
 import type { ManaSettings } from "../types/mana";
 
 const DEFAULT_SETTINGS: ManaSettings = {
@@ -150,5 +151,37 @@ describe("Mana v2.0.0 Frontend Parity Suite", () => {
     fireEvent.change(search, { target: { value: "cuda" } });
     expect(screen.getByRole("button", { name: "Models" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check-ins" })).not.toBeInTheDocument();
+  });
+
+  it("renders inline TaskProgressCard checklist states and normalizes raw tool steps", () => {
+    const normalized = normalizeChecklistSteps([
+      { description: "Add a 1-bar music intro before her voice", status: "running" },
+      { label: "Build crystal descent, particles and burst", status: "done" },
+      { title: "Render reveal frames and refine", status: "error" },
+    ]);
+    expect(normalized).toEqual([
+      { title: "Add a 1-bar music intro before her voice", status: "in_progress" },
+      { title: "Build crystal descent, particles and burst", status: "done" },
+      { title: "Render reveal frames and refine", status: "failed" },
+    ]);
+
+    const { container } = render(
+      <TaskProgressCard
+        steps={[
+          { title: "Add a 1-bar music intro before her voice", status: "in_progress" },
+          { title: "Build crystal descent, particles and burst", status: "pending" },
+          { title: "Camera push-in to waist-up", status: "done" },
+          { title: "Optional overlay pass", status: "skipped" },
+        ]}
+      />
+    );
+    expect(screen.getByRole("region", { name: "Task progress checklist" })).toBeInTheDocument();
+    expect(screen.getByText("Add a 1-bar music intro before her voice")).toBeInTheDocument();
+    expect(screen.getByText("Build crystal descent, particles and burst")).toBeInTheDocument();
+    expect(container.querySelectorAll("li")).toHaveLength(4);
+    expect(container.querySelector('li[data-status="in_progress"]')).not.toBeNull();
+    expect(container.querySelector('li[data-status="pending"]')).not.toBeNull();
+    expect(container.querySelector('li[data-status="done"]')).not.toBeNull();
+    expect(container.querySelector('li[data-status="skipped"]')).not.toBeNull();
   });
 });

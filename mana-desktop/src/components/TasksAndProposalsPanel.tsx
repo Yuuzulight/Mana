@@ -1,23 +1,34 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ListTodo, Check, X, GitPullRequest, RefreshCw } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
+import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
+import type { BackgroundTask } from "../types/mana";
+import { LiveTaskCard, cancelTask } from "./LiveTaskCard";
+
+// #1541: what needs me first, then what's moving; scheduled jobs and finished
+// tasks go to compact lists below.
+const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2 };
+const isActive = (t: BackgroundTask) => t.status in ORDER;
 
 interface TasksAndProposalsPanelProps {
   client: ManaBackendClient;
 }
 
 export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) {
-  const [tasks, setTasks] = useState<Record<string, unknown>[]>([]);
+  const tasks = useBackgroundTasks(client) ?? [];
+  const onCancel = useCallback((t: BackgroundTask) => void cancelTask(client, t), [client]);
+  const active = tasks.filter(isActive).sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+  const scheduled = tasks.filter((t) => t.status === "scheduled" || t.status === "paused");
+  const finished = tasks.filter((t) => t.status === "done").slice(-5).reverse();
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [proposals, setProposals] = useState<Record<string, unknown>[]>([]);
 
   const refresh = async () => {
-    const [t, a, p] = await Promise.allSettled([
-      client.getBackgroundTasks(),
+    const [, a, p] = await Promise.allSettled([
+      refreshBackgroundTasks(),
       client.getApprovals(),
       client.getEditorProposals(),
     ]);
-    if (t.status === "fulfilled") setTasks(t.value.tasks ?? []);
     if (a.status === "fulfilled") setApprovals(a.value.pending ?? []);
     if (p.status === "fulfilled") setProposals(p.value.proposals ?? []);
   };
@@ -78,16 +89,13 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
       )}
 
       <div className="space-y-1.5">
-        <div className="font-medium text-[var(--mana-muted)]">Background Tasks ({tasks.length})</div>
-        {tasks.map((t, i) => (
-          <div key={String(t.id ?? i)} className="p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]">
-            <div className="flex justify-between">
-              <span className="font-medium truncate">{String(t.title ?? t.id ?? "Task")}</span>
-              <span className="text-[10px] text-[var(--mana-muted)]">{String(t.status ?? "")}</span>
-            </div>
-          </div>
+        <div className="font-medium text-[var(--mana-muted)]">Background Tasks ({active.length} active)</div>
+        {active.map((t) => (
+          <LiveTaskCard key={t.id} task={t} onCancel={onCancel} />
         ))}
-        {tasks.length === 0 && <div className="text-[var(--mana-muted)]">No active background tasks.</div>}
+        {active.length === 0 && <div className="text-[var(--mana-muted)]">Nothing running right now.</div>}
+        {scheduled.length > 0 && <CompactList title="Scheduled" tasks={scheduled} />}
+        {finished.length > 0 && <CompactList title="Finished" tasks={finished} />}
       </div>
 
       <div className="space-y-1.5">
@@ -103,6 +111,20 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
         ))}
         {proposals.length === 0 && <div className="text-[var(--mana-muted)]">No pending edit proposals.</div>}
       </div>
+    </div>
+  );
+}
+
+function CompactList({ title, tasks }: { title: string; tasks: BackgroundTask[] }) {
+  return (
+    <div className="space-y-1 pt-1">
+      <div className="text-[10.5px] uppercase tracking-wide text-[var(--mana-muted)]">{title}</div>
+      {tasks.map((t) => (
+        <div key={t.id} className="flex justify-between gap-2 rounded px-2 py-1 bg-[var(--mana-panel2)]">
+          <span className="truncate">{t.title}</span>
+          <span className="shrink-0 text-[10px] text-[var(--mana-muted)]">{t.status}</span>
+        </div>
+      ))}
     </div>
   );
 }

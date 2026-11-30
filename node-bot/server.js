@@ -133,7 +133,7 @@ const {
   createResearchJobStore,
   deepResearchCapability,
 } = require("./capabilities/deep-research-capability");
-const { backgroundTasksCapability } = require("./capabilities/background-tasks-capability");
+const { backgroundTasksCapability, listBackgroundTasks } = require("./capabilities/background-tasks-capability");
 const {
   backgroundMemoryCapability,
 } = require("./capabilities/background-memory-capability");
@@ -261,6 +261,7 @@ const { createSessionSearchToolSource } = require("./ai/session-search-tool-sour
 const { createSkillToolSource } = require("./ai/skill-tool-source");
 const { createSnapshotToolSource } = require("./ai/snapshot-tool-source");
 const { createExpressionToolSource, isExpressionToolName } = require("./ai/expression-tool-source");
+const { createTaskStepsToolSource, isTaskStepsToolName } = require("./ai/task-steps-tool-source");
 const { createSpeechToolSource } = require("./ai/speech-tool-source");
 const { createVisionToolSource } = require("./ai/vision-tool-source");
 const { createSessionGoalToolSource } = require("./ai/session-goal-tool-source");
@@ -4076,6 +4077,9 @@ function registerRoutes(app, upload, deps = {}) {
       };
     },
     get createExpressionToolSource() { return createExpressionToolSource; },
+    get createTaskStepsToolSource() { return createTaskStepsToolSource; },
+    // #1541: the Background tasks list, for task_steps__show_task.
+    get listBackgroundTasks() { return () => listBackgroundTasks(capabilityContext.backgroundTaskSources); },
     get createMailCalendarToolSource() { return createMailCalendarToolSource; },
     get createMemoryToolSource() { return createMemoryToolSource; },
     get createProactiveToolSource() { return createProactiveToolSource; },
@@ -4110,6 +4114,7 @@ function registerRoutes(app, upload, deps = {}) {
     get http() { return http; },
     get https() { return https; },
     get isExpressionToolName() { return isExpressionToolName; },
+    get isTaskStepsToolName() { return isTaskStepsToolName; },
     get isLlamaServerAvailable() { return isLlamaServerAvailable; },
     get isPluginEnabled() { return isPluginEnabled; },
     get launchedTask() { return launchedTask; },
