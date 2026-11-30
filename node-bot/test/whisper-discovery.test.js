@@ -29,7 +29,7 @@ test("findWhisperBin auto-detects Release/whisper-cli.exe when unset", () => {
   fs.mkdirSync(path.join(toolsDir, "Release"), { recursive: true });
   const expected = path.join(toolsDir, "Release", "whisper-cli.exe");
   fs.writeFileSync(expected, "");
-  const found = findWhisperBin({ env: {}, toolsDir });
+  const found = findWhisperBin({ env: {}, toolsDir, platform: "win32" });
   assert.equal(found, expected);
 });
 
