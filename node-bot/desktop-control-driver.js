@@ -168,33 +168,10 @@ function Escape-SendKeys([string]$raw) {
   }
   return $sb.ToString()
 }
-function Map-SendKey([string]$key) {
-  $parts = $key.Split('+') | ForEach-Object { $_.Trim().ToLowerInvariant() }
-  $base = $parts[-1]
-  $mods = if ($parts.Length -gt 1) { $parts[0..($parts.Length - 2)] } else { @() }
-  $prefix = ''
-  foreach ($m in $mods) {
-    if ($m -in @('ctrl', 'control')) { $prefix += '^' }
-    elseif ($m -eq 'alt') { $prefix += '%' }
-    elseif ($m -eq 'shift') { $prefix += '+' }
-  }
-  $map = @{
-    'enter'='{ENTER}'; 'return'='{ENTER}'; 'tab'='{TAB}'; 'esc'='{ESC}'; 'escape'='{ESC}';
-    'backspace'='{BACKSPACE}'; 'delete'='{DELETE}'; 'del'='{DELETE}'; 'space'=' ';
-    'up'='{UP}'; 'down'='{DOWN}'; 'left'='{LEFT}'; 'right'='{RIGHT}';
-    'home'='{HOME}'; 'end'='{END}'; 'pageup'='{PGUP}'; 'pagedown'='{PGDN}';
-    'f1'='{F1}'; 'f2'='{F2}'; 'f3'='{F3}'; 'f4'='{F4}'; 'f5'='{F5}';
-  }
-  $keyToken = if ($map.ContainsKey($base)) { $map[$base] } else { Escape-SendKeys $base }
-  return "$prefix$keyToken"
-}
-# SendKeys has no Windows key, so combos with one are pressed as raw virtual
-# keys. Names match WIN_KEY_NAMES in desktop-control-guard.js.
+# Key presses go out as raw virtual keys: SendKeys has no Windows key, and its
+# {ESC} never reached the Run dialog in a live test. Names match WIN_KEY_NAMES
+# in desktop-control-guard.js.
 $WinKeyNames = @('win', 'windows', 'lwin', 'rwin', 'meta', 'super', 'cmd')
-function Test-WinCombo([string]$key) {
-  foreach ($p in $key.Split('+')) { if ($WinKeyNames -contains $p.Trim().ToLowerInvariant()) { return $true } }
-  return $false
-}
 function Send-VkCombo([string]$key) {
   $named = @{
     'ctrl'=0x11; 'control'=0x11; 'alt'=0x12; 'shift'=0x10;
@@ -213,6 +190,7 @@ function Send-VkCombo([string]$key) {
     elseif ($p.Length -eq 1) {
       $scan = [ManaWinInput]::VkKeyScan([char]$p)
       if ($scan -eq -1) { throw "Unknown key '$p'" }
+      if ($scan -band 0x100) { $vks += 0x10 }  # character needs Shift, e.g. '%'
       $vks += ($scan -band 0xFF)
     }
     else { throw "Unknown key '$p'" }
@@ -274,12 +252,7 @@ if ($act -eq 'move' -or $act -eq 'click' -or $act -eq 'scroll') {
   if (([ManaWinInput]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0) {
     $interrupted = 'escape_key'
   } else {
-    if (Test-WinCombo ([string]$payload.key)) {
-      Send-VkCombo ([string]$payload.key)
-    } else {
-      $mapped = Map-SendKey ([string]$payload.key)
-      [System.Windows.Forms.SendKeys]::SendWait($mapped)
-    }
+    Send-VkCombo ([string]$payload.key)
   }
 }
 
