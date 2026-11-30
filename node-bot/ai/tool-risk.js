@@ -68,6 +68,7 @@ const BUILTIN_TIERS = {
   vision__save_snapshot: "write", // #962: writes a photo to disk, only when I ask
   expression__set: "read",
   expression__play_motion: "read",
+  task_steps__update: "read",
   session_goal__finish: "read",
   deep_thinking__set: "read",
   // #923: only Mana's own speech word list, and only words from my own

@@ -9,37 +9,40 @@ const MAX_TITLE_CHARS = 120;
 const VALID_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);
 
 const UPDATE_TOOL_SCHEMA = {
-  name: TASK_STEPS_TOOL_NAME,
-  description:
-    "Publish or update a live progress checklist shown inside the chat window for multi-step tasks. " +
-    "Always send the full ordered list of 1-12 steps on each update, marking active work as in_progress " +
-    "and completed steps as done. Skip this tool for simple single-turn questions.",
-  parameters: {
-    type: "object",
-    properties: {
-      steps: {
-        type: "array",
-        description: "Full ordered checklist (1-12 steps) replacing any previous list for this turn.",
-        items: {
-          type: "object",
-          properties: {
-            title: {
-              type: "string",
-              description: "Short imperative step title (2-8 words).",
+  type: "function",
+  function: {
+    name: TASK_STEPS_TOOL_NAME,
+    description:
+      "Publish or update a live progress checklist shown inside the chat window for multi-step tasks. " +
+      "Always send the full ordered list of 1-12 steps on each update, marking active work as in_progress " +
+      "and completed steps as done. Skip this tool for simple single-turn questions.",
+    parameters: {
+      type: "object",
+      properties: {
+        steps: {
+          type: "array",
+          description: "Full ordered checklist (1-12 steps) replacing any previous list for this turn.",
+          items: {
+            type: "object",
+            properties: {
+              title: {
+                type: "string",
+                description: "Short imperative step title (2-8 words).",
+              },
+              status: {
+                type: "string",
+                enum: ["pending", "in_progress", "done", "skipped", "failed"],
+                description: "Current state of this step.",
+              },
             },
-            status: {
-              type: "string",
-              enum: ["pending", "in_progress", "done", "skipped", "failed"],
-              description: "Current state of this step.",
-            },
+            required: ["title", "status"],
+            additionalProperties: false,
           },
-          required: ["title", "status"],
-          additionalProperties: false,
         },
       },
+      required: ["steps"],
+      additionalProperties: false,
     },
-    required: ["steps"],
-    additionalProperties: false,
   },
 };
 
@@ -71,26 +74,28 @@ function isTaskStepsToolName(name) {
 }
 
 function createTaskStepsToolSource({ onUpdate } = {}) {
+  function listToolSchemas() {
+    return [UPDATE_TOOL_SCHEMA];
+  }
+
+  async function executeTool(name, args) {
+    if (name !== TASK_STEPS_TOOL_NAME) {
+      throw new Error(`Unknown task steps tool: ${name}`);
+    }
+    const steps = normalizeTaskSteps(args?.steps);
+    if (steps.length === 0) {
+      throw new Error("steps must be a non-empty array of { title, status } items");
+    }
+    if (typeof onUpdate === "function") {
+      onUpdate(steps.map((s) => ({ ...s })));
+    }
+    return JSON.stringify({ ok: true, count: steps.length, steps });
+  }
+
   return {
-    listToolSchemas() {
-      return [UPDATE_TOOL_SCHEMA];
-    },
-    async executeTool(name, args) {
-      if (name !== TASK_STEPS_TOOL_NAME) {
-        return { ok: false, error: `Unknown task steps tool: ${name}` };
-      }
-      const steps = normalizeTaskSteps(args?.steps);
-      if (steps.length === 0) {
-        return {
-          ok: false,
-          error: "steps must be a non-empty array of { title, status } items",
-        };
-      }
-      if (typeof onUpdate === "function") {
-        onUpdate(steps.map((s) => ({ ...s })));
-      }
-      return { ok: true, count: steps.length, steps };
-    },
+    listToolSchemas,
+    executeTool,
+    isKnownToolName: isTaskStepsToolName,
   };
 }
 

@@ -40,25 +40,32 @@ describe("task-steps-tool-source", () => {
         received = steps;
       },
     });
+    assert.equal(source.isKnownToolName(TASK_STEPS_TOOL_NAME), true);
+    assert.equal(source.isKnownToolName("expression__set"), false);
+
     const schemas = source.listToolSchemas();
     assert.equal(schemas.length, 1);
-    assert.equal(schemas[0].name, TASK_STEPS_TOOL_NAME);
+    assert.equal(schemas[0].type, "function");
+    assert.equal(schemas[0].function.name, TASK_STEPS_TOOL_NAME);
 
-    const res = await source.executeTool(TASK_STEPS_TOOL_NAME, {
+    const rawRes = await source.executeTool(TASK_STEPS_TOOL_NAME, {
       steps: [
         { title: "Add a 1-bar music intro before her voice", status: "in_progress" },
         { title: "Render final video and check it", status: "pending" },
       ],
     });
-    assert.equal(res.ok, true);
-    assert.equal(res.count, 2);
-    assert.deepEqual(received, [
-      { title: "Add a 1-bar music intro before her voice", status: "in_progress" },
-      { title: "Render final video and check it", status: "pending" },
-    ]);
+    const res = JSON.parse(rawRes);
+    assert.deepEqual(res, {
+      ok: true,
+      count: 2,
+      steps: [
+        { title: "Add a 1-bar music intro before her voice", status: "in_progress" },
+        { title: "Render final video and check it", status: "pending" },
+      ],
+    });
+    assert.deepEqual(received, res.steps);
 
-    const bad = await source.executeTool(TASK_STEPS_TOOL_NAME, { steps: [] });
-    assert.equal(bad.ok, false);
+    await assert.rejects(() => source.executeTool(TASK_STEPS_TOOL_NAME, { steps: [] }));
   });
 
   it("tracks planSteps in agent-activity for both active and finished runs", () => {
