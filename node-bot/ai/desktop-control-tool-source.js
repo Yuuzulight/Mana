@@ -111,7 +111,7 @@ function elementCenter(element) {
 
 function formatElementLine(el) {
   const role = String(el.role || "control").toLowerCase();
-  const name = el.name ? ` "${String(el.name).replace(/"/g, '\\"')}"` : "";
+  const name = el.name ? ` ${JSON.stringify(String(el.name))}` : "";
   const disabled = el.enabled === false ? " [disabled]" : "";
   return `${role}${name} [ref=${el.ref}]${disabled}`;
 }
