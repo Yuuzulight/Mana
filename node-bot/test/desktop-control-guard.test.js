@@ -51,6 +51,11 @@ describe("desktop-control-guard", () => {
     assert.equal(checkKeyCombo("Ctrl+Alt+Delete").blocked, true);
     assert.equal(checkKeyCombo("Control+Alt+Del").blocked, true);
     assert.equal(checkKeyCombo("Win+L").blocked, true);
+    // Order, extra modifiers and every Windows-key alias the driver accepts.
+    for (const combo of ["L+Win", "Ctrl+Win+L", "Shift+Windows+L", "LWin+L", "Cmd+L", "Alt+Ctrl+Del", "Del+Ctrl+Alt+Shift"]) {
+      assert.equal(checkKeyCombo(combo).blocked, true, combo);
+    }
+    assert.deepEqual(checkKeyCombo("Win+R"), { blocked: false, reason: null });
     assert.equal(checkKeyCombo("").blocked, true);
     assert.deepEqual(checkKeyCombo("Ctrl+S"), { blocked: false, reason: null });
   });

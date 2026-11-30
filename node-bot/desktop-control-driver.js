@@ -110,6 +110,8 @@ public static class ManaWinInput {
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
   [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern short VkKeyScan(char ch);
 }
 "@
 function Get-LastInputTick {
@@ -186,6 +188,42 @@ function Map-SendKey([string]$key) {
   $keyToken = if ($map.ContainsKey($base)) { $map[$base] } else { Escape-SendKeys $base }
   return "$prefix$keyToken"
 }
+# SendKeys has no Windows key, so combos with one are pressed as raw virtual
+# keys. Names match WIN_KEY_NAMES in desktop-control-guard.js.
+$WinKeyNames = @('win', 'windows', 'lwin', 'rwin', 'meta', 'super', 'cmd')
+function Test-WinCombo([string]$key) {
+  foreach ($p in $key.Split('+')) { if ($WinKeyNames -contains $p.Trim().ToLowerInvariant()) { return $true } }
+  return $false
+}
+function Send-VkCombo([string]$key) {
+  $named = @{
+    'ctrl'=0x11; 'control'=0x11; 'alt'=0x12; 'shift'=0x10;
+    'enter'=0x0D; 'return'=0x0D; 'tab'=0x09; 'esc'=0x1B; 'escape'=0x1B; 'space'=0x20;
+    'backspace'=0x08; 'delete'=0x2E; 'del'=0x2E; 'up'=0x26; 'down'=0x28; 'left'=0x25; 'right'=0x27;
+    'home'=0x24; 'end'=0x23; 'pageup'=0x21; 'pagedown'=0x22; 'printscreen'=0x2C; 'prtsc'=0x2C
+  }
+  # Resolve every key first so a bad name can't leave the Windows key held down.
+  $vks = @()
+  foreach ($raw in $key.Split('+')) {
+    $p = $raw.Trim().ToLowerInvariant()
+    if (-not $p) { continue }
+    if ($WinKeyNames -contains $p) { $vks += 0x5B }
+    elseif ($named.ContainsKey($p)) { $vks += $named[$p] }
+    elseif ($p -match '^f([1-9]|1[0-2])$') { $vks += (0x6F + [int]$Matches[1]) }
+    elseif ($p.Length -eq 1) {
+      $scan = [ManaWinInput]::VkKeyScan([char]$p)
+      if ($scan -eq -1) { throw "Unknown key '$p'" }
+      $vks += ($scan -band 0xFF)
+    }
+    else { throw "Unknown key '$p'" }
+  }
+  try {
+    foreach ($vk in $vks) { [ManaWinInput]::keybd_event([byte]$vk, 0, 0, [UIntPtr]::Zero) }
+    Start-Sleep -Milliseconds 30
+  } finally {
+    for ($i = $vks.Count - 1; $i -ge 0; $i--) { [ManaWinInput]::keybd_event([byte]$vks[$i], 0, 2, [UIntPtr]::Zero) }
+  }
+}
 
 $act = [string]$payload.action
 $ptOut = New-Object ManaWinInput+POINT
@@ -236,8 +274,12 @@ if ($act -eq 'move' -or $act -eq 'click' -or $act -eq 'scroll') {
   if (([ManaWinInput]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0) {
     $interrupted = 'escape_key'
   } else {
-    $mapped = Map-SendKey ([string]$payload.key)
-    [System.Windows.Forms.SendKeys]::SendWait($mapped)
+    if (Test-WinCombo ([string]$payload.key)) {
+      Send-VkCombo ([string]$payload.key)
+    } else {
+      $mapped = Map-SendKey ([string]$payload.key)
+      [System.Windows.Forms.SendKeys]::SendWait($mapped)
+    }
   }
 }
 

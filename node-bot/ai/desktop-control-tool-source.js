@@ -8,6 +8,10 @@ const {
 
 const DESKTOP_CONTROL_TOOL_PREFIX = "desktop_control__";
 const MAX_ELEMENTS_IN_TEXT = 60;
+// Below this many usable controls the tree can't drive the app, so read_screen
+// adds a screenshot. Electron/canvas apps often expose only window chrome.
+const MIN_USABLE_ELEMENTS = 3;
+const WINDOW_CHROME_RE = /^(?:minimi[sz]e|maximi[sz]e|restore(?: down)?|close|system(?: menu)?)$/i;
 const REF_RE = /^u\d+$/i;
 
 function tool(name, description, properties = {}, required = []) {
@@ -107,6 +111,16 @@ function elementCenter(element) {
   const w = Number.isFinite(b.width) ? b.width : 0;
   const h = Number.isFinite(b.height) ? b.height : 0;
   return { x: Math.round(b.x + w / 2), y: Math.round(b.y + h / 2) };
+}
+
+// Title-bar buttons and bare container panes exist in every window, so they
+// don't count toward a usable tree.
+function isUsableElement(el) {
+  const role = String(el?.role || "").toLowerCase();
+  const name = String(el?.name || "").trim();
+  if (role === "button" && WINDOW_CHROME_RE.test(name)) return false;
+  if (["pane", "window", "titlebar"].includes(role)) return false;
+  return true;
 }
 
 function formatElementLine(el) {
@@ -219,7 +233,8 @@ function createDesktopControlToolSource({
         const elementLines = indexElements(lastWindow);
         let screenshotSummary = null;
         let source = "accessibility_tree";
-        const sparse = elementLines.length < 2;
+        const usable = (lastWindow.elements || []).filter((el) => knownElements.has(String(el?.ref || "").toLowerCase()) && isUsableElement(el));
+        const sparse = usable.length < MIN_USABLE_ELEMENTS;
         if ((sparse || args?.include_screenshot_fallback === true) && typeof captureScreenshot === "function") {
           const dataUrl = await captureScreenshot();
           if (dataUrl && typeof runVisionReply === "function") {
