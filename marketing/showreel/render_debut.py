@@ -1,39 +1,25 @@
 """Renders debut/index.html frame by frame at 1920x1080/60fps and pipes the
 frames straight into ffmpeg with the narration mix -- no image folder on disk.
-Serves the repo root over HTTP because the Live2D model loads via fetch.
+Serves pages over HTTP (serve.py) because the Live2D model loads via fetch.
 
   python render_debut.py --stills   # one still per screen -> debut_stills/
   python render_debut.py            # full render -> debut_final.mp4
 """
 
-import functools
-import http.server
 import json
 import pathlib
 import subprocess
 import sys
-import threading
 import time
 
 from playwright.sync_api import sync_playwright
 
+from serve import PORT, serve
+
 HERE = pathlib.Path(__file__).parent
-REPO = HERE.parents[1]
-PORT = 8765
 URL = f"http://127.0.0.1:{PORT}/marketing/showreel/debut/index.html"
 AUDIO = HERE / "audio" / "narration-mix.wav"
 OUT = HERE / "debut_final.mp4"
-
-
-class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-
-
-def serve():
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), functools.partial(QuietHandler, directory=str(REPO)))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv
 
 
 def open_page(p):
@@ -54,7 +40,7 @@ def stills(page, data):
     out.mkdir(exist_ok=True)
     t = 0.0
     for i, s in enumerate(data["screens"]):
-        target = s["start"] + 0.62 * (s["end"] - s["start"])
+        target = s["start"] + 0.75 * (s["end"] - s["start"])
         while t < target:  # step in order so hair physics settle naturally
             t = min(target, t + 1 / 30)
             page.evaluate("t => window.seek(t)", t)

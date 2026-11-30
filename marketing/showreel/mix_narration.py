@@ -1,6 +1,6 @@
-"""Mixes Mana's narration over the music on the timeline.json schedule,
-polishing her voice and ducking the music under it. Checks that no two
-lines overlap.
+"""Mixes Mana's narration take over the music, ducking the music under her
+voice. polish() is kept for S1-mini takes (--ab), which need it; the v2 take
+from Fish Audio doesn't.
 Run: python mix_narration.py            ->  audio/narration-mix.wav
      python mix_narration.py --ab KEY   ->  audio/polish-ab.wav (raw, then polished)
 """
@@ -67,39 +67,25 @@ def polish(x):
 
 
 def main():
+    """v2: one continuous narration take (timeline.json "narration"), music bed under it,
+    long enough to cover the video (build_debut.py's data.json duration)."""
     tl = json.loads((HERE / "timeline.json").read_text(encoding="utf-8"))
-    bar = tl["bar_dur"]
-    total = sum(s["bars"] for s in tl["screens"]) * bar
-
-    voice = np.zeros(int(total * SR) + SR)
-    t, prev_end = 0.0, -1.0
-    for s in tl["screens"]:
-        # a screen carries one `line` + `offset`, or several under `lines`
-        for ln in s.get("lines") or ([{"line": s["line"], "offset": s["offset"]}] if "line" in s else []):
-            clip, _ = librosa.load(HERE / "audio" / "narration" / f"{ln['line']}.wav", sr=SR, mono=True)
-            start = t + ln["offset"]
-            assert start - prev_end >= MIN_GAP, f"{ln['line']} starts {start - prev_end:.2f}s after the previous line"
-            i = int(start * SR)
-            voice[i:i + len(clip)] += clip / (np.abs(clip).max() + 1e-9) * db(-3)
-            prev_end = start + len(clip) / SR
-            print(f"{s['key']:<11} screen {t:6.2f}-{t + s['bars'] * bar:6.2f}  line {start:6.2f}-{prev_end:6.2f}  {ln['line']}")
-        t += s["bars"] * bar
-    assert prev_end <= total, "last line runs past the loop point"
-    voice = polish(voice[:int(total * SR)])
-    # set loudness, not peak: the polish EQ strips energy without touching peaks much
+    total = json.loads((HERE / "debut" / "data.json").read_text(encoding="utf-8"))["duration"]
+    voice, _ = librosa.load(HERE / tl["narration"], sr=SR, mono=True)
+    voice = np.concatenate([voice, np.zeros(int(total * SR) + SR)])[:int(total * SR)]
+    voice = sosfilt(butter(2, 80, "highpass", fs=SR, output="sos"), voice)  # Fish Audio's take is clean: no polish(), just rumble out
+    # set loudness, not peak
     speech = np.abs(voice) > 0.01 * np.abs(voice).max()
     voice *= db(-16) / (np.sqrt((voice[speech] ** 2).mean()) + 1e-9)
-
     music, _ = librosa.load(HERE / "audio" / "im-fine.mp3", sr=SR, mono=True, offset=DOWNBEAT_SEC, duration=total)
-    music = music / (np.abs(music).max() + 1e-9)
-
+    music = np.concatenate([music, np.zeros(len(voice))])[:len(voice)] / (np.abs(music).max() + 1e-9)
     # sidechain duck: -10dB bed, -19dB under her voice, with a smoothed envelope
     active = moving_avg((np.abs(voice) > 0.01).astype(float), int(0.25 * SR)) > 0
     env = moving_avg(active.astype(float), int(0.12 * SR))
     gain = db(-10) * (1 - env) + db(-19) * env
     fade = np.ones_like(music)
-    n = int(0.8 * SR)
-    fade[-n:] = np.linspace(1, 0, n)  # soft tail so the loop seam doesn't click
+    n = int(1.5 * SR)
+    fade[-n:] = np.linspace(1, 0, n)  # music fades out under the end card
     mix = voice + music * gain * fade
     mix /= max(1.0, np.abs(mix).max() / db(-1))
     out = HERE / "audio" / "narration-mix.wav"

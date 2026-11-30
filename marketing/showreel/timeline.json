@@ -1,86 +1,38 @@
 {
+  "note": "v2 (Mana 1.0, DeepSeek-chan). One continuous narration take; each screen cuts in `lead` seconds before its cue phrase is spoken (word times from whisper, audio/narration/v2-words.json), snapped to the music's beat grid when a beat is within `snap` seconds. `events` change her pose/expression on a word.",
+  "narration": "audio/narration/v2.mp3",
+  "words": "audio/narration/v2-words.json",
+  "segments": "audio/narration/v2-segments.json",
   "bar_dur": 1.9969,
-  "note": "One entry per storyboard screen. Screen length is whole bars of the music; `line` is the narration clip in audio/narration/, starting `offset` seconds after the screen cuts in.",
+  "lead": 0.25,
+  "snap": 0.15,
+  "tail": 2.0,
   "screens": [
-    {
-      "key": "reveal",
-      "bars": 2,
-      "line": "01-reveal",
-      "offset": 0.9
-    },
-    {
-      "key": "name",
-      "bars": 3,
-      "line": "02-name",
-      "offset": 0.35
-    },
-    {
-      "key": "nice",
-      "bars": 1,
-      "line": "03-nice",
-      "offset": 0.3
-    },
-    {
-      "key": "talk",
-      "bars": 2,
-      "line": "04-talk",
-      "offset": 0.1
-    },
-    {
-      "key": "screen",
-      "bars": 1,
-      "line": "05-screen",
-      "offset": 0.1
-    },
-    {
-      "key": "code",
-      "bars": 2,
-      "line": "06-code",
-      "offset": 0.1
-    },
-    {
-      "key": "game",
-      "bars": 2,
-      "line": "07-game",
-      "offset": 0.1
-    },
-    {
-      "key": "everything",
-      "bars": 2,
-      "line": "08-everything",
-      "offset": 0.1
-    },
-    {
-      "key": "memory",
-      "bars": 2,
-      "line": "09-memory",
-      "offset": 0.1
-    },
-    {
-      "key": "tease",
-      "bars": 2,
-      "line": "10-tease",
-      "offset": 0.35
-    },
-    {
-      "key": "promise",
-      "bars": 2,
-      "line": "11-promise",
-      "offset": 0.1
-    },
-    {
-      "key": "signoff",
-      "bars": 3,
-      "lines": [
-        {
-          "line": "12-signoff",
-          "offset": 0.1
-        },
-        {
-          "line": "13-otsumana",
-          "offset": 1.65
-        }
-      ]
-    }
-  ]
+    {"key": "reveal", "cue": null, "pose": "closed"},
+    {"key": "name", "cue": "I'm Mana", "pose": "greeting"},
+    {"key": "setup", "cue": "Setting me up", "pose": "idle"},
+    {"key": "talk", "cue": "So, what can I do", "pose": "greeting"},
+    {"key": "screen", "cue": "I can see your screen", "pose": "listening"},
+    {"key": "web", "cue": "Need something looked up", "pose": "smug"},
+    {"key": "docs", "cue": "Send me your documents", "pose": "idle"},
+    {"key": "code", "cue": "And your code", "pose": "greeting"},
+    {"key": "game", "cue": "Playing a game", "pose": "idle"},
+    {"key": "everything", "cue": "You can find me", "pose": "greeting"},
+    {"key": "memory", "cue": "And I remember", "pose": "soft"},
+    {"key": "tease", "cue": "Oh, and fair warning", "pose": "dark"},
+    {"key": "promise", "cue": "The best part", "pose": "idle"},
+    {"key": "launch", "cue": "Mana 1.0", "pose": "heart"}
+  ],
+  "events": [
+    {"at": "worked", "pose": "heart"},
+    {"at": "Nice to meet you", "pose": "bow"},
+    {"at": "say yes", "pose": "smile"},
+    {"at": "quiet", "pose": "tears"},
+    {"at": "Then I'll check", "pose": "greeting"},
+    {"at": "together", "pose": "blush"},
+    {"at": "like to tease", "pose": "smug"},
+    {"at": "Always", "pose": "smile"},
+    {"at": "Otsumana", "pose": "otsu"}
+  ],
+  "subtitles": {"Otsumana!": "Otsumana~!"}
 }
