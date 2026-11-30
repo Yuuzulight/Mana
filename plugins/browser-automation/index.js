@@ -3,7 +3,6 @@ const path = require("path");
 const { createBrowserSession } = require("./browser-automation");
 const { launchArcana, startArcanaPageApi, openArcanaDefaultBrowser, resolveCli, recordEvent } = require("./arcana-engine");
 const { createArcanaPageApiSession } = require("./arcana-page-api-session");
-const { engineVersion: pinnedArcanaEngine } = require("../../tools/arcana.lock.json");
 const { isAdHost } = require("./ad-hosts");
 const { refuseIfLocalOnly } = require("../../node-bot/local-only");
 const { systemRamPercent, MAX_RAM_PERCENT } = require("../../node-bot/self-work");
@@ -283,8 +282,7 @@ async function setUpTab(page, deps = {}) {
 
 function usesArcanaPageApi(deps, env) {
   if (env.MANA_ARCANA_TRANSPORT === "page-api") return true;
-  return pinnedArcanaEngine.startsWith("folio-") &&
-    env.MANA_BROWSER_ENGINE !== "edge" && env.MANA_BROWSER_HEADLESS !== "0" &&
+  return env.MANA_BROWSER_ENGINE !== "edge" && env.MANA_BROWSER_HEADLESS !== "0" &&
     !deps.chromium && !deps.launchArcana;
 }
 
@@ -304,13 +302,38 @@ async function startSession(deps) {
       allowedOrigins: deps.arcanaAllowedOrigins,
     }).catch(error => {
       recordEvent(eventsFile, "arcana_start_failed", { transport: "page-api", reason: String(error.message) });
-      throw error;
+      throw new Error(`Arcana couldn't start: ${error.message}. Edge fallback requires an explicit MANA_BROWSER_ENGINE=edge choice.`);
     });
     let intentionalClose = false;
     let childExited = false;
     const pages = new Set();
     async function createTab(options) {
       const { pageId } = await api.client.createPage("about:blank", { ...options, signal: AbortSignal.timeout(30000) });
+      let eventSocket = null;
+      if (typeof deps.onScreencastFrame === "function" && typeof api.client.connectEvents === "function") {
+        try {
+          eventSocket = api.client.connectEvents(pageId);
+          eventSocket.on("message", (raw) => {
+            try {
+              const msg = JSON.parse(String(raw));
+              const eventName = msg?.name || msg?.type;
+              if (eventName !== "Page.screencastFrame") return;
+              const payload = msg.data || msg;
+              const frameData = typeof payload.data === "string" ? payload.data : undefined;
+              if (!frameData) return;
+              deps.onScreencastFrame({
+                data: frameData,
+                sessionId: payload.sessionId,
+                width: payload.metadata?.deviceWidth ?? payload.width,
+                height: payload.metadata?.deviceHeight ?? payload.height,
+              });
+            } catch { /* ignore malformed frame event */ }
+          });
+          eventSocket.on("error", () => {});
+        } catch {
+          eventSocket = null;
+        }
+      }
       const page = {
         useGeometryAnnotationFallback: api.backend === "folio",
         title: async () => (await api.client.snapshot(pageId)).title,
@@ -331,6 +354,14 @@ async function startSession(deps) {
           press: key => api.client.press(pageId, key),
         },
         close: async () => {
+          if (eventSocket) {
+            const socket = eventSocket;
+            eventSocket = null;
+            try {
+              if (typeof socket.terminate === "function") socket.terminate();
+              else socket.close?.();
+            } catch {}
+          }
           if (pages.delete(page)) await api.client.closePage(pageId, { signal: AbortSignal.timeout(5000) });
         },
       };
