@@ -9,40 +9,16 @@ The overlay is:
 - positioned just above the Windows taskbar
 - switched to `talking` while Mana's reply audio plays
 
-## Default assets
+## Use your own art
 
-The default placeholder files are:
-
-```text
-windows-launcher/assets/avatar/idle.svg
-windows-launcher/assets/avatar/talking.svg
-```
-
-You can replace them with your own art.
-
-## Use PNG files
-
-Put your PNG files here:
+The launcher uses these two files (the repo ships Mana's own):
 
 ```text
-windows-launcher/assets/avatar/idle.png
-windows-launcher/assets/avatar/talking.png
+windows-native-launcher/assets/avatar/idle.png
+windows-native-launcher/assets/avatar/talking.png
 ```
 
-Then update:
-
-```text
-windows-launcher/avatar/renderer.js
-```
-
-Change the `states` paths from `.svg` to `.png`.
-
-The launcher now checks for PNG files first. If these files exist, they are used automatically:
-
-```text
-windows-launcher/assets/avatar/idle.png
-windows-launcher/assets/avatar/talking.png
-```
+Replace them with your own PNGs. They're used when no Live2D model is set up.
 
 ## Crop a Discord-reactive sheet
 
@@ -55,8 +31,8 @@ If you have one image with `Speaking` on the left and `Inactive` on the right, s
 This writes:
 
 ```text
-windows-launcher/assets/avatar/talking.png
-windows-launcher/assets/avatar/idle.png
+windows-native-launcher/assets/avatar/talking.png
+windows-native-launcher/assets/avatar/idle.png
 ```
 
 ## Position and size

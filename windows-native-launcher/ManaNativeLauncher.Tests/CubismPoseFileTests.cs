@@ -81,7 +81,7 @@ public sealed class HiyoriProAvailableFactAttribute : FactAttribute
 {
     internal static readonly string Model3JsonPath = Path.Combine(
         AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-        "windows-launcher", "avatar", "model", "hiyori_pro", "runtime", "hiyori_pro_t11.model3.json");
+        "windows-native-launcher", "assets", "avatar", "model", "hiyori_pro", "runtime", "hiyori_pro_t11.model3.json");
 
     private static readonly string DllPath = Path.Combine(
         AppContext.BaseDirectory, "..", "..", "..", "..", "native", "cubism-core", "Live2DCubismCore.dll");

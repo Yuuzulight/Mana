@@ -3,8 +3,8 @@
 `Live2DCubismCore.dll`, `Live2DCubismCore.lib`, and `Live2DCubismCore.h` go
 in this directory. They are **not** committed to the repository (see
 `.gitignore`) — Cubism Core is proprietary (Live2D Proprietary Software
-License), same reasoning `windows-launcher/assets/live2d/` and
-`desktop-client/assets/live2d/` already document for the WebAssembly build
+License), same reasoning `desktop-client/assets/live2d/` already documents
+for the WebAssembly build
 this project also uses.
 
 Unlike that WebAssembly build, there's no unauthenticated public URL for the

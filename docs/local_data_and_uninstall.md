@@ -19,8 +19,8 @@ This is the standard per-user Electron data directory
 deliberately, so it survives reinstalls and updates, and so a normal
 uninstall doesn't wipe it out from under you.
 
-Running node-bot directly from the source tree (`npm start` in either
-`windows-launcher` or a dev `desktop-client`) is unaffected -- it still uses
+Running node-bot directly from the source tree (the native launcher from
+a repo checkout, or a dev `desktop-client`) is unaffected -- it still uses
 `node-bot/data/` in the repo, same as always. The relocation only applies
 to packaged builds (`app.isPackaged`), wired from `desktop-client/main.js`.
 

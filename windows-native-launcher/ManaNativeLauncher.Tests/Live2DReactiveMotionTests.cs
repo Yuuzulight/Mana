@@ -40,7 +40,8 @@ public class Live2DReactiveMotionTests
         CubismCoreLibrary.IsAvailable(repoRoot);
         var model3JsonPath = Path.Combine(
             repoRoot,
-            "windows-launcher",
+            "windows-native-launcher",
+            "assets",
             "avatar",
             "test-models",
             "hiyori_free",

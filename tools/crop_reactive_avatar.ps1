@@ -2,7 +2,7 @@ param(
   [Parameter(Mandatory = $true)]
   [string]$Source,
 
-  [string]$OutputDir = "windows-launcher/assets/avatar"
+  [string]$OutputDir = "windows-native-launcher/assets/avatar"
 )
 
 Add-Type -AssemblyName System.Drawing
