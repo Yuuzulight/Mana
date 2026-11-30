@@ -225,6 +225,32 @@ export interface ManaSessionSummary {
   folder?: string | null;
 }
 
+export type TaskStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+
+export interface TaskChecklistStep {
+  title: string;
+  status: TaskStepStatus;
+}
+
+export interface ReplyStreamEvent {
+  type: string;
+  text?: string;
+  sentence?: string;
+  reply?: string;
+  sessionId?: string;
+  expression?: string;
+  step?: string;
+  steps?: TaskChecklistStep[];
+  planSteps?: TaskChecklistStep[];
+  description?: string;
+  label?: string;
+  name?: string;
+  phase?: string;
+  status?: string;
+  ok?: boolean;
+  error?: string;
+}
+
 export interface ChatTurn {
   user: string;
   assistant: string;
@@ -232,7 +258,8 @@ export interface ChatTurn {
   expression?: string;
   versions?: string[];
   activeVersion?: number;
-  steps?: { label: string; detail?: string; status?: string }[];
+  steps?: { label?: string; description?: string; detail?: string; status?: string }[];
+  planSteps?: TaskChecklistStep[];
 }
 
 export interface DoctorCheck {

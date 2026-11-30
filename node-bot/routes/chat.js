@@ -269,6 +269,7 @@ context.app.post("/reply", async (req, res) => {
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),
+        ...(Array.isArray(replyMeta.planSteps) && replyMeta.planSteps.length ? { planSteps: replyMeta.planSteps } : {}),
         ...(replyMeta.analysisOutputs ? { analysisOutputs: replyMeta.analysisOutputs } : {}),
         ttsConfigured: context.TTS_PROVIDER !== "none",
         ...(replyMeta.expression ? { expression: replyMeta.expression } : {}),
@@ -434,6 +435,7 @@ context.app.post("/reply/stream", async (req, res) => {
         // #1318: plus the step (description, kind, status, detail...).
         signal: turnCancellation.signal,
         onToolCall: (call) => writeEvent({ ...call, type: "tool" }),
+        onTaskSteps: (steps) => writeEvent({ type: "task_steps", steps }),
         // #914: a relationship note she just made, for its chat line.
         onNoted: (noted) => writeEvent({ type: "noted", ...noted }),
         // #1354: reasoning tokens streamed separately so TTS never speaks them,
@@ -501,6 +503,7 @@ context.app.post("/reply/stream", async (req, res) => {
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),
+        ...(Array.isArray(replyMeta.planSteps) && replyMeta.planSteps.length ? { planSteps: replyMeta.planSteps } : {}),
         ...(replyMeta.analysisOutputs ? { analysisOutputs: replyMeta.analysisOutputs } : {}),
         ttsConfigured: context.TTS_PROVIDER !== "none",
         changed: !replyMeta.streamedMatchesFinal,

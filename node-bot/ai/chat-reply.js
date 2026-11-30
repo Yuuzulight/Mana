@@ -1056,6 +1056,25 @@ async function buildAssistantReply(
             // detection. No approvalGate/store needed -- see
             // ai/expression-tool-source.js's own header comment for why.
             context.createExpressionToolSource(),
+            ...(typeof context.createTaskStepsToolSource === "function"
+              ? [
+                  context.createTaskStepsToolSource({
+                    onUpdate: (nextSteps) => {
+                      if (activityRun && typeof context.agentActivity?.setPlanSteps === "function") {
+                        context.agentActivity.setPlanSteps(activityRun, nextSteps);
+                      }
+                      if (replyMeta) {
+                        replyMeta.planSteps = nextSteps;
+                        if (typeof replyMeta.onTaskSteps === "function") {
+                          try {
+                            replyMeta.onTaskSteps(nextSteps);
+                          } catch (e) {}
+                        }
+                      }
+                    },
+                  }),
+                ]
+              : []),
             // #923/#925: speech words and mishearing fixes I ask for;
             // only words from this turn's own text (see the source).
             context.createSpeechToolSource({ speechVocabulary: context.speechVocabulary, userMessage: transcript }),
@@ -1283,7 +1302,7 @@ async function buildAssistantReply(
           // #1318: each step's description/status/duration goes to the
           // activity record and, as a "tool" event, to the chat's step lines.
           const reportTool = (name, phase, extra) => {
-            if (!name || context.isExpressionToolName(name)) return;
+            if (!name || context.isExpressionToolName?.(name) || context.isTaskStepsToolName?.(name)) return;
             const step =
               phase === "start"
                 ? context.agentActivity.toolStarted(run, name, extra)
@@ -1794,6 +1813,12 @@ async function buildAssistantReply(
             toolCalls: lastToolCalls,
             // #1337: the reply's step lines, for the chat when it's reopened.
             steps: activityRun ? context.agentActivity.steps(activityRun.id) : null,
+            planSteps:
+              replyMeta?.planSteps?.length
+                ? replyMeta.planSteps
+                : activityRun && typeof context.agentActivity?.planSteps === "function"
+                  ? context.agentActivity.planSteps(activityRun.id)
+                  : null,
             speaker: context.characterStore.active().name,
             answerModel: replyMeta?.answerModel,
             cloudFallback: replyMeta?.cloudFallback,
