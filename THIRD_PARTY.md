@@ -45,11 +45,11 @@ install required artifacts.
     to tell a thinking pause from the end of a turn (#909).
 
 - pixi.js (npm)
-  - MIT license. Bundled via npm in `windows-launcher` and `desktop-client`
+  - MIT license. Bundled via npm in `desktop-client`
     for the built-in Live2D avatar renderer.
 
 - pixi-live2d-display (npm)
-  - MIT license. Bundled via npm in `windows-launcher` and `desktop-client`;
+  - MIT license. Bundled via npm in `desktop-client`;
     renders Live2D Cubism models inside the avatar UI.
 
 - Velopack (`Velopack` NuGet / `vpk` CLI)
@@ -75,7 +75,7 @@ install required artifacts.
     creators' redistribution terms. Users may download it from the creators'
     official page and import the ZIP via Mana's First-Run Setup Wizard.
 
-- Live2D avatar model files (`windows-launcher/avatar/model/`,
+- Live2D avatar model files (`windows-native-launcher/assets/avatar/model/`,
   `desktop-client/avatar/model/`)
   - Personal/proprietary artwork, git-ignored. See LICENSE-ARTWORK. The
     model currently loaded in `desktop-client` is a temporary testing

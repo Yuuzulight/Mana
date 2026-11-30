@@ -17,14 +17,15 @@ const {
 
 const MODEL_DIR = path.join(__dirname, "model");
 // Dev convenience only: if desktop-client has no model of its own, fall
-// back to windows-launcher's copy when present. A packaged installer build
+// back to the native launcher's copy when present. A packaged installer build
 // only bundles desktop-client itself, so this path won't exist there --
 // that's fine, it just means no fallback is found.
 const FALLBACK_MODEL_DIR = path.join(
   __dirname,
   "..",
   "..",
-  "windows-launcher",
+  "windows-native-launcher",
+  "assets",
   "avatar",
   "model",
 );

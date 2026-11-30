@@ -1,5 +1,11 @@
 # VRM Avatar (3D Model Option)
 
+> **Not available in the current launcher.** VRM support lived in the
+> Electron launcher, which was removed in #479 (archived on the
+> `archive/electron-launcher` branch). The native launcher is Live2D only,
+> by design; see [issue #563](https://github.com/Yuuzulight/Mana/issues/563).
+> The rest of this page describes the archived launcher.
+
 Mana can also render a VRM (3D) model instead of Live2D, driven by the
 exact same emotion-state and RMS-lip-sync signals that already drive the
 Live2D avatar. VRM is preferred over Live2D whenever a model is

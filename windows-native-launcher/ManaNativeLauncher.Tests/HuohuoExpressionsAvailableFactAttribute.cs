@@ -15,7 +15,7 @@ internal sealed class HuohuoExpressionsAvailableFactAttribute : FactAttribute
 {
     public static readonly string Directory = Path.Combine(
         AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-        "windows-launcher", "avatar", "model-disabled", "huohuo2", "huohuo");
+        "windows-native-launcher", "assets", "avatar", "model-disabled", "huohuo2", "huohuo");
 
     public static bool Available => File.Exists(Path.Combine(Directory, "angry.exp3.json"));
 
@@ -23,7 +23,7 @@ internal sealed class HuohuoExpressionsAvailableFactAttribute : FactAttribute
     {
         if (!Available)
         {
-            Skip = "huohuo model (windows-launcher/avatar/model-disabled/huohuo2/) not available locally";
+            Skip = "huohuo model (windows-native-launcher/assets/avatar/model-disabled/huohuo2/) not available locally";
         }
     }
 }

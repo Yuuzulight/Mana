@@ -3,7 +3,7 @@ All rights reserved.
 
 The artwork and images included in or used with this repository (for
 example, the files under the `sprites/` directory and any Live2D avatar
-model files under `windows-launcher/avatar/model/` or
+model files under `windows-native-launcher/assets/avatar/model/` or
 `desktop-client/avatar/model/`) are proprietary and are NOT covered by the
 repository's code license (Apache License, Version 2.0). Note: the model
 currently used for testing in `desktop-client` is itself a third-party
