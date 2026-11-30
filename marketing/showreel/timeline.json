@@ -1,86 +1,78 @@
 {
+  "note": "v2 (Mana 1.0, DeepSeek-chan). One continuous narration take; each screen cuts in `lead` seconds before its cue phrase is spoken (word times from whisper, audio/narration/v2-words.json), snapped to the music's beat grid when a beat is within `snap` seconds. `events` set her expression on a word (searched in spoken order; `dt` shifts it, `t` pins an absolute time; `hop` adds a small bounce), `gestures` play the model's own arm animations between two phrases, `nods` dip her head on a word. Pose names are defined in debut/engine.js.",
+  "narration": "audio/narration/v2.mp3",
+  "words": "audio/narration/v2-words.json",
+  "segments": "audio/narration/v2-segments.json",
   "bar_dur": 1.9969,
-  "note": "One entry per storyboard screen. Screen length is whole bars of the music; `line` is the narration clip in audio/narration/, starting `offset` seconds after the screen cuts in.",
+  "lead": 0.25,
+  "snap": 0.15,
+  "tail": 2.0,
+  "intro": 1.9969,
   "screens": [
-    {
-      "key": "reveal",
-      "bars": 2,
-      "line": "01-reveal",
-      "offset": 0.9
-    },
-    {
-      "key": "name",
-      "bars": 3,
-      "line": "02-name",
-      "offset": 0.35
-    },
-    {
-      "key": "nice",
-      "bars": 1,
-      "line": "03-nice",
-      "offset": 0.3
-    },
-    {
-      "key": "talk",
-      "bars": 2,
-      "line": "04-talk",
-      "offset": 0.1
-    },
-    {
-      "key": "screen",
-      "bars": 1,
-      "line": "05-screen",
-      "offset": 0.1
-    },
-    {
-      "key": "code",
-      "bars": 2,
-      "line": "06-code",
-      "offset": 0.1
-    },
-    {
-      "key": "game",
-      "bars": 2,
-      "line": "07-game",
-      "offset": 0.1
-    },
-    {
-      "key": "everything",
-      "bars": 2,
-      "line": "08-everything",
-      "offset": 0.1
-    },
-    {
-      "key": "memory",
-      "bars": 2,
-      "line": "09-memory",
-      "offset": 0.1
-    },
-    {
-      "key": "tease",
-      "bars": 2,
-      "line": "10-tease",
-      "offset": 0.35
-    },
-    {
-      "key": "promise",
-      "bars": 2,
-      "line": "11-promise",
-      "offset": 0.1
-    },
-    {
-      "key": "signoff",
-      "bars": 3,
-      "lines": [
-        {
-          "line": "12-signoff",
-          "offset": 0.1
-        },
-        {
-          "line": "13-otsumana",
-          "offset": 1.65
-        }
-      ]
-    }
-  ]
+    {"key": "reveal", "cue": null},
+    {"key": "name", "cue": "I'm Mana"},
+    {"key": "setup", "cue": "Setting me up"},
+    {"key": "talk", "cue": "So, what can I do"},
+    {"key": "screen", "cue": "I can see your screen"},
+    {"key": "web", "cue": "Need something looked up"},
+    {"key": "docs", "cue": "Send me your documents"},
+    {"key": "code", "cue": "And your code"},
+    {"key": "game", "cue": "Playing a game"},
+    {"key": "everything", "cue": "You can find me"},
+    {"key": "memory", "cue": "And I remember"},
+    {"key": "tease", "cue": "Oh, and fair warning"},
+    {"key": "promise", "cue": "The best part"},
+    {"key": "launch", "cue": "Mana 1.0"}
+  ],
+  "events": [
+    {"t": 0.0, "pose": "closed"},
+    {"at": "Can you hear me", "dt": -0.25, "pose": "curious"},
+    {"at": "worked", "pose": "delighted", "hop": true},
+    {"at": "worked", "dt": 0.9, "pose": "beam"},
+    {"at": "I'm Mana", "dt": -0.2, "pose": "cheerful"},
+    {"at": "Nice to meet you", "pose": "bow"},
+    {"at": "Setting me up", "dt": -0.2, "pose": "cheerful"},
+    {"at": "easy", "pose": "proud"},
+    {"at": "Just one installer", "pose": "cheerful"},
+    {"at": "keep myself updated", "pose": "proud"},
+    {"at": "So, what can I do", "dt": -0.2, "pose": "thinking"},
+    {"at": "Well, talk to me", "pose": "cheerful"},
+    {"at": "before I've even", "pose": "proud"},
+    {"at": "I can see your screen", "dt": -0.2, "pose": "looking"},
+    {"at": "translate it for you", "pose": "warm"},
+    {"at": "Need something looked up", "dt": -0.2, "pose": "eager"},
+    {"at": "browse the web", "pose": "cheerful"},
+    {"at": "proper report", "pose": "proud"},
+    {"at": "Send me your documents", "dt": -0.2, "pose": "cheerful"},
+    {"at": "read them", "pose": "beam"},
+    {"at": "And your code", "dt": -0.2, "pose": "curious"},
+    {"at": "I'll fix it", "pose": "proud"},
+    {"at": "but only if", "pose": "gentle"},
+    {"at": "Playing a game", "dt": -0.2, "pose": "excited"},
+    {"at": "stay quiet", "pose": "calm"},
+    {"at": "unless you get stuck", "pose": "worried"},
+    {"at": "Then I'll check", "pose": "cheerful"},
+    {"at": "You can find me", "dt": -0.2, "pose": "cheerful"},
+    {"at": "pretty much everywhere", "pose": "excited", "hop": true},
+    {"at": "And I remember", "dt": -0.2, "pose": "warm"},
+    {"at": "together", "pose": "blush"},
+    {"at": "Oh, and fair warning", "dt": -0.2, "pose": "cheeky"},
+    {"at": "like to tease", "pose": "teasing"},
+    {"at": "Just a little", "pose": "tehe"},
+    {"at": "The best part", "dt": -0.2, "pose": "eager"},
+    {"at": "Everything stays", "pose": "warm"},
+    {"at": "Always", "pose": "beam"},
+    {"at": "Mana 1.0", "dt": -0.2, "pose": "excited"},
+    {"at": "out now", "pose": "heart", "hop": true},
+    {"at": "can't wait", "pose": "blush"},
+    {"at": "Otsumana", "pose": "otsu", "hop": true}
+  ],
+  "gestures": [
+    {"move": "chest", "from": "I'm Mana", "dt": -0.5, "to": "Nice to meet you"},
+    {"move": "finger", "from": "Just one installer", "dt": -0.7, "to": "keep myself updated"},
+    {"move": "chest", "from": "And I remember", "dt": -0.4, "to": "together", "to_dt": 0.6},
+    {"move": "finger", "from": "Oh, and fair warning", "dt": -0.6, "to": "like to tease", "to_dt": 0.3}
+  ],
+  "nods": ["easy", "read them", "phone", "Discord", "Telegram", "Always", "properly"],
+  "subtitles": {"Otsumana!": "Otsumana~!"}
 }

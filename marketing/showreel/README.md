@@ -1,32 +1,47 @@
 # Mana product showreel
 
-## Debut video (current)
+## Debut video (current): v2, Mana 1.0
 
-A ~48s VTuber-debut-style self-introduction, 1920x1080/60fps, narrated by Mana
-in her own voice (`debut_final.mp4`). Mana is the live Live2D model rendered by
-the same runtime the Electron launcher uses (pixi-live2d-display), with lip-sync
-driven by the narration audio. Screen order and timing live in `timeline.json`.
+A ~95s VTuber-debut-style launch video for Mana 1.0, 1920x1080/60fps
+(`debut_final.mp4`). The avatar is the DeepSeek-chan (大肥鱼) Live2D model
+(art 神宫凉子, Live2D 霓虹猫_NeonNeko), loaded from the main checkout's
+`windows-native-launcher/assets/avatar/model/deepseek-chan/` and never copied
+here. Its README asks creators to get the author's OK before using it for
+product promotion.
+
+The narration is one continuous Fish Audio take (`audio/narration/v2.mp3`),
+script in `debut-v2-script.md`. Everything is
+timed to that take: whisper word timestamps (`v2-words.json`) put each screen
+on its cue phrase and each pop-in, expression and button press on its word
+(`timeline.json`). The take starts one bar in (`intro`), after the crystal
+burst and her white-silhouette materialise. A new take needs only a new whisper pass (see
+`build_debut.py`'s docstring), then:
 
 ```powershell
-# narration (needs ~4GB free RAM while the voice model loads)
-tools\fish-speech\.venv-native\Scripts\python.exe marketing\showreel\narrate.py [line keys]
-python pick_takes.py [line keys]   # whisper-checks each take, keeps the best per line
-python mix_narration.py            # polish + music bed -> audio/narration-mix.wav
-
-python key_poses.py                # Live2D pose renders -> avatar/*.png (expression tiles)
+python mix_narration.py            # music bed ducked under the take -> audio/narration-mix.wav
 python build_debut.py              # debut/index.html + debut/data.json
 python render_debut.py --stills    # one still per screen -> debut_stills/
-python render_debut.py             # ~2.5 min -> debut_final.mp4
+python render_debut.py --stills --at 3.0,11.7   # stills at given seconds
+python render_debut.py             # ~6 min -> debut_final.mp4
 ```
 
-- Voice: Fish Speech S1-mini cloned from two expressive Mitsuki clips
-  (`audio/refs/`); the app's own reference clip is the flattest one available.
-  `mix_narration.py`'s `polish()` softens S1-mini's metallic codec edge.
-- "Otsumana" is written in kana (おつ〜まな〜〜!!) so it's pronounced the
-  Japanese way; its delivery was modelled on Gigi Murin's "Gii muriiin!".
-- The Live2D model is Live2D's Hiyori sample (`hiyori_pro`), usable
-  commercially by individuals and small businesses under Live2D's Free
-  Material License.
+(run `build_debut.py` before `mix_narration.py` on a new take: the mix reads its duration)
+
+Her acting lives in `timeline.json`: `events` set an expression on a word (the
+pose names are defined in `debut/engine.js`), `gestures` play the model's own
+arm animations (raised finger, hand on chest) between two phrases, and `nods`
+dip her head on a word. `ParamMouthForm` is what actually curves this model's
+mouth; its VBridger `MouthSmile_*` inputs barely show.
+
+- `serve.py` serves this folder plus the main checkout (Live2D runtime,
+  node_modules, model; override with `MANA_ROOT`). It also serves a patched
+  pixi-live2d-display renderer that adds Cubism 5 multiply/screen colours,
+  which 23 of DeepSeek-chan's meshes use (without them her nose draws as a
+  black box).
+- "Otsumana" is in kana in the script so it's said the Japanese way.
+
+v1 (September, Hiyori Pro, per-line Fish Speech S1-mini clips) is in git history
+at `0f0865a1`.
 
 ## Original 23-beat abstract reel
 
