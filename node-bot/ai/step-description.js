@@ -111,6 +111,13 @@ const FALLBACKS = {
   self_work__start: (a) => (number(a.issue) ? `Start work on issue #${number(a.issue)}` : "Start work on an issue"),
   self_work__refresh: (a) => (number(a.pr) ? `Bring PR #${number(a.pr)} up to date` : "Bring a PR up to date"),
   mana_update__try_pr: (a) => (number(a.pr) ? `Try PR #${number(a.pr)}` : "Try a PR"),
+  desktop_control__read_screen: (a) => (text(a.target) ? `Read screen for ${text(a.target)}` : "Read the active window on screen"),
+  desktop_control__move: (a) => (text(a.target) ? `Move cursor to ${text(a.target)}` : "Move cursor on screen"),
+  desktop_control__click: (a) => (text(a.target) ? `Click ${text(a.target)}` : "Click on screen"),
+  desktop_control__type: (a) => (text(a.target) ? `Type text into ${text(a.target)}` : "Type text into the active app"),
+  desktop_control__key: (a) => (text(a.key) ? `Press key ${text(a.key)}` : "Press a keyboard key"),
+  desktop_control__scroll: (a) => (text(a.direction) ? `Scroll ${text(a.direction)}` : "Scroll on screen"),
+  desktop_control__drag: () => "Drag on screen",
 };
 
 function fallbackDescription(name, args = {}) {

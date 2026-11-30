@@ -144,3 +144,8 @@ export async function emitLipSync(open: number, form: number): Promise<void> {
 export async function checkForUpdates(): Promise<UpdateCheckReport> {
   return invoke<UpdateCheckReport>("check_for_updates_cmd");
 }
+
+export async function setDesktopControlGuard(armed: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return armed;
+  return invoke<boolean>("set_desktop_control_guard", { armed });
+}

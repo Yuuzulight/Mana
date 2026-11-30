@@ -1,4 +1,5 @@
 pub mod credentials;
+pub mod desktop_guard;
 pub mod paths;
 pub mod process;
 pub mod startup;

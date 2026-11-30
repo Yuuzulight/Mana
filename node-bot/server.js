@@ -272,6 +272,10 @@ const { createMailCalendarSettingsStore } = require("./mail-calendar-settings-st
 const { checkMail } = require("./imap-client");
 const { checkCalendar } = require("./calendar-client");
 const { createDesktopToolSource, registerFileMoveRestorer } = require("./ai/desktop-tool-source");
+const { createDesktopControlToolSource } = require("./ai/desktop-control-tool-source");
+const { createDesktopControlSession } = require("./desktop-control-session");
+const { createDesktopControlDriver } = require("./desktop-control-driver");
+const { registerDesktopControlRoutes } = require("./routes/desktop-control");
 const { createDeepThinkingState, createDeepThinkingToolSource } = require("./ai/deep-thinking-tool-source");
 const { visionCaptureBridge } = require("./vision-capture-bridge");
 const { createCodingToolSource } = require("./ai/coding-tool-source");
@@ -2718,6 +2722,8 @@ function registerRoutes(app, upload, deps = {}) {
   // module load time against the module-level skillsStore would silently
   // bypass a test's deps.skillsStore override.
   const activeApprovalGate = deps.approvalGate || approvalGate;
+  const desktopControlSession = deps.desktopControlSession || createDesktopControlSession({ approvalGate: activeApprovalGate });
+  const desktopControlDriver = deps.desktopControlDriver || createDesktopControlDriver({ bridge: visionCaptureBridge });
   const documentAccess = deps.documentAccess || require('./document-access').createDocumentAccess({ approvalGate: activeApprovalGate });
   const projectReferences = require('./project-references').createProjectReferences({ projectsStore: activeProjectsStore, approvalGate: activeApprovalGate });
   activeApprovalGate.registerExecutor("skill-write", (payload) => activeSkillsStore.createSkill(payload));
@@ -3043,6 +3049,11 @@ function registerRoutes(app, upload, deps = {}) {
   });
 
   require('./routes/projects').registerProjectRoutes(app, { projectsStore: activeProjectsStore, projectReferences, checkAdminAuth, isLocalAdminRequest: deps.isLocalAdminRequest || isLocalAdminRequest });
+  registerDesktopControlRoutes(app, {
+    desktopControlSession,
+    checkAdminAuth,
+    isLocalRequest: deps.isLocalAdminRequest || isLocalAdminRequest,
+  });
 
   // Issue #418: transient, human-facing "what's browser automation doing
   // right now" feed for the launcher to poll -- no auth, same as
@@ -4067,7 +4078,10 @@ function registerRoutes(app, upload, deps = {}) {
     get contextFullNote() { return contextFullNote; },
     get createCodingToolSource() { return createCodingToolSource; },
     get createDeepThinkingToolSource() { return createDeepThinkingToolSource; },
+    get createDesktopControlToolSource() { return createDesktopControlToolSource; },
     get createDesktopToolSource() { return createDesktopToolSource; },
+    get desktopControlDriver() { return desktopControlDriver; },
+    get desktopControlSession() { return desktopControlSession; },
     // #1383: what her self-inventory reads, live on each call.
     get inventorySources() {
       return {

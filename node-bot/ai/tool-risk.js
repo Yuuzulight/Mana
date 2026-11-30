@@ -110,6 +110,13 @@ const BUILTIN_TIERS = {
   desktop__media: "low",
   desktop__set_volume: "low",
   desktop__open_app: "low",
+  desktop_control__read_screen: "read",
+  desktop_control__move: "write",
+  desktop_control__click: "write",
+  desktop_control__type: "write",
+  desktop_control__key: "write",
+  desktop_control__scroll: "write",
+  desktop_control__drag: "write",
   // #907: no arguments; searches only the topics and games I set in Settings.
   briefing__now: "read",
   // #1190 (ai/git-tool-source.js): git and GitHub reads in allowed repos
