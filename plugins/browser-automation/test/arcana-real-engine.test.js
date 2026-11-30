@@ -55,12 +55,22 @@ test('real Arcana Page API starts the pinned engine and acts on a rendered page'
 });
 
 test('real Folio Page API is the default Mana session and navigates and acts on rendered content', { skip: !real, timeout: 90000 }, async () => {
+  const Module = require('node:module');
+  const playwrightPath = require.resolve('../../../node-bot/node_modules/playwright-core');
+  delete require.cache[playwrightPath];
+  const originalLoad = Module._load;
+  Module._load = function (request) {
+    if (String(request).includes('playwright')) {
+      throw new Error(`Playwright must not be loaded on Arcana path: ${request}`);
+    }
+    return originalLoad.apply(this, arguments);
+  };
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-arcana-page-session-'));
   const eventFile = path.join(temporary, 'arcana-events.jsonl');
   const deps = {
     env: { ...process.env, MANA_ARCANA_TRANSPORT: '', MANA_BROWSER_ENGINE: '', MANA_BROWSER_HEADLESS: '1', MANA_BROWSER_PROFILE_DIR: path.join(temporary, 'profile'), MANA_ARCANA_EVENTS_FILE: eventFile, MANA_ARCANA_ALLOWED_ORIGINS: ' https://example.com\nhttps://example.net/allowed  ' },
     arcanaPageApiInitialHtml: '<!doctype html><title>Mana Page API session</title><label for="q">Query</label><input id="q">'
-      + '<button style="position:absolute;left:250px;top:100px;width:100px;height:30px" onclick="result.textContent=q.value">Apply</button><p id="result">Ready</p>',
+      + '<button style="position:absolute;left:250px;top:100px;width:100px;height:30px" onmouseenter="result.textContent=\'Hovered\'" onclick="result.textContent=q.value">Apply</button><p id="result">Ready</p>',
     ramPercent: () => 50, isGaming: () => false,
   };
   plugin._resetForTests();
@@ -69,6 +79,8 @@ test('real Folio Page API is the default Mana session and navigates and acts on 
     const snapshot = await session.snapshot();
     assert.equal(snapshot.title, 'Mana Page API session');
     const ref = role => /\[ref=([^\]]+)\]/.exec(snapshot.elements.find(line => line.startsWith(role)))[1];
+    const hovered = await session.hover(ref('button'));
+    assert.match(hovered.text, /Hovered/);
     await session.type(ref('textbox'), 'API action');
     const changed = await session.click(ref('button'));
     assert.match(changed.text, /API action/);
@@ -106,6 +118,7 @@ test('real Folio Page API is the default Mana session and navigates and acts on 
     assert.match(navigated.url, /^https:\/\/example\.com\//i);
     assert.match(navigated.title, /Example Domain/i);
   } finally {
+    Module._load = originalLoad;
     await plugin.closeSession();
     fs.rmSync(temporary, { recursive: true, force: true });
   }

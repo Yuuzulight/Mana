@@ -1,9 +1,39 @@
 const path = require('node:path');
-const { findElements, pageKey, sensitiveInPage, formatJsResult } = require('./browser-automation');
+const { findElements, pageKey, sensitiveInPage, formatJsResult, VIEWPORTS } = require('./browser-automation');
 const SENSITIVE_CHECK = `(${sensitiveInPage.toString()})() ?? false`;
 
 function unsupported(name) {
   throw new Error(`${name} is not supported by the Arcana Page API session yet`);
+}
+
+function normalizeLogsPayload(payload) {
+  if (Array.isArray(payload)) {
+    const consoleEntries = [];
+    const networkEntries = [];
+    for (const item of payload) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.kind === 'network' || (item.method && item.url && item.text === undefined)) {
+        networkEntries.push(item);
+      } else {
+        consoleEntries.push({
+          type: String(item.type || item.level || 'log').toLowerCase(),
+          text: String(item.text ?? item.message ?? ''),
+        });
+      }
+    }
+    return { console: consoleEntries, network: networkEntries };
+  }
+  const consoleRaw = payload?.console || payload?.logs || payload?.messages || [];
+  const networkRaw = payload?.network || payload?.requests || [];
+  return {
+    console: Array.isArray(consoleRaw)
+      ? consoleRaw.map((m) => ({
+          type: String(m?.type || m?.level || 'log').toLowerCase(),
+          text: String(m?.text ?? m?.message ?? m ?? ''),
+        }))
+      : [],
+    network: Array.isArray(networkRaw) ? networkRaw : [],
+  };
 }
 
 function createArcanaPageApiSession(client, pageId, options = {}) {
@@ -14,6 +44,22 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
     const resolved = knownRefs.get(raw);
     if (!resolved) throw new Error(`"${ref}" isn't a ref from the latest page snapshot`);
     return resolved;
+  }
+  async function runRefAction(ref, action) {
+    const id = resolveRef(ref);
+    try {
+      return await action(id);
+    } catch (error) {
+      if (error?.code === 'stale_reference' || error?.status === 409) {
+        knownRefs.clear();
+        const recovered = new Error(`"${ref}" is stale because the page changed; take a fresh snapshot and retry`);
+        recovered.code = 'stale_reference';
+        recovered.status = error.status ?? 409;
+        recovered.cause = error;
+        throw recovered;
+      }
+      throw error;
+    }
   }
   async function sensitiveGuard() {
     const reason = await client.evaluate(pageId, SENSITIVE_CHECK);
@@ -58,68 +104,70 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
   }
   async function click(ref) {
     await sensitiveGuard();
-    const id = resolveRef(ref);
-    if (options.onDownload) {
-      const bareId = id.replace(/^[^:]+:/, '');
-      const downloadName = await client.evaluate(pageId, `(() => {
-        const targetId = ${JSON.stringify(id)};
-        const bare = ${JSON.stringify(bareId)};
-        const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(e => {
-          const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
-          return r === targetId || r === bare;
-        });
-        const anchor = el ? el.closest('a[download]') : null;
-        return anchor ? (anchor.getAttribute('download') || 'download') : null;
-      })()`).catch(() => null);
-      if (downloadName) {
-        const download = {
-          suggestedFilename: () => downloadName,
-          url: () => 'data:',
-          saveAs: async () => {},
-          cancel: async () => {},
-        };
-        Promise.resolve(options.onDownload(download)).catch(() => {});
+    await runRefAction(ref, async (id) => {
+      if (options.onDownload) {
+        const bareId = id.replace(/^[^:]+:/, '');
+        const downloadName = await client.evaluate(pageId, `(() => {
+          const targetId = ${JSON.stringify(id)};
+          const bare = ${JSON.stringify(bareId)};
+          const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(e => {
+            const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
+            return r === targetId || r === bare;
+          });
+          const anchor = el ? el.closest('a[download]') : null;
+          return anchor ? (anchor.getAttribute('download') || 'download') : null;
+        })()`).catch(() => null);
+        if (downloadName) {
+          const download = {
+            suggestedFilename: () => downloadName,
+            url: () => 'data:',
+            saveAs: async () => {},
+            cancel: async () => {},
+          };
+          Promise.resolve(options.onDownload(download)).catch(() => {});
+        }
       }
-    }
-    await client.click(pageId, id);
+      await client.click(pageId, id);
+    });
     return afterAction();
   }
   async function type(ref, text, submit = false) {
     await sensitiveGuard();
-    const id = resolveRef(ref);
-    await client.fill(pageId, id, String(text ?? ''));
-    if (submit) await client.press(pageId, 'Enter');
+    await runRefAction(ref, async (id) => {
+      await client.fill(pageId, id, String(text ?? ''));
+      if (submit) await client.press(pageId, 'Enter');
+    });
     return afterAction();
   }
   async function select(ref, value) {
     await sensitiveGuard();
-    await client.select(pageId, resolveRef(ref), String(value ?? ''));
+    await runRefAction(ref, (id) => client.select(pageId, id, String(value ?? '')));
     return afterAction();
   }
   async function press(key, ref) {
     await sensitiveGuard();
     const combo = pageKey(key);
     if (ref) {
-      const id = resolveRef(ref);
-      const bareId = id.replace(/^[^:]+:/, '');
-      await client.evaluate(pageId, `(() => {
-        const targetId = ${JSON.stringify(id)};
-        const bare = ${JSON.stringify(bareId)};
-        const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(function(e) {
-          const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
-          return r === targetId || r === bare;
-        });
-        if (el) el.focus();
-        return true;
-      })()`);
+      await runRefAction(ref, async (id) => {
+        const bareId = id.replace(/^[^:]+:/, '');
+        await client.evaluate(pageId, `(() => {
+          const targetId = ${JSON.stringify(id)};
+          const bare = ${JSON.stringify(bareId)};
+          const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(function(e) {
+            const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
+            return r === targetId || r === bare;
+          });
+          if (el) el.focus();
+          return true;
+        })()`);
+      });
     }
     await client.press(pageId, combo);
     return afterAction();
   }
   async function upload(ref, file) {
     await sensitiveGuard();
-    const id = resolveRef(ref);
-    await client.upload(pageId, id, path.resolve(String(file)));
+    await runRefAction(ref, (id) => client.upload(pageId, id, path.resolve(String(file))));
     return afterAction();
   }
   async function drag(fromRef, toRef) {
@@ -186,30 +234,31 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
   }
   async function hover(ref) {
     await sensitiveGuard();
-    const id = resolveRef(ref);
-    const bareId = id.replace(/^[^:]+:/, '');
-    await client.evaluate(pageId, `(() => {
-      const targetId = ${JSON.stringify(id)};
-      const bare = ${JSON.stringify(bareId)};
-      const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(function(e) {
-        const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
-        return r === targetId || r === bare;
-      });
-      if (!el) throw new Error('Element not found');
-      const createEvent = function(type) {
-        let ev = null;
-        if (typeof MouseEvent === 'function') {
-          try { ev = new MouseEvent(type, { bubbles: true }); } catch (e) {}
-        }
-        if (!ev || !(ev instanceof Event)) {
-          ev = new Event(type, { bubbles: true });
-        }
-        return ev;
-      };
-      el.dispatchEvent(createEvent('mouseover'));
-      el.dispatchEvent(createEvent('mouseenter'));
-      return true;
-    })()`);
+    await runRefAction(ref, async (id) => {
+      const bareId = id.replace(/^[^:]+:/, '');
+      await client.evaluate(pageId, `(() => {
+        const targetId = ${JSON.stringify(id)};
+        const bare = ${JSON.stringify(bareId)};
+        const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(function(e) {
+          const r = e.getAttribute('data-folio-ref') || e.getAttribute('aria-ref');
+          return r === targetId || r === bare;
+        });
+        if (!el) throw new Error('Element not found');
+        const createEvent = function(type) {
+          let ev = null;
+          if (typeof MouseEvent === 'function') {
+            try { ev = new MouseEvent(type, { bubbles: true }); } catch (e) {}
+          }
+          if (!ev || !(ev instanceof Event)) {
+            ev = new Event(type, { bubbles: true });
+          }
+          return ev;
+        };
+        el.dispatchEvent(createEvent('mouseover'));
+        el.dispatchEvent(createEvent('mouseenter'));
+        return true;
+      })()`);
+    });
     return afterAction();
   }
   async function scroll(direction) {
@@ -241,10 +290,46 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
     return { ...(await afterAction()), clickedAt: point };
   }
   async function devtools(args = {}, look) {
-    if (args.do !== 'run_js' && args.do !== 'look') unsupported(`Devtools ${String(args.do || 'action')}`);
-    await sensitiveGuard();
+    const mode = String(args.do || '');
+    if (!['console', 'network', 'viewport', 'run_js', 'look'].includes(mode)) {
+      unsupported(`Devtools ${mode || 'action'}`);
+    }
     const { url, title } = await getSnapshot();
-    if (args.do === 'run_js') {
+    if (mode === 'console') {
+      if (typeof client.logs !== 'function') unsupported('Devtools console');
+      const { console: messages } = normalizeLogsPayload(await client.logs(pageId));
+      const rank = (m) => (m.type === 'error' ? 0 : m.type === 'warning' ? 1 : 2);
+      return {
+        url,
+        title,
+        what: `Console (${messages.length} messages, errors first)`,
+        devtools: [...messages].sort((a, b) => rank(a) - rank(b)).slice(0, 30).map((m) => `${m.type}: ${m.text}`),
+      };
+    }
+    if (mode === 'network') {
+      if (typeof client.logs !== 'function') unsupported('Devtools network');
+      const { network: requests } = normalizeLogsPayload(await client.logs(pageId));
+      const failed = requests.filter((r) => r.failure || r.status >= 400);
+      const slowest = requests.filter((r) => Number.isFinite(r.ms) && r.ms >= 0).sort((a, b) => b.ms - a.ms).slice(0, 5);
+      return {
+        url,
+        title,
+        what: `Network (${requests.length} requests, ${failed.length} failed)`,
+        devtools: [
+          ...failed.slice(0, 20).map((r) => `failed: ${r.method} ${r.url} -- ${r.failure || `HTTP ${r.status}`}`),
+          ...slowest.map((r) => `slow: ${r.ms} ms ${r.method} ${r.url}`),
+        ],
+      };
+    }
+    if (mode === 'viewport') {
+      const size = VIEWPORTS[args.size];
+      if (!size) throw new Error('size must be "phone", "tablet" or "desktop"');
+      if (typeof client.setViewport !== 'function') unsupported('Devtools viewport');
+      await client.setViewport(pageId, size.width, size.height);
+      return snapshot();
+    }
+    await sensitiveGuard();
+    if (mode === 'run_js') {
       const code = String(args.code || '').trim();
       if (!code) throw new Error('code is required: a JavaScript expression to run on the page');
       const value = await client.evaluate(pageId, code);
@@ -258,7 +343,7 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
   return {
     navigate, snapshot, find, click, type, select, press, scroll, back, screenshot, lookAndClick, devtools,
     url: async () => (await getSnapshot()).url,
-    hover: () => unsupported('Hover'), drag, upload,
+    hover, drag, upload,
     testPage: () => unsupported('Site testing'),
   };
 }

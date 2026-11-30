@@ -1,16 +1,23 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const Module = require('node:module');
 const { EventEmitter } = require('node:events');
 const enginePath = require.resolve('../arcana-engine');
 const engine = require('../arcana-engine');
 let starts = 0;
+let startError = null;
 const children = [];
 const handoffs = [];
+const sockets = [];
 let beforePageClose = null;
 require.cache[enginePath].exports = {
   ...engine,
   async openArcanaDefaultBrowser(_env, url) { handoffs.push(url); },
   async startArcanaPageApi() {
+    if (startError) throw startError;
     starts += 1;
     const child = new EventEmitter();
     child.exitCode = null;
@@ -22,7 +29,15 @@ require.cache[enginePath].exports = {
         async createPage() { return { pageId }; },
         async closePage(_pageId, options) { await beforePageClose?.(options); },
         async snapshot() { return { url: 'about:blank', title: `Page ${pageId}`, text: 'Ready', elements: [] }; },
+        async navigate(_pageId, url) { return { url }; },
         async evaluate() { return null; },
+        connectEvents() {
+          const sock = new EventEmitter();
+          sock.terminated = false;
+          sock.terminate = () => { sock.terminated = true; };
+          sockets.push(sock);
+          return sock;
+        },
       },
       async stop() { child.exitCode = 0; child.emit('exit', 0, null); },
     };
@@ -105,5 +120,68 @@ test('Page API startup waits for the preceding browser to finish closing', async
     release();
     beforePageClose = null;
     await plugin.closeSession();
+  }
+});
+
+test('Default Arcana entry path never loads playwright-core and forwards screencast events', async () => {
+  const originalLoad = Module._load;
+  const playwrightPath = require.resolve('../../../node-bot/node_modules/playwright-core');
+  delete require.cache[playwrightPath];
+  Module._load = function (request, parent, isMain) {
+    if (String(request).includes('playwright')) {
+      throw new Error(`Unexpected playwright load: ${request}`);
+    }
+    return originalLoad.apply(this, arguments);
+  };
+  const frames = [];
+  const deps = {
+    env: { MANA_BROWSER_PROFILE_DIR: os.tmpdir() },
+    ramPercent: () => 20,
+    isGaming: () => false,
+    onScreencastFrame: (frame) => frames.push(frame),
+  };
+  plugin._resetForTests();
+  sockets.length = 0;
+  try {
+    const session = await plugin.getSession(deps);
+    assert.equal(sockets.length, 1);
+    sockets[0].emit('message', Buffer.from(JSON.stringify({
+      name: 'Page.screencastFrame',
+      data: { data: 'ZmFrZQ==', sessionId: 42, metadata: { deviceWidth: 1280, deviceHeight: 720 } },
+    })));
+    assert.deepEqual(frames, [{ data: 'ZmFrZQ==', sessionId: 42, width: 1280, height: 720 }]);
+    const view = await session.snapshot();
+    assert.match(view.title, /^Page page-/);
+    await plugin.closeSession();
+    assert.equal(sockets[0].terminated, true);
+  } finally {
+    Module._load = originalLoad;
+    await plugin.closeSession();
+  }
+});
+
+test('Arcana Page API startup failure surfaces clearly and never silently falls back to Edge', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-arcana-fail-'));
+  const eventsFile = path.join(tmpDir, 'arcana-events.jsonl');
+  const deps = {
+    env: { MANA_BROWSER_PROFILE_DIR: tmpDir, MANA_ARCANA_EVENTS_FILE: eventsFile },
+    ramPercent: () => 20,
+    isGaming: () => false,
+  };
+  plugin._resetForTests();
+  startError = new Error('Arcana binary missing');
+  try {
+    await assert.rejects(
+      plugin.getSession(deps),
+      /Arcana couldn't start: Arcana binary missing\. Edge fallback requires an explicit MANA_BROWSER_ENGINE=edge choice\./,
+    );
+    const events = fs.readFileSync(eventsFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'arcana_start_failed');
+    assert.equal(events[0].transport, 'page-api');
+  } finally {
+    startError = null;
+    await plugin.closeSession();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

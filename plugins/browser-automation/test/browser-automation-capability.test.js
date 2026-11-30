@@ -48,7 +48,7 @@ test("resolveExecutablePath prefers MANA_BROWSER_EXECUTABLE_PATH over the Edge d
 });
 
 test("resolveExecutablePath falls back to a detected Edge install, or null if none exists", () => {
-  const found = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => true });
+  const found = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => true }, "win32");
   assert.match(found, /msedge\.exe$/);
 
   const notFound = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => false });

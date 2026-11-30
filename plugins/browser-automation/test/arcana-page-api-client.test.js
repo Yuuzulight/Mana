@@ -136,3 +136,44 @@ test("Arcana API client rejects incompatible versions and reports auth errors", 
     await assert.rejects(wrongToken.health(), (error) => error.status === 401 && error.code === "unauthorized");
   });
 });
+
+test("Arcana API client maps logs, viewport, upload, storage, and cookie endpoints", async () => {
+  const seen = [];
+  await withApiServer(async (request, response) => {
+    const body = await readBody(request);
+    seen.push({ method: request.method, path: request.url, body });
+    if (request.url === "/v1/pages/page-1/logs" && request.method === "GET") {
+      return json(response, 200, { console: [{ type: "error", text: "boom" }], network: [] });
+    }
+    if (request.url === "/v1/pages/page-1/viewport" && request.method === "POST") {
+      return json(response, 200, { width: body.width, height: body.height });
+    }
+    if (request.url === "/v1/pages/page-1/upload" && request.method === "POST") {
+      return json(response, 200, { ok: true });
+    }
+    if (request.url === "/v1/pages/page-1/cookies" && request.method === "GET") {
+      return json(response, 200, [{ name: "sid", value: "abc" }]);
+    }
+    if (request.url === "/v1/pages/page-1/cookies" && request.method === "PUT") {
+      return json(response, 204);
+    }
+    if (request.url === "/v1/pages/page-1/storage" && request.method === "GET") {
+      return json(response, 200, { localStorage: { k: "v" }, sessionStorage: {} });
+    }
+    if (request.url === "/v1/pages/page-1/storage" && request.method === "PUT") {
+      return json(response, 204);
+    }
+    return json(response, 404, { error: { code: "not_found", message: "missing" } });
+  }, async (endpoint) => {
+    const client = new ArcanaPageApiClient({ endpoint, token: "test-token" });
+    assert.deepEqual(await client.logs("page-1"), { console: [{ type: "error", text: "boom" }], network: [] });
+    assert.deepEqual(await client.setViewport("page-1", 390, 844), { width: 390, height: 844 });
+    assert.deepEqual(await client.upload("page-1", "e1", "C:\\tmp\\a.txt"), { ok: true });
+    assert.deepEqual(await client.cookies("page-1"), [{ name: "sid", value: "abc" }]);
+    assert.equal(await client.setCookies("page-1", [{ name: "sid", value: "xyz" }]), null);
+    assert.deepEqual(await client.storage("page-1"), { localStorage: { k: "v" }, sessionStorage: {} });
+    assert.equal(await client.setStorage("page-1", { localStorage: { a: "1" } }), null);
+  });
+  assert.deepEqual(seen.find((c) => c.path === "/v1/pages/page-1/viewport").body, { width: 390, height: 844 });
+  assert.deepEqual(seen.find((c) => c.path === "/v1/pages/page-1/upload").body, { ref: "e1", path: "C:\\tmp\\a.txt" });
+});
