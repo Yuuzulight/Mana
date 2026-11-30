@@ -297,3 +297,144 @@ test("an agent run carries its own published plan as steps", () => {
   const none = listBackgroundTasks({ now: () => NOW, agentActivity: { ...agentActivity, planSteps: () => [] } }).find((t) => t.id === "agent:run1");
   assert.equal(none.steps, undefined);
 });
+
+// #1569: jobs started outside Mana, and the pushed list.
+const { createExternalTasks, createTaskPush } = require("../capabilities/background-tasks-capability");
+
+test("outside jobs: report, progress, ending, a dead pid, going silent, and a cooperative stop", () => {
+  let t = NOW;
+  const alive = new Set([111]);
+  const ext = createExternalTasks({ now: () => t, isAlive: (pid) => alive.has(pid) });
+  assert.equal(ext.report("a", {}), "title is required");
+  ext.report("a", { title: "Arcana gate", pid: 111, cancellable: true, progress: { done: 0, total: 4, unit: "jobs" } });
+  ext.report("b", { title: "Merge watcher", steps: [{ title: "CI", status: "in_progress" }, { title: "" }, { title: "Merge", status: "bogus" }] });
+  t += MIN;
+  ext.report("a", { progress: { done: 1, total: 4, unit: "jobs" }, currentAction: "wikipedia - search" });
+  let [a, b] = ext.list();
+  assert.equal(a.id, "external:a");
+  assert.equal(a.kind, "external");
+  assert.equal(a.status, "running");
+  assert.deepEqual(a.progress, { done: 1, total: 4, unit: "jobs" });
+  assert.equal(a.etaSeconds, 180);
+  assert.equal(a.currentAction, "wikipedia - search");
+  assert.equal(a.canCancel, true);
+  assert.deepEqual(b.steps, [{ title: "CI", status: "in_progress" }, { title: "Merge", status: "pending" }]);
+  assert.equal(b.canCancel, false);
+
+  // Stop: asked once, the reporter hears it, Mana never kills it.
+  assert.equal(ext.cancel("b"), false);
+  assert.equal(ext.cancel("a"), true);
+  assert.equal(ext.cancel("a"), false);
+  assert.equal(ext.cancel("nope"), null);
+  assert.equal(ext.report("a", {}).cancelRequested, true);
+  assert.equal(ext.list()[0].detail, "Stopping...");
+
+  // Its process is gone: failed. No pid and silent too long: failed.
+  alive.delete(111);
+  t += 11 * MIN;
+  [a, b] = ext.list();
+  assert.equal(a.status, "failed");
+  assert.equal(a.detail, "Its process exited without finishing");
+  assert.equal(b.status, "failed");
+  assert.equal(b.detail, "Stopped reporting");
+  assert.equal(a.canCancel, false);
+
+  // A clean finish keeps its own detail, then drops out after an hour.
+  ext.report("c", { title: "Bench", status: "done", detail: "40/40" });
+  assert.equal(ext.list().find((x) => x.id === "external:c").detail, "40/40");
+  t += 61 * MIN;
+  assert.deepEqual(ext.list(), []);
+});
+
+test("the push sends on a real change or the periodic refresh, not on clock-only ticks", () => {
+  let t = NOW;
+  let tasks = [{ id: "cron:1", status: "scheduled", progress: { done: 1, total: 10, unit: "ms" } }];
+  const push = createTaskPush(() => tasks, { now: () => t, checkMs: 60 * MIN, refreshMs: 15000 });
+  const sent = [];
+  const res = { write: (line) => sent.push(JSON.parse(line)) };
+  push.add(res);
+  assert.equal(sent.length, 1);
+  tasks = [{ id: "cron:1", status: "scheduled", progress: { done: 2, total: 10, unit: "ms" } }];
+  t += 1000;
+  push.check();
+  assert.equal(sent.length, 1); // only the countdown moved
+  tasks = [...tasks, { id: "research:j", status: "running", etaSeconds: 30 }];
+  push.check();
+  assert.equal(sent.length, 2);
+  tasks = [tasks[0], { ...tasks[1], etaSeconds: 29 }];
+  push.check();
+  assert.equal(sent.length, 2);
+  t += 15000;
+  push.check();
+  assert.equal(sent.length, 3); // the refresh
+  assert.equal(sent[2].tasks[1].etaSeconds, 29);
+  push.remove(res);
+});
+
+test("POST /background-tasks/external and the events stream", async () => {
+  const { sources } = fakeSources({ externalTasks: createExternalTasks({ now: () => NOW, isAlive: () => true }) });
+  await withApp(sources, async (base) => {
+    const key = { "x-admin-key": "k", "Content-Type": "application/json" };
+    const post = (path, body, headers = key) => fetch(`${base}${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+    assert.equal((await post("/background-tasks/external/x", { title: "T" }, { "Content-Type": "application/json" })).status, 401);
+    assert.equal((await post("/background-tasks/external/bad%20id", { title: "T" })).status, 400);
+    assert.equal((await post("/background-tasks/external/x", {})).status, 400);
+    const made = await (await post("/background-tasks/external", { title: "Bench", cancellable: true, pid: 5 })).json();
+    assert.match(made.id, /^[\w-]{8}$/);
+    assert.equal(made.taskId, `external:${made.id}`);
+
+    assert.equal((await fetch(`${base}/background-tasks/events`)).status, 401);
+    const ctl = new AbortController();
+    const stream = await fetch(`${base}/background-tasks/events`, { headers: key, signal: ctl.signal });
+    assert.equal(stream.headers.get("content-type"), "application/x-ndjson");
+    const reader = stream.body.getReader();
+    const first = JSON.parse(new TextDecoder().decode((await reader.read()).value).split("\n")[0]);
+    assert.ok(first.tasks.some((task) => task.id === made.taskId && task.canCancel));
+
+    // Stop from the rail, heard on the reporter's next update.
+    assert.equal((await fetch(`${base}/background-tasks/${encodeURIComponent(made.taskId)}/cancel`, { method: "POST", headers: key })).status, 200);
+    assert.equal((await (await post(`/background-tasks/external/${made.id}`, { progress: { done: 1, total: 2 } })).json()).cancelRequested, true);
+    ctl.abort();
+  });
+});
+
+test("tools/mana-task.js reports a job, its progress and its end, and never throws with Mana off", async () => {
+  const ext = createExternalTasks({ now: () => NOW, isAlive: () => true });
+  const app = express();
+  app.use(express.json());
+  backgroundTasksCapability.registerRoutes(app, {
+    backgroundTaskSources: { externalTasks: ext },
+    checkAdminAuth: (req, res) => req.headers["x-admin-token"] === "t" || (res.status(401).json({}), false),
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const modPath = require.resolve("../../tools/mana-task.js");
+  const load = (url) => {
+    delete require.cache[modPath];
+    process.env.MANA_URL = url;
+    process.env.ADMIN_TOKEN = "t";
+    return require(modPath);
+  };
+  try {
+    const { startManaTask } = load(`http://127.0.0.1:${server.address().port}`);
+    const task = await startManaTask({ title: "Bench", total: 4, unit: "cases", cancellable: true, id: "bench-1" });
+    assert.equal(await task.update({ done: 3, currentAction: "case 4" }), false);
+    let [job] = ext.list();
+    assert.equal(job.id, "external:bench-1");
+    assert.deepEqual(job.progress, { done: 3, total: 4, unit: "cases" });
+    assert.equal(job.currentAction, "case 4");
+    ext.cancel("bench-1");
+    assert.equal(await task.update({ done: 4 }), true);
+    assert.equal(task.cancelRequested, true);
+    await task.finish("4 of 4");
+    [job] = ext.list();
+    assert.equal(job.status, "done");
+    assert.equal(job.detail, "4 of 4");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  // Mana off: nothing throws, the job carries on.
+  const { startManaTask } = load("http://127.0.0.1:9");
+  const task = await startManaTask({ title: "Offline" });
+  assert.equal(await task.finish("ok"), false);
+});

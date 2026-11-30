@@ -8,6 +8,30 @@ import type {
   TaskChecklistStep,
 } from "../types/mana";
 
+// One JSON object per line; partial or malformed lines are skipped.
+async function readNdjson<T>(body: ReadableStream<Uint8Array>, onEvent: (ev: T) => void): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const emit = (line: string) => {
+    if (!line.trim()) return;
+    try {
+      onEvent(JSON.parse(line));
+    } catch {
+      // skip partial/malformed lines
+    }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? "";
+    lines.forEach(emit);
+  }
+  emit(buffer);
+}
+
 export class ManaBackendClient {
   private baseUrl: string;
   private launcherKey: string;
@@ -144,32 +168,7 @@ export class ManaBackendClient {
     if (!res.ok || !res.body) {
       throw new Error(`Reply stream failed (${res.status})`);
     }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          onEvent(JSON.parse(trimmed));
-        } catch {
-          // skip partial/malformed lines
-        }
-      }
-    }
-    if (buffer.trim()) {
-      try {
-        onEvent(JSON.parse(buffer.trim()));
-      } catch {
-        // ignore trailing fragment
-      }
-    }
+    await readNdjson(res.body, onEvent);
   }
 
   async synthesize(text: string): Promise<ArrayBuffer> {
@@ -294,6 +293,17 @@ export class ManaBackendClient {
 
   async getBackgroundTasks(): Promise<{ tasks: BackgroundTask[] }> {
     return this.requestJson("/background-tasks");
+  }
+
+  // #1569: the task list pushed whenever it changes. Resolves when the
+  // stream ends (backend restarted, or aborted); rejects if it can't open
+  // (an older backend without the route answers 404).
+  async streamBackgroundTasks(onTasks: (tasks: BackgroundTask[]) => void, signal?: AbortSignal): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/background-tasks/events`, { headers: this.headers(), signal });
+    if (!res.ok || !res.body) throw new Error(`Task stream failed (${res.status})`);
+    await readNdjson(res.body, (ev: { tasks?: BackgroundTask[] }) => {
+      if (Array.isArray(ev?.tasks)) onTasks(ev.tasks);
+    });
   }
 
   async cancelBackgroundTask(id: string): Promise<void> {

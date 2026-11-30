@@ -116,3 +116,63 @@ describe("live task cards (#1541)", () => {
     expect(getBackgroundTasks).toHaveBeenCalledTimes(2); // no one watching: no polling
   });
 });
+
+// #1569: pushed over GET /background-tasks/events; polling only while that's down.
+function streamingClient(initial: BackgroundTask[]) {
+  let push: (tasks: BackgroundTask[]) => void = () => {};
+  let end: () => void = () => {};
+  const getBackgroundTasks = vi.fn(async () => ({ tasks: initial }));
+  const streamBackgroundTasks = vi.fn(
+    (onTasks: (tasks: BackgroundTask[]) => void, signal?: AbortSignal) =>
+      new Promise<void>((resolve) => {
+        push = onTasks;
+        end = resolve;
+        signal?.addEventListener("abort", () => resolve());
+      })
+  );
+  const client = { getBackgroundTasks, streamBackgroundTasks, cancelBackgroundTask: vi.fn(async () => {}) } as unknown as ManaBackendClient;
+  return { client, getBackgroundTasks, streamBackgroundTasks, push: (t: BackgroundTask[]) => push(t), end: () => end() };
+}
+
+describe("pushed task updates (#1569)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    resetBackgroundTasksForTests();
+  });
+  afterEach(() => {
+    resetBackgroundTasksForTests();
+    vi.useRealTimers();
+  });
+
+  it("shows a pushed change at once and doesn't poll while the stream is up", async () => {
+    const s = streamingClient([research]);
+    const view = render(<PinnedTaskCard client={s.client} taskId="research:j1" />);
+    await act(async () => {});
+    expect(screen.getByText("2 of 8 sources")).toBeInTheDocument();
+    act(() => s.push([{ ...research, progress: { done: 5, total: 8, unit: "sources" } }]));
+    expect(screen.getByText("5 of 8 sources")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 4);
+    });
+    expect(s.getBackgroundTasks).toHaveBeenCalledTimes(1); // the first fetch only
+    view.unmount();
+    expect(s.streamBackgroundTasks.mock.calls[0][1]?.aborted).toBe(true);
+  });
+
+  it("polls while the stream is down and reconnects on the next poll", async () => {
+    const s = streamingClient([research]);
+    render(<PinnedTaskCard client={s.client} taskId="research:j1" />);
+    await act(async () => {});
+    await act(async () => s.end());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ACTIVE_POLL_MS);
+    });
+    expect(s.getBackgroundTasks).toHaveBeenCalledTimes(2);
+    expect(s.streamBackgroundTasks).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_POLL_MS * 2);
+    });
+    expect(s.getBackgroundTasks).toHaveBeenCalledTimes(2); // back on the stream
+  });
+});
