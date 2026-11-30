@@ -5,7 +5,7 @@ interface TaskProgressCardProps {
   steps: TaskChecklistStep[];
 }
 
-function StepStatusIcon({ status }: { status: TaskStepStatus }) {
+export function StepStatusIcon({ status }: { status: TaskStepStatus }) {
   if (status === "in_progress") {
     return (
       <span
@@ -114,6 +114,35 @@ export function normalizeChecklistSteps(
   return out;
 }
 
+// The step list on its own (#1541: background task cards reuse it).
+export function ChecklistSteps({ steps, compact = false }: { steps: TaskChecklistStep[]; compact?: boolean }) {
+  return (
+    <ul className={compact ? "space-y-1.5" : "space-y-2.5"} role="list">
+      {steps.map((step, idx) => {
+        const textClass =
+          step.status === "in_progress"
+            ? "text-[var(--mana-text)] font-medium"
+            : step.status === "failed"
+              ? "text-rose-500"
+              : step.status === "skipped"
+                ? "text-[var(--mana-muted)]/70 line-through"
+                : "text-[var(--mana-muted)]";
+
+        return (
+          <li
+            key={`${idx}-${step.title}`}
+            data-status={step.status}
+            className={`flex items-center gap-3 leading-snug ${compact ? "text-[12.5px]" : "text-[13.5px]"}`}
+          >
+            <StepStatusIcon status={step.status} />
+            <span className={textClass}>{step.title}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function TaskProgressCard({ steps }: TaskProgressCardProps) {
   if (!steps.length) return null;
 
@@ -123,29 +152,7 @@ export function TaskProgressCard({ steps }: TaskProgressCardProps) {
       role="region"
       aria-label="Task progress checklist"
     >
-      <ul className="space-y-2.5" role="list">
-        {steps.map((step, idx) => {
-          const textClass =
-            step.status === "in_progress"
-              ? "text-[var(--mana-text)] font-medium"
-              : step.status === "failed"
-                ? "text-rose-500"
-                : step.status === "skipped"
-                  ? "text-[var(--mana-muted)]/70 line-through"
-                  : "text-[var(--mana-muted)]";
-
-          return (
-            <li
-              key={`${idx}-${step.title}`}
-              data-status={step.status}
-              className="flex items-center gap-3 text-[13.5px] leading-snug"
-            >
-              <StepStatusIcon status={step.status} />
-              <span className={textClass}>{step.title}</span>
-            </li>
-          );
-        })}
-      </ul>
+      <ChecklistSteps steps={steps} />
     </div>
   );
 }

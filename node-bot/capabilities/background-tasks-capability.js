@@ -13,6 +13,10 @@
 // indeterminate. etaSeconds is only set where the rate so far is a fair
 // guide (elapsed / fraction done), never guessed.
 //
+// #1541: steps? is a checklist [{ title, status }] (status pending,
+// in_progress, done, skipped or failed): an agent run's own plan
+// (task_steps__update), or deep research's stages.
+//
 // Sources come in as context.backgroundTaskSources (server.js); any of
 // them may be missing, and one that throws is left out of the list rather
 // than failing it.
@@ -67,6 +71,27 @@ function nextDailyAt(time, nowMs, skipToday) {
   next.setHours(hour, minute, 0, 0);
   if (skipToday) next.setDate(next.getDate() + 1);
   return next.getTime();
+}
+
+// Deep research's stages (tools/deep-research.js onProgress steps) as a
+// checklist; reflecting is part of writing, it rewrites the report.
+const RESEARCH_STAGES = [
+  ["Plan the searches", ["starting", "planning"]],
+  ["Search the web", ["searching"]],
+  ["Read the sources", ["reading"]],
+  ["Write the report", ["synthesizing", "reflecting", "done"]],
+];
+
+function researchSteps(job) {
+  const at = RESEARCH_STAGES.findIndex(([, steps]) => steps.includes(job.progress?.step));
+  const current = at < 0 ? 0 : at;
+  const ended = { done: "done", error: "failed", cancelled: "skipped" }[job.status];
+  return RESEARCH_STAGES.map(([title], i) => {
+    if (job.status === "done") return { title, status: "done" };
+    if (i < current) return { title, status: "done" };
+    if (i > current) return { title, status: ended === "skipped" ? "skipped" : "pending" };
+    return { title, status: ended || "in_progress" };
+  });
 }
 
 const collectors = {
@@ -207,6 +232,7 @@ const collectors = {
       canCancel: job.status === "running" && !job.cancelRequested,
       // #1337: the chat that started it.
       sessionId: job.sessionId || undefined,
+      steps: researchSteps(job),
     }));
   },
 
@@ -247,6 +273,7 @@ const collectors = {
       tokens: run.tokens ?? undefined,
       toolUses: run.toolCount,
       currentAction: running ? run.description || "Thinking" : undefined,
+      steps: agentActivity.planSteps?.(run.id)?.length ? agentActivity.planSteps(run.id) : undefined,
       transcript: true,
       canCancel: running && !run.stopping,
     });
@@ -415,4 +442,5 @@ module.exports = {
   etaSeconds,
   listBackgroundTasks,
   registerBackgroundTasksRoutes,
+  researchSteps,
 };

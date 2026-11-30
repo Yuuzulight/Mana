@@ -1,4 +1,5 @@
 import type {
+  BackgroundTask,
   BrowserAutomationActivity,
   ChatTurn,
   DoctorReport,
@@ -291,7 +292,7 @@ export class ManaBackendClient {
     });
   }
 
-  async getBackgroundTasks(): Promise<{ tasks: Record<string, unknown>[] }> {
+  async getBackgroundTasks(): Promise<{ tasks: BackgroundTask[] }> {
     return this.requestJson("/background-tasks");
   }
 

@@ -270,3 +270,30 @@ test("agent and self-work tasks carry model, tokens, tool uses, the current acti
   assert.equal(backgroundTaskTranscript(sources, "research:j1"), null);
   assert.equal(backgroundTaskTranscript(sources, "agent:999"), null);
 });
+
+// #1541: deep research's stages as a checklist, ended runs included.
+test("research stages become a checklist that marks where it stopped", () => {
+  const { researchSteps } = require("../capabilities/background-tasks-capability");
+  const statuses = (job) => researchSteps(job).map((s) => s.status);
+  assert.deepEqual(statuses({ status: "running", progress: { step: "planning" } }), ["in_progress", "pending", "pending", "pending"]);
+  assert.deepEqual(statuses({ status: "running", progress: { step: "reading" } }), ["done", "done", "in_progress", "pending"]);
+  assert.deepEqual(statuses({ status: "running", progress: { step: "reflecting" } }), ["done", "done", "done", "in_progress"]);
+  assert.deepEqual(statuses({ status: "done", progress: { step: "done" } }), ["done", "done", "done", "done"]);
+  assert.deepEqual(statuses({ status: "error", progress: { step: "searching" } }), ["done", "failed", "pending", "pending"]);
+  assert.deepEqual(statuses({ status: "cancelled", progress: { step: "reading" } }), ["done", "done", "skipped", "skipped"]);
+  const listed = listBackgroundTasks(fakeSources()).find((t) => t.id === "research:j1");
+  assert.deepEqual(listed.steps.map((s) => s.title), ["Plan the searches", "Search the web", "Read the sources", "Write the report"]);
+});
+
+test("an agent run carries its own published plan as steps", () => {
+  const plan = [{ title: "Read the logs", status: "done" }, { title: "Fix the test", status: "in_progress" }];
+  const agentActivity = {
+    list: () => [{ id: "run1", startedAt: new Date(NOW - MIN).toISOString(), toolCount: 2, description: "Fixing" }],
+    listRecent: () => [],
+    planSteps: (id) => (id === "run1" ? plan : null),
+  };
+  const task = listBackgroundTasks({ now: () => NOW, agentActivity }).find((t) => t.id === "agent:run1");
+  assert.deepEqual(task.steps, plan);
+  const none = listBackgroundTasks({ now: () => NOW, agentActivity: { ...agentActivity, planSteps: () => [] } }).find((t) => t.id === "agent:run1");
+  assert.equal(none.steps, undefined);
+});

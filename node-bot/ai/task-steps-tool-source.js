@@ -4,6 +4,9 @@
 
 const TASK_STEPS_TOOL_PREFIX = "task_steps";
 const TASK_STEPS_TOOL_NAME = `${TASK_STEPS_TOOL_PREFIX}__update`;
+// #1541: pins a live card for one background task into the chat.
+const SHOW_TASK_TOOL_NAME = `${TASK_STEPS_TOOL_PREFIX}__show_task`;
+const MAX_LISTED_TASKS = 12;
 const MAX_STEPS = 12;
 const MAX_TITLE_CHARS = 120;
 const VALID_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);
@@ -73,12 +76,55 @@ function isTaskStepsToolName(name) {
   return typeof name === "string" && name.startsWith(`${TASK_STEPS_TOOL_PREFIX}__`);
 }
 
-function createTaskStepsToolSource({ onUpdate } = {}) {
+// Tasks worth pinning: what's running, waiting or just ended, not her own
+// reply run (its checklist is task_steps__update) or idle scheduled jobs.
+function pinnableTasks(listTasks) {
+  let tasks = [];
+  try {
+    tasks = typeof listTasks === "function" ? listTasks() || [] : [];
+  } catch (e) {
+    return [];
+  }
+  return tasks.filter((t) => t?.id && t.kind !== "agent" && t.status !== "scheduled").slice(0, MAX_LISTED_TASKS);
+}
+
+function showTaskSchema(tasks) {
+  const listed = tasks.map((t) => `${t.id} = ${cleanTitle(t.title)} (${t.status})`).join("; ");
+  return {
+    type: "function",
+    function: {
+      name: SHOW_TASK_TOOL_NAME,
+      description:
+        "Pin a live progress card for one of your background tasks into the chat. The card keeps updating " +
+        "by itself (steps, progress, time left, latest step) until the task ends. Use it when I ask how a " +
+        `long task is going, or right after you start one. Current tasks: ${listed}.`,
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", enum: tasks.map((t) => t.id), description: "The task to show." },
+        },
+        required: ["task_id"],
+        additionalProperties: false,
+      },
+    },
+  };
+}
+
+function createTaskStepsToolSource({ onUpdate, listTasks, onShowTask } = {}) {
   function listToolSchemas() {
-    return [UPDATE_TOOL_SCHEMA];
+    const tasks = pinnableTasks(listTasks);
+    // No task to pin: no tool, so she can't promise a card that won't come.
+    return tasks.length ? [UPDATE_TOOL_SCHEMA, showTaskSchema(tasks)] : [UPDATE_TOOL_SCHEMA];
   }
 
   async function executeTool(name, args) {
+    if (name === SHOW_TASK_TOOL_NAME) {
+      const id = String(args?.task_id ?? "").trim();
+      const task = pinnableTasks(listTasks).find((t) => t.id === id);
+      if (!task) throw new Error(`No background task with id ${JSON.stringify(id)} right now`);
+      if (typeof onShowTask === "function") onShowTask(task.id);
+      return JSON.stringify({ ok: true, task: { id: task.id, title: task.title, status: task.status } });
+    }
     if (name !== TASK_STEPS_TOOL_NAME) {
       throw new Error(`Unknown task steps tool: ${name}`);
     }
@@ -102,6 +148,7 @@ function createTaskStepsToolSource({ onUpdate } = {}) {
 module.exports = {
   TASK_STEPS_TOOL_PREFIX,
   TASK_STEPS_TOOL_NAME,
+  SHOW_TASK_TOOL_NAME,
   MAX_STEPS,
   MAX_TITLE_CHARS,
   VALID_STATUSES,

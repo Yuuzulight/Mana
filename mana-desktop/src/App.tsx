@@ -52,6 +52,7 @@ import { TasksAndProposalsPanel } from "./components/TasksAndProposalsPanel";
 import { DoctorPanel } from "./components/DoctorPanel";
 import { SettingsView } from "./components/SettingsView";
 import { TaskProgressCard, normalizeChecklistSteps } from "./components/TaskProgressCard";
+import { PinnedTaskCard } from "./components/LiveTaskCard";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
 import type {
   AudioDevicesReport,
@@ -89,6 +90,8 @@ export default function App() {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [streamingText, setStreamingText] = useState("");
   const [streamingPlanSteps, setStreamingPlanSteps] = useState<TaskChecklistStep[]>([]);
+  // #1541: background tasks she pinned during the reply being streamed.
+  const [streamingTaskWidgets, setStreamingTaskWidgets] = useState<string[]>([]);
   const [streamingToolSteps, setStreamingToolSteps] = useState<TaskChecklistStep[]>([]);
   const [isReplying, setIsReplying] = useState(false);
   const [inputText, setInputText] = useState("");
@@ -224,6 +227,7 @@ export default function App() {
     setIsReplying(true);
     setStreamingText("");
     setStreamingPlanSteps([]);
+    setStreamingTaskWidgets([]);
     setStreamingToolSteps([]);
     ttsQueueRef.current.reset();
     const ctrl = new AbortController();
@@ -238,6 +242,7 @@ export default function App() {
     let chosenExpression: string | undefined;
     let latestPlanSteps: TaskChecklistStep[] = [];
     let latestToolSteps: TaskChecklistStep[] = [];
+    let latestTaskWidgets: string[] = [];
 
     try {
       await clientRef.current.streamReply(
@@ -251,7 +256,12 @@ export default function App() {
         (ev) => {
           if (ev.sessionId) resolvedSession = ev.sessionId;
           if (ev.expression) chosenExpression = ev.expression;
-          if (ev.type === "task_steps" && Array.isArray(ev.steps)) {
+          if (ev.type === "task_widget" && ev.taskId) {
+            if (!latestTaskWidgets.includes(ev.taskId)) {
+              latestTaskWidgets = [...latestTaskWidgets, ev.taskId];
+              setStreamingTaskWidgets(latestTaskWidgets);
+            }
+          } else if (ev.type === "task_steps" && Array.isArray(ev.steps)) {
             latestPlanSteps = normalizeChecklistSteps(ev.steps);
             setStreamingPlanSteps(latestPlanSteps);
           } else if (ev.type === "tool") {
@@ -277,6 +287,10 @@ export default function App() {
               setStreamingToolSteps(latestToolSteps);
             }
           } else if (ev.type === "final") {
+            if (Array.isArray(ev.taskWidgets) && ev.taskWidgets.length > 0) {
+              latestTaskWidgets = ev.taskWidgets;
+              setStreamingTaskWidgets(latestTaskWidgets);
+            }
             if (Array.isArray(ev.planSteps) && ev.planSteps.length > 0) {
               latestPlanSteps = normalizeChecklistSteps(ev.planSteps);
               setStreamingPlanSteps(latestPlanSteps);
@@ -314,6 +328,7 @@ export default function App() {
           assistant: fullReply,
           expression: chosenExpression,
           ...(finalizedSteps ? { planSteps: finalizedSteps } : {}),
+          ...(latestTaskWidgets.length > 0 ? { taskWidgets: latestTaskWidgets } : {}),
         };
         return copy;
       });
@@ -338,6 +353,7 @@ export default function App() {
       setIsReplying(false);
       setStreamingText("");
       setStreamingPlanSteps([]);
+      setStreamingTaskWidgets([]);
       setStreamingToolSteps([]);
       setPendingImage(null);
       abortRef.current = null;
@@ -614,6 +630,7 @@ export default function App() {
                   : turn.steps && turn.steps.length > 1
                     ? normalizeChecklistSteps(turn.steps)
                     : [];
+            const pinnedTasks = isLast && isReplying ? streamingTaskWidgets : turn.taskWidgets ?? [];
 
             return (
               <div key={idx} className="space-y-2.5">
@@ -623,9 +640,12 @@ export default function App() {
                   </div>
                 </div>
 
-                {(replyText || (isLast && isReplying) || checklistSteps.length > 0) && (
+                {(replyText || (isLast && isReplying) || checklistSteps.length > 0 || pinnedTasks.length > 0) && (
                   <div className="flex flex-col items-start gap-2">
                     {checklistSteps.length > 0 && <TaskProgressCard steps={checklistSteps} />}
+                    {pinnedTasks.map((taskId) => (
+                      <PinnedTaskCard key={taskId} client={clientRef.current} taskId={taskId} />
+                    ))}
                     {(replyText || (isLast && isReplying)) && (
                       <div className="group max-w-[82%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-[var(--mana-bubble)] text-[var(--mana-text)] shadow-sm space-y-2">
                       {replyText ? (

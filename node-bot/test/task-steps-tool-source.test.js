@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   TASK_STEPS_TOOL_NAME,
+  SHOW_TASK_TOOL_NAME,
   MAX_STEPS,
   MAX_TITLE_CHARS,
   normalizeTaskSteps,
@@ -83,4 +84,40 @@ describe("task-steps-tool-source", () => {
     assert.equal(activity.latestSteps().planSteps.length, 2);
     assert.equal(activity.planSteps(run.id)[0].title, "Build crystal descent, particles and burst");
   });
+
+  // #1541: pinning a live card for a background task.
+  const TASKS = [
+    { id: "research:j1", kind: "research", title: "Research: GPUs", status: "running" },
+    { id: "self-work", kind: "self-work", title: "#12: fix it", status: "waiting" },
+    { id: "agent:run1", kind: "agent", title: "Working on your message", status: "running" },
+    { id: "reminder:r1", kind: "reminder", title: "Raid", status: "scheduled" },
+  ];
+
+  it("offers show_task only with something to pin, listing just those tasks", () => {
+    const names = (src) => src.listToolSchemas().map((t) => t.function.name);
+    assert.deepEqual(names(createTaskStepsToolSource({ listTasks: () => [] })), [TASK_STEPS_TOOL_NAME]);
+    assert.deepEqual(names(createTaskStepsToolSource()), [TASK_STEPS_TOOL_NAME]);
+    const schema = createTaskStepsToolSource({ listTasks: () => TASKS }).listToolSchemas()[1].function;
+    assert.equal(schema.name, SHOW_TASK_TOOL_NAME);
+    assert.deepEqual(schema.parameters.properties.task_id.enum, ["research:j1", "self-work"]);
+    assert.match(schema.description, /research:j1 = Research: GPUs \(running\)/);
+    assert.ok(isTaskStepsToolName(SHOW_TASK_TOOL_NAME));
+  });
+
+  it("show_task reports the task it pinned and refuses one that isn't there", async () => {
+    const shown = [];
+    const src = createTaskStepsToolSource({ listTasks: () => TASKS, onShowTask: (id) => shown.push(id) });
+    const result = JSON.parse(await src.executeTool(SHOW_TASK_TOOL_NAME, { task_id: " self-work " }));
+    assert.deepEqual(result, { ok: true, task: { id: "self-work", title: "#12: fix it", status: "waiting" } });
+    assert.deepEqual(shown, ["self-work"]);
+    await assert.rejects(src.executeTool(SHOW_TASK_TOOL_NAME, { task_id: "agent:run1" }), /No background task/);
+    await assert.rejects(src.executeTool(SHOW_TASK_TOOL_NAME, { task_id: "nope" }), /No background task/);
+    assert.deepEqual(shown, ["self-work"]);
+  });
+
+  it("a list that throws just means nothing to pin", () => {
+    const src = createTaskStepsToolSource({ listTasks: () => { throw new Error("boom"); } });
+    assert.equal(src.listToolSchemas().length, 1);
+  });
 });
+

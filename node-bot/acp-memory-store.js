@@ -2242,6 +2242,10 @@ function createAcpMemoryStore(options = {}) {
         }))
         .filter((step) => step.title);
     }
+    // #1541: live task cards pinned in this reply (background task ids).
+    if (Array.isArray(input.taskWidgets) && input.taskWidgets.length) {
+      turn.taskWidgets = input.taskWidgets.slice(0, 6).map((id) => cleanText(id, 120)).filter(Boolean);
+    }
 
     // #1322: initialize versions on every turn
     turn.versions = [
@@ -2251,6 +2255,7 @@ function createAcpMemoryStore(options = {}) {
         toolCalls: turn.toolCalls,
         steps: turn.steps,
         planSteps: turn.planSteps,
+        taskWidgets: turn.taskWidgets,
         answerModel: turn.answerModel,
         cloudFallback: Boolean(turn.cloudFallback),
         analysisOutputs: turn.analysisOutputs,

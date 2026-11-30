@@ -133,7 +133,7 @@ const {
   createResearchJobStore,
   deepResearchCapability,
 } = require("./capabilities/deep-research-capability");
-const { backgroundTasksCapability } = require("./capabilities/background-tasks-capability");
+const { backgroundTasksCapability, listBackgroundTasks } = require("./capabilities/background-tasks-capability");
 const {
   backgroundMemoryCapability,
 } = require("./capabilities/background-memory-capability");
@@ -4078,6 +4078,8 @@ function registerRoutes(app, upload, deps = {}) {
     },
     get createExpressionToolSource() { return createExpressionToolSource; },
     get createTaskStepsToolSource() { return createTaskStepsToolSource; },
+    // #1541: the Background tasks list, for task_steps__show_task.
+    get listBackgroundTasks() { return () => listBackgroundTasks(capabilityContext.backgroundTaskSources); },
     get createMailCalendarToolSource() { return createMailCalendarToolSource; },
     get createMemoryToolSource() { return createMemoryToolSource; },
     get createProactiveToolSource() { return createProactiveToolSource; },

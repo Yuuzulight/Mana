@@ -232,8 +232,32 @@ export interface TaskChecklistStep {
   status: TaskStepStatus;
 }
 
+// #1541: one entry of GET /background-tasks (node-bot's
+// background-tasks-capability.js). progress and etaSeconds are only set where
+// the backend really measures them; steps is a checklist where it has one.
+export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed";
+
+export interface BackgroundTask {
+  id: string;
+  kind: string;
+  title: string;
+  status: BackgroundTaskStatus;
+  startedAt?: string;
+  endedAt?: string;
+  nextRunAt?: string;
+  progress?: { done: number; total: number; unit?: string };
+  etaSeconds?: number;
+  detail?: string;
+  currentAction?: string;
+  steps?: TaskChecklistStep[];
+  canCancel?: boolean;
+  sessionId?: string;
+}
+
 export interface ReplyStreamEvent {
   type: string;
+  taskId?: string;
+  taskWidgets?: string[];
   text?: string;
   sentence?: string;
   reply?: string;
@@ -260,6 +284,8 @@ export interface ChatTurn {
   activeVersion?: number;
   steps?: { label?: string; description?: string; detail?: string; status?: string }[];
   planSteps?: TaskChecklistStep[];
+  // #1541: background tasks she pinned as live cards in this reply.
+  taskWidgets?: string[];
 }
 
 export interface DoctorCheck {
