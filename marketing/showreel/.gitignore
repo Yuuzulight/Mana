@@ -7,3 +7,6 @@ audio/narration-mix.*
 audio/polish-ab.*
 audio/signoff-preview.*
 debut_stills/
+# Live2D runtime: npm install / npm run fetch-live2d-core (the core is proprietary)
+node_modules/
+vendor/

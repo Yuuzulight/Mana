@@ -18,6 +18,8 @@ burst and her white-silhouette materialise. A new take needs only a new whisper 
 `build_debut.py`'s docstring), then:
 
 ```powershell
+npm install                        # once: pixi.js + pixi-live2d-display, pinned
+npm run fetch-live2d-core          # once: Live2D's Cubism Core web runtime -> vendor/
 python mix_narration.py            # music bed ducked under the take -> audio/narration-mix.wav
 python build_debut.py              # debut/index.html + debut/data.json
 python render_debut.py --stills    # one still per screen -> debut_stills/
@@ -33,8 +35,11 @@ arm animations (raised finger, hand on chest) between two phrases, and `nods`
 dip her head on a word. `ParamMouthForm` is what actually curves this model's
 mouth; its VBridger `MouthSmile_*` inputs barely show.
 
-- `serve.py` serves this folder plus the main checkout (Live2D runtime,
-  node_modules, model; override with `MANA_ROOT`). It also serves a patched
+- `serve.py` serves this folder, including its own Live2D libraries, plus
+  the avatar model from the main checkout's
+  `windows-native-launcher/assets/avatar/model/` (override the checkout with
+  `MANA_ROOT`). The Cubism Core is proprietary, so it's fetched into
+  `vendor/` rather than committed. It also serves a patched
   pixi-live2d-display renderer that adds Cubism 5 multiply/screen colours,
   which 23 of DeepSeek-chan's meshes use (without them her nose draws as a
   black box).

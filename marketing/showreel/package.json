@@ -1,0 +1,12 @@
+{
+  "name": "mana-showreel",
+  "private": true,
+  "description": "Live2D libraries the debut video page renders with (pinned to the versions it was made with).",
+  "scripts": {
+    "fetch-live2d-core": "node scripts/fetch-live2d-core.js"
+  },
+  "dependencies": {
+    "pixi-live2d-display": "0.4.0",
+    "pixi.js": "6.5.10"
+  }
+}

@@ -1,7 +1,7 @@
 """Static server for the debut pages: /marketing/showreel/* comes from this
-checkout, everything else (Live2D runtime, node_modules, the avatar model)
-from the main Mana checkout, which has them installed.
-Override the main checkout with MANA_ROOT."""
+checkout, including its own Live2D libraries (npm install and
+npm run fetch-live2d-core here); everything else, i.e. the avatar model,
+from the main Mana checkout. Override the main checkout with MANA_ROOT."""
 
 import functools
 import http.server
@@ -13,7 +13,7 @@ import urllib.parse
 HERE = pathlib.Path(__file__).parent
 MAIN = pathlib.Path(os.environ.get("MANA_ROOT", r"D:\Mana"))
 PORT = 8765
-RENDERER = "/windows-launcher/node_modules/pixi-live2d-display/dist/cubism4.js"
+RENDERER = HERE / "node_modules" / "pixi-live2d-display" / "dist" / "cubism4.js"
 PATCHED = "/marketing/showreel/debut/cubism4-patched.js"
 
 # pixi-live2d-display 0.4.0 predates Cubism 5's per-mesh multiply/screen colours; without
@@ -31,7 +31,7 @@ SET_COLOURS = """{
 
 
 def patched_renderer():
-    src = (MAIN / RENDERER.lstrip("/")).read_text(encoding="utf-8")
+    src = RENDERER.read_text(encoding="utf-8")
     for old, new, n in [("precision mediump float;", "precision mediump float;" + MSO, 4),
                         ("texture2D(s_texture0 , v_texCoord)", "mso(texture2D(s_texture0, v_texCoord))", 2),
                         ("texture2D(s_texture0, v_texCoord)", "mso(texture2D(s_texture0, v_texCoord))", 4),
