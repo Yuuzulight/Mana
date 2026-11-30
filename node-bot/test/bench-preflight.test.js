@@ -45,6 +45,21 @@ test("sandbox: a real test run through the link; a failed or thrown run is a pro
   const thrown = async () => { throw new Error("Copy would leave the approved source: x"); };
   assert.match(await pre.sandboxProblem(wt, { run: thrown, copySources: { dependencyRoots: [] } }), /couldn't run: Copy would leave/);
   assert.equal(fs.existsSync(path.join(wt, "node-bot", "test", "bench-preflight.test.js")), false);
+  assert.equal(fs.existsSync(path.join(wt, "node-bot", "test", "bench-preflight-modules.json")), false);
+});
+
+test("the probe really runs: each module is its own test, and one that won't load is named", async () => {
+  const wt = tmp();
+  fs.mkdirSync(path.join(wt, "node-bot"), { recursive: true });
+  const { execFile } = require("node:child_process");
+  const run = (command, cwd) => new Promise((resolve) => {
+    // Without NODE_TEST_CONTEXT the child is a runner of its own, not part of this one.
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    execFile(process.execPath, command.split(" ").slice(1), { cwd, env }, (err, stdout, stderr) => resolve({ exitCode: err ? err.code ?? 1 : 0, output: `${stdout}${stderr}` }));
+  });
+  const problem = await pre.sandboxProblem(wt, { run, copySources: { dependencyRoots: [] }, specifiers: ["node:path", "no-such-module-1468"] });
+  assert.match(problem, /these don't load: no-such-module-1468$/);
 });
 
 test("the sandbox helper: missing on Windows is a problem; there, or not Windows, isn't", () => {

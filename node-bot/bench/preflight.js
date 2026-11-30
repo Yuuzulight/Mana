@@ -76,8 +76,11 @@ async function sandboxProblem(wt, { run = require("../tools/native-execution").r
   const specs = specifiers || usedSpecifiers(nodeBot, deps);
   const rel = path.join("test", "bench-preflight.test.js");
   const file = path.join(nodeBot, rel);
+  // The module names go in a data file beside the test, not into its code.
+  const list = path.join(nodeBot, "test", "bench-preflight-modules.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, 'const test = require("node:test");\n' + specs.map((s) => `test(${JSON.stringify(s)}, () => { require(${JSON.stringify(s)}); });`).join("\n") + "\n");
+  fs.writeFileSync(list, JSON.stringify(specs));
+  fs.writeFileSync(file, 'const test = require("node:test");\nfor (const s of require("./bench-preflight-modules.json")) test(s, () => { require(s); });\n');
   try {
     const sources = copySources || require("../tools/native-execution").approvedCopySources();
     const r = await run(`node --test ${rel.replace(/\\/g, "/")}`, nodeBot, { copySources: sources, workspaceRoot: wt });
@@ -90,6 +93,7 @@ async function sandboxProblem(wt, { run = require("../tools/native-execution").r
     return `a sandboxed test in a bench worktree couldn't run: ${e.message}`;
   } finally {
     fs.rmSync(file, { force: true });
+    fs.rmSync(list, { force: true });
   }
 }
 
@@ -103,7 +107,10 @@ function serverArgsProblem(serverArgs, bin, { help = () => execFileSync(bin, ["-
   } catch (e) {
     text = `${e.stdout || ""}${e.stderr || ""}`;
   }
-  const unknown = flags.filter((f) => !new RegExp(`(^|[\\s,])${f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s,=]|$)`, "m").test(text));
+  // A flag is known when it's a whole token of the help text (split on the
+  // spaces, commas and "=" that sit around flags there).
+  const known = new Set(String(text).split(/[\s,=]+/));
+  const unknown = flags.filter((f) => !known.has(f));
   return unknown.length ? `${path.basename(bin)} doesn't know ${unknown.join(", ")} (from --server-args)` : null;
 }
 
