@@ -45,6 +45,8 @@ const DEFAULT_CORE_TOOL_NAMES = new Set([
   "relationship__note",
   "session_search__query",
   "expression__set",
+  "task_steps__update",
+  "task_steps__show_task",
   "deep_thinking__set",
   "capabilities__inventory",
   TOOLS_SEARCH_NAME,

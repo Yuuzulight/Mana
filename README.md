@@ -1,6 +1,6 @@
 <h1 align="center">Mana</h1>
 
-<p align="center">A local-first AI companion for Windows — she listens, thinks, remembers, and talks back without your voice or your conversations ever leaving your PC.</p>
+<p align="center">A local-first cross-platform AI companion for Windows, macOS, and Linux — she listens, thinks, remembers, and talks back without your voice or your conversations ever leaving your machine.</p>
 
 <p align="center">
   <a href="https://github.com/Yuuzulight/Mana/releases/latest"><img src="https://img.shields.io/github/v/release/Yuuzulight/Mana?style=flat&colorA=080f12&colorB=1fa669" alt="Latest release"></a>
@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET_10-WinForms-512BD4?logo=dotnet&logoColor=white" alt=".NET 10 WinForms">
+  <img src="https://img.shields.io/badge/Tauri_2-Rust_%2B_React-24C8D8?logo=tauri&logoColor=white" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Node.js-Backend-339933?logo=nodedotjs&logoColor=white" alt="Node.js">
-  <img src="https://img.shields.io/badge/llama.cpp-Local_LLM-e0b04c" alt="llama.cpp">
+  <img src="https://img.shields.io/badge/llama.cpp-CUDA_|_Metal_|_ROCm_|_Vulkan_|_CPU-e0b04c" alt="llama.cpp">
   <img src="https://img.shields.io/badge/whisper.cpp-Local_STT-6cd48a" alt="whisper.cpp">
   <img src="https://img.shields.io/badge/Live2D-Avatar-ff8fb5" alt="Live2D">
   <img src="https://img.shields.io/badge/Privacy-Local--first-1fa669" alt="Local-first">
@@ -85,23 +85,24 @@ Download **`Mana-win-Setup.exe`** (or **`Mana-1.0.0-win-x64-portable.zip`**) fro
 
 On first launch, Mana opens the **Setup Wizard** (also reachable via **Tray → Maintenance → Setup wizard...**) to help you pick a local `.gguf` model, import Live2D Cubism Core under Live2D's terms, and optionally import the **DeepSeek-chan (大肥鱼)** Live2D avatar ZIP directly from its creator's official page (*Art: 神宫凉子, Live2D: 霓虹猫_NeonNeko*). User settings and data live safely in `%LOCALAPPDATA%\Mana\`.
 
-## Quick Start (Build From Source)
+## Quick Start (Build From Source — Mana v2.0.0 Tauri)
 
-The current supported path is the native Windows launcher plus the local Node backend. Run these from the repo root, wherever you cloned it:
+The unified cross-platform desktop app lives in `mana-desktop/` (Tauri 2.x + React/TypeScript) backed by `node-bot/`. See [docs/v2-architecture-guide.md](docs/v2-architecture-guide.md) for OS prerequisites (WebView2 on Windows, Xcode CLT on macOS, WebKitGTK 4.1 on Linux).
 
-```powershell
+```bash
+# 1. Install local Node.js backend dependencies
 cd node-bot
-npm install
+npm ci
 
-cd ..\windows-native-launcher
-powershell -File pack-folio.ps1
-dotnet build
-dotnet run
+# 2. Build & run the unified Tauri 2.x desktop application
+cd ../mana-desktop
+npm ci
+npx tauri dev
 ```
 
-Requires the .NET 10 SDK (not just the runtime) and git. `pack-folio.ps1` builds the [Folio](https://github.com/Yuuzulight/Folio) packages that draw HTML artifacts into `windows-native-launcher\folio-feed`, the local package source in `nuget.config`, from the Folio commit the launcher pins. Run it again whenever the pin changes. To bump Folio, set `FolioCommit` in `ManaNativeLauncher.csproj` to a Folio commit on main and `FolioVersion` to `0.1.0-m1.N`, where N is `git rev-list --count <commit>` in Folio; the script stops if the two don't match.
+For the legacy Windows-only `v1.0.0` .NET 10 WinForms launcher (`windows-native-launcher/`), run `powershell -File windows-native-launcher/pack-folio.ps1 && dotnet run --project windows-native-launcher`.
 
-For the full setup flow, including model paths, Whisper, TTS services, gaming mode, and optional market helpers, see [docs/quick_start_windows.md](docs/quick_start_windows.md) and [docs/native_launcher_plan.md](docs/native_launcher_plan.md).
+For the full setup flow, including model paths, Whisper, TTS services, gaming mode, and optional market helpers, see [docs/v2-architecture-guide.md](docs/v2-architecture-guide.md) and [docs/quick_start_windows.md](docs/quick_start_windows.md).
 
 ## Highlights
 
@@ -132,13 +133,14 @@ Mana is split into small runtime pieces, all talking to one local backend over `
 
 ```text
 Mana/
-├── windows-native-launcher/  # The primary launcher: C#/.NET WinForms (docs/native_launcher_plan.md)
+├── mana-desktop/             # Unified Tauri 2.x cross-platform app (Rust + React/TS)
+├── windows-native-launcher/  # Legacy v1.0.0 Windows-only C#/.NET WinForms launcher
 ├── node-bot/                 # Local backend API (http://localhost:5005)
 ├── plugins/                  # Optional feature plugins (plugins/README.md)
 ├── tts-service/              # Local TTS service
 ├── zed-agent/                # Zed External Agent entry point (docs/zed_external_agent.md)
 ├── tools/                    # Expected places for whisper.cpp and llama.cpp binaries and models
-└── docs/                     # Setup guides and roadmap notes
+└── docs/                     # Setup guides, v2 migration reports, and roadmap notes
 ```
 
 ## Local AI And Privacy

@@ -3,6 +3,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { createResourceCoordinator } = require('./resource-coordinator');
+const { readProcessRamByPid, detectCrossPlatformBackend } = require('./platform-adapter');
 
 let service = null;
 const execute = promisify(execFile);
@@ -40,17 +41,31 @@ function createHardwareTelemetry({ run = execute, platform = process.platform, e
       } catch {}
     }
     const pids = [...new Set(leases.map(e => e.pid).filter(pid => Number.isInteger(pid) && pid > 0))];
-    if (platform === 'win32' && pids.length) {
-      try {
-        const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-        const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
-          `@(Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | Select-Object Id,WorkingSet64) | ConvertTo-Json -Compress`], options);
-        const parsed = JSON.parse(stdout);
-        for (const process of Array.isArray(parsed) ? parsed : [parsed]) {
-          if (!Number.isFinite(process?.WorkingSet64) || process.WorkingSet64 < 0) continue;
-          for (const lease of leases) if (lease.pid === process.Id) observed[lease.id] = { ...observed[lease.id], ramMb: process.WorkingSet64 / 1048576 };
+    if (pids.length) {
+      if (platform === 'win32') {
+        try {
+          const powershell = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+          const { stdout } = await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+            `@(Get-Process -Id ${pids.join(',')} -ErrorAction SilentlyContinue | Select-Object Id,WorkingSet64) | ConvertTo-Json -Compress`], options);
+          const parsed = JSON.parse(stdout);
+          for (const process of Array.isArray(parsed) ? parsed : [parsed]) {
+            if (!Number.isFinite(process?.WorkingSet64) || process.WorkingSet64 < 0) continue;
+            for (const lease of leases) if (lease.pid === process.Id) observed[lease.id] = { ...observed[lease.id], ramMb: process.WorkingSet64 / 1048576 };
+          }
+        } catch {}
+      } else {
+        const byPid = await readProcessRamByPid(pids, { run, platform, env });
+        for (const lease of leases) {
+          if (byPid.has(lease.pid)) observed[lease.id] = { ...observed[lease.id], ramMb: byPid.get(lease.pid) };
         }
-      } catch {}
+      }
+    }
+    if (!uuid && platform === 'darwin') {
+      const metal = detectCrossPlatformBackend({ platform: 'darwin', memory });
+      if (Number.isFinite(metal.vramFreeMb) && metal.vramFreeMb > 0) {
+        result.vramFreeMb = metal.vramFreeMb;
+        result.vramAt = now();
+      }
     }
     // Leases whose GPU use nvidia-smi couldn't give: the Windows counters, per process id. A process the counters
     // don't list, or a failed read, gets no credit, like an unknown value always did.

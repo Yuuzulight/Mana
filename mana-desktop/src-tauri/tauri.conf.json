@@ -1,0 +1,121 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mana",
+  "version": "2.0.0",
+  "identifier": "com.mashironlabs.mana",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mana",
+        "url": "index.html",
+        "width": 1220,
+        "height": 800,
+        "minWidth": 880,
+        "minHeight": 580,
+        "resizable": true,
+        "center": true,
+        "visible": true
+      },
+      {
+        "label": "companion",
+        "title": "Mana Companion",
+        "url": "companion.html",
+        "width": 310,
+        "height": 420,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "visible": false
+      },
+      {
+        "label": "captions",
+        "title": "Mana Captions",
+        "url": "captions.html",
+        "width": 420,
+        "height": 180,
+        "transparent": true,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false,
+        "visible": false
+      },
+      {
+        "label": "quick-entry",
+        "title": "Quick Entry — Mana",
+        "url": "quick-entry.html",
+        "width": 620,
+        "height": 130,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "center": true,
+        "visible": false
+      },
+      {
+        "label": "artifact-viewer",
+        "title": "Mana Artifact Viewer",
+        "url": "artifact-viewer.html",
+        "width": 820,
+        "height": 640,
+        "minWidth": 520,
+        "minHeight": 400,
+        "resizable": true,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' mana-avatar: http://mana-avatar.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mana-avatar: http://mana-avatar.localhost http://127.0.0.1:* http://localhost:*; connect-src 'self' mana-avatar: http://mana-avatar.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; frame-src 'self' blob: data:; worker-src 'self' blob:",
+      "capabilities": ["main-window", "companion-window", "artifact-viewer"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "endpoints": [
+        "https://github.com/Yuuzulight/Mana/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

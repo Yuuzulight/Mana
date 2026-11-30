@@ -2233,6 +2233,19 @@ function createAcpMemoryStore(options = {}) {
     // #1337: the reply's steps (already sanitized), for the reopened chat.
     // ponytail: capped at 200 like a run's own list (agent-activity.js).
     if (Array.isArray(input.steps) && input.steps.length) turn.steps = input.steps.slice(-200);
+    if (Array.isArray(input.planSteps) && input.planSteps.length) {
+      turn.planSteps = input.planSteps
+        .slice(0, 12)
+        .map((step) => ({
+          title: cleanText(step?.title, 120),
+          status: String(step?.status || "pending"),
+        }))
+        .filter((step) => step.title);
+    }
+    // #1541: live task cards pinned in this reply (background task ids).
+    if (Array.isArray(input.taskWidgets) && input.taskWidgets.length) {
+      turn.taskWidgets = input.taskWidgets.slice(0, 6).map((id) => cleanText(id, 120)).filter(Boolean);
+    }
 
     // #1322: initialize versions on every turn
     turn.versions = [
@@ -2241,6 +2254,8 @@ function createAcpMemoryStore(options = {}) {
         thought: turn.thought,
         toolCalls: turn.toolCalls,
         steps: turn.steps,
+        planSteps: turn.planSteps,
+        taskWidgets: turn.taskWidgets,
         answerModel: turn.answerModel,
         cloudFallback: Boolean(turn.cloudFallback),
         analysisOutputs: turn.analysisOutputs,

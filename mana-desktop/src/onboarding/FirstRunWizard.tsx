@@ -1,0 +1,318 @@
+import { useEffect, useState } from "react";
+import { Cpu, Sparkles, Upload, CheckCircle2, AlertTriangle, FolderOpen, HardDrive } from "lucide-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import {
+  getHardwareProfile,
+  getLive2DStatus,
+  getMigrationStatus,
+  openUserFolder,
+  runV1Migration,
+  scanLocalGgufs,
+  validateGgufModel,
+  importAvatarZip,
+  importCubismCore,
+} from "../api/tauriBridge";
+import type { ManaBackendClient } from "../api/backendClient";
+import type {
+  DiscoveredGguf,
+  HardwareProfile,
+  Live2DStatus,
+  ManaSettings,
+  MigrationStatus,
+} from "../types/mana";
+
+interface FirstRunWizardProps {
+  client: ManaBackendClient;
+  settings: ManaSettings;
+  onUpdateSettings: (next: ManaSettings) => Promise<void>;
+  onClose: () => void;
+}
+
+export function FirstRunWizard({
+  client,
+  settings,
+  onUpdateSettings,
+  onClose,
+}: FirstRunWizardProps) {
+  const [hw, setHw] = useState<HardwareProfile | null>(null);
+  const [ggufs, setGgufs] = useState<DiscoveredGguf[]>([]);
+  const [live2d, setLive2d] = useState<Live2DStatus | null>(null);
+  const [migration, setMigration] = useState<MigrationStatus | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [voiceReady, setVoiceReady] = useState<string>("Checking...");
+
+  const refresh = async () => {
+    const [h, g, l, m, health] = await Promise.allSettled([
+      getHardwareProfile(),
+      scanLocalGgufs(),
+      getLive2DStatus(),
+      getMigrationStatus(),
+      client.getHealth(),
+    ]);
+    if (h.status === "fulfilled") setHw(h.value);
+    if (g.status === "fulfilled") setGgufs(g.value);
+    if (l.status === "fulfilled") setLive2d(l.value);
+    if (m.status === "fulfilled") setMigration(m.value);
+    if (health.status === "fulfilled") {
+      setVoiceReady(`TTS: ${health.value.ttsProvider ?? "qwen3tts / kokoro"} · Backend ready`);
+    } else {
+      setVoiceReady("Local backend starting (Whisper / TTS configured locally)");
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const handleChooseGguf = async () => {
+    const picked = await openDialog({ filters: [{ name: "GGUF Model", extensions: ["gguf"] }] });
+    if (typeof picked !== "string") return;
+    try {
+      const compat = await validateGgufModel(picked);
+      await client.setModelPath(picked);
+      setFeedback(
+        compat.warning
+          ? `Model configured (${compat.fileSizeMb} MB). Note: ${compat.warning}`
+          : `Model configured (${compat.fileSizeMb} MB, -ngl ${compat.recommendedNgl}).`
+      );
+    } catch (e) {
+      setFeedback(e instanceof Error ? e.message : "Invalid GGUF file");
+    }
+  };
+
+  const handleImportCubism = async () => {
+    const picked = await openDialog({
+      filters: [{ name: "Cubism SDK ZIP or Core", extensions: ["zip", "js", "dll", "dylib", "so"] }],
+    });
+    if (typeof picked !== "string") return;
+    const res = await importCubismCore(picked);
+    setFeedback(
+      res.success
+        ? `Cubism Core imported (${res.corePath ?? "ready"}).`
+        : res.error || "Could not import Cubism Core."
+    );
+    await refresh();
+  };
+
+  const handleImportAvatar = async () => {
+    const picked = await openDialog({ filters: [{ name: "Live2D Avatar ZIP", extensions: ["zip"] }] });
+    if (typeof picked !== "string") return;
+    const res = await importAvatarZip(picked);
+    setFeedback(
+      res.success
+        ? `Imported avatar "${res.avatarName}"${res.presetWritten ? " with DeepSeek-chan UTF-8 expression preset!" : "."}`
+        : res.error || "Could not import avatar ZIP."
+    );
+    await refresh();
+  };
+
+  const activeAvatar =
+    live2d?.avatars.find((a) => a.slug === (settings.activeAvatarSlug ?? live2d.activeAvatarSlug)) ??
+    live2d?.avatars[0] ??
+    null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-[var(--mana-border)] bg-[var(--mana-bg)] text-[var(--mana-text)] shadow-2xl overflow-hidden text-xs">
+        <div className="px-5 py-4 border-b border-[var(--mana-border)] bg-[var(--mana-panel)]">
+          <h2 className="text-base font-semibold">Welcome to Mana v2.0.0 — Setup Checklist</h2>
+          <p className="text-[11px] text-[var(--mana-muted)] mt-0.5">
+            Local-first AI companion. Everything stays on your device — no mandatory cloud services or telemetry.
+          </p>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {/* 1. Hardware & Inference */}
+          <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <Cpu className="w-4 h-4 text-[var(--mana-accent)]" />
+              <span>1. Hardware &amp; Inference Backend</span>
+            </div>
+            {hw ? (
+              <div className="space-y-1 text-[11px] text-[var(--mana-muted)]">
+                <div>
+                  OS: <strong className="text-[var(--mana-text)]">{hw.os} ({hw.arch})</strong> · CPU: {hw.cpuBrand} ({hw.cpuCores} cores) · RAM: {Math.round(hw.ramTotalMb / 1024)} GB
+                </div>
+                <div>
+                  Recommended Accelerator:{" "}
+                  <strong className="text-[var(--mana-accent)] uppercase">{hw.recommendedBackend}</strong>{" "}
+                  (Suggested tier: {hw.recommendedModelTier})
+                </div>
+                {hw.gpus.map((g, i) => (
+                  <div key={i}>
+                    GPU: {g.name} · {g.vramTotalMb ? `${g.vramTotalMb} MB` : "Shared"} {g.unifiedMemory ? "(Unified Memory)" : ""}
+                  </div>
+                ))}
+                {hw.diagnostics.map((d, i) => (
+                  <div key={i} className="text-[var(--mana-warn)]">{d}</div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[var(--mana-muted)]">Probing system hardware...</div>
+            )}
+          </div>
+
+          {/* 2. Local AI & Voice */}
+          <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
+            <div className="font-semibold text-sm">2. Local AI Models &amp; Voice</div>
+            <div className="text-[11px] text-[var(--mana-muted)]">
+              Local GGUF Models Found: <strong className="text-[var(--mana-text)]">{ggufs.filter((g) => g.validGgufHeader).length}</strong> · {voiceReady}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleChooseGguf()}
+                className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)]"
+              >
+                Choose GGUF File...
+              </button>
+              <button
+                type="button"
+                onClick={() => void openUserFolder("models")}
+                className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+              >
+                <FolderOpen className="w-3.5 h-3.5" /> Open Models Folder
+              </button>
+            </div>
+          </div>
+
+          {/* 3. Live2D Cubism Core */}
+          <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm">3. Live2D Runtime (Cubism Core)</span>
+              {live2d?.webCoreInstalled || live2d?.nativeCoreInstalled ? (
+                <span className="flex items-center gap-1 text-[var(--mana-green)]"><CheckCircle2 className="w-3.5 h-3.5" /> Installed</span>
+              ) : (
+                <span className="flex items-center gap-1 text-[var(--mana-warn)]"><AlertTriangle className="w-3.5 h-3.5" /> PNG fallback active</span>
+              )}
+            </div>
+            <p className="text-[11px] text-[var(--mana-muted)]">
+              Live2D Cubism Core is proprietary (not bundled). Download the Cubism SDK for Web (or Native) under Live2D&apos;s terms and import the ZIP or <code>live2dcubismcore.min.js</code> below.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void openUrl("https://www.live2d.com/en/sdk/download/web/")}
+                className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+              >
+                Open Live2D SDK Page
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleImportCubism()}
+                className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+              >
+                <Upload className="w-3.5 h-3.5" /> Import Cubism SDK ZIP / JS...
+              </button>
+            </div>
+          </div>
+
+          {/* 4. DeepSeek-chan Avatar ZIP Import */}
+          <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-[var(--mana-accent)]" />
+                4. Desktop Avatar (Guided DeepSeek-chan ZIP Import)
+              </span>
+              <span className="text-[11px] text-[var(--mana-muted)]">
+                {live2d?.avatars.length ? `${live2d.avatars.length} avatar(s)` : "No Live2D ZIP yet"}
+              </span>
+            </div>
+            <div className="flex items-start gap-3">
+              {activeAvatar?.previewImageUrl && (
+                <img
+                  src={activeAvatar.previewImageUrl}
+                  alt={activeAvatar.slug}
+                  className="w-10 h-10 rounded-lg object-contain border border-[var(--mana-border)] bg-[var(--mana-panel2)] shrink-0"
+                />
+              )}
+              <p className="text-[11px] text-[var(--mana-muted)]">
+                DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download from the creator&apos;s page and import the ZIP; UTF-8 expression presets (IDLE, 爱心眼, 流泪, 黑脸, 屑屑眼, EyeSmile) are wired automatically.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void openUrl("https://search.bilibili.com/upuser?keyword=%E7%A5%9E%E5%AE%AB%E5%87%89%E5%AD%90")}
+                className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+              >
+                Open Creator Page (神宫凉子)
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleImportAvatar()}
+                className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+              >
+                <Upload className="w-3.5 h-3.5" /> Import Avatar ZIP...
+              </button>
+            </div>
+          </div>
+
+          {/* 5. v1.0.0 Migration */}
+          {migration?.v1Detected && (
+            <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-accent)]/50 space-y-2">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <HardDrive className="w-4 h-4 text-[var(--mana-accent)]" />
+                <span>5. v1.0.0 Data Migration Detected</span>
+              </div>
+              <p className="text-[11px] text-[var(--mana-muted)]">
+                {migration.v2Migrated
+                  ? "Your v1.0.0 settings & data have been safely migrated (originals preserved)."
+                  : "Existing Mana v1.0.0 data found. Migrate settings & tokens safely without deleting v1.0.0 files."}
+              </p>
+              {!migration.v2Migrated && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await runV1Migration();
+                    setFeedback(res.success ? `Migrated safely! Backup at ${res.backupPath}` : res.error || "Migration failed");
+                    await refresh();
+                  }}
+                  className="px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+                >
+                  Backup &amp; Migrate v1.0.0 Data
+                </button>
+              )}
+            </div>
+          )}
+
+          {feedback && (
+            <div className="p-2.5 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-accent)] text-[11px]">
+              {feedback}
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-[var(--mana-border)] bg-[var(--mana-panel)] flex items-center justify-between">
+          <label className="flex items-center gap-2 text-[var(--mana-muted)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.firstRunWizardDismissed}
+              onChange={(e) =>
+                void onUpdateSettings({ ...settings, firstRunWizardDismissed: e.target.checked })
+              }
+            />
+            Don&apos;t show automatically on startup
+          </label>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void refresh()}
+              className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+            >
+              Recheck
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 rounded bg-[var(--mana-accent)] text-white font-medium"
+            >
+              Finish
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -19,6 +19,8 @@ function clientFor(overrides = {}) {
     async press(_pageId, key) { calls.push(['press', key]); },
     async scroll(_pageId, dx, dy) { calls.push(['scroll', dx, dy]); },
     async back() { calls.push(['back']); },
+    async logs() { calls.push(['logs']); return { console: [], network: [] }; },
+    async setViewport(_pageId, width, height) { calls.push(['setViewport', width, height]); },
     async screenshot() { return Buffer.from('image'); },
     ...overrides,
   };
@@ -39,13 +41,14 @@ test('Page API session formats snapshots and routes supported actions by ref', a
   await session.click('e2');
   await session.type('e1', 'query', true);
   await session.select('e1', 'all');
+  await session.hover('e1');
   await session.scroll('down');
   await session.back();
   assert.ok(client.calls.some(call => call[0] === 'navigate' && call[1] === 'https://example.test/path'));
   assert.ok(client.calls.some(call => call[0] === 'click' && call[1] === 'e2'));
   assert.ok(client.calls.some(call => call[0] === 'fill' && call[1] === 'e1' && call[2] === 'query'));
   assert.ok(client.calls.some(call => call[0] === 'press' && call[1] === 'Enter'));
-  await assert.rejects(async () => session.hover('e1'), /not supported by the Arcana Page API session/);
+  assert.ok(client.calls.some(call => call[0] === 'evaluate' && /mouseenter/.test(call[1])));
 });
 
 test('Page API session keeps the fresh sensitive-page credential gate fail closed', async () => {
@@ -84,4 +87,71 @@ test('Page API vision click rejects a changed frame before acting', async () => 
   });
   const session = createArcanaPageApiSession(client, 'page-1');
   await assert.rejects(session.lookAndClick('button', () => ({ x: 10, y: 20 })), /page changed/);
+});
+
+test('Page API session recovers cleanly from stale_reference errors and invalidates old refs', async () => {
+  let rejectOnce = true;
+  const client = clientFor({
+    async click(_pageId, ref) {
+      client.calls.push(['click', ref]);
+      if (rejectOnce) {
+        rejectOnce = false;
+        const err = new Error('Snapshot ref no longer exists');
+        err.code = 'stale_reference';
+        err.status = 409;
+        throw err;
+      }
+    },
+  });
+  client.setSnapshot({
+    url: 'https://example.test',
+    title: 'Stale test',
+    text: 'Ready',
+    elements: [{ role: 'button', name: 'Go', reference: 'e1' }],
+  });
+  const session = createArcanaPageApiSession(client, 'page-1');
+  await session.snapshot();
+  await assert.rejects(session.click('e1'), (err) => err.code === 'stale_reference' && /take a fresh snapshot/.test(err.message));
+  // Stale refs are cleared until the caller takes a fresh snapshot.
+  await assert.rejects(session.click('e1'), /isn't a ref from the latest page snapshot/);
+  client.setSnapshot({
+    url: 'https://example.test',
+    title: 'Stale test',
+    text: 'Updated',
+    elements: [{ role: 'button', name: 'Go', reference: 'e2' }],
+  });
+  await session.snapshot();
+  await session.click('e2');
+  assert.ok(client.calls.some((call) => call[0] === 'click' && call[1] === 'e2'));
+});
+
+test('Page API devtools formats console/network logs and routes viewport presets', async () => {
+  const client = clientFor({
+    async logs() {
+      return {
+        console: [
+          { type: 'log', text: 'boot' },
+          { type: 'error', text: 'boom' },
+          { type: 'warning', text: 'careful' },
+        ],
+        network: [
+          { method: 'GET', url: 'https://example.test/ok', status: 200, ms: 25 },
+          { method: 'POST', url: 'https://example.test/fail', status: 502, ms: 120 },
+        ],
+      };
+    },
+  });
+  client.setSnapshot({ url: 'https://example.test', title: 'Devtools', text: 'Body', elements: [] });
+  const session = createArcanaPageApiSession(client, 'page-1');
+  const consoleOut = await session.devtools({ do: 'console' });
+  assert.deepEqual(consoleOut.devtools, ['error: boom', 'warning: careful', 'log: boot']);
+  const netOut = await session.devtools({ do: 'network' });
+  assert.deepEqual(netOut.devtools, [
+    'failed: POST https://example.test/fail -- HTTP 502',
+    'slow: 120 ms POST https://example.test/fail',
+    'slow: 25 ms GET https://example.test/ok',
+  ]);
+  const vpOut = await session.devtools({ do: 'viewport', size: 'phone' });
+  assert.equal(vpOut.title, 'Devtools');
+  assert.ok(client.calls.some((call) => call[0] === 'setViewport' && call[1] === 390 && call[2] === 844));
 });

@@ -10,7 +10,7 @@ const {
   simulateSpring,
   measureStepThroughput,
 } = require("../utils/sakuga-spring");
-const { createSakugaController } = require("../../desktop-client/renderer/sakuga-vfx");
+const { createSakugaController } = require("../utils/sakuga-vfx");
 
 test("#79 spring solver converges across presets, overshoots on bouncy, and handles dt spikes", () => {
   const bouncy = simulateSpring(0, 1, { preset: "bouncy" });

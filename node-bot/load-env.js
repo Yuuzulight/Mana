@@ -53,9 +53,11 @@ foreach ($t in (ConvertFrom-Json $env:MANA_KEYRING_TARGETS)) {
 `;
 
 // Returns one value per target: the secret, or null when there's no entry.
-function readKeyringSecrets(targets) {
-  if (process.platform !== "win32") {
-    throw new Error("keyring: references need Windows Credential Manager");
+function readKeyringSecrets(targets, options = {}) {
+  const platform = options.platform || process.platform;
+  if (platform !== "win32") {
+    const { readUnixKeyringSecret } = require("./utils/platform-adapter");
+    return targets.map((t) => readUnixKeyringSecret(t, { platform }));
   }
   const result = spawnSync(
     "powershell.exe",
