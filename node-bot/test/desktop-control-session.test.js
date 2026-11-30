@@ -159,6 +159,34 @@ describe("desktop-control-session & tool source (#1333)", () => {
     assert.match(readRes.screenshotSummary, /Play button/);
   });
 
+  it("falls back to a screenshot when the tree is only window chrome, not when it has real controls", async () => {
+    const chrome = [
+      { ref: "u1", role: "Pane", name: "Claude", bounds: { x: 0, y: 0, width: 800, height: 600 } },
+      { ref: "u2", role: "Button", name: "Minimize", bounds: { x: 700, y: 0, width: 30, height: 30 } },
+      { ref: "u3", role: "Button", name: "Maximize", bounds: { x: 730, y: 0, width: 30, height: 30 } },
+      { ref: "u4", role: "Button", name: "Close", bounds: { x: 760, y: 0, width: 30, height: 30 } },
+    ];
+    const controls = [
+      { ref: "u5", role: "Document", name: "Text editor", bounds: { x: 0, y: 40, width: 800, height: 500 } },
+      { ref: "u6", role: "MenuItem", name: "File", bounds: { x: 0, y: 0, width: 40, height: 30 } },
+      { ref: "u7", role: "MenuItem", name: "Edit", bounds: { x: 40, y: 0, width: 40, height: 30 } },
+    ];
+    const read = async (elements) => {
+      const sessionControl = createDesktopControlSession();
+      sessionControl.setEnabled("s1", true);
+      const source = createDesktopControlToolSource({
+        sessionControl,
+        sessionId: "s1",
+        driver: makeDriver({ readScreen: async () => ({ app: "app.exe", title: "App", elements }) }),
+        captureScreenshot: async () => "data:image/png;base64,AAAA",
+        runVisionReply: async () => "Chat box at bottom",
+      });
+      return JSON.parse(await source.executeTool("desktop_control__read_screen", {}));
+    };
+    assert.equal((await read(chrome)).source, "screenshot_fallback");
+    assert.equal((await read([...chrome, ...controls])).source, "accessibility_tree");
+  });
+
   it("pauses immediately on human input mid-action and stops immediately on Esc", async () => {
     const sessionControl = createDesktopControlSession();
     sessionControl.setEnabled("s1", true);

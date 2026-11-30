@@ -24,15 +24,9 @@ const PROTECTED_TITLE_RE =
 const SENSITIVE_FIELD_RE =
   /(?:^|[^a-z0-9])(?:password|passcode|pin|one[- _]?time|otp|2fa|totp|cvv|card[- _]?number|secret|recovery[- _]?key|seed[- _]?phrase|master[- _]?key|passphrase)(?=$|[^a-z0-9])/i;
 
-const BLOCKED_KEY_COMBOS = new Set([
-  "ctrl+alt+delete",
-  "ctrl+alt+del",
-  "control+alt+delete",
-  "control+alt+del",
-  "win+l",
-  "meta+l",
-  "super+l",
-]);
+// Every name the driver accepts for the Windows key. Kept in sync with
+// WIN_KEY_NAMES in desktop-control-driver.js so the guard sees what it presses.
+const WIN_KEY_NAMES = new Set(["win", "windows", "lwin", "rwin", "meta", "super", "cmd"]);
 
 function normalizeAppName(app) {
   const raw = String(app || "").trim().toLowerCase();
@@ -94,7 +88,13 @@ function checkKeyCombo(key) {
   if (!normalized) {
     return { blocked: true, reason: "Key combination is required" };
   }
-  if (BLOCKED_KEY_COMBOS.has(normalized)) {
+  // Checked as a set, in any order and with extra modifiers, so "L+Win" or
+  // "Ctrl+Win+L" can't slip past a fixed list.
+  const parts = new Set(normalized.split("+"));
+  const hasWin = [...parts].some((p) => WIN_KEY_NAMES.has(p));
+  const locks = hasWin && parts.has("l");
+  const sas = parts.has("ctrl") && parts.has("alt") && (parts.has("delete") || parts.has("del"));
+  if (locks || sas) {
     return { blocked: true, reason: `Key combination "${key}" is blocked for OS security` };
   }
   return { blocked: false, reason: null };
@@ -104,7 +104,7 @@ module.exports = {
   PROTECTED_PROCESSES,
   PROTECTED_TITLE_RE,
   SENSITIVE_FIELD_RE,
-  BLOCKED_KEY_COMBOS,
+  WIN_KEY_NAMES,
   normalizeAppName,
   normalizeCombo,
   checkProtectedWindow,
