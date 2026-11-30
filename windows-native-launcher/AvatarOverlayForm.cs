@@ -144,9 +144,7 @@ internal sealed class AvatarOverlayForm : Form
     private readonly Dictionary<string, (float Default, float Min, float Max)> lifeParameters = [];
 
     private static string AvatarPngPath(string rootDirectory, string fileName) =>
-        CubismModelLocator.PreferNativeAsset(
-            Path.Combine(rootDirectory, "windows-native-launcher", "assets", "avatar", fileName),
-            Path.Combine(rootDirectory, "windows-launcher", "assets", "avatar", fileName));
+        Path.Combine(rootDirectory, "windows-native-launcher", "assets", "avatar", fileName);
 
     // #914 group mode: partner is the second character's overlay, placed
     // beside Mana's by its owner (BesideLocation); it never reads or saves

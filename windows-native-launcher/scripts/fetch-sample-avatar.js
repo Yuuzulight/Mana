@@ -1,4 +1,6 @@
-// Downloads Live2D's official free "Hiyori" sample model into avatar/model/.
+// Downloads Live2D's official free "Hiyori" sample model into
+// windows-native-launcher/assets/avatar/model/ (moved here from the retired
+// Electron launcher, #479).
 //
 // This is Live2D Original Character sample data (Free Material License
 // Agreement) and, like Cubism Core, must not be committed to the repo or
@@ -8,22 +10,41 @@
 // (see https://cubism.live2d.com/sample-data/js/download.js). Skips
 // entirely if a model is already present, so it never clobbers a model you
 // dropped in yourself.
+//
+// Run: node windows-native-launcher/scripts/fetch-sample-avatar.js
 const fs = require("fs");
 const https = require("https");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const { findModelJson } = require("../avatar/live2d-logic");
 
 const ZIP_URL = "https://cubism.live2d.com/sample-data/bin/hiyori/hiyori_en.zip";
-const MODEL_DIR = path.join(__dirname, "..", "avatar", "model");
+const AVATAR_DIR = path.join(__dirname, "..", "assets", "avatar");
+const MODEL_DIR = path.join(AVATAR_DIR, "model");
 const TMP_ZIP = path.join(MODEL_DIR, "_hiyori_download.zip");
 // Live2D's zip ships both hiyori_free and hiyori_pro. Pro is the full rig
 // (70 parameters vs 29, more physics and motions), so it's the one the
-// launchers should find; hiyori_free moves beside it to test-models/ (the
-// native launcher's tests use it as a fixture) where no launcher looks.
-const TEST_MODELS_DIR = path.join(__dirname, "..", "avatar", "test-models");
+// launcher should find; hiyori_free moves beside it to test-models/ (the
+// launcher's tests use it as a fixture) where the launcher doesn't look.
+const TEST_MODELS_DIR = path.join(AVATAR_DIR, "test-models");
 
-if (findModelJson(MODEL_DIR, fs)) {
+// First .model3.json anywhere under rootDir (ordinal order), like
+// CubismModelLocator, or null.
+function findModelJson(rootDir) {
+  if (!fs.existsSync(rootDir)) return null;
+  const matches = [];
+  const pending = [rootDir];
+  while (pending.length) {
+    const dir = pending.pop();
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) pending.push(full);
+      else if (entry.name.toLowerCase().endsWith(".model3.json")) matches.push(full);
+    }
+  }
+  return matches.sort()[0] || null;
+}
+
+if (findModelJson(MODEL_DIR)) {
   console.log(`A Live2D model is already present under ${MODEL_DIR}; skipping sample download.`);
   process.exit(0);
 }
@@ -56,7 +77,7 @@ https
           fs.rmSync(path.join(TEST_MODELS_DIR, "hiyori_free"), { recursive: true, force: true });
           fs.renameSync(free, path.join(TEST_MODELS_DIR, "hiyori_free"));
         }
-        if (findModelJson(MODEL_DIR, fs)) {
+        if (findModelJson(MODEL_DIR)) {
           console.log(`Sample avatar ready under ${MODEL_DIR}`);
         } else {
           console.error("Extracted the download but couldn't find a .model3.json -- check the zip contents.");

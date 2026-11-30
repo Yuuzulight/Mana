@@ -1,6 +1,6 @@
 # Native Windows Launcher
 
-This is the low-memory replacement for the Electron launcher (`windows-launcher`).
+This is the low-memory replacement for the Electron launcher (`windows-launcher`), which was removed in #479 (archived on the `archive/electron-launcher` branch).
 
 ## Goal
 
@@ -74,4 +74,4 @@ dotnet run
 
 ## Fallback
 
-The native launcher has reached feature parity with `windows-launcher`; `windows-launcher` is kept only as a fallback, not because of any known gap.
+The native launcher reached feature parity with `windows-launcher` (#694), and `windows-launcher` was removed in #479.

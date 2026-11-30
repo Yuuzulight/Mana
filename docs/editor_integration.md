@@ -3,7 +3,6 @@
 Mana can hand coding work to a local editor, Zed (the default) or VS Code. The integration runs in the local backend (`node-bot`), so any launcher that talks to it can use it.
 
 - **windows-native-launcher**: reviews edit proposals and snapshots. Opening a project or file in Zed or VS Code from the launcher is a future integration.
-- **windows-launcher** (Electron, retired): reviews edit proposals and snapshots.
 
 Mana doesn't silently inspect or change code through this integration. File lists and reads need an explicit endpoint call, and edit proposals stay in memory for review instead of being written to disk.
 

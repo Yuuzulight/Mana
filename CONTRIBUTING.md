@@ -77,7 +77,7 @@ cd ..\windows-native-launcher
 dotnet restore
 ```
 
-`windows-launcher` (Electron, retired) still needs `npm install` in its own directory if you're touching it. See [docs/legacy_launcher.md](docs/legacy_launcher.md).
+The Electron launcher (`windows-launcher`) was removed in #479; see [docs/legacy_launcher.md](docs/legacy_launcher.md).
 
 ## Tests
 
@@ -95,13 +95,6 @@ cd windows-native-launcher\ManaNativeLauncher.Tests
 dotnet test
 ```
 
-Legacy Electron launcher tests:
-
-```powershell
-cd windows-launcher
-npm test
-```
-
 ## Before pushing
 
 Run status and verification checks for the files you changed.
@@ -112,7 +105,7 @@ Minimum check:
 git status --short --branch
 ```
 
-If `node-bot` changed, run `npm test` in `node-bot`. If `windows-native-launcher` changed, run `dotnet test` in `windows-native-launcher\ManaNativeLauncher.Tests`. If `windows-launcher` changed, run `npm test` in `windows-launcher`.
+If `node-bot` changed, run `npm test` in `node-bot`. If `windows-native-launcher` changed, run `dotnet test` in `windows-native-launcher\ManaNativeLauncher.Tests`.
 
 For changed JavaScript files, also run `node --check` on each one that Node can parse without a browser or Electron runtime.
 

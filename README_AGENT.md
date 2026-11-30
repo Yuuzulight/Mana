@@ -117,7 +117,7 @@ cd node-bot
 npm start          # node server.js
 ```
 
-`windows-launcher` (Electron) is a legacy fallback only.
+The Electron launcher (`windows-launcher`) was removed in #479; see `docs/legacy_launcher.md`.
 
 ## 7. Verify
 

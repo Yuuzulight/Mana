@@ -10,7 +10,6 @@
 
 # electron-builder output (installer .exe, unpacked app, blockmap)
 desktop-client/dist/
-windows-launcher/dist/
 
 # Ignore virtualenvs and node modules
 **/venv/
@@ -67,10 +66,6 @@ tools/lora-training/adapters/**/tokenizer.json
 tools/lora-training/.venv/
 
 # Live2D runtime (proprietary, fetched by npm run fetch-live2d-core) and personal avatar model
-windows-launcher/assets/live2d/
-windows-launcher/avatar/model/
-windows-launcher/avatar/model-disabled/
-windows-launcher/avatar/test-models/
 desktop-client/assets/live2d/
 desktop-client/avatar/model/
 desktop-client/avatar/test-models/
@@ -85,7 +80,6 @@ windows-native-launcher/native/cubism-core/*.lib
 windows-native-launcher/native/cubism-core/*.h
 
 # Silero VAD ONNX model (fetched by npm run fetch-silero-vad, see issue #135)
-windows-launcher/assets/vad/
 desktop-client/assets/vad/
 windows-native-launcher/assets/vad/
 
@@ -94,8 +88,6 @@ windows-native-launcher/assets/vad/
 # mana.onnx in the same directory is OUR trained model and IS committed,
 # so this ignores just the two fetched files rather than the whole
 # directory.
-windows-launcher/assets/wakeword/melspectrogram.onnx
-windows-launcher/assets/wakeword/embedding_model.onnx
 windows-native-launcher/assets/wakeword/melspectrogram.onnx
 windows-native-launcher/assets/wakeword/embedding_model.onnx
 
@@ -114,14 +106,19 @@ windows-native-launcher/assets/turn/
 # (sprite <img>/background-image calls silently no-op) if it's absent.
 /sprites/
 
-# Mana's PNG avatar overlay art (all rights reserved, see LICENSE-ARTWORK) is
-# not distributed with the public repo; the launcher falls back to the
-# generic idle.svg/talking.svg placeholders if these are absent.
-windows-launcher/assets/avatar/*.png
-# #681: the native launcher's own copies of the avatar art and Live2D model
-# (it falls back to the windows-launcher/ ones above when these are absent).
+# Mana's PNG avatar overlay art (all rights reserved, see LICENSE-ARTWORK)
+# and personal Live2D models are not distributed with the public repo.
+# test-models/ holds the Hiyori sample the launcher's tests use
+# (windows-native-launcher/scripts/fetch-sample-avatar.js fetches it).
 windows-native-launcher/assets/avatar/*.png
 windows-native-launcher/assets/avatar/model/
+windows-native-launcher/assets/avatar/model-disabled/
+windows-native-launcher/assets/avatar/test-models/
+
+# The Electron launcher was retired (#479; archived on the
+# archive/electron-launcher branch). Ignore whatever is left of it in
+# existing checkouts (node_modules, fetched models).
+windows-launcher/
 
 # Personal voice references (never commit someone's voice)
 tts-service/references/
