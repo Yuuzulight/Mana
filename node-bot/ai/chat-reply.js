@@ -1190,6 +1190,22 @@ async function buildAssistantReply(
                     voice: replyMeta.voice === true,
                     snapshotStore: context.snapshotStore,
                   }),
+                  ...(typeof context.createDesktopControlToolSource === "function" &&
+                  context.desktopControlSession &&
+                  context.desktopControlDriver
+                    ? [
+                        context.createDesktopControlToolSource({
+                          sessionControl: context.desktopControlSession,
+                          sessionId,
+                          driver: context.desktopControlDriver,
+                          captureScreenshot: () => context.visionCaptureBridge?.requestCapture?.(),
+                          runVisionReply:
+                            context.deps.runVisionReply ||
+                            ((prompt, images, maxTokens) => context.llamaServerRuntime.runVisionReply(prompt, images, maxTokens)),
+                          isGaming: context.deps.isGaming || context.gamingWatch.isGaming,
+                        }),
+                      ]
+                    : []),
                 ]
               : []),
             // #907: "brief me".

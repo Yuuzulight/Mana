@@ -9,6 +9,7 @@ pub mod voice;
 
 use commands::AppState;
 use live2d::importer::resolve_scoped_avatar_asset;
+use platform::desktop_guard::DesktopInputGuard;
 use platform::paths::{discover_root_directory, ManaPaths};
 use platform::startup::{build_system_tray, focus_main_window};
 use services::ServiceManager;
@@ -78,6 +79,7 @@ pub fn run() {
             paths,
             settings: Mutex::new(settings.clone()),
             services: Arc::clone(&services),
+            desktop_guard: DesktopInputGuard::new(),
         })
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -134,6 +136,7 @@ pub fn run() {
             commands::open_user_folder,
             commands::emit_companion_state,
             commands::emit_lip_sync,
+            commands::set_desktop_control_guard,
             commands::check_for_updates_cmd,
         ])
         .run(tauri::generate_context!())

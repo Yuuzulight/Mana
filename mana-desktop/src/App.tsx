@@ -39,6 +39,7 @@ import {
   isTauriRuntime,
   saveSettings,
   setCompanionVisible,
+  setDesktopControlGuard,
 } from "./api/tauriBridge";
 import { applyThemePreset } from "./theme/presets";
 import { detectArtifactsInMarkdown } from "./utils/artifactDetector";
@@ -53,10 +54,12 @@ import { DoctorPanel } from "./components/DoctorPanel";
 import { SettingsView } from "./components/SettingsView";
 import { TaskProgressCard, normalizeChecklistSteps } from "./components/TaskProgressCard";
 import { PinnedTaskCard } from "./components/LiveTaskCard";
+import { DesktopControlBar } from "./components/DesktopControlBar";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
 import type {
   AudioDevicesReport,
   ChatTurn,
+  DesktopControlStatus,
   DetectedArtifact,
   HardwareProfile,
   Live2DStatus,
@@ -100,6 +103,7 @@ export default function App() {
   const [moodSummary, setMoodSummary] = useState<string>("calm, attentive");
   const [micActive, setMicActive] = useState(false);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -175,13 +179,45 @@ export default function App() {
     const u4 = listen("live2d-updated", () => {
       void getLive2DStatus().then(setLive2dStatus).catch(() => {});
     });
+    const u5 = listen<{ reason?: string }>("mana://desktop-control-interrupt", (ev) => {
+      const reason = ev.payload?.reason || "user_input";
+      const req =
+        reason === "escape_key"
+          ? clientRef.current.stopDesktopControl(activeSessionId, reason)
+          : clientRef.current.pauseDesktopControl(activeSessionId, reason);
+      void req.then(setDesktopControlStatus).catch(() => {});
+    });
     return () => {
       void u1.then((f) => f());
       void u2.then((f) => f());
       void u3.then((f) => f());
       void u4.then((f) => f());
+      void u5.then((f) => f());
     };
   }, [activeSessionId]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void clientRef.current
+        .getDesktopControlStatus(activeSessionId)
+        .then((s) => {
+          if (active) setDesktopControlStatus(s);
+        })
+        .catch(() => {});
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    const armed = Boolean(desktopControlStatus?.enabled && !desktopControlStatus?.paused);
+    void setDesktopControlGuard(armed).catch(() => {});
+  }, [desktopControlStatus?.enabled, desktopControlStatus?.paused]);
 
   const loadSessions = async (query = sessionSearch) => {
     try {
@@ -715,6 +751,47 @@ export default function App() {
           })}
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Desktop GUI Control (#1333) */}
+        <DesktopControlBar
+          status={desktopControlStatus}
+          onToggleEnabled={(enabled) => {
+            void clientRef.current
+              .setDesktopControlEnabled(activeSessionId, enabled)
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+          onPause={() => {
+            void clientRef.current
+              .pauseDesktopControl(activeSessionId, "user_takeover")
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+          onResume={() => {
+            void clientRef.current
+              .resumeDesktopControl(activeSessionId)
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+          onStop={() => {
+            void clientRef.current
+              .stopDesktopControl(activeSessionId, "escape_key")
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+          onAllowApp={(app) => {
+            void clientRef.current
+              .setDesktopControlAppAllowed(activeSessionId, app, true)
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+          onRevokeApp={(app) => {
+            void clientRef.current
+              .setDesktopControlAppAllowed(activeSessionId, app, false)
+              .then(setDesktopControlStatus)
+              .catch(() => {});
+          }}
+        />
 
         {/* Composer */}
         <div className="p-3 border-t border-[var(--mana-border)] bg-[var(--mana-panel)]">

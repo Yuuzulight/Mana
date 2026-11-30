@@ -311,3 +311,23 @@ export interface BrowserAutomationActivity {
   manualControl?: boolean;
   viewport?: { width: number; height: number };
 }
+
+export interface DesktopControlActionLog {
+  at: string;
+  app: string | null;
+  action: string;
+  status: string;
+  summary?: string;
+  reason?: string;
+}
+
+export interface DesktopControlStatus {
+  sessionId: string;
+  enabled: boolean;
+  paused: boolean;
+  pauseReason: string | null;
+  allowedApps: string[];
+  activeApp: string | null;
+  lastCursor: { x: number; y: number } | null;
+  recentActions: DesktopControlActionLog[];
+}

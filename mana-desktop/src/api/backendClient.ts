@@ -2,6 +2,7 @@ import type {
   BackgroundTask,
   BrowserAutomationActivity,
   ChatTurn,
+  DesktopControlStatus,
   DoctorReport,
   ManaSessionSummary,
   ReplyStreamEvent,
@@ -343,5 +344,54 @@ export class ManaBackendClient {
     planSteps?: TaskChecklistStep[];
   }> {
     return this.requestJson("/agent/activity");
+  }
+
+  async getDesktopControlStatus(sessionId?: string): Promise<DesktopControlStatus> {
+    const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : "";
+    return this.requestJson(`/desktop-control/status${q}`);
+  }
+
+  async setDesktopControlEnabled(sessionId: string | undefined, enabled: boolean): Promise<DesktopControlStatus> {
+    return this.requestJson("/desktop-control/enable", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId || "default", enabled }),
+    });
+  }
+
+  async setDesktopControlAppAllowed(
+    sessionId: string | undefined,
+    app: string,
+    allow: boolean,
+  ): Promise<DesktopControlStatus> {
+    return this.requestJson("/desktop-control/allow-app", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId || "default", app, allow }),
+    });
+  }
+
+  async pauseDesktopControl(sessionId?: string, reason = "user_input"): Promise<DesktopControlStatus> {
+    return this.requestJson("/desktop-control/pause", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId || "default", reason }),
+    });
+  }
+
+  async resumeDesktopControl(sessionId?: string): Promise<DesktopControlStatus> {
+    return this.requestJson("/desktop-control/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId || "default" }),
+    });
+  }
+
+  async stopDesktopControl(sessionId?: string, reason = "escape_key"): Promise<DesktopControlStatus> {
+    return this.requestJson("/desktop-control/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: sessionId || "default", reason }),
+    });
   }
 }

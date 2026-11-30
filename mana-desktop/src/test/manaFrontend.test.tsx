@@ -9,7 +9,8 @@ import { stepSpring } from "../utils/sakugaSpring";
 import { shouldHoldTurnForHesitation } from "../voice/voicePipeline";
 import { SettingsView } from "../components/SettingsView";
 import { TaskProgressCard, normalizeChecklistSteps } from "../components/TaskProgressCard";
-import type { ManaSettings } from "../types/mana";
+import { DesktopControlBar } from "../components/DesktopControlBar";
+import type { DesktopControlStatus, ManaSettings } from "../types/mana";
 
 const DEFAULT_SETTINGS: ManaSettings = {
   schemaVersion: 2,
@@ -183,5 +184,111 @@ describe("Mana v2.0.0 Frontend Parity Suite", () => {
     expect(container.querySelector('li[data-status="pending"]')).not.toBeNull();
     expect(container.querySelector('li[data-status="done"]')).not.toBeNull();
     expect(container.querySelector('li[data-status="skipped"]')).not.toBeNull();
+  });
+
+  it("renders DesktopControlBar off by default and handles allow, pause, resume, and Esc stop", () => {
+    let toggledTo: boolean | null = null;
+    let pausedCount = 0;
+    let resumedCount = 0;
+    let stoppedCount = 0;
+    let allowedApp: string | null = null;
+    let revokedApp: string | null = null;
+
+    const baseStatus: DesktopControlStatus = {
+      sessionId: "s1",
+      enabled: false,
+      paused: false,
+      pauseReason: null,
+      allowedApps: [],
+      activeApp: null,
+      lastCursor: null,
+      recentActions: [],
+    };
+
+    const { rerender } = render(
+      <DesktopControlBar
+        status={baseStatus}
+        onToggleEnabled={(next) => {
+          toggledTo = next;
+        }}
+        onPause={() => {
+          pausedCount += 1;
+        }}
+        onResume={() => {
+          resumedCount += 1;
+        }}
+        onStop={() => {
+          stoppedCount += 1;
+        }}
+        onAllowApp={(app) => {
+          allowedApp = app;
+        }}
+        onRevokeApp={(app) => {
+          revokedApp = app;
+        }}
+      />
+    );
+
+    const offBtn = screen.getByRole("button", { name: /Desktop control: Off/i });
+    expect(offBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(offBtn);
+    expect(toggledTo).toBe(true);
+
+    rerender(
+      <DesktopControlBar
+        status={{
+          ...baseStatus,
+          enabled: true,
+          activeApp: "notepad.exe",
+          allowedApps: ["calc.exe"],
+          recentActions: [
+            { at: "2026-11-30T10:00:00Z", app: "notepad.exe", action: "click", status: "ok" },
+          ],
+        }}
+        onToggleEnabled={() => {}}
+        onPause={() => {
+          pausedCount += 1;
+        }}
+        onResume={() => {
+          resumedCount += 1;
+        }}
+        onStop={() => {
+          stoppedCount += 1;
+        }}
+        onAllowApp={(app) => {
+          allowedApp = app;
+        }}
+        onRevokeApp={(app) => {
+          revokedApp = app;
+        }}
+      />
+    );
+
+    expect(screen.getByText(/Active — Esc stops, input pauses/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 action logged/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Allow app/i }));
+    expect(allowedApp).toBe("notepad.exe");
+    fireEvent.click(screen.getByRole("button", { name: /Revoke calc.exe/i }));
+    expect(revokedApp).toBe("calc.exe");
+    fireEvent.click(screen.getByRole("button", { name: /Take over/i }));
+    expect(pausedCount).toBe(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(stoppedCount).toBe(1);
+
+    rerender(
+      <DesktopControlBar
+        status={{ ...baseStatus, enabled: true, paused: true, pauseReason: "user_input" }}
+        onToggleEnabled={() => {}}
+        onPause={() => {}}
+        onResume={() => {
+          resumedCount += 1;
+        }}
+        onStop={() => {}}
+        onRevokeApp={() => {}}
+      />
+    );
+    expect(screen.getByText(/Paused \(you took over\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Resume/i }));
+    expect(resumedCount).toBe(1);
   });
 });

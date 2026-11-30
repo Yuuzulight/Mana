@@ -9,7 +9,9 @@ use crate::migration::{
     export_portable_backup, inspect_v1_migration_status, restore_portable_backup,
     run_v1_to_v2_migration, MigrationResult, MigrationStatus,
 };
-use crate::platform::{detect_platform_info, paths::ManaPaths, PlatformInfo};
+use crate::platform::{
+    desktop_guard::DesktopInputGuard, detect_platform_info, paths::ManaPaths, PlatformInfo,
+};
 use crate::services::{BackendConnectionInfo, ServiceManager, ServiceRowStatus};
 use crate::settings::ManaSettings;
 use crate::voice::{list_audio_devices, AudioDevicesReport};
@@ -22,6 +24,7 @@ pub struct AppState {
     pub paths: ManaPaths,
     pub settings: Mutex<ManaSettings>,
     pub services: Arc<ServiceManager>,
+    pub desktop_guard: DesktopInputGuard,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,6 +44,11 @@ pub struct UpdateCheckReport {
     pub version: Option<String>,
     pub notes: Option<String>,
     pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn set_desktop_control_guard(app: AppHandle, state: State<'_, AppState>, armed: bool) -> bool {
+    state.desktop_guard.set_armed(armed, Some(app))
 }
 
 #[tauri::command]

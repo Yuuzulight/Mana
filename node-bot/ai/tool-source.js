@@ -63,6 +63,7 @@ const DOMAIN_INTENT_RULES = [
   { prefix: "calendar__", pattern: /\b(calendar|schedule|meeting|appointment|event|agenda)\b/i },
   { prefix: "reminder__", pattern: /\b(remind|reminder|alarm|timer)\b/i },
   { prefix: "desktop__", pattern: /\b(volume|mute|audio|speaker|headphone|launch|open app|window|desktop|move file|folder)\b/i },
+  { prefix: "desktop_control__", pattern: /\b(click|type|cursor|mouse|keyboard|screen|press|drag|scroll|operate|control app)\b/i },
   { prefix: "browser__", pattern: /\b(browser|webpage|website|url|http|click|navigate|tab|scrape|search the web)\b/i },
   { prefix: "git__", pattern: /\b(git|github|branch|commit|pull request|pr\b|diff|merge)\b/i },
   { prefix: "github__", pattern: /\b(github|issue|pull request|pr\b)\b/i },
