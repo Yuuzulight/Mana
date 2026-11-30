@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -61,6 +62,11 @@ internal sealed class BrowserTool : Panel
     // still holds the old page).
     private string? endedAtStep;
     private bool polling;
+    private CancellationTokenSource? activityStreamCts;
+    private volatile bool activityStreamConnected;
+    private readonly object activityStreamGate = new();
+    private ManaBrowserAutomationActivity? pendingActivity;
+    private bool activityDrainScheduled;
 
     // Tests swap this out so nothing opens a real browser.
     // Tests swap this out so no dialog opens.
@@ -103,7 +109,7 @@ internal sealed class BrowserTool : Panel
         reportButton.Click += (_, _) =>
         {
             ShowReader(true);
-            _ = reader.ShowSiteTestAsync();
+            _ = reader?.ShowSiteTestAsync();
         };
         giveFileButton.Click += async (_, _) => await GiveFilesAsync();
         stopButton.Click += async (_, _) => await StopAsync();
@@ -117,7 +123,10 @@ internal sealed class BrowserTool : Panel
         {
             var point = BrowserPageView.PagePoint(e.Location, screenshotBox.ClientSize, manualViewport);
             if (manualToken is not null && point is Point p)
-                QueueInput(new { action = "click", x = p.X, y = p.Y, button = e.Button == MouseButtons.Right ? "right" : "left" });
+            {
+                if ((ModifierKeys & Keys.Control) != 0) _ = AnnotateAsync(p);
+                else QueueInput(new { action = "click", x = p.X, y = p.Y, button = e.Button == MouseButtons.Right ? "right" : "left" });
+            }
         };
         screenshotBox.MouseWheel += (_, e) => { if (manualToken is not null) QueueInput(new { action = "scroll", dy = Math.Clamp(-e.Delta * 3, -2000, 2000) }); };
         screenshotBox.KeyPress += (_, e) =>
@@ -168,8 +177,10 @@ internal sealed class BrowserTool : Panel
             pollTimer.Enabled = Visible;
             if (Visible)
             {
+                StartActivityStream();
                 _ = RefreshAsync();
             }
+            else StopActivityStream();
         };
         Render();
     }
@@ -184,7 +195,7 @@ internal sealed class BrowserTool : Panel
         polling = true;
         try
         {
-            activity = await client.GetBrowserAutomationActivityAsync();
+            if (!activityStreamConnected) activity = await client.GetBrowserAutomationActivityAsync();
             if (manualToken is not null)
             {
                 var token = manualToken;
@@ -211,6 +222,136 @@ internal sealed class BrowserTool : Panel
         {
             Render();
         }
+    }
+
+    private void StartActivityStream()
+    {
+        CancellationTokenSource stream;
+        lock (activityStreamGate)
+        {
+            if (activityStreamCts is not null || IsDisposed) return;
+            stream = new CancellationTokenSource();
+            activityStreamCts = stream;
+        }
+        var token = stream.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await client.StreamBrowserAutomationActivityAsync(next =>
+                {
+                    QueueActivityStreamUpdate(next, stream);
+                    return Task.CompletedTask;
+                }, token);
+            }
+            catch when (token.IsCancellationRequested) { }
+            catch { }
+            finally { FinishActivityStream(stream); }
+        }, token);
+    }
+
+    private void QueueActivityStreamUpdate(ManaBrowserAutomationActivity next, CancellationTokenSource stream)
+    {
+        var scheduleDrain = false;
+        lock (activityStreamGate)
+        {
+            if (IsDisposed || !ReferenceEquals(activityStreamCts, stream)) return;
+            activityStreamConnected = true;
+            pendingActivity = next;
+            if (!activityDrainScheduled)
+            {
+                activityDrainScheduled = true;
+                scheduleDrain = true;
+            }
+        }
+        if (scheduleDrain) PostActivityStreamDrain();
+    }
+
+    private void FinishActivityStream(CancellationTokenSource stream)
+    {
+        var repaint = false;
+        lock (activityStreamGate)
+        {
+            if (!ReferenceEquals(activityStreamCts, stream))
+            {
+                return;
+            }
+            activityStreamCts = null;
+            repaint = activityStreamConnected;
+            activityStreamConnected = false;
+        }
+        stream.Dispose();
+        if (!repaint || IsDisposed) return;
+        try { BeginInvoke((Action)Render); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void PostActivityStreamDrain()
+    {
+        try
+        {
+            if (IsDisposed || !IsHandleCreated) throw new InvalidOperationException("Browser panel has no live window handle");
+            BeginInvoke((Action)DrainActivityStreamUpdates);
+        }
+        catch (InvalidOperationException)
+        {
+            lock (activityStreamGate)
+            {
+                pendingActivity = null;
+                activityDrainScheduled = false;
+                activityStreamConnected = false;
+            }
+        }
+    }
+
+    private void DrainActivityStreamUpdates()
+    {
+        ManaBrowserAutomationActivity? next;
+        lock (activityStreamGate)
+        {
+            if (IsDisposed)
+            {
+                pendingActivity = null;
+                activityDrainScheduled = false;
+                return;
+            }
+            next = pendingActivity;
+            pendingActivity = null;
+        }
+
+        if (next is not null)
+        {
+            activity = next;
+            Render();
+        }
+
+        var scheduleAnotherDrain = false;
+        lock (activityStreamGate)
+        {
+            if (IsDisposed)
+            {
+                pendingActivity = null;
+                activityDrainScheduled = false;
+                return;
+            }
+            if (pendingActivity is null) activityDrainScheduled = false;
+            else scheduleAnotherDrain = true;
+        }
+        if (scheduleAnotherDrain) PostActivityStreamDrain();
+    }
+
+    private void StopActivityStream()
+    {
+        CancellationTokenSource? stream;
+        lock (activityStreamGate)
+        {
+            stream = activityStreamCts;
+            activityStreamCts = null;
+            activityStreamConnected = false;
+            pendingActivity = null;
+        }
+        stream?.Cancel();
+        stream?.Dispose();
     }
 
     private async Task StopAsync()
@@ -304,6 +445,22 @@ internal sealed class BrowserTool : Panel
             try { if (!IsDisposed && manualToken == token) await client.BrowserManualAsync("input", token, command); }
             catch (Exception ex) { if (!IsDisposed) BeginInvoke(() => { note = $"Browser input failed: {ex.Message}"; Render(); }); }
         }, TaskScheduler.Default).Unwrap();
+    }
+
+    private async Task AnnotateAsync(Point point)
+    {
+        var token = manualToken;
+        if (token is null || returningBrowser) return;
+        try
+        {
+            var result = await client.BrowserManualAsync("annotate", token, new { x = point.X, y = point.Y });
+            var selector = result.TryGetProperty("selector", out var selectorElement) ? selectorElement.GetString() : null;
+            var role = result.TryGetProperty("role", out var roleElement) ? roleElement.GetString() : null;
+            var name = result.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+            note = $"Pinned {(role ?? "element")} {name ?? ""}{(selector is null ? "" : $" ({selector})")}. Mana will see it on her next browser step.";
+        }
+        catch (Exception ex) { note = $"Couldn't annotate that element: {ex.Message}"; }
+        if (!IsDisposed) Render();
     }
 
     private async Task ConnectChromeAsync()
@@ -437,6 +594,7 @@ internal sealed class BrowserTool : Panel
             manualToken = null;
             if (token is not null) _ = client.BrowserManualAsync("done", token).ContinueWith(task => { _ = task.Exception; }, TaskScheduler.Default);
             pollTimer.Dispose();
+            StopActivityStream();
             screenshotBox.Image?.Dispose();
             titleFont.Dispose();
         }

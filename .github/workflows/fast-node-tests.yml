@@ -31,16 +31,18 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: desktop-client/package-lock.json
+          cache-dependency-path: mana-desktop/package-lock.json
 
       - name: Install desktop deps
-        working-directory: ./desktop-client
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        working-directory: ./mana-desktop
         run: npm ci
 
+      - name: Build desktop frontend
+        working-directory: ./mana-desktop
+        run: npm run build
+
       - name: Run desktop tests
-        working-directory: ./desktop-client
+        working-directory: ./mana-desktop
         run: npm test
 
   node-tests:

@@ -61,7 +61,7 @@ function visibleEntities(entityIndex = {}, types = {}) {
 // #1388: the three index views. Sorted and without dates, so a refresh with
 // nothing new rewrites nothing. Links go only to notes the sync or
 // buildMemoryNotes write (Facts/..., Facts/Pending/..., Views/Entities/...).
-const { noteName, statusOf } = require("./memory-vault");
+const { noteName, statusOf, pageMemoryContext } = require("./memory-vault");
 const { ENTITY_TYPES } = require("./entity-ontology");
 
 const TYPE_HEADINGS = { person: "People", place: "Places", object: "Objects", organization: "Organizations", event: "Events", preference: "Preferences", media: "Media" };
@@ -124,4 +124,4 @@ function buildEntitiesIndex(entities = {}, types = {}, slugFor) {
   return lines.join("\n");
 }
 
-module.exports = { FILLER, MIN_UNTYPED_MENTIONS, visibleEntities, buildFactsIndex, buildPendingReview, buildEntitiesIndex };
+module.exports = { FILLER, MIN_UNTYPED_MENTIONS, visibleEntities, buildFactsIndex, buildPendingReview, buildEntitiesIndex, pageMemoryContext };

@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --mana-bg: #f5f3fa;
+  --mana-panel: #ffffff;
+  --mana-panel2: #eee7f8;
+  --mana-border: #d9d0ec;
+  --mana-text: #1b1e3f;
+  --mana-muted: #67628a;
+  --mana-accent: #6a5fb8;
+  --mana-on-accent: #ffffff;
+  --mana-user-bubble: #e7defa;
+  --mana-bubble: #e3f1fd;
+  --mana-code-text: #4f4596;
+  --mana-green: #23874a;
+  --mana-warn: #a86b0c;
+}
+
+body {
+  margin: 0;
+  background: var(--mana-bg);
+  color: var(--mana-text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body.transparent-surface {
+  background: transparent;
+}

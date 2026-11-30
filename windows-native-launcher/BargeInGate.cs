@@ -48,6 +48,22 @@ internal static class BargeInGate
         return (heldMs, triggered);
     }
 
+    // Wave 3C #66: suppress accidental barge-in when SenseVoice detects non-turn events (cough/laughter/sigh).
+    public static (long HeldMs, bool Triggered) NextWithParalinguistics(
+        bool isSpeech,
+        bool isLoudEnough,
+        long previousHeldMs,
+        long frameMs,
+        ParalinguisticResult? paralinguistic,
+        long holdMs = DefaultHoldMs)
+    {
+        if (paralinguistic is { SuppressBargeIn: true, Confidence: >= 0.6f })
+        {
+            return (0, false);
+        }
+        return Next(isSpeech, isLoudEnough, previousHeldMs, frameMs, holdMs);
+    }
+
     // #682: the Electron launcher's env overrides (renderer.js). Voice
     // barge-in is on unless MANA_BARGE_IN_VOICE is "0" (hotkey-only);
     // unparseable hold/dBFS values fall back to the defaults.

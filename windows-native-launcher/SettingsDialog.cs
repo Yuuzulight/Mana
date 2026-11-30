@@ -22,6 +22,7 @@ internal sealed class SettingsDialog : Form
     public SettingsDialog(SettingsPanel panel, string? group = null, string? settingsPath = null)
     {
         Text = "Settings";
+        AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(760, 520);
         var saved = ManaSettingsStore.Load(settingsPath);
         if (RestoredBounds(saved.SettingsWindowBounds, Screen.AllScreens.Select(s => s.WorkingArea).ToArray()) is { } bounds)

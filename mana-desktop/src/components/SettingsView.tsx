@@ -1,0 +1,494 @@
+import { useMemo, useState } from "react";
+import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
+import { THEME_PRESETS } from "../theme/presets";
+import type {
+  AudioDevicesReport,
+  HardwareProfile,
+  ManaSettings,
+  MigrationStatus,
+  UpdateCheckReport,
+} from "../types/mana";
+import {
+  checkForUpdates,
+  exportPortableBackup,
+  openUserFolder,
+  restartBackend,
+  restorePortableBackup,
+  runV1Migration,
+  setCompanionVisible,
+} from "../api/tauriBridge";
+import { save as saveDialog, open as openDialog } from "@tauri-apps/plugin-dialog";
+
+type GroupId =
+  | "general"
+  | "voice"
+  | "checkins"
+  | "memory"
+  | "models"
+  | "permissions"
+  | "privacy"
+  | "connections"
+  | "advanced";
+
+const GROUPS: { id: GroupId; label: string; desc: string; keywords: string }[] = [
+  { id: "general", label: "General", desc: "Theme, user name, companion visibility, startup & updates", keywords: "theme preset accent mana glass updates startup" },
+  { id: "voice", label: "Voice", desc: "Audio devices, wake word, VAD, barge-in, dictate anywhere", keywords: "mic speaker audio wake word vad silero barge-in tts qwen3 kokoro" },
+  { id: "checkins", label: "Check-ins", desc: "Proactive messages, gentle check-ins & heartbeat", keywords: "proactive check-ins briefing mood" },
+  { id: "memory", label: "Memory", desc: "Hebbian graph, Obsidian vault, Dream Mode & session search", keywords: "memory facts obsidian dream mode sleep" },
+  { id: "models", label: "Models", desc: "Hardware backend (CUDA/Metal/ROCm/Vulkan/CPU), GPU layers & GGUF", keywords: "gguf llama cuda metal rocm vulkan cpu gpu offload" },
+  { id: "permissions", label: "Permissions", desc: "Tool approvals, Git/GitHub tiers & desktop folders", keywords: "approvals git github folders desktop" },
+  { id: "privacy", label: "Privacy", desc: "Local-only policy, camera snapshots & voice clip retention", keywords: "local-only privacy camera voice clips telemetry" },
+  { id: "connections", label: "Connections", desc: "Plugins, MCP, skills, presets, mobile PWA, Telegram & Discord", keywords: "plugins mcp skills presets telegram discord obsidian ffxiv" },
+  { id: "advanced", label: "Advanced", desc: "Backend URL, v1.0.0 migration, portable backup & restart", keywords: "backend url migration backup restore restart logs" },
+];
+
+interface SettingsViewProps {
+  settings: ManaSettings;
+  hardware: HardwareProfile | null;
+  audioDevices: AudioDevicesReport | null;
+  migrationStatus: MigrationStatus | null;
+  onUpdateSettings: (next: ManaSettings) => Promise<void>;
+  onOpenWizard: () => void;
+}
+
+export function SettingsView({
+  settings,
+  hardware,
+  audioDevices,
+  migrationStatus,
+  onUpdateSettings,
+  onOpenWizard,
+}: SettingsViewProps) {
+  const [activeGroup, setActiveGroup] = useState<GroupId>(
+    (GROUPS.some((g) => g.id === settings.settingsGroup) ? settings.settingsGroup : "general") as GroupId
+  );
+  const [search, setSearch] = useState("");
+  const [undoStack, setUndoStack] = useState<ManaSettings[]>([]);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [updateReport, setUpdateReport] = useState<UpdateCheckReport | null>(null);
+
+  const commit = async (patch: Partial<ManaSettings>) => {
+    setUndoStack((prev) => [...prev.slice(-19), settings]);
+    await onUpdateSettings({ ...settings, ...patch });
+  };
+
+  const handleUndo = async () => {
+    const prev = undoStack[undoStack.length - 1];
+    if (!prev) return;
+    setUndoStack((s) => s.slice(0, -1));
+    await onUpdateSettings(prev);
+  };
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return GROUPS;
+    return GROUPS.filter(
+      (g) =>
+        g.label.toLowerCase().includes(q) ||
+        g.desc.toLowerCase().includes(q) ||
+        g.keywords.toLowerCase().includes(q)
+    );
+  }, [search]);
+
+  const currentMeta = GROUPS.find((g) => g.id === activeGroup) ?? GROUPS[0];
+
+  return (
+    <div className="flex h-full text-xs bg-[var(--mana-bg)] text-[var(--mana-text)]">
+      {/* Sidebar */}
+      <div className="w-52 border-r border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col p-2.5 space-y-2">
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-[var(--mana-muted)]" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search settings..."
+            className="w-full pl-8 pr-2 py-1.5 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[var(--mana-text)]"
+          />
+        </div>
+        <div className="flex-1 space-y-0.5 overflow-y-auto">
+          {filteredGroups.map((g) => (
+            <button
+              key={g.id}
+              type="button"
+              onClick={() => setActiveGroup(g.id)}
+              className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors ${
+                activeGroup === g.id
+                  ? "bg-[var(--mana-accent)] text-white font-semibold"
+                  : "hover:bg-[var(--mana-panel2)] text-[var(--mana-text)]"
+              }`}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="px-5 py-3 border-b border-[var(--mana-border)] flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold">{currentMeta.label}</h2>
+            <p className="text-[11px] text-[var(--mana-muted)]">{currentMeta.desc}</p>
+          </div>
+          {undoStack.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handleUndo()}
+              className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)]"
+            >
+              <Undo2 className="w-3.5 h-3.5" /> Undo
+            </button>
+          )}
+        </div>
+
+        {statusNote && (
+          <div className="mx-5 mt-3 p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-accent)]/40 text-[11px]">
+            {statusNote}
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {activeGroup === "general" && (
+            <>
+              <Row label="Your name" desc="Used in Mana's welcome greeting">
+                <input
+                  type="text"
+                  value={settings.userName ?? ""}
+                  onChange={(e) => void commit({ userName: e.target.value || null })}
+                  placeholder="Optional display name"
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-52"
+                />
+              </Row>
+              <Row label="Theme preset" desc="Ported from v1.0.0 DarkTheme presets">
+                <select
+                  value={settings.themePreset}
+                  onChange={(e) => void commit({ themePreset: e.target.value })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-52"
+                >
+                  {Object.values(THEME_PRESETS).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </Row>
+              <Row label="Show desktop companion" desc="Unified transparent Live2D companion window">
+                <Toggle
+                  checked={settings.showAvatar}
+                  onChange={async (v) => {
+                    await commit({ showAvatar: v });
+                    await setCompanionVisible(v && !settings.avatarHidesWithChat);
+                  }}
+                />
+              </Row>
+              <Row label="Companion hides while chat is open" desc="Steps aside automatically when main window is active">
+                <Toggle
+                  checked={settings.avatarHidesWithChat}
+                  onChange={(v) => void commit({ avatarHidesWithChat: v })}
+                />
+              </Row>
+              <Row label="Companion click-through" desc="Let mouse clicks pass through the avatar window">
+                <Toggle
+                  checked={settings.avatarClickThrough}
+                  onChange={(v) => void commit({ avatarClickThrough: v })}
+                />
+              </Row>
+              <Row label="First-run Setup Wizard" desc="Re-open guided hardware, model & Live2D setup">
+                <button
+                  type="button"
+                  onClick={onOpenWizard}
+                  className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)]"
+                >
+                  Open Setup Wizard
+                </button>
+              </Row>
+              <Row label="Application Updates" desc="Check signed Tauri updater feed">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const rep = await checkForUpdates();
+                      setUpdateReport(rep);
+                    }}
+                    className="px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+                  >
+                    Check for Updates
+                  </button>
+                  {updateReport && (
+                    <span className="text-[11px] text-[var(--mana-muted)]">
+                      {updateReport.updateAvailable
+                        ? `Update ${updateReport.version} available`
+                        : updateReport.error || "Up to date"}
+                    </span>
+                  )}
+                </div>
+              </Row>
+            </>
+          )}
+
+          {activeGroup === "voice" && (
+            <>
+              <Row label="Microphone input" desc={`Audio host: ${audioDevices?.hostName ?? "default"}`}>
+                <select
+                  value={settings.audioInputDevice ?? ""}
+                  onChange={(e) => void commit({ audioInputDevice: e.target.value || null })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-60"
+                >
+                  <option value="">System default ({audioDevices?.defaultInput ?? "Auto"})</option>
+                  {(audioDevices?.inputs ?? []).map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </Row>
+              <Row label="Audio output" desc="TTS & voice response playback device">
+                <select
+                  value={settings.audioOutputDevice ?? ""}
+                  onChange={(e) => void commit({ audioOutputDevice: e.target.value || null })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-60"
+                >
+                  <option value="">System default ({audioDevices?.defaultOutput ?? "Auto"})</option>
+                  {(audioDevices?.outputs ?? []).map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </Row>
+              <Row label="Require wake word" desc="Wait for 'Mana' / 'wake up' before responding">
+                <Toggle checked={settings.wakeWordRequired} onChange={(v) => void commit({ wakeWordRequired: v })} />
+              </Row>
+              <Row label="Echo cancellation" desc="Suppress Mana's own voice from triggering mic">
+                <Toggle checked={settings.echoCancellation} onChange={(v) => void commit({ echoCancellation: v })} />
+              </Row>
+              <Row label="Barge-in mode" desc="How talking over Mana interrupts playback">
+                <select
+                  value={settings.bargeInMode}
+                  onChange={(e) => void commit({ bargeInMode: e.target.value })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-52"
+                >
+                  <option value="minWords">Smart (min words + SenseVoice)</option>
+                  <option value="always">Always interrupt</option>
+                  <option value="notWhileSpeaking">Hold while speaking</option>
+                </select>
+              </Row>
+              <Row label="Hold speech during media/calls" desc="Pause spoken remarks when another app plays audio">
+                <Toggle checked={settings.holdSpeechDuringAudio} onChange={(v) => void commit({ holdSpeechDuringAudio: v })} />
+              </Row>
+              <Row label="Captions overlay" desc="Show spoken subtitles near the companion">
+                <Toggle checked={settings.captions ?? !settings.chatBubbles} onChange={(v) => void commit({ captions: v })} />
+              </Row>
+            </>
+          )}
+
+          {activeGroup === "checkins" && (
+            <>
+              <Row label="Disable gentle check-ins" desc="Passes MANA_LAUNCHER_CHECK_INS=0 on next start">
+                <Toggle checked={settings.noCheckIns} onChange={(v) => void commit({ noCheckIns: v })} />
+              </Row>
+              <Row label="Gaming mode detection" desc="Back off heavy GPU loads & proactive chatter while gaming">
+                <Toggle checked={settings.gamingModeDetection} onChange={(v) => void commit({ gamingModeDetection: v })} />
+              </Row>
+            </>
+          )}
+
+          {activeGroup === "memory" && (
+            <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)]">
+              <div className="font-medium">Memory &amp; Dream Mode Controls</div>
+              <p className="text-[11px] text-[var(--mana-muted)] mt-1">
+                SQLite FTS5 + sqlite-vec vector search, Hebbian associative graph, and SLEEP nightly consolidation
+                are managed in the Memory rail panel and preserved inside your local user data directory.
+              </p>
+            </div>
+          )}
+
+          {activeGroup === "models" && (
+            <>
+              <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] flex items-center gap-3">
+                <Cpu className="w-5 h-5 text-[var(--mana-accent)] shrink-0" />
+                <div>
+                  <div className="font-medium">
+                    Detected Hardware: {hardware ? `${hardware.os}/${hardware.arch} · ${hardware.recommendedBackend.toUpperCase()}` : "Detecting..."}
+                  </div>
+                  <div className="text-[11px] text-[var(--mana-muted)]">
+                    Recommended tier: {hardware?.recommendedModelTier ?? "—"} · Recommended -ngl: {hardware?.recommendedGpuLayers ?? 0}
+                  </div>
+                </div>
+              </div>
+              <Row label="Inference backend" desc="Select hardware acceleration or universal CPU fallback">
+                <select
+                  value={settings.inferenceBackendOverride ?? ""}
+                  onChange={(e) => void commit({ inferenceBackendOverride: e.target.value || null })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-52"
+                >
+                  <option value="">Auto ({hardware?.recommendedBackend ?? "auto"})</option>
+                  <option value="cuda">NVIDIA CUDA</option>
+                  <option value="metal">Apple Metal</option>
+                  <option value="rocm">AMD ROCm / HIP</option>
+                  <option value="vulkan">Vulkan (AMD/Intel/NVIDIA)</option>
+                  <option value="cpu">CPU Only</option>
+                </select>
+              </Row>
+              <Row label="Models folder" desc="Open local GGUF storage directory">
+                <button
+                  type="button"
+                  onClick={() => void openUserFolder("models")}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" /> Open Models Folder
+                </button>
+              </Row>
+            </>
+          )}
+
+          {activeGroup === "permissions" && (
+            <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-2">
+              <div className="flex items-center gap-1.5 font-medium">
+                <Shield className="w-4 h-4 text-[var(--mana-accent)]" />
+                <span>Least-Privilege Security Boundaries</span>
+              </div>
+              <p className="text-[11px] text-[var(--mana-muted)]">
+                Tauri capabilities enforce strict separation: Folio artifacts execute inside opaque-origin sandboxed
+                iframes with zero IPC access, and backend admin routes require the per-run 256-bit launcher key.
+              </p>
+            </div>
+          )}
+
+          {activeGroup === "privacy" && (
+            <>
+              <Row label="Strict Local-Only mode" desc="Blocks all remote AI providers and external tunnels">
+                <Toggle checked={settings.localOnly} onChange={(v) => void commit({ localOnly: v })} />
+              </Row>
+              <Row label="Camera snapshots" desc="Allow optional local vision snapshots when requested">
+                <Toggle checked={settings.cameraSnapshots} onChange={(v) => void commit({ cameraSnapshots: v })} />
+              </Row>
+              <Row label="Keep voice clips for training" desc="Opt-in local voice dataset recording">
+                <Toggle checked={settings.keepVoiceClips} onChange={(v) => void commit({ keepVoiceClips: v })} />
+              </Row>
+            </>
+          )}
+
+          {activeGroup === "connections" && (
+            <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1.5">
+              <div className="flex items-center gap-1.5 font-medium">
+                <Mic className="w-4 h-4 text-[var(--mana-accent)]" />
+                <span>Plugins, MCP &amp; External Bridges</span>
+              </div>
+              <p className="text-[11px] text-[var(--mana-muted)]">
+                All 21 plugins (Arcana browser automation, Obsidian vault, Telegram, Discord, Neuro-Bridge, FFXIV)
+                run through the local Node backend with per-platform graceful degradation.
+              </p>
+            </div>
+          )}
+
+          {activeGroup === "advanced" && (
+            <>
+              <Row label="Local Backend URL" desc="Default: http://127.0.0.1:5005">
+                <input
+                  type="text"
+                  value={settings.backendBaseUrl}
+                  onChange={(e) => void commit({ backendBaseUrl: e.target.value })}
+                  className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-60 font-mono"
+                />
+              </Row>
+              <Row label="Restart local backend" desc="Restart managed node-bot service">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setStatusNote("Restarting local backend...");
+                    await restartBackend();
+                    setStatusNote("Backend restart triggered.");
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Restart Backend
+                </button>
+              </Row>
+              <Row
+                label="v1.0.0 Data Migration"
+                desc={
+                  migrationStatus?.v1Detected
+                    ? migrationStatus.v2Migrated
+                      ? `Migrated (${migrationStatus.migratedAt ?? "verified"}) — v1 data preserved`
+                      : "v1.0.0 installation data detected — ready to migrate safely"
+                    : "No legacy v1.0.0 settings file detected"
+                }
+              >
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await runV1Migration();
+                    setStatusNote(res.success ? `Migration complete. Backup: ${res.backupPath}` : `Migration error: ${res.error}`);
+                  }}
+                  className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+                >
+                  <HardDrive className="w-3.5 h-3.5" /> Migrate v1.0.0 Data
+                </button>
+              </Row>
+              <Row label="Portable Backup & Restore" desc="Move settings, memories, and avatars across Windows/macOS/Linux">
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const path = await saveDialog({ defaultPath: "mana-backup.zip", filters: [{ name: "ZIP", extensions: ["zip"] }] });
+                      if (typeof path === "string") {
+                        const n = await exportPortableBackup(path);
+                        setStatusNote(`Exported ${n} files to ${path}`);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+                  >
+                    Export Backup...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const path = await openDialog({ filters: [{ name: "ZIP", extensions: ["zip"] }] });
+                      if (typeof path === "string") {
+                        const n = await restorePortableBackup(path);
+                        setStatusNote(`Restored ${n} files from backup.`);
+                      }
+                    }}
+                    className="px-2.5 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
+                  >
+                    Restore Backup...
+                  </button>
+                </div>
+              </Row>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, desc, children }: { label: string; desc: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-2.5 border-b border-[var(--mana-border)]">
+      <div className="min-w-0">
+        <div className="font-medium text-[var(--mana-text)]">{label}</div>
+        <div className="text-[11px] text-[var(--mana-muted)]">{desc}</div>
+      </div>
+      <div className="shrink-0">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`w-10 h-5 rounded-full transition-colors p-0.5 ${
+        checked ? "bg-[var(--mana-accent)]" : "bg-[var(--mana-border)]"
+      }`}
+    >
+      <span
+        className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+          checked ? "translate-x-5" : "translate-x-0"
+        }`}
+      />
+    </button>
+  );
+}

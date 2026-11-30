@@ -158,10 +158,16 @@ function createLessons({ file, now = () => new Date().toISOString(), approvalGat
     return { ok: true };
   }
 
+  // Wave 1A #83 (ICL as Implicit Mesa-Optimization): sort standing rules
+  // canonically (promotedAt, then id) so the static prompt prefix never
+  // shifts order across turns and preserves KV prefix cache hits.
   function standingRules() {
     const rules = [];
     let used = 0;
-    for (const l of load().filter((x) => x.status === "promoted" && x.rule)) {
+    const promoted = load()
+      .filter((x) => x.status === "promoted" && x.rule)
+      .sort((a, b) => String(a.promotedAt || "").localeCompare(String(b.promotedAt || "")) || String(a.id).localeCompare(String(b.id)));
+    for (const l of promoted) {
       if (used + l.rule.length > MAX_RULES_CHARS) break;
       rules.push(l.rule);
       used += l.rule.length;
@@ -169,7 +175,63 @@ function createLessons({ file, now = () => new Date().toISOString(), approvalGat
     return rules;
   }
 
-  return { record, forIssue, list, promote, supersede, standingRules };
+  // Orders static standing rules first (KV-cacheable prefix), then general
+  // exemplars, then issue-specific lessons (dynamic tail) for optimal ICL.
+  function formatMesaPrefix({ issue, paths = [], exemplars = [] } = {}) {
+    const sections = [];
+    const rules = standingRules();
+    if (rules.length) {
+      sections.push(`Standing rules:\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n")}`);
+    }
+    if (Array.isArray(exemplars) && exemplars.length) {
+      const sorted = [...exemplars].sort((a, b) => String(a.id || a.name || "").localeCompare(String(b.id || b.name || "")));
+      sections.push(`Canonical exemplars:\n${sorted.map((ex) => ex.text || String(ex)).join("\n")}`);
+    }
+    const issueBlock = Number.isInteger(issue) ? forIssue(issue, paths) : "";
+    if (issueBlock) {
+      sections.push(`Task-specific lessons:\n${issueBlock}`);
+    }
+    return sections.join("\n\n");
+  }
+
+  // Wave 1B #32 (Reflexion & Verbal RL): deterministically distill failed
+  // build/test traces into terse, deduplicated rules (<= 160 chars) without
+  // bloating the lesson store on repeated identical failures.
+  function normalizeTokens(s) {
+    return new Set(String(s || "").toLowerCase().match(/[a-z0-9_]+/g) || []);
+  }
+  function jaccard(a, b) {
+    if (!a.size || !b.size) return 0;
+    let inter = 0;
+    for (const x of a) if (b.has(x)) inter += 1;
+    return inter / (a.size + b.size - inter);
+  }
+  function distillFailureTrace({ trace = "", testOutput = "", buildOutput = "", issue = null, paths = [] } = {}) {
+    const combined = [buildOutput, testOutput, trace].filter(Boolean).join("\n");
+    const errMatch =
+      combined.match(/(?:Error|AssertionError|TypeError|SyntaxError|CS\d{4})[^\r\n]{0,120}/i) ||
+      combined.match(/Failed\s+[^\r\n]{0,120}/i);
+    const fileMatch = paths[0] || combined.match(/([\w./-]+\.(?:js|cjs|mjs|ts|cs|py))(?::\d+)?/i)?.[1] || "";
+    const sig = clean(errMatch ? errMatch[0] : combined.split(/\r?\n/).find((l) => l.trim()) || "verification failed");
+    const rule = `${fileMatch ? `In ${fileMatch}: ` : ""}${sig}`.slice(0, 160);
+    const sigTokens = normalizeTokens(rule);
+
+    const lessons = load();
+    const existing = lessons.find((l) => l.status === "open" && l.observed.some((o) => {
+      const stripped = o.replace(/^The run ended "[^"]+":\s*/i, "");
+      return jaccard(normalizeTokens(stripped), sigTokens) >= 0.75;
+    }));
+    if (existing) {
+      return { deduplicated: true, rule, lessonId: existing.id };
+    }
+    if (Number.isInteger(issue)) {
+      const created = record({ issue, title: `Reflexion #${issue}`, attempts: [{ attempt: 1, finished: false, passed: false, failures: 1, failing: [sig.slice(0, 60)] }] }, "tests-failing", rule);
+      return { deduplicated: false, rule, lessonId: created?.id || null };
+    }
+    return { deduplicated: false, rule, lessonId: null };
+  }
+
+  return { record, forIssue, list, promote, supersede, standingRules, formatMesaPrefix, distillFailureTrace };
 }
 
 module.exports = { createLessons, ACTION };

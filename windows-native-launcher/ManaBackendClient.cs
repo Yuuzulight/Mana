@@ -373,7 +373,7 @@ internal sealed class ManaBackendClient
     // #1325: documents is a list of local file paths for document attachments (PDF, DOCX, XLSX, PPTX, CSV, TXT, MD).
     // #1426: thinkLevel is the composer's thinking level (off, low, medium,
     // high, max); null sends nothing and the profile decides.
-    public async IAsyncEnumerable<ReplyStreamEvent> ReplyStreamAsync(string text, string? sessionId = null, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? presetId = null, bool? thinkHarder = null, string? source = null, IReadOnlyList<string>? documents = null, string? thinkLevel = null)
+    public async IAsyncEnumerable<ReplyStreamEvent> ReplyStreamAsync(string text, string? sessionId = null, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? presetId = null, bool? thinkHarder = null, string? source = null, IReadOnlyList<string>? documents = null, string? thinkLevel = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var fields = new Dictionary<string, object?> { ["text"] = text, ["screenText"] = screenText };
         if (sessionId is not null)
@@ -411,13 +411,13 @@ internal sealed class ManaBackendClient
         var payload = JsonSerializer.Serialize(fields);
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var request = new HttpRequestMessage(HttpMethod.Post, "/reply/stream") { Content = content };
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
-        await using var stream = await response.Content.ReadAsStreamAsync();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var reader = new StreamReader(stream, Encoding.UTF8);
 
         string? line;
-        while ((line = await reader.ReadLineAsync()) is not null)
+        while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
             if (string.IsNullOrWhiteSpace(line))
             {
@@ -2893,7 +2893,11 @@ internal sealed class ManaBackendClient
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync();
         using var document = await JsonDocument.ParseAsync(stream);
-        var root = document.RootElement;
+        return ParseBrowserAutomationActivity(document.RootElement);
+    }
+
+    private static ManaBrowserAutomationActivity ParseBrowserAutomationActivity(JsonElement root)
+    {
 
         var log = new List<ManaBrowserAutomationLogEntry>();
         if (root.TryGetProperty("log", out var logElement) && logElement.ValueKind == JsonValueKind.Array)
@@ -2938,6 +2942,9 @@ internal sealed class ManaBackendClient
         // #1139: whether I've taken over her browser, or she's asking me to.
         var takeOver = root.TryGetProperty("takeOver", out var takeOverElement) && takeOverElement.ValueKind == JsonValueKind.Object ? takeOverElement : (JsonElement?)null;
 
+        var annotationElement = root.TryGetProperty("annotation", out var annotationValue) && annotationValue.ValueKind == JsonValueKind.Object ? annotationValue : (JsonElement?)null;
+        var annotationRect = annotationElement is { } annotation && annotation.TryGetProperty("rect", out var rectValue) && rectValue.ValueKind == JsonValueKind.Object ? rectValue : (JsonElement?)null;
+
         return new ManaBrowserAutomationActivity
         {
             Log = log,
@@ -2947,10 +2954,41 @@ internal sealed class ManaBackendClient
             TurnPages = turnPages,
             TakenOver = takeOver is { } o && o.TryGetProperty("active", out var active) && active.ValueKind == JsonValueKind.True,
             NeedsYou = takeOver is { } n ? Text(n, "needsYou") : null,
+            Annotation = annotationElement is { } a ? new ManaBrowserAnnotation
+            {
+                At = Text(a, "at"),
+                Selector = Text(a, "selector"),
+                Role = Text(a, "role"),
+                Name = Text(a, "name"),
+                Markup = Text(a, "markup"),
+                X = annotationRect is { } r && r.TryGetProperty("x", out var x) && x.TryGetDouble(out var xValue) ? xValue : null,
+                Y = annotationRect is { } ry && ry.TryGetProperty("y", out var y) && y.TryGetDouble(out var yValue) ? yValue : null,
+                Width = annotationRect is { } rw && rw.TryGetProperty("width", out var width) && width.TryGetDouble(out var widthValue) ? widthValue : null,
+                Height = annotationRect is { } rh && rh.TryGetProperty("height", out var height) && height.TryGetDouble(out var heightValue) ? heightValue : null,
+                Fallback = annotationRect is { } rf && rf.TryGetProperty("fallback", out var fallback) && fallback.ValueKind == JsonValueKind.True,
+            } : null,
             SiteTestTitle = root.TryGetProperty("siteTest", out var siteTest) && siteTest.ValueKind == JsonValueKind.Object ? Text(siteTest, "title") : null,
             BlockedUrl = blocked is { } b ? Text(b, "url") : null,
             BlockedCount = blocked is { } c && c.TryGetProperty("count", out var count) && count.TryGetInt32(out var n2) ? n2 : 0,
         };
+    }
+
+    // M3: receive screencast/activity updates as they happen. The polling
+    // endpoint remains available for older clients and reconnect fallback.
+    public async Task StreamBrowserAutomationActivityAsync(Func<ManaBrowserAutomationActivity, Task> onActivity, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync("/browser-automation/activity/stream", HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new System.IO.StreamReader(stream);
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken);
+            if (line is null) break;
+            if (!line.StartsWith("data: ", StringComparison.Ordinal)) continue;
+            using var document = JsonDocument.Parse(line[6..]);
+            await onActivity(ParseBrowserAutomationActivity(document.RootElement));
+        }
     }
 
     // #1122: Stop in the Browser tool -- ends her browser session
@@ -2995,7 +3033,7 @@ internal sealed class ManaBackendClient
 
     public async Task<JsonElement> BrowserManualAsync(string action, string? token = null, object? payload = null)
     {
-        if (action is not ("start" or "frame" or "input" or "done")) throw new ArgumentException("Unknown browser action", nameof(action));
+        if (action is not ("start" or "frame" or "annotate" or "input" or "done")) throw new ArgumentException("Unknown browser action", nameof(action));
         using var request = new HttpRequestMessage(action == "frame" ? HttpMethod.Get : HttpMethod.Post, $"/browser/manual/{action}");
         if (token is not null) request.Headers.Add("X-Mana-Manual-Token", token);
         if (action != "frame") request.Content = new StringContent(JsonSerializer.Serialize(payload ?? new { }), Encoding.UTF8, "application/json");
@@ -4186,10 +4224,25 @@ internal sealed class ManaBrowserAutomationActivity
     public IReadOnlyList<ManaWebPageRef> TurnPages { get; init; } = Array.Empty<ManaWebPageRef>();
     public bool TakenOver { get; init; }
     public string? NeedsYou { get; init; }
+    public ManaBrowserAnnotation? Annotation { get; init; }
     // #1161: the latest site test's title, when there is one.
     public string? SiteTestTitle { get; init; }
     public string? BlockedUrl { get; init; }
     public int BlockedCount { get; init; }
+}
+
+internal sealed class ManaBrowserAnnotation
+{
+    public string? At { get; init; }
+    public string? Selector { get; init; }
+    public string? Role { get; init; }
+    public string? Name { get; init; }
+    public string? Markup { get; init; }
+    public double? X { get; init; }
+    public double? Y { get; init; }
+    public double? Width { get; init; }
+    public double? Height { get; init; }
+    public bool Fallback { get; init; }
 }
 
 // #1122: a web page this turn took in (framed as untrusted); Source is the

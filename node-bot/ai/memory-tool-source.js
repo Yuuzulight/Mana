@@ -53,7 +53,7 @@ function parseExpiry(value) {
 // other tool that ran earlier in the turn (browser automation, MCP, file
 // reads, vision, session search...) makes a memory write tool_derived --
 // deny by default, so a new tool source is treated as content-bearing.
-const CONTENT_FREE_TOOL_PREFIXES = [MEMORY_TOOL_PREFIX, "expression__", "session_goal__"];
+const CONTENT_FREE_TOOL_PREFIXES = [MEMORY_TOOL_PREFIX, "expression__", "session_goal__", "task_steps__"];
 function contentToolsIn(toolNames) {
   return toolNames.filter((name) => !CONTENT_FREE_TOOL_PREFIXES.some((p) => String(name).startsWith(p)));
 }

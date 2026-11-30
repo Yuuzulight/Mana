@@ -15,34 +15,50 @@ internal static class CubismCoreLibrary
 {
     private static readonly object registrationLock = new();
     private static bool resolverRegistered;
-    private static string? dllPath;
+    private static string? capturedRoot;
 
     public static bool IsAvailable(string rootDirectory)
     {
         EnsureResolverRegistered(rootDirectory);
-        return dllPath is not null && File.Exists(dllPath);
+        return ResolveDllPath(rootDirectory) is not null;
+    }
+
+    internal static string? ResolveDllPath(string rootDirectory, string? localAppDataRoot = null)
+    {
+        foreach (var candidate in new[]
+        {
+            Path.Combine(rootDirectory, "windows-native-launcher", "native", "cubism-core", "Live2DCubismCore.dll"),
+            Path.Combine(rootDirectory, "native", "cubism-core", "Live2DCubismCore.dll"),
+            ManaPaths.UserCubismCorePath(localAppDataRoot),
+        })
+        {
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private static void EnsureResolverRegistered(string rootDirectory)
     {
         lock (registrationLock)
         {
+            capturedRoot = rootDirectory;
             if (resolverRegistered)
             {
                 return;
             }
             resolverRegistered = true;
 
-            dllPath = Path.Combine(rootDirectory, "windows-native-launcher", "native", "cubism-core", "Live2DCubismCore.dll");
-            var capturedPath = dllPath;
-
             NativeLibrary.SetDllImportResolver(typeof(CubismCoreNative).Assembly, (name, _, _) =>
             {
-                if (name != "Live2DCubismCore" || !File.Exists(capturedPath))
+                var path = capturedRoot is null ? null : ResolveDllPath(capturedRoot);
+                if (name != "Live2DCubismCore" || path is null)
                 {
                     return nint.Zero; // falls through to normal (failing) resolution
                 }
-                return NativeLibrary.Load(capturedPath);
+                return NativeLibrary.Load(path);
             });
         }
     }

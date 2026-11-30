@@ -10,7 +10,9 @@ const { assertNoKnownMalware } = require("./osv-malware-check");
 const { refuseIfLocalOnly } = require("./local-only");
 const { terminalFeed } = require("./terminal-feed");
 
-const DEFAULT_DATA_DIR = path.join(__dirname, "data", "mcp-client-registry");
+const DEFAULT_DATA_DIR = process.env.MANA_USER_DATA_DIR
+  ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "mcp-client-registry")
+  : path.join(__dirname, "data", "mcp-client-registry");
 const DEFAULT_CLIENT_INFO = { name: "mana", version: "1.0.0" };
 const DEFAULT_LIST_TOOLS_TIMEOUT_MS = 5000;
 // Every MCP-sourced tool's schema name is prefixed this way so it can never

@@ -345,7 +345,7 @@ internal sealed class SettingsPanel : UserControl
         var header = new Panel { Dock = DockStyle.Top, Height = 36, BackColor = DarkTheme.Background, Padding = new Padding(12, 4, 12, 4) };
         header.Paint += (_, e) =>
         {
-            using var line = new Pen(DarkTheme.IsGlass ? Color.FromArgb(36, 106, 95, 184) : DarkTheme.Border);
+            using var line = new Pen(DarkTheme.IsGlass ? GlassSurface.Outline : DarkTheme.Border);
             e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
         };
         titleLabel.Dock = DockStyle.Left;
@@ -797,11 +797,22 @@ internal sealed class SettingsPanel : UserControl
 
         var parts = new List<Control>
         {
+            SettingsRows.Section("You"),
+            BuildUserNameRow(),
             SettingsRows.Section("Startup"),
             BuildStartWithWindowsRow(changed: Changed),
             SettingsRows.Section("Appearance"),
             themeRow,
             accentRow,
+            SwitchRow("Wallpaper glass", "Her glass shows your wallpaper, like Windows 11's Mica, instead of her painted glows", "mica wallpaper glass backdrop glow",
+                ManaThemeSettings.Load().WallpaperGlass, on =>
+                {
+                    var theme = ManaThemeSettings.Load();
+                    theme.WallpaperGlass = on;
+                    theme.Save();
+                    GlassSurface.WallpaperGlass = on;
+                    DarkTheme.ApplyPresetLive(theme.Preset, theme.AccentHex); // redraws every open window's glass
+                }),
             SettingsRows.Section("Avatar"),
             SwitchRow("Hide with the chat window", "She leaves the desktop while the chat window is open", "overlay hide",
                 saved.AvatarHidesWithChat, on => SaveAvatar(s => s.AvatarHidesWithChat = on)),
@@ -1533,6 +1544,7 @@ internal sealed class SettingsPanel : UserControl
                 i => Save(s => s.BargeInMode = i == 0 ? null : BargeInModes[i]), status: EnvironmentWins("MANA_BARGE_IN_MODE")),
             ChoiceRow("Voice engine", "Which voice she speaks with", "tts text to speech fish kokoro sovits",
                 TtsProviderLabels, 0, i => _ = SaveVoiceProviderAsync(i), voiceProviderCombo, voiceStatus),
+            BuildFishAudioKeyRow(),
             SettingsRows.Section("Your voice"),
             ChoiceRow("Only your voice can", "Other people's speech is ignored for these", "voiceprint speaker gate only me",
                 new[] { "Nothing, anyone can", "Wake her", "Wake her or talk over her", "Wake her, talk over her or give commands" },
@@ -1546,6 +1558,37 @@ internal sealed class SettingsPanel : UserControl
         parts.Add(SettingsRows.Section("Troubleshooting"));
         parts.Add(BuildSpeechLogRow());
         return SettingsRows.Page("Voice", parts.ToArray());
+    }
+
+    private static SettingsRow BuildFishAudioKeyRow()
+    {
+        const string name = "FISH_TTS_API_KEY";
+        var path = ManaPaths.EnvFilePath(ManaApplicationContext.FindRootDirectory());
+        var field = new SettingsField { UseSystemPasswordChar = true, AccessibleName = "Fish Audio API key" };
+        var status = SettingsRows.Status();
+        status.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)) ? "No key configured" : "Key configured";
+        field.PlaceholderText = "Enter a new key";
+        void SaveKey()
+        {
+            var key = field.Text.Trim();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[A-Za-z0-9_.~-]{20,512}\z"))
+            {
+                status.Text = "Enter a valid Fish Audio API key";
+                return;
+            }
+            try
+            {
+                DotEnvFile.SetValue(path, name, key);
+                field.Clear();
+                status.Text = "Key saved. Restart Mana to apply.";
+            }
+            catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+            {
+                status.Text = "Could not save the key to Mana’s local configuration";
+            }
+        }
+        return new SettingsRow("Fish Audio API key", "Used by hosted Fish Audio voice generation", "fish audio api secret key",
+            status, SettingsRows.RoundField(field, 260), SettingsRows.Action("Save", SaveKey));
     }
 
     // What a row says when Mana's environment sets the value instead.
@@ -1589,6 +1632,28 @@ internal sealed class SettingsPanel : UserControl
     {
         var scores = VoiceDebugLog.RecentSpeakerScores(path: logPath);
         return scores.Count == 0 ? "" : $"Recent: {string.Join(", ", scores.Select(s => s.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}";
+    }
+
+    // What she calls you in the chat's welcome; blank = no name.
+    private static SettingsRow BuildUserNameRow()
+    {
+        var box = new TextBox
+        {
+            Width = 200,
+            PlaceholderText = "Your name",
+            Text = ManaSettingsStore.Load().UserName ?? "",
+            BackColor = DarkTheme.Panel,
+            ForeColor = DarkTheme.Text,
+            AccessibleName = "Your name",
+        };
+        box.TextChanged += (_, _) =>
+        {
+            var latest = ManaSettingsStore.Load();
+            latest.UserName = string.IsNullOrWhiteSpace(box.Text) ? null : box.Text.Trim();
+            latest.Save();
+            ChatView.UserName = latest.UserName;
+        };
+        return new SettingsRow("Your name", "What she calls you when she greets you", "name call me greeting welcome", box);
     }
 
     // #962: where "save that" puts a snapshot; blank = Pictures\Mana.
@@ -2689,8 +2754,8 @@ internal sealed class SettingsPanel : UserControl
     // TTS_OVERRIDE_PROVIDERS allow-lists -- selecting it clears the
     // override rather than sending an invalid extra value.
     private const string AutoProviderLabel = "Auto (gaming-based)";
-    private static readonly string[] TtsProviders = { AutoProviderLabel, "cosyvoice3", "qwen3tts", "fish", "kokoro", "gpt_sovits", "cli" };
-    private static readonly string[] TtsProviderLabels = { "Automatic", "CosyVoice3", "Qwen3-TTS", "Fish Speech", "Kokoro", "GPT-SoVITS", "Command line" };
+    private static readonly string[] TtsProviders = { AutoProviderLabel, "qwen3tts", "fish", "kokoro", "gpt_sovits", "cli" };
+    private static readonly string[] TtsProviderLabels = { "Automatic", "Qwen3-TTS", "Fish Speech", "Kokoro", "GPT-SoVITS", "Command line" };
 
     // Starts the chosen local voice (and stops the other one) before the
     // backend is told to use it; false when it didn't come up. Set by
@@ -3294,7 +3359,7 @@ internal sealed class SettingsPanel : UserControl
         voiceProviderCombo.Enabled = false; // a local voice can take a minute to load
         UseWaitCursor = true;
         voiceStatusRound++; // stops an older status read from overwriting this
-        if (provider is null or "cosyvoice3" or "qwen3tts")
+        if (provider is null or "qwen3tts")
         {
             SetVoiceStatus("warming");
         }
@@ -3302,7 +3367,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (EnsureVoiceService is { } ensure && !await ensure(provider))
             {
-                MessageBox.Show(this, "That voice didn't start. Its log is in tools\\cosyvoice or tools\\qwen3-tts (service.err.log).", "Voice", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "That voice didn't start. Its log is in tools\\qwen3-tts (service.err.log) or logs.", "Voice", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 await RefreshVoiceTabAsync();
                 return;
             }

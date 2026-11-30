@@ -269,6 +269,8 @@ context.app.post("/reply", async (req, res) => {
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),
+        ...(Array.isArray(replyMeta.planSteps) && replyMeta.planSteps.length ? { planSteps: replyMeta.planSteps } : {}),
+        ...(Array.isArray(replyMeta.taskWidgets) && replyMeta.taskWidgets.length ? { taskWidgets: replyMeta.taskWidgets } : {}),
         ...(replyMeta.analysisOutputs ? { analysisOutputs: replyMeta.analysisOutputs } : {}),
         ttsConfigured: context.TTS_PROVIDER !== "none",
         ...(replyMeta.expression ? { expression: replyMeta.expression } : {}),
@@ -293,7 +295,13 @@ context.app.post("/reply/stream", async (req, res) => {
     // status code, so nothing needs the headers held back.
     res.flushHeaders();
 
-    const writeEvent = (event) => res.write(JSON.stringify(event) + "\n");
+    const turnCancellation = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) turnCancellation.abort();
+    });
+    const writeEvent = (event) => {
+      if (!turnCancellation.signal.aborted) res.write(JSON.stringify(event) + "\n");
+    };
     const thisMessage = ++messageNumber;
 
     try {
@@ -426,7 +434,10 @@ context.app.post("/reply/stream", async (req, res) => {
         analysisFiles,
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
+        signal: turnCancellation.signal,
         onToolCall: (call) => writeEvent({ ...call, type: "tool" }),
+        onTaskSteps: (steps) => writeEvent({ type: "task_steps", steps }),
+        onTaskWidget: (taskId) => writeEvent({ type: "task_widget", taskId }),
         // #914: a relationship note she just made, for its chat line.
         onNoted: (noted) => writeEvent({ type: "noted", ...noted }),
         // #1354: reasoning tokens streamed separately so TTS never speaks them,
@@ -478,6 +489,7 @@ context.app.post("/reply/stream", async (req, res) => {
             writeEvent({ type: "sentence", text: sentence, ...(emotion ? { emotion } : {}), ...who }),
         ),
       );
+      if (turnCancellation.signal.aborted) return;
 
       let finalReply = reply;
       let finalSources = null;
@@ -493,6 +505,8 @@ context.app.post("/reply/stream", async (req, res) => {
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),
+        ...(Array.isArray(replyMeta.planSteps) && replyMeta.planSteps.length ? { planSteps: replyMeta.planSteps } : {}),
+        ...(Array.isArray(replyMeta.taskWidgets) && replyMeta.taskWidgets.length ? { taskWidgets: replyMeta.taskWidgets } : {}),
         ...(replyMeta.analysisOutputs ? { analysisOutputs: replyMeta.analysisOutputs } : {}),
         ttsConfigured: context.TTS_PROVIDER !== "none",
         changed: !replyMeta.streamedMatchesFinal,
@@ -532,6 +546,7 @@ context.app.post("/reply/stream", async (req, res) => {
       }
       return res.end();
     } catch (e) {
+      if (turnCancellation.signal.aborted) return;
       if (e instanceof ValidationError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();

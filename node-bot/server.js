@@ -64,9 +64,10 @@ This server aims to avoid Python. You must download and place the whisper.cpp an
 // tools/retriever-index.js's USE_EMBEDDINGS). Only when run as the server:
 // tests that require() this file keep their own environment.
 if (require.main === module) {
-  const loadedEnvKeys = require("./load-env").loadEnvFile();
+  const envFileOverride = process.env.MANA_ENV_FILE || undefined;
+  const loadedEnvKeys = require("./load-env").loadEnvFile(envFileOverride);
   if (loadedEnvKeys.length) {
-    console.log(`Loaded ${loadedEnvKeys.length} settings from node-bot/.env`);
+    console.log(`Loaded ${loadedEnvKeys.length} settings from ${envFileOverride || "node-bot/.env"}`);
   }
   // #670: before anything below can open a connection.
   const localOnly = require("./local-only");
@@ -132,7 +133,7 @@ const {
   createResearchJobStore,
   deepResearchCapability,
 } = require("./capabilities/deep-research-capability");
-const { backgroundTasksCapability } = require("./capabilities/background-tasks-capability");
+const { backgroundTasksCapability, listBackgroundTasks } = require("./capabilities/background-tasks-capability");
 const {
   backgroundMemoryCapability,
 } = require("./capabilities/background-memory-capability");
@@ -260,6 +261,7 @@ const { createSessionSearchToolSource } = require("./ai/session-search-tool-sour
 const { createSkillToolSource } = require("./ai/skill-tool-source");
 const { createSnapshotToolSource } = require("./ai/snapshot-tool-source");
 const { createExpressionToolSource, isExpressionToolName } = require("./ai/expression-tool-source");
+const { createTaskStepsToolSource, isTaskStepsToolName } = require("./ai/task-steps-tool-source");
 const { createSpeechToolSource } = require("./ai/speech-tool-source");
 const { createVisionToolSource } = require("./ai/vision-tool-source");
 const { createSessionGoalToolSource } = require("./ai/session-goal-tool-source");
@@ -270,6 +272,10 @@ const { createMailCalendarSettingsStore } = require("./mail-calendar-settings-st
 const { checkMail } = require("./imap-client");
 const { checkCalendar } = require("./calendar-client");
 const { createDesktopToolSource, registerFileMoveRestorer } = require("./ai/desktop-tool-source");
+const { createDesktopControlToolSource } = require("./ai/desktop-control-tool-source");
+const { createDesktopControlSession } = require("./desktop-control-session");
+const { createDesktopControlDriver } = require("./desktop-control-driver");
+const { registerDesktopControlRoutes } = require("./routes/desktop-control");
 const { createDeepThinkingState, createDeepThinkingToolSource } = require("./ai/deep-thinking-tool-source");
 const { visionCaptureBridge } = require("./vision-capture-bridge");
 const { createCodingToolSource } = require("./ai/coding-tool-source");
@@ -787,9 +793,11 @@ async function runLocalLlamaReply(
   const memory = Math.ceil(fs.statSync(model).size / 1048576 * 1.2 + Number(process.env.LLAMA_CONTEXT || process.env.LLAMA_CONTEXT_CAP || 4096) / 1024 * 128);
   lease = await resourceCoordinator.acquire({ owner: 'One-shot chat inference',
     estimate: { ramMb: memory, vramMb: process.env.LLAMA_NGL === '0' ? 0 : memory, cpu: Number(process.env.LLAMA_THREADS || 4) },
+    background: !!extraMessages?.resourceBackground,
+    timeoutMs: extraMessages?.resourceBackground ? undefined : 5000,
     signal: extraMessages?.signal });
   }
-  try { return localLlamaRuntime.runLocalAssistantReply(
+  try { return await localLlamaRuntime.runLocalAssistantReply(
     prompt,
     maxTokens,
     profile,
@@ -834,7 +842,9 @@ const characterStore = createCharacterStore({
   activeFilePath:
     process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT
       ? null
-      : path.join(__dirname, "data", "active-character.json"),
+      : process.env.MANA_USER_DATA_DIR
+        ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "active-character.json")
+        : path.join(__dirname, "data", "active-character.json"),
   onSwitch: (character) => notifyTray(characterEvent(character)),
   // #1426: a character deleted in Settings takes her own files with her
   // (her personality, mood, notes and milestones). Read when it happens,
@@ -1731,7 +1741,7 @@ if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
               }
               if (!reply && localLlamaReplyAvailable()) {
                 try {
-                  reply = await runLocalLlamaReply(prompt, Math.min(maxTokens, 256), "default");
+                  reply = await runLocalLlamaReply(prompt, Math.min(maxTokens, 256), "default", null, { resourceBackground: true });
                 } catch (e) {
                   console.warn(
                     "Background summarizer (local) failed:",
@@ -2712,6 +2722,8 @@ function registerRoutes(app, upload, deps = {}) {
   // module load time against the module-level skillsStore would silently
   // bypass a test's deps.skillsStore override.
   const activeApprovalGate = deps.approvalGate || approvalGate;
+  const desktopControlSession = deps.desktopControlSession || createDesktopControlSession({ approvalGate: activeApprovalGate });
+  const desktopControlDriver = deps.desktopControlDriver || createDesktopControlDriver({ bridge: visionCaptureBridge });
   const documentAccess = deps.documentAccess || require('./document-access').createDocumentAccess({ approvalGate: activeApprovalGate });
   const projectReferences = require('./project-references').createProjectReferences({ projectsStore: activeProjectsStore, approvalGate: activeApprovalGate });
   activeApprovalGate.registerExecutor("skill-write", (payload) => activeSkillsStore.createSkill(payload));
@@ -2804,6 +2816,7 @@ function registerRoutes(app, upload, deps = {}) {
     (deps.notifyTray || notifyTray)({ type: "background_task_done", sessionId, ...event });
   }
   const capabilityContext = {
+    browserAutomationToolSource: activeBrowserAutomationToolSource,
     documentAccess,
     projectsStore: activeProjectsStore,
     acpMemoryStore: deps.acpMemoryStore || acpMemoryStore,
@@ -3036,6 +3049,11 @@ function registerRoutes(app, upload, deps = {}) {
   });
 
   require('./routes/projects').registerProjectRoutes(app, { projectsStore: activeProjectsStore, projectReferences, checkAdminAuth, isLocalAdminRequest: deps.isLocalAdminRequest || isLocalAdminRequest });
+  registerDesktopControlRoutes(app, {
+    desktopControlSession,
+    checkAdminAuth,
+    isLocalRequest: deps.isLocalAdminRequest || isLocalAdminRequest,
+  });
 
   // Issue #418: transient, human-facing "what's browser automation doing
   // right now" feed for the launcher to poll -- no auth, same as
@@ -3044,6 +3062,14 @@ function registerRoutes(app, upload, deps = {}) {
   app.get("/browser-automation/activity", (req, res) => {
     // #1139: plus whether I've taken over, or she's asking me to.
     return res.json({ ...activeBrowserAutomationToolSource.activityLog.getActivity(), takeOver: browserAutomationPlugin.takeOverStatus() });
+  });
+  app.get("/browser-automation/activity/stream", (req, res) => {
+    res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+    res.flushHeaders?.();
+    const send = (activity) => res.write(`data: ${JSON.stringify({ ...activity, takeOver: browserAutomationPlugin.takeOverStatus() })}\n\n`);
+    send(activeBrowserAutomationToolSource.activityLog.getActivity());
+    const unsubscribe = activeBrowserAutomationToolSource.activityLog.subscribe(send);
+    req.on("close", () => unsubscribe());
   });
 
   // #1161: the latest "Test this site" report, in /web/read's shape so the
@@ -4052,7 +4078,10 @@ function registerRoutes(app, upload, deps = {}) {
     get contextFullNote() { return contextFullNote; },
     get createCodingToolSource() { return createCodingToolSource; },
     get createDeepThinkingToolSource() { return createDeepThinkingToolSource; },
+    get createDesktopControlToolSource() { return createDesktopControlToolSource; },
     get createDesktopToolSource() { return createDesktopToolSource; },
+    get desktopControlDriver() { return desktopControlDriver; },
+    get desktopControlSession() { return desktopControlSession; },
     // #1383: what her self-inventory reads, live on each call.
     get inventorySources() {
       return {
@@ -4062,6 +4091,9 @@ function registerRoutes(app, upload, deps = {}) {
       };
     },
     get createExpressionToolSource() { return createExpressionToolSource; },
+    get createTaskStepsToolSource() { return createTaskStepsToolSource; },
+    // #1541: the Background tasks list, for task_steps__show_task.
+    get listBackgroundTasks() { return () => listBackgroundTasks(capabilityContext.backgroundTaskSources); },
     get createMailCalendarToolSource() { return createMailCalendarToolSource; },
     get createMemoryToolSource() { return createMemoryToolSource; },
     get createProactiveToolSource() { return createProactiveToolSource; },
@@ -4096,6 +4128,7 @@ function registerRoutes(app, upload, deps = {}) {
     get http() { return http; },
     get https() { return https; },
     get isExpressionToolName() { return isExpressionToolName; },
+    get isTaskStepsToolName() { return isTaskStepsToolName; },
     get isLlamaServerAvailable() { return isLlamaServerAvailable; },
     get isPluginEnabled() { return isPluginEnabled; },
     get launchedTask() { return launchedTask; },

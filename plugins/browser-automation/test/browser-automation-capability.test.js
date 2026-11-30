@@ -48,7 +48,7 @@ test("resolveExecutablePath prefers MANA_BROWSER_EXECUTABLE_PATH over the Edge d
 });
 
 test("resolveExecutablePath falls back to a detected Edge install, or null if none exists", () => {
-  const found = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => true });
+  const found = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => true }, "win32");
   assert.match(found, /msedge\.exe$/);
 
   const notFound = browserAutomationPlugin.resolveExecutablePath({}, { existsSync: () => false });
@@ -106,10 +106,50 @@ test('#704: manual takeover permits page media without dropping ownership or lau
   } finally { await browserAutomationPlugin.closeSession(); }
 });
 
+test("M3: manual annotation is exposed through the authenticated route", async () => {
+  const fake = createFakeChromium({
+    viewportSize: () => ({ width: 800, height: 600 }),
+    async evaluate(fn, args) {
+      if (String(fn).includes("elementFromPoint")) {
+        assert.deepEqual(args, { x: 120, y: 80 });
+        return {
+          selector: "#continue",
+          role: "button",
+          name: "Continue",
+          markup: '<button id="continue">Continue</button>',
+          rect: { x: 100, y: 60, width: 120, height: 40, fallback: false },
+        };
+      }
+      if (fn === extractTextInPage) return "page text";
+      throw new Error("unexpected evaluate() call in annotation test");
+    },
+  });
+  const app = buildApp({ isLocalRestartRequest: () => true, env: FAKE_ENV, chromium: fake.chromium, ramPercent: () => 50 });
+  try {
+    await withServer(app, async (baseUrl) => {
+      const started = await postJson(`${baseUrl}/browser/manual/start`, {});
+      assert.equal(started.response.status, 200);
+      const response = await fetch(`${baseUrl}/browser/manual/annotate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-mana-manual-token": started.payload.token },
+        body: JSON.stringify({ x: 120, y: 80 }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        selector: "#continue",
+        role: "button",
+        name: "Continue",
+        markup: '<button id="continue">Continue</button>',
+        rect: { x: 100, y: 60, width: 120, height: 40, fallback: false },
+      });
+    });
+  } finally { await browserAutomationPlugin.closeSession(); }
+});
+
 test("POST /browser/navigate surfaces a clear error when no browser executable is configured", async () => {
   const app = buildApp({
     isLocalRestartRequest: () => true,
-    env: { MANA_BROWSER_EXECUTABLE_PATH: "" },
+    env: { MANA_BROWSER_ENGINE: "edge", MANA_BROWSER_EXECUTABLE_PATH: "" },
     ramPercent: () => 50,
   });
   // Force "not found" by pointing at a path that can't exist.
@@ -166,7 +206,7 @@ function createFakeChromium(pageOverrides = {}) {
   return { chromium, launches, context, page };
 }
 
-const FAKE_ENV = { MANA_BROWSER_EXECUTABLE_PATH: "C:\\fake\\msedge.exe" };
+const FAKE_ENV = { MANA_BROWSER_ENGINE: "edge", MANA_BROWSER_EXECUTABLE_PATH: "C:\\fake\\msedge.exe" };
 
 test("POST /browser/navigate drives an injected fake chromium/page end to end", async () => {
   const { chromium } = createFakeChromium();
@@ -673,7 +713,7 @@ test("#1204: pathsIn finds POSIX paths too, quoted or not, on any platform", () 
   assert.deepEqual(browserAutomationPlugin.pathsIn("and/or https://a.test/x"), []);
 });
 
-test("her browser is Arcana; Edge only when Arcana can't start or Take over needs a window", async () => {
+test("her browser is Arcana; Edge is only an explicit choice or a visible takeover", async () => {
   browserAutomationPlugin._resetForTests();
   const { chromium, launches, context } = createFakeChromium();
   const arcanaCalls = [];
@@ -686,7 +726,11 @@ test("her browser is Arcana; Edge only when Arcana can't start or Take over need
 
   browserAutomationPlugin._resetForTests();
   const down = { ...deps, launchArcana: async () => { throw new Error("Arcana isn't built"); } };
-  await browserAutomationPlugin.getSession(down);
+  await assert.rejects(browserAutomationPlugin.getSession(down), /Edge fallback requires an explicit MANA_BROWSER_ENGINE=edge choice/);
+  assert.equal(launches.length, 0);
+
+  browserAutomationPlugin._resetForTests();
+  await browserAutomationPlugin.getSession({ ...deps, env: { ...env, MANA_BROWSER_ENGINE: "edge" } });
   assert.equal(launches.length, 1);
   browserAutomationPlugin._resetForTests();
 });
@@ -700,6 +744,70 @@ test("Arcana is told which process to outlive, so a crashed Mana can't leave it 
     /didn't start/,
   );
   assert.ok(seen.includes(`--arcana-parent-pid=${process.pid}`));
+});
+
+test("explicit Arcana handoff opens the OS browser without launching a managed session", async () => {
+  const { openArcanaDefaultBrowser } = require("../arcana-engine");
+  const env = { MANA_ARCANA_CLI: __filename };
+  const calls = [];
+  const exec = (command, args, options, done) => {
+    calls.push({ command, args, options });
+    done(null);
+  };
+  assert.throws(() => openArcanaDefaultBrowser(env, "file:///private.txt", exec), /requires an HTTP or HTTPS URL/);
+  assert.throws(() => openArcanaDefaultBrowser(env, "https://user:secret@example.test", exec), /without embedded credentials/);
+  await openArcanaDefaultBrowser(env, "https://example.test/login?a=1&b=2", exec);
+  assert.deepEqual(calls, [{
+    command: __filename,
+    args: ["fallback", "https://example.test/login?a=1&b=2"],
+    options: { windowsHide: true, timeout: 10000 },
+  }]);
+});
+
+test("managed browser health checks the Arcana installation instead of the desktop browser", () => {
+  const status = browserAutomationPlugin.getHealth({ env: { MANA_ARCANA_CLI: __filename } });
+  assert.equal(status.configured, true);
+  assert.match(status.message, /browser-automation-capability\.test\.js/);
+  const missing = browserAutomationPlugin.getHealth({
+    env: { MANA_ARCANA_CLI: `${__filename}.missing`, MANA_BROWSER_EXECUTABLE_PATH: __filename },
+  });
+  assert.equal(missing.configured, false);
+  assert.match(missing.message, /install-arcana/);
+});
+
+test("the default Arcana CLI must match the checked-in runtime pin; explicit dev overrides remain available", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { resolveCli } = require("../arcana-engine");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-arcana-pin-"));
+  const cli = path.join(dir, "Arcana.Cli.dll");
+  const manifest = path.join(dir, "arcana-install.json");
+  const pinFile = path.join(dir, "arcana.lock.json");
+  const pin = { repository: "https://example.test/Arcana.git", commit: "abc123", engineVersion: "main-abc123+arcana1" };
+  try {
+    fs.writeFileSync(cli, "installed");
+    fs.writeFileSync(manifest, JSON.stringify(pin));
+    fs.writeFileSync(pinFile, JSON.stringify(pin));
+    const paths = { installedCli: cli, installedManifest: manifest, arcanaPin: pinFile };
+    assert.equal(resolveCli({}, fs, paths), cli);
+
+    fs.writeFileSync(manifest, JSON.stringify({ ...pin, commit: "older" }));
+    assert.equal(resolveCli({}, fs, paths), null);
+    fs.writeFileSync(manifest, "not json");
+    assert.equal(resolveCli({}, fs, paths), null);
+
+    const explicitCli = path.join(dir, "dev-cli.dll");
+    fs.writeFileSync(explicitCli, "dev");
+    assert.equal(resolveCli({ MANA_ARCANA_CLI: explicitCli }, fs, paths), explicitCli);
+
+    const devBuild = path.join(dir, "src", "Arcana.Cli", "bin", "Release", "net10.0", "Arcana.Cli.dll");
+    fs.mkdirSync(path.dirname(devBuild), { recursive: true });
+    fs.writeFileSync(devBuild, "dev build");
+    assert.equal(resolveCli({ MANA_ARCANA_DIR: dir }, fs, paths), devBuild);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("every engine choice is logged, so a week of use can be counted", async () => {
@@ -718,7 +826,10 @@ test("every engine choice is logged, so a week of use can be counted", async () 
     browserAutomationPlugin._resetForTests();
     await browserAutomationPlugin.getSession(deps);
     browserAutomationPlugin._resetForTests();
-    await browserAutomationPlugin.getSession({ ...deps, launchArcana: async () => { throw new Error("Arcana isn't built"); } });
+    await assert.rejects(
+      browserAutomationPlugin.getSession({ ...deps, launchArcana: async () => { throw new Error("Arcana isn't built"); } }),
+      /Edge fallback requires an explicit MANA_BROWSER_ENGINE=edge choice/,
+    );
     browserAutomationPlugin._resetForTests();
     await browserAutomationPlugin.getSession({ ...deps, env: { ...env, MANA_BROWSER_ENGINE: "edge" } });
     browserAutomationPlugin._resetForTests();

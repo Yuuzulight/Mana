@@ -97,4 +97,15 @@ function toChatLines(records, opts) {
   return lines;
 }
 
-module.exports = { createTraceStore, good, toChatLines, scrub };
+function extractFailureContext(record) {
+  const o = record?.outcome || {};
+  if (o.testsPassed === true && o.reviewPassed !== false && !o.reverted) return null;
+  return {
+    issue: record?.issue ?? null,
+    testOutput: o.testOutput || o.error || "",
+    buildOutput: o.buildOutput || "",
+    paths: Array.isArray(record?.files) ? record.files : [],
+  };
+}
+
+module.exports = { createTraceStore, good, toChatLines, scrub, extractFailureContext };

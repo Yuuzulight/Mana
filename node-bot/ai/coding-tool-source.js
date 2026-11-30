@@ -13,17 +13,23 @@
 // "coding-run-tests"), with a fresh resource-profile approval for every run.
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn, execFileSync } = require("node:child_process");
+const os = require("node:os");
 const { isCredentialPath } = require("./tool-policy");
 const { protectedPathFor, protectedPathMessage } = require("../protected-paths");
 const { formatReviewHeader } = require("./adversarial-verifier");
 const { killProcessTree } = require("../utils/kill-process-tree");
 const { terminalFeed } = require("../terminal-feed");
 const { recommendTestProfile } = require('../tools/test-resource-profile');
+const { searchSymbols } = require("../utils/ast-symbol-index");
 
 const CODING_TOOL_PREFIX = "coding__";
 const CODING_EDIT_TOOL_NAME = `${CODING_TOOL_PREFIX}propose_edit`;
 const CODING_TEST_TOOL_NAME = `${CODING_TOOL_PREFIX}run_tests`;
+const CODING_VIEW_TOOL_NAME = `${CODING_TOOL_PREFIX}view_file`;
+const CODING_LOCATE_TOOL_NAME = `${CODING_TOOL_PREFIX}locate_symbol`;
+const MAX_VIEW_LINES = 250;
+const DEFAULT_VIEW_LINES = 120;
 const TEST_TIMEOUT_MS = 120000;
 const MAX_TEST_OUTPUT_CHARS = 4000;
 const testPolicies = new WeakMap();
@@ -79,6 +85,80 @@ const TOOL_SCHEMAS = [
     },
   },
 ];
+
+const ACI_TOOL_SCHEMAS = [
+  {
+    type: "function",
+    function: {
+      name: CODING_VIEW_TOOL_NAME,
+      description: `Read a bounded line window (default ${DEFAULT_VIEW_LINES}, max ${MAX_VIEW_LINES} lines) from a workspace file with 1-based line numbers.`,
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path inside the active workspace." },
+          startLine: { type: "integer", description: "1-based start line (default 1)." },
+          endLine: { type: "integer", description: "1-based end line (inclusive)." },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: CODING_LOCATE_TOOL_NAME,
+      description: "Locate JS/TS/C#/Python AST symbols (functions, classes, methods) in the active workspace with 1-based line ranges.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Symbol name or substring." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+];
+
+// Wave 1B #31 SWE-agent ACI: pre-proposal syntax validation for JS/JSON.
+function validateSyntaxBeforeProposal(filePath, content) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  const text = String(content ?? "");
+  if (ext === ".json") {
+    try {
+      JSON.parse(text);
+      return { ok: true, checked: true };
+    } catch (e) {
+      return { ok: false, checked: true, error: e.message || "invalid JSON" };
+    }
+  }
+  if ([".js", ".cjs", ".mjs"].includes(ext)) {
+    const tmpFile = path.join(os.tmpdir(), `mana-syntax-${process.pid}-${Date.now()}${ext}`);
+    try {
+      fs.writeFileSync(tmpFile, text, "utf8");
+      execFileSync(process.execPath, ["--check", tmpFile], { encoding: "utf8", timeout: 10000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      return { ok: true, checked: true };
+    } catch (e) {
+      return { ok: false, checked: true, error: String(e.stderr || e.message || "syntax error").trim().slice(0, 400) };
+    } finally {
+      try { fs.rmSync(tmpFile, { force: true }); } catch {}
+    }
+  }
+  return { ok: true, checked: false };
+}
+
+function applyTargetedEdits(originalContent, edits) {
+  let next = String(originalContent ?? "");
+  for (const edit of edits) {
+    const oldText = String(edit?.oldText ?? "");
+    const newText = String(edit?.newText ?? "");
+    if (!oldText) throw new Error("each targeted edit requires non-empty oldText");
+    const first = next.indexOf(oldText);
+    if (first < 0) throw new Error(`oldText not found in file: ${oldText.slice(0, 80)}`);
+    if (next.indexOf(oldText, first + 1) >= 0) throw new Error(`oldText matched multiple times: ${oldText.slice(0, 80)}`);
+    next = next.slice(0, first) + newText + next.slice(first + oldText.length);
+  }
+  return next;
+}
 
 function isCodingToolName(name) {
   return typeof name === "string" && name.startsWith(CODING_TOOL_PREFIX);
@@ -197,7 +277,8 @@ function createCodingToolSource(options = {}) {
   // only return errors, which goal mode would spend its rounds on.
   function listToolSchemas() {
     if (!editors.getWorkspace()) return [];
-    return approvalGate ? TOOL_SCHEMAS : TOOL_SCHEMAS.filter((t) => t.function.name !== CODING_TEST_TOOL_NAME);
+    const base = approvalGate ? TOOL_SCHEMAS : TOOL_SCHEMAS.filter((t) => t.function.name !== CODING_TEST_TOOL_NAME);
+    return options.includeAciTools ? [...base, ...ACI_TOOL_SCHEMAS] : base;
   }
 
   function writeDiffFile(proposal) {
@@ -268,8 +349,55 @@ function createCodingToolSource(options = {}) {
     return outcome.status === "approved" ? outcome.result : JSON.stringify(outcome);
   }
 
+  function viewWorkspaceFile(args) {
+    const workspace = editors.getWorkspace();
+    if (!workspace) return JSON.stringify({ status: "error", error: "no active workspace" });
+    const reqPath = String(args?.path || "");
+    if (!reqPath) return JSON.stringify({ status: "error", error: "path is required" });
+    if (isCredentialPath(path.basename(reqPath))) {
+      return JSON.stringify({ status: "error", error: "refusing to read a credential file" });
+    }
+    const root = path.resolve(workspace.path);
+    const target = path.resolve(root, reqPath);
+    const rel = path.relative(root, target);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      return JSON.stringify({ status: "error", error: "path must be inside the workspace" });
+    }
+    try {
+      const lines = fs.readFileSync(target, "utf8").split(/\r?\n/);
+      const start = Math.max(1, Number(args?.startLine) || 1);
+      const requestedEnd = args?.endLine ? Number(args.endLine) : start + DEFAULT_VIEW_LINES - 1;
+      const end = Math.min(lines.length, Math.max(start, Math.min(requestedEnd, start + MAX_VIEW_LINES - 1)));
+      const numbered = [];
+      for (let i = start; i <= end; i += 1) {
+        numbered.push(`L${i}: ${lines[i - 1]}`);
+      }
+      return JSON.stringify({
+        status: "ok",
+        path: rel.replace(/\\/g, "/"),
+        startLine: start,
+        endLine: end,
+        totalLines: lines.length,
+        content: numbered.join("\n"),
+      });
+    } catch (e) {
+      return JSON.stringify({ status: "error", error: e.message || String(e) });
+    }
+  }
+
+  function locateWorkspaceSymbol(args) {
+    const workspace = editors.getWorkspace();
+    if (!workspace) return JSON.stringify({ status: "error", error: "no active workspace" });
+    const q = String(args?.query || "").trim();
+    if (!q) return JSON.stringify({ status: "error", error: "query is required" });
+    const symbols = searchSymbols(workspace.path, q, { maxResults: 30 });
+    return JSON.stringify({ status: "ok", query: q, symbols });
+  }
+
   async function executeTool(qualifiedName, args) {
     if (qualifiedName === CODING_TEST_TOOL_NAME) return runWorkspaceTests(args);
+    if (qualifiedName === CODING_VIEW_TOOL_NAME) return viewWorkspaceFile(args);
+    if (qualifiedName === CODING_LOCATE_TOOL_NAME) return locateWorkspaceSymbol(args);
     if (qualifiedName !== CODING_EDIT_TOOL_NAME) {
       throw new Error(`unknown coding tool: ${qualifiedName}`);
     }
@@ -293,9 +421,25 @@ function createCodingToolSource(options = {}) {
     }
 
     try {
+      let proposedContent = args?.proposedContent;
+      if (proposedContent === undefined && Array.isArray(args?.edits) && workspace) {
+        const target = path.resolve(workspace.path, String(args?.path || ""));
+        const rel = path.relative(path.resolve(workspace.path), target);
+        if (rel.startsWith("..") || path.isAbsolute(rel)) {
+          return JSON.stringify({ status: "error", error: "path must be inside the workspace" });
+        }
+        const original = fs.readFileSync(target, "utf8");
+        proposedContent = applyTargetedEdits(original, args.edits);
+      }
+      if (options.validateSyntax !== false && env.MANA_CODING_SYNTAX_CHECK !== "0" && proposedContent !== undefined) {
+        const syntax = validateSyntaxBeforeProposal(args?.path, proposedContent);
+        if (!syntax.ok) {
+          return JSON.stringify({ status: "error", error: `Pre-proposal syntax validation failed: ${syntax.error}`, syntaxError: syntax.error });
+        }
+      }
       const proposal = editors.createEditProposal({
         path: args?.path,
-        proposedContent: args?.proposedContent,
+        proposedContent,
         summary: args?.summary,
       });
       // Issue #622: before the diff reaches the user -- stored on the
@@ -324,10 +468,15 @@ module.exports = {
   CODING_TOOL_PREFIX,
   CODING_EDIT_TOOL_NAME,
   CODING_TEST_TOOL_NAME,
+  CODING_VIEW_TOOL_NAME,
+  CODING_LOCATE_TOOL_NAME,
   TOOL_SCHEMAS,
+  ACI_TOOL_SCHEMAS,
   isCodingToolName,
   detectTestCommand,
   runTestCommand,
   createCodingToolSource,
+  validateSyntaxBeforeProposal,
+  applyTargetedEdits,
   TEST_ESTIMATE_SCHEMA,
 };

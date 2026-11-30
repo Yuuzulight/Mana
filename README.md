@@ -1,23 +1,25 @@
 <h1 align="center">Mana</h1>
 
-<p align="center">A local-first AI companion for Windows — she listens, thinks, remembers, and talks back without your voice or your conversations ever leaving your PC.</p>
+<p align="center">A local-first cross-platform AI companion for Windows, macOS, and Linux — she listens, thinks, remembers, and talks back without your voice or your conversations ever leaving your machine.</p>
 
 <p align="center">
+  <a href="https://github.com/Yuuzulight/Mana/releases/latest"><img src="https://img.shields.io/github/v/release/Yuuzulight/Mana?style=flat&colorA=080f12&colorB=1fa669" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Yuuzulight/Mana.svg?style=flat&colorA=080f12&colorB=1fa669" alt="License"></a>
   <a href="https://github.com/Yuuzulight/Mana/issues"><img src="https://img.shields.io/github/issues/Yuuzulight/Mana.svg?style=flat&colorA=080f12&colorB=1fa669" alt="Open issues"></a>
   <a href="https://github.com/sponsors/Yuuzulight"><img src="https://img.shields.io/github/sponsors/Yuuzulight?style=flat&colorA=080f12&colorB=1fa669" alt="Sponsors"></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/.NET_10-WinForms-512BD4?logo=dotnet&logoColor=white" alt=".NET 10 WinForms">
+  <img src="https://img.shields.io/badge/Tauri_2-Rust_%2B_React-24C8D8?logo=tauri&logoColor=white" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Node.js-Backend-339933?logo=nodedotjs&logoColor=white" alt="Node.js">
-  <img src="https://img.shields.io/badge/llama.cpp-Local_LLM-e0b04c" alt="llama.cpp">
+  <img src="https://img.shields.io/badge/llama.cpp-CUDA_|_Metal_|_ROCm_|_Vulkan_|_CPU-e0b04c" alt="llama.cpp">
   <img src="https://img.shields.io/badge/whisper.cpp-Local_STT-6cd48a" alt="whisper.cpp">
   <img src="https://img.shields.io/badge/Live2D-Avatar-ff8fb5" alt="Live2D">
   <img src="https://img.shields.io/badge/Privacy-Local--first-1fa669" alt="Local-first">
 </p>
 
 <p align="center">
+  [<a href="https://github.com/Yuuzulight/Mana/releases/latest">Download Mana</a>]
   [<a href="https://github.com/Yuuzulight/Mana/issues">Report a bug</a>]
   [<a href="https://github.com/Yuuzulight/Mana/discussions">Discussions</a>]
   [<a href="https://github.com/sponsors/Yuuzulight">Sponsor</a>]
@@ -32,7 +34,20 @@
 
 Talking to a cloud AI assistant means handing your voice, your screen, and every conversation to someone else's servers. Character platforms and cloud VTuber stacks get you a voice and a face, but the moment their servers go down or the subscription lapses, so does the companion. Mana takes the other path: transcription, replies, TTS, memory, and screen awareness all run on your own Windows PC, so the assistant is actually yours — it works offline, it doesn't meter you, and nothing you say to it leaves the machine unless you explicitly turn that on.
 
-Mana is a personal project: it's built for one Windows setup, with local models by default, clear setup checks, and optional companion features when you want phone access or avatar control. It's shared openly, and it's meant to grow into something other people can install. That's future work, not a promise.
+Mana is a local-first AI companion built for Windows, with local models by default, guided first-run setup checks, and optional companion features when you want phone access or avatar control.
+
+## Mana v1.0.0 — First public release
+
+Released on 29 November 2026 for Windows 10/11 (x64).
+
+- Standalone native Windows application built with C# / .NET 10 WinForms, Folio and a bundled Node.js 22 backend.
+- Native installer and portable distribution, with Velopack delta updates.
+- Guided first-run setup for local models, voice services and Live2D avatar imports.
+- Per-monitor high-DPI scaling.
+
+**[Download Mana](https://github.com/Yuuzulight/Mana/releases/latest)** · [Release changelog](CHANGELOG.md)
+
+Electron is not required by the supported v1.0 release. Windows is the currently supported desktop platform; macOS and Linux are not part of this release.
 
 ### Why Mana?
 
@@ -60,38 +75,41 @@ https://github.com/user-attachments/assets/639fd9b4-3f1e-4a58-aa02-79b56572306c
 <p align="center">
   <img src="docs/images/windows-native-launcher-main.png" alt="Mana native launcher main screen" width="640">
 </p>
-<p align="center"><sub>The native Windows launcher (the primary one), with the chat sidebar hidden.</sub></p>
+<p align="center"><sub>The supported native Windows application, with the chat sidebar hidden.</sub></p>
 
-<p align="center">
-  <img src="docs/images/windows-launcher-main.png" alt="Mana Electron launcher main screen" width="490">
-  <img src="docs/images/desktop-client-main.png" alt="Mana desktop-client main screen" width="490">
-</p>
-<p align="center"><sub>The retired Electron launcher (left, kept as a fallback; see <a href="docs/legacy_launcher.md">the legacy launcher notes</a>) and desktop-client (right).</sub></p>
+## Install (Windows 10/11 — Recommended)
 
-## Quick Start
+Download **`Mana-win-Setup.exe`** (or **`Mana-1.0.0-win-x64-portable.zip`**) from [GitHub Releases](https://github.com/Yuuzulight/Mana/releases), verify against `SHA256SUMS.txt` before installing, and run it — no `.NET SDK`, `Node.js`, or `git` checkout required.
 
-The current supported path is the native Windows launcher plus the local Node backend. Run these from the repo root, wherever you cloned it:
+> **Unsigned installer note:** Public releases are currently **unsigned**. When Windows SmartScreen shows *"Windows protected your PC"*, verify the download came from the official release and matches the published checksum before choosing **More info → Run anyway**.
 
-```powershell
+On first launch, Mana opens the **Setup Wizard** (also reachable via **Tray → Maintenance → Setup wizard...**) to help you pick a local `.gguf` model, import Live2D Cubism Core under Live2D's terms, and optionally import the **DeepSeek-chan (大肥鱼)** Live2D avatar ZIP directly from its creator's official page (*Art: 神宫凉子, Live2D: 霓虹猫_NeonNeko*). User settings and data live safely in `%LOCALAPPDATA%\Mana\`.
+
+## Quick Start (Build From Source — Mana v2.0.0 Tauri)
+
+The unified cross-platform desktop app lives in `mana-desktop/` (Tauri 2.x + React/TypeScript) backed by `node-bot/`. See [docs/v2-architecture-guide.md](docs/v2-architecture-guide.md) for OS prerequisites (WebView2 on Windows, Xcode CLT on macOS, WebKitGTK 4.1 on Linux).
+
+```bash
+# 1. Install local Node.js backend dependencies
 cd node-bot
-npm install
+npm ci
 
-cd ..\windows-native-launcher
-powershell -File pack-folio.ps1
-dotnet build
-dotnet run
+# 2. Build & run the unified Tauri 2.x desktop application
+cd ../mana-desktop
+npm ci
+npx tauri dev
 ```
 
-Requires the .NET 10 SDK (not just the runtime) and git. `pack-folio.ps1` builds the [Folio](https://github.com/Yuuzulight/Folio) packages that draw HTML artifacts into `windows-native-launcher\folio-feed`, the local package source in `nuget.config`, from the Folio commit the launcher pins. Run it again whenever the pin changes. To bump Folio, set `FolioCommit` in `ManaNativeLauncher.csproj` to a Folio commit on main and `FolioVersion` to `0.1.0-m1.N`, where N is `git rev-list --count <commit>` in Folio; the script stops if the two don't match.
+For the legacy Windows-only `v1.0.0` .NET 10 WinForms launcher (`windows-native-launcher/`), run `powershell -File windows-native-launcher/pack-folio.ps1 && dotnet run --project windows-native-launcher`.
 
-For the full setup flow, including model paths, Whisper, TTS services, gaming mode, and optional market helpers, see [docs/quick_start_windows.md](docs/quick_start_windows.md) and [docs/native_launcher_plan.md](docs/native_launcher_plan.md).
+For the full setup flow, including model paths, Whisper, TTS services, gaming mode, and optional market helpers, see [docs/v2-architecture-guide.md](docs/v2-architecture-guide.md) and [docs/quick_start_windows.md](docs/quick_start_windows.md).
 
 ## Highlights
 
 - **Local AI by default**: Mana uses local `llama.cpp` models unless remote AI is explicitly enabled. See [Model Stack](#model-stack).
 - **Voice loop**: she answers everything while she's listening, no wake word. Settings > Voice > Wake word brings it back: say `Mana` or `wake up` once, then keep talking.
 - **Voice barge-in**: interrupt Mana mid-reply with a hotkey or just by talking over her, on by default. See [docs/roadmap/issue-219-voice-barge-in.md](docs/roadmap/issue-219-voice-barge-in.md).
-- **Local transcription and speech output**: audio goes through `whisper.cpp`, and replies are spoken locally. Fish Speech is the default TTS provider; see [docs/fish_speech_tts.md](docs/fish_speech_tts.md).
+- **Local transcription and speech output**: audio goes through `whisper.cpp`, and replies are spoken locally (`Qwen3-TTS 0.6B` on CUDA GPUs, `Kokoro` fallback, or optional Fish Speech / GPT-SoVITS; see [docs/qwen3_tts.md](docs/qwen3_tts.md)).
 - **Screen text awareness**: after Mana is awake, the launcher can capture the primary display and read the text on it locally.
 - **Look-at-my-screen hotkey**: press `Ctrl+Alt+Shift+M` (remappable in Settings > Hotkeys) to have Mana describe the screen and speak the answer. See [docs/vision_setup.md](docs/vision_setup.md).
 - **Desktop avatar support**: Mana emotes through a built-in Live2D avatar with lip sync and emotion reactions. See [docs/live2d_avatar_setup.md](docs/live2d_avatar_setup.md).
@@ -115,15 +133,14 @@ Mana is split into small runtime pieces, all talking to one local backend over `
 
 ```text
 Mana/
-├── windows-native-launcher/  # The primary launcher: C#/.NET WinForms (docs/native_launcher_plan.md)
-├── windows-launcher/         # Retired Electron launcher, kept as a fallback (docs/legacy_launcher.md)
-├── desktop-client/           # Electron chat client with a packaged installer
+├── mana-desktop/             # Unified Tauri 2.x cross-platform app (Rust + React/TS)
+├── windows-native-launcher/  # Legacy v1.0.0 Windows-only C#/.NET WinForms launcher
 ├── node-bot/                 # Local backend API (http://localhost:5005)
 ├── plugins/                  # Optional feature plugins (plugins/README.md)
 ├── tts-service/              # Local TTS service
 ├── zed-agent/                # Zed External Agent entry point (docs/zed_external_agent.md)
 ├── tools/                    # Expected places for whisper.cpp and llama.cpp binaries and models
-└── docs/                     # Setup guides and roadmap notes
+└── docs/                     # Setup guides, v2 migration reports, and roadmap notes
 ```
 
 ## Local AI And Privacy
@@ -137,7 +154,7 @@ Default behavior:
 - Audio transcription uses local Whisper binaries.
 - Screen awareness uses local OCR through `tesseract.js`.
 - Chat summaries and mobile memory are stored locally unless you intentionally sync or expose them.
-- Web search runs through a local SearXNG instance (no third-party search API, no key); wiki lookups and page reads Mana is pointed at do reach the public internet, since that's inherent to what they do. See [docs/web_access_setup.md](docs/web_access_setup.md). Set `MANA_WEB_ACCESS_ENABLED=0` to turn all of it off.
+- Optional web search can run through a separately configured local SearXNG instance (no third-party search API, no key); wiki lookups and page reads Mana is pointed at do reach the public internet, since that's inherent to what they do. See [docs/web_access_setup.md](docs/web_access_setup.md). SearXNG is not bundled in the v1.0 installer. Set `MANA_WEB_ACCESS_ENABLED=0` to turn web access off.
 
 Remote AI is an explicit escape hatch, not the default path.
 
@@ -150,7 +167,7 @@ These are the variables most setups change. [`node-bot/.env.sample`](node-bot/.e
 | `LLAMA_BIN` | Path to the `llama.cpp` binary used for local replies |
 | `LLAMA_MODEL` | Path to the active GGUF model; unset, Mana picks one from [Model Stack](#model-stack) |
 | `WHISPER_BIN` / `WHISPER_MODEL` | Path to the `whisper.cpp` binary and its model |
-| `TTS_PROVIDER` | TTS backend: `fish` (default), `kokoro`, `gpt-sovits`, or `qwen3tts` |
+| `TTS_PROVIDER` | TTS backend: auto (`qwen3tts` / `kokoro`), `qwen3tts`, `fish`, `kokoro`, or `gpt_sovits` |
 | `MANA_ALLOW_REMOTE_AI` | Set to `1` to opt into remote AI; unset or `0` keeps everything local |
 | `OPENAI_API_KEY` | Remote AI key, ignored unless `MANA_ALLOW_REMOTE_AI=1` |
 | `MANA_BIND_HOST` | Address the backend listens on; loopback only by default. Read the note in `.env.sample` before changing it |
@@ -161,7 +178,6 @@ These are the variables most setups change. [`node-bot/.env.sample`](node-bot/.e
 
 Mana can hand coding work to a local editor, Zed (the default) or VS Code. The integration runs in the local backend, so any launcher that talks to it can use it. Mana doesn't edit your code silently: her changes arrive as proposals you review first, and snapshots let you restore earlier states.
 
-- **windows-launcher** (Electron, retired): reviews proposals and snapshots.
 - **windows-native-launcher**: reviews proposals and snapshots. Opening a project or file in Zed or VS Code from the launcher is a future integration.
 
 Setup, the editor variables, and the routes are in [docs/editor_integration.md](docs/editor_integration.md).
@@ -216,16 +232,15 @@ Common troubleshooting:
 - [Windows quick start](docs/quick_start_windows.md): full setup and daily run flow.
 - [Features](docs/features.md): everything Mana does, beyond the highlights.
 - [Native launcher plan](docs/native_launcher_plan.md): the primary C#/WinForms launcher, its feature history and benchmarks.
-- [Legacy launcher notes](docs/legacy_launcher.md): the retired Electron launcher, kept as a fallback.
+- [Legacy launcher notes](docs/legacy_launcher.md): historical documentation for the retired launcher; not the supported v1.0 installation path.
 - [Editor integration](docs/editor_integration.md): Zed and VS Code handoff, editor variables and routes.
 - [Mobile PWA and Cloudflare Tunnel](docs/mobile_pwa_cloudflare.md): phone companion setup.
 - [PNG avatar setup](docs/png_avatar_setup.md): desktop avatar overlay.
 - [Live2D avatar setup](docs/live2d_avatar_setup.md): built-in VTuber avatar with lip sync.
 - [VTube Studio setup](docs/vtube_studio_setup.md): avatar hotkeys and reactions.
 - [GPT-SoVITS setup](docs/gpt_sovits_setup.md): trial anime-style voice-cloning provider.
-- [Qwen3-TTS](docs/qwen3_tts.md): lighter voice-cloning provider (`TTS_PROVIDER=qwen3tts`).
-- [CosyVoice3](docs/cosyvoice3_tts.md): voice-cloning provider (`TTS_PROVIDER=cosyvoice3`); Settings > Voice swaps between it and Qwen3-TTS.
-- [Fish Speech TTS](docs/fish_speech_tts.md): the default speech provider.
+- [Qwen3-TTS](docs/qwen3_tts.md): primary local CUDA voice provider (`TTS_PROVIDER=qwen3tts`).
+- [Fish Speech TTS](docs/fish_speech_tts.md): optional high-expressiveness speech provider.
 - [Market analysis helper](docs/market_analysis_helper.md): stock-market helper setup.
 - [Vision setup](docs/vision_setup.md): local image understanding with a vision GGUF.
 - [Web access setup](docs/web_access_setup.md): local search (SearXNG), wiki lookups, and page reading.
@@ -233,10 +248,7 @@ Common troubleshooting:
 - [MCP support roadmap](docs/roadmap/issue-42-mcp-support.md): running Mana as an MCP server (`npm run mcp`) and the plan for MCP client support.
 - [Deep Research roadmap](docs/roadmap/issue-47-deep-research.md): multi-step, multi-source research with a cited report.
 - [Discord bot roadmap](docs/roadmap/issue-185-discord-bot.md) and [Discord voice channels roadmap](docs/roadmap/issue-187-discord-voice-channels.md): remote messaging and voice-channel companion support.
-- [Code signing setup](docs/code_signing_setup.md): what's needed to get a signed, SmartScreen-clean desktop-client installer.
-- [Auto-update setup](docs/auto_update_setup.md): how desktop-client checks for and installs updates.
-- [Local data storage and uninstalling](docs/local_data_and_uninstall.md): where desktop-client's local data lives and what the uninstaller does.
-- [First-run setup wizard](docs/first_run_setup_wizard.md): the guided on-ramp desktop-client shows until a local model and Whisper are configured.
+- [Release changelog](CHANGELOG.md): native installer, Velopack updates, onboarding and v1.0 changes.
 
 ## Backend API
 
@@ -268,10 +280,10 @@ Setup, the test commands and the checks to run before pushing are in [CONTRIBUTI
 
 ## Status
 
-Mana is under active development. The supported path is:
+Mana v1.0.0 is the first public Windows release. The supported runtime is:
 
 ```text
 windows-native-launcher -> node-bot -> local Whisper / local Llama / local TTS
 ```
 
-The native launcher is the primary, supported launcher. Its feature history and benchmarks are in [docs/native_launcher_plan.md](docs/native_launcher_plan.md). The Electron launcher is retired and kept only as a fallback. The next engineering priority is backend modularization, tracked in [issue #500](https://github.com/Yuuzulight/Mana/issues/500).
+The native launcher is the supported desktop application. Its feature history and benchmarks are in [docs/native_launcher_plan.md](docs/native_launcher_plan.md). Mana remains under active development. Future platform work is not part of the current release.

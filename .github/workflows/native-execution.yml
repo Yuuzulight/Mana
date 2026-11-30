@@ -9,7 +9,7 @@ on:
       - 'node-bot/ai/coding-tool-source.js'
       - 'node-bot/self-work.js'
       - 'node-bot/run_tests.js'
-      - 'desktop-client/scripts/prepare-portable-python.js'
+      - 'scripts/prepare-portable-python.js'
       - '.github/workflows/native-execution.yml'
   push:
     branches: [main]
@@ -45,7 +45,7 @@ jobs:
       - name: Publish native helper
         run: dotnet publish tools/analysis-sandbox -c Release -r win-x64 --self-contained true -o tools/analysis-sandbox/bundle
       - name: Prepare private analysis runtime
-        run: node desktop-client/scripts/prepare-portable-python.js --target analysis
+        run: node scripts/prepare-portable-python.js --target analysis
       - name: Prepare offline fixture package cache
         run: dotnet restore node-bot/test/fixtures/native-dotnet/Fixture.csproj --packages "${{ runner.temp }}/mana-fixture-nuget"
       - name: Verify live isolation, approvals and cleanup

@@ -8,9 +8,9 @@ namespace ManaNativeLauncher.Tests;
 public class CubismModelTests
 {
     // Both the native Core DLL (native/cubism-core/, gitignored -- see its
-    // README.md) and the model files themselves (windows-launcher/avatar/model/,
-    // also gitignored, shared with the Electron apps per AvatarOverlayForm's
-    // existing fallback-PNG convention) are optional, environment-specific
+    // README.md) and the model files themselves (windows-native-launcher/assets/
+    // avatar/test-models/, also gitignored; scripts/fetch-sample-avatar.js
+    // downloads them) are optional, environment-specific
     // binaries -- not guaranteed present in every checkout/CI environment.
     // Skips gracefully rather than failing CI elsewhere, matching
     // SileroVadRunnerTests' own pattern for the same kind of dependency.
@@ -19,7 +19,7 @@ public class CubismModelTests
 
     private static readonly string Model3JsonPath = Path.Combine(
         AppContext.BaseDirectory, "..", "..", "..", "..", "..",
-        "windows-launcher", "avatar", "test-models", "hiyori_free", "runtime", "hiyori_free_t08.model3.json");
+        "windows-native-launcher", "assets", "avatar", "test-models", "hiyori_free", "runtime", "hiyori_free_t08.model3.json");
 
     internal static bool CubismCoreAvailable => File.Exists(DllPath) && File.Exists(Model3JsonPath);
 

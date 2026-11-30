@@ -71,4 +71,6 @@ function createCheckIns({ store, offer, isGaming = () => false, env = process.en
   return { maybeCheckIn };
 }
 
-module.exports = { createCheckIns, gentleHint, GENTLE_HINT };
+const { scoreMemoryItem } = require("./utils/memory-scoring");
+
+module.exports = { createCheckIns, gentleHint, GENTLE_HINT, scoreMemoryItem };

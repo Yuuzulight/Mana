@@ -74,6 +74,7 @@ function fakeModel(calls, tokens) {
 }
 
 const edit = (p, oldText, newText) => ["coding__propose_edit", { path: p, old_text: oldText, new_text: newText, summary: "fix" }];
+const addTest = ["coding__propose_edit", { path: "node-bot/test/add.test.js", new_text: 'const test = require("node:test");\nconst assert = require("node:assert");\ntest("adds", () => assert.equal(require("../util").add(2, 3), 5));\n', summary: "cover the fix" }];
 const finish = ["session_goal__finish", { reason: "fixed" }];
 // #1213: and reviews her diff in three passes before she finishes.
 const reviews = ["correctness", "edge cases", "scope"].map((pass) => ["self_work__review", { pass }]);
@@ -119,16 +120,16 @@ test("a bench worktree gets copies of the launcher's gitignored Folio feed and m
 
 test("a case that fixes the bug passes its hidden test, and the worktree is gone after", async () => {
   const r = makeRepo();
-  const result = await runCase(r.c, deps(r, [find, plan, edit("node-bot/util.js", "a - b", "a + b"), ...reviews, finish]));
+  const result = await runCase(r.c, deps(r, [find, plan, edit("node-bot/util.js", "a - b", "a + b"), addTest, ["coding__run_tests", { path: "node-bot/test/add.test.js" }], ...reviews, finish]));
 
   assert.equal(result.passed, true, result.hiddenTail);
   assert.equal(result.ended, "finished");
-  assert.equal(result.rounds, 7);
-  assert.equal(result.toolCalls, 7);
+  assert.equal(result.rounds, 9);
+  assert.equal(result.toolCalls, 9);
   assert.equal(result.toolErrors, 0);
   assert.deepEqual([result.peakVramMb, result.peakRamPercent, result.failure], [9000, 80, null]);
-  assert.deepEqual(result.tokens, { prompt: 700, completion: 70, peak: 700, textCalls: 0, tps: null });
-  assert.deepEqual(result.diff, { files: ["node-bot/util.js"], added: 1, removed: 1 });
+  assert.deepEqual(result.tokens, { prompt: 900, completion: 90, peak: 900, textCalls: 0, tps: null });
+  assert.deepEqual(result.diff, { files: ["node-bot/test/add.test.js", "node-bot/util.js"], added: 4, removed: 1 });
   assert.deepEqual(result.outside, []);
   assert.match(result.patch, /\+  return a \+ b;/);
   // Cleaned up: the worktree, and only the link to the live packages.
@@ -193,20 +194,20 @@ test("verify: the hidden test fails at the base and passes with the fix's files"
 test("the report has a row per case and each case's diff", async () => {
   const r = makeRepo();
   const out = path.join(r.repo, "..", "report");
-  const result = await runCase(r.c, deps(r, [find, plan, edit("node-bot/util.js", "a - b", "a + b"), ...reviews, finish]));
+  const result = await runCase(r.c, deps(r, [find, plan, edit("node-bot/util.js", "a - b", "a + b"), addTest, ["coding__run_tests", { path: "node-bot/test/add.test.js" }], ...reviews, finish]));
   const md = writeReport([result], out, { model: "fake.gguf" });
 
   assert.match(md, /Model: fake\.gguf\. 1 cases x 1 repeat\(s\)\./);
   assert.match(md, /\*\*pass@1 100%, pass@1 100%\*\*/);
-  assert.match(md, /\| 1-add-subtracts \| - \| 1 \| pass \| finished \| - \| 7 \| 7 \(0\) \| \d+s \| 700 \/ 70 \/ 700 \| 0 \|/);
+  assert.match(md, /\| 1-add-subtracts \| - \| 1 \| pass \| finished \| - \| 9 \| 9 \(0\) \| \d+s \| 900 \/ 90 \/ 900 \| 0 \|/);
   const json = JSON.parse(fs.readFileSync(path.join(out, "report.json"), "utf8"));
   assert.equal(json.results[0].patch, undefined);
   assert.match(fs.readFileSync(path.join(out, "1-add-subtracts.diff"), "utf8"), /a \+ b/);
   // #1467: every tool call she made, in order, beside the diff; not in report.json.
   assert.equal(json.results[0].trace, undefined);
   const trace = fs.readFileSync(path.join(out, "1-add-subtracts.trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.equal(trace.length, 7);
-  assert.deepEqual(trace.map((t) => t.n), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(trace.length, 9);
+  assert.deepEqual(trace.map((t) => t.n), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.ok(trace.some((t) => t.name === "coding__propose_edit" && /a \+ b/.test(t.args)));
 });
 

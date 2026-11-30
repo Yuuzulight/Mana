@@ -7,24 +7,42 @@ const fs = require("fs");
 const net = require("net");
 const path = require("path");
 const http = require("http");
+const { createInterface } = require("node:readline");
 const { spawn, execFile } = require("child_process");
+const { API_VERSION, ArcanaPageApiClient } = require("./arcana-page-api-client");
 
-const DEFAULT_ARCANA_DIR = "C:\\ManaAI\\Arcana";
 // What tools/install-arcana.ps1 publishes.
 const INSTALLED_CLI = path.resolve(__dirname, "../../node-bot/runtime/arcana/Arcana.Cli.dll");
+const INSTALLED_MANIFEST = path.resolve(__dirname, "../../node-bot/runtime/arcana/arcana-install.json");
+const ARCANA_PIN = path.resolve(__dirname, "../../tools/arcana.lock.json");
 const READY_TIMEOUT_MS = 15000;
 
-// MANA_ARCANA_CLI: the Arcana.Cli.dll to run; else a build under
-// MANA_ARCANA_DIR; else the pinned install; else a build at the default dir.
-function resolveCli(env, fsLike = fs) {
+// Explicit CLI/build overrides remain useful for development. The ordinary
+// production path accepts only the installed artifact whose manifest agrees
+// with this checkout's lock file; never silently run an unpinned local build.
+function resolveCli(env, fsLike = fs, paths = {}) {
+  const installedCli = paths.installedCli || INSTALLED_CLI;
+  const installedManifest = paths.installedManifest || INSTALLED_MANIFEST;
+  const arcanaPin = paths.arcanaPin || ARCANA_PIN;
   if (env.MANA_ARCANA_CLI) return fsLike.existsSync(env.MANA_ARCANA_CLI) ? env.MANA_ARCANA_CLI : null;
-  if (!env.MANA_ARCANA_DIR && fsLike.existsSync(INSTALLED_CLI)) return INSTALLED_CLI;
-  const bin = path.join(env.MANA_ARCANA_DIR || DEFAULT_ARCANA_DIR, "src", "Arcana.Cli", "bin");
-  for (const config of ["Release", "Debug"]) {
-    const dll = path.join(bin, config, "net10.0", "Arcana.Cli.dll");
-    if (fsLike.existsSync(dll)) return dll;
+  if (env.MANA_ARCANA_DIR) {
+    const bin = path.join(env.MANA_ARCANA_DIR, "src", "Arcana.Cli", "bin");
+    for (const config of ["Release", "Debug"]) {
+      const dll = path.join(bin, config, "net10.0", "Arcana.Cli.dll");
+      if (fsLike.existsSync(dll)) return dll;
+    }
+    return null;
   }
-  return null;
+
+  if (!fsLike.existsSync(installedCli) || !fsLike.existsSync(installedManifest) || !fsLike.existsSync(arcanaPin)) return null;
+  try {
+    const installed = JSON.parse(fsLike.readFileSync(installedManifest, "utf8"));
+    const pinned = JSON.parse(fsLike.readFileSync(arcanaPin, "utf8"));
+    if (!installed || !pinned || installed.repository !== pinned.repository || installed.commit !== pinned.commit || installed.engineVersion !== pinned.engineVersion) return null;
+    return installedCli;
+  } catch {
+    return null;
+  }
 }
 
 function freePort() {
@@ -53,7 +71,11 @@ function versionUp(port) {
 function killTree(child) {
   return new Promise((resolve) => {
     if (!child.pid || child.exitCode !== null) return resolve();
-    execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], () => resolve());
+    execFile("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, timeout: 5000 }, (error) => {
+      // Arcana's job object owns the content workers if taskkill is unavailable.
+      if (error && child.exitCode === null) child.kill();
+      resolve();
+    });
   });
 }
 
@@ -62,7 +84,7 @@ function killTree(child) {
 // a page can't reach Mana's own services. storageDir keeps local storage.
 async function startArcana(env, { storageDir, spawnFn = spawn } = {}) {
   const cli = resolveCli(env);
-  if (!cli) throw new Error("Arcana isn't installed -- run tools/install-arcana.ps1, set MANA_ARCANA_CLI, or build it at " + (env.MANA_ARCANA_DIR || DEFAULT_ARCANA_DIR));
+  if (!cli) throw new Error("The pinned Arcana install isn't available -- run tools/install-arcana.ps1, or explicitly set MANA_ARCANA_CLI or MANA_ARCANA_DIR for development");
   const port = await freePort();
   // --arcana-parent-pid: Arcana stops itself if this process dies without cleaning up.
   const args = [cli, "serve", `--port=${port}`, "--quiet", `--arcana-parent-pid=${process.pid}`];
@@ -92,6 +114,65 @@ async function startArcana(env, { storageDir, spawnFn = spawn } = {}) {
     await new Promise((r) => setTimeout(r, 100));
   }
   return { endpoint: `http://127.0.0.1:${port}`, stop, child };
+}
+
+async function startArcanaPageApi(env, { storageDir, allowedOrigins } = {}) {
+  const cli = resolveCli(env);
+  if (!cli) throw new Error("The pinned Arcana install isn't available. Run tools/install-arcana.ps1.");
+  const managed = /\.dll$/i.test(cli);
+  const args = managed ? [cli] : [];
+  args.push("api", "--port=0", `--arcana-parent-pid=${process.pid}`);
+  if (storageDir) args.push(`--profile=${storageDir}`);
+  if (env.MANA_ARCANA_ALLOW_PRIVATE_NETWORK === "1") args.push("--allow-private-network");
+  const destinations = allowedOrigins ?? (env.MANA_ARCANA_ALLOWED_ORIGINS || "").split(/\s+/).filter(Boolean);
+  for (const destination of destinations) args.push(`--folio-allow-origin=${destination}`);
+
+  const child = spawn(managed ? (env.MANA_DOTNET_PATH || "dotnet") : cli, args, {
+    stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+  });
+  const lines = createInterface({ input: child.stdout });
+  const stop = () => killTree(child);
+  let stderr = "";
+  child.stderr.on("data", (chunk) => { stderr = (stderr + chunk).slice(-2000); });
+  try {
+    const ready = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("Arcana Page API readiness timed out")), READY_TIMEOUT_MS);
+      const finish = (callback) => (value) => {
+        clearTimeout(timer);
+        callback(value);
+      };
+      lines.once("line", finish(resolve));
+      child.once("error", finish(reject));
+      child.once("close", finish((code) => reject(new Error(`Arcana Page API exited (${code}): ${stderr.trim()}`))));
+    });
+    const status = JSON.parse(ready);
+    if (status.apiVersion !== API_VERSION || !["folio", "obscura"].includes(status.backend)) {
+      throw new Error("Arcana returned an unsupported Page API readiness response");
+    }
+    const client = new ArcanaPageApiClient({ endpoint: status.endpoint, token: status.token });
+    await client.health({ signal: AbortSignal.timeout(5000) });
+    return { client, backend: status.backend, child, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    lines.close();
+  }
+}
+
+function openArcanaDefaultBrowser(env, url, execFileFn = execFile) {
+  const target = new URL(url);
+  if (!["http:", "https:"].includes(target.protocol) || target.username || target.password) {
+    throw new TypeError("Browser handoff requires an HTTP or HTTPS URL without embedded credentials");
+  }
+  const cli = resolveCli(env);
+  if (!cli) throw new Error("The pinned Arcana install isn't available. Run tools/install-arcana.ps1.");
+  const managed = /\.dll$/i.test(cli);
+  const args = managed ? [cli, "fallback", target.href] : ["fallback", target.href];
+  return new Promise((resolve, reject) => {
+    execFileFn(managed ? (env.MANA_DOTNET_PATH || "dotnet") : cli, args, { windowsHide: true, timeout: 10000 },
+      (error) => error ? reject(error) : resolve());
+  });
 }
 
 // One JSON line per engine event, so a week of use can be counted (Arcana's M2
@@ -134,4 +215,4 @@ async function launchArcana(chromium, env, options = {}) {
   }
 }
 
-module.exports = { launchArcana, startArcana, resolveCli, recordEvent };
+module.exports = { launchArcana, startArcana, startArcanaPageApi, openArcanaDefaultBrowser, resolveCli, recordEvent };

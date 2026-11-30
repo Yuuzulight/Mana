@@ -1,3 +1,5 @@
+const crypto = require("node:crypto");
+
 // Issue #400: records the composition of the last assembled prompt per
 // session -- per-block size and what each block dropped -- so silent
 // truncation (the #364 kind: real data loss with nothing to show for it)
@@ -11,6 +13,13 @@
 const compositionBySession = new Map();
 // #642 (Q33c): sessions Mana has already told the chat is getting full.
 const fullNoteSessions = new Set();
+// Wave 1A #3: tracks previous static prefix SHA-256 per session for RadixAttention/KV reuse observability.
+const prefixHashBySession = new Map();
+
+function hashStaticPrefix(parts = []) {
+  const joined = (Array.isArray(parts) ? parts : [parts]).map((p) => String(p || "")).join("\n--\n");
+  return crypto.createHash("sha256").update(joined).digest("hex").slice(0, 16);
+}
 
 // Matches the char/4 heuristic acp-memory-store.js's selectPartsWithinTokenBudget
 // actually truncates against (its real HTTP tokenizer result is discarded --
@@ -20,7 +29,7 @@ function estimateTokens(chars) {
   return Math.max(0, Math.ceil(Number(chars || 0) / 4));
 }
 
-function recordPromptComposition(sessionId, blocks) {
+function recordPromptComposition(sessionId, blocks, options = {}) {
   const key = String(sessionId || "default");
   const normalizedBlocks = (blocks || []).map((block) => ({
     name: block.name,
@@ -28,11 +37,16 @@ function recordPromptComposition(sessionId, blocks) {
     estTokens: estimateTokens(block.chars),
     dropped: block.dropped || null,
   }));
+  const staticPrefixHash = options.staticPrefixHash || null;
+  const prevHash = staticPrefixHash ? prefixHashBySession.get(key) || null : null;
+  const prefixCacheHitExpected = Boolean(staticPrefixHash && prevHash && prevHash === staticPrefixHash);
+  if (staticPrefixHash) prefixHashBySession.set(key, staticPrefixHash);
   const record = {
     at: new Date().toISOString(),
     blocks: normalizedBlocks,
     totalChars: normalizedBlocks.reduce((sum, b) => sum + b.chars, 0),
     totalEstTokens: normalizedBlocks.reduce((sum, b) => sum + b.estTokens, 0),
+    ...(staticPrefixHash ? { staticPrefixHash, prefixCacheHitExpected } : {}),
   };
   compositionBySession.set(key, record);
   return record;
@@ -89,6 +103,9 @@ async function finalizePromptComposition(
     record.promptTokens = promptUsage.promptTokens;
     record.promptN = promptUsage.promptN;
     record.cacheN = promptUsage.cacheN;
+    record.cacheReuseRatio = promptUsage.promptTokens > 0
+      ? Math.round(((promptUsage.cacheN || 0) / promptUsage.promptTokens) * 1000) / 1000
+      : 0;
     if (counted) record.unattributedTokens = promptUsage.promptTokens - record.totalTokens;
   }
   record.contextSize = Number(contextSize) > 0 ? Number(contextSize) : null;
@@ -134,10 +151,12 @@ function resetPromptCompositionReport(sessionId) {
   if (sessionId === undefined) {
     compositionBySession.clear();
     fullNoteSessions.clear();
+    prefixHashBySession.clear();
     return;
   }
   compositionBySession.delete(String(sessionId));
   fullNoteSessions.delete(String(sessionId));
+  prefixHashBySession.delete(String(sessionId));
 }
 
 module.exports = {
@@ -147,4 +166,5 @@ module.exports = {
   getPromptComposition,
   getMostRecentComposition,
   resetPromptCompositionReport,
+  hashStaticPrefix,
 };

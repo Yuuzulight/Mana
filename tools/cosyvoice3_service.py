@@ -131,6 +131,8 @@ def synthesize_wav(tts, text, language=None, emotion=None, ref_audio=None, ref_t
 def load_model():
     if not (REF_AUDIO and REF_TEXT):
         raise SystemExit("Set COSYVOICE3_TTS_REF_AUDIO and COSYVOICE3_TTS_REF_TEXT (or FISH_TTS_REF_*); see docs/cosyvoice3_tts.md")
+    # Prevent wetext from making unauthenticated network requests to modelscope.cn when offline
+    sys.modules.setdefault("wetext", None)
     from cosyvoice.cli.cosyvoice import AutoModel
 
     tts = AutoModel(model_dir=MODEL_DIR, fp16=True)

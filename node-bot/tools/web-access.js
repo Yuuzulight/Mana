@@ -261,7 +261,8 @@ async function searchWeb(query, options = {}) {
   const base = getSearxngUrl(options.env);
   // #907: timeRange "day"/"week" keeps a news search to recent results.
   const timeRange = ["day", "week"].includes(options.timeRange) ? `&time_range=${options.timeRange}` : "";
-  const url = `${base}/search?format=json&q=${encodeURIComponent(cleanQuery)}${timeRange}`;
+  const category = /\b(?:weather|thunderstorms?)\b|天気|天气/.test(cleanQuery.toLowerCase()) ? "&categories=general" : "";
+  const url = `${base}/search?format=json&q=${encodeURIComponent(cleanQuery)}${timeRange}${category}`;
 
   let resp;
   try {
@@ -349,7 +350,11 @@ function extractSearchQuery(text) {
   const match = clean.match(
     /\b(?:search (?:the )?(?:web|internet|online) for|search for|google|look up|look that up|find (?:me )?(?:information|info) (?:on|about)|latest news (?:on|about))\s+(.+)$/i,
   );
-  const query = (match ? match[1] : clean).replace(/[?.!]+$/, "").trim();
+  const subject = match?.[1].replace(/[?.!]+$/, "").trim();
+  const preceding = match ? clean.slice(0, match.index).replace(/[\s,;.!?]+$/, "") : "";
+  const query = /^(?:(?:the|this|that)\s+)?(?:information|info|details)$/i.test(subject || "") && preceding
+    ? preceding.replace(/^(?:can you\s+)?tell me about\s+/i, "")
+    : subject || clean.replace(/[?.!]+$/, "").trim();
   return query || clean;
 }
 
@@ -432,7 +437,9 @@ async function buildWebContextForPrompt(text, env = process.env, game = null, ty
   }
   const clean = String(text || "");
 
-  const url = extractFirstUrl(clean);
+  const singaporeForecast = /\bSingapore\b/i.test(clean) && /\b(?:weather|forecast)\b/i.test(clean);
+  const explicitUrl = extractFirstUrl(clean);
+  const url = explicitUrl || (singaporeForecast ? "https://www.weather.gov.sg/weather-forecast-4dayoutlook/" : null);
   if (url) {
     try {
       const page = await fetchPage(url);
@@ -458,9 +465,10 @@ async function buildWebContextForPrompt(text, env = process.env, game = null, ty
       const instruction = page.needsBrowser
         ? ""
         : "When answering from the web page above, cite claims with numbered markers like [1]. Only cite facts directly supported by the text.\n\n";
-      return `Page Mana was asked to read:\n${wrapUntrusted("web page", lines.join("\n"))}\n\n${escalate}${instruction}`;
+      const heading = explicitUrl ? "Page Mana was asked to read" : "Official Singapore weather forecast";
+      return `${heading}:\n${wrapUntrusted("web page", lines.join("\n"))}\n\n${escalate}${instruction}`;
     } catch (e) {
-      return `[Mana tried to open ${url} but it failed: ${e.message}]\n\n`;
+      if (explicitUrl) return `[Mana tried to open ${url} but it failed: ${e.message}]\n\n`;
     }
   }
 

@@ -21,26 +21,30 @@ function supportsFlag(bin, flag) {
 
 function findLlamaServerBin() {
     const candidates = [];
-    // #693: a build switched in by an update (tools/llama/active.json)
-    // comes first; with no pointer, or an unreadable one, the order below
-    // is exactly what it was before. path.win32 for the same reason as
-    // LLAMA_BIN below: the pointer always names a Windows folder.
+    const { resolveBinaryName } = require("../../utils/platform-adapter");
+    const platform = context.platform || process.platform;
+    const llamaServerName = resolveBinaryName("llama-server", platform);
     const pointer = context.readActivePointer(context.toolsDir, context.fs);
     if (pointer) {
-      candidates.push(context.path.win32.join(pointer.active, "llama-server.exe"));
+      if (platform === "win32" || /^[a-zA-Z]:[\\/]/.test(pointer.active)) {
+        candidates.push(context.path.win32.join(pointer.active, "llama-server.exe"));
+      } else {
+        candidates.push(context.path.join(pointer.active, llamaServerName));
+      }
     }
     if (context.env.LLAMA_SERVER_BIN) {
       candidates.push(context.env.LLAMA_SERVER_BIN);
     }
     if (context.env.LLAMA_BIN) {
-      // LLAMA_BIN always names a Windows .exe (this module only supports
-      // the bundled Windows/CUDA llama-server build) -- use path.win32
-      // explicitly so this resolves the same way regardless of which OS
-      // Node itself is running on (native path.dirname/join would silently
-      // misparse a "C:\..." string as a relative path on a POSIX host).
-      candidates.push(
-        context.path.win32.join(context.path.win32.dirname(context.env.LLAMA_BIN), "llama-server.exe"),
-      );
+      if (platform === "win32" || /^[a-zA-Z]:[\\/]/.test(context.env.LLAMA_BIN)) {
+        candidates.push(
+          context.path.win32.join(context.path.win32.dirname(context.env.LLAMA_BIN), "llama-server.exe"),
+        );
+      } else {
+        candidates.push(
+          context.path.join(context.path.dirname(context.env.LLAMA_BIN), llamaServerName),
+        );
+      }
     }
 
     const bundledLlamaDir = context.path.join(
@@ -48,8 +52,9 @@ function findLlamaServerBin() {
       "llama-b9436-bin-win-cuda-12.4-x64",
     );
     candidates.push(
-      context.path.join(bundledLlamaDir, "llama-server.exe"),
-      context.path.join(context.toolsDir, "llama-server.exe"),
+      context.path.join(bundledLlamaDir, llamaServerName),
+      context.path.join(context.toolsDir, "llama", llamaServerName),
+      context.path.join(context.toolsDir, llamaServerName),
     );
 
     const validPath = candidates.find(
@@ -61,7 +66,7 @@ function findLlamaServerBin() {
 
     const checked = candidates.filter(Boolean).join(", ");
     throw new Error(
-      `llama-server executable not found. Checked: ${checked}. Set LLAMA_SERVER_BIN to a valid llama-server.exe path.`,
+      `llama-server executable not found. Checked: ${checked}. Set LLAMA_SERVER_BIN to a valid ${llamaServerName} path.`,
     );
   }
 

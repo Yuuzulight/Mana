@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const { isLocalOnly } = require("./local-only");
 const { isPeak, nextOffPeak } = require("./api-spending");
+const { distillFailureTrace } = require("./self-work-lessons");
 
 // ponytail: provisional; #1411's bench sets the order and thinking.
 const TIERS = [
@@ -141,7 +142,98 @@ function createEscalation({ file, settings, env = process.env, now = () => new D
     return { baseUrl, apiKey };
   };
 
-  return { unavailable, tiersLeft, gate, begin, finish, stats, hold, held, release, waitingNow, goAhead, reset, config, get tiers() { return currentTiers(); } };
+  // Wave 3B #45 Laya Amortized Escalation: store sanitized resolved traces and
+  // distill passing remote fixes into terse deduplicated local rules.
+  function recordResolvedTrace({
+    issue,
+    tier = "flash",
+    model = "",
+    promptSummary = "",
+    lesson = "",
+    diffSummary = "",
+    passed = false,
+  } = {}) {
+    data.resolvedTraces ||= [];
+    data.resolvedTraces.push({
+      at: now().toISOString(),
+      issue: key(issue),
+      tier: String(tier || "flash"),
+      model: String(model || ""),
+      promptSummary: String(promptSummary || "").slice(0, 240),
+      lesson: String(lesson || "").slice(0, 200),
+      diffSummary: String(diffSummary || "").slice(0, 200),
+      passed: passed === true,
+    });
+    data.resolvedTraces = data.resolvedTraces.slice(-MAX_RUNS_KEPT);
+    save();
+    return data.resolvedTraces[data.resolvedTraces.length - 1];
+  }
+
+  function distillEscalationRules({ maxRules = 16 } = {}) {
+    const traces = Array.isArray(data.resolvedTraces) ? data.resolvedTraces : [];
+    const rules = [];
+    const tokenSets = [];
+    for (const tr of traces) {
+      if (!tr.passed) continue;
+      const candidate =
+        tr.lesson ||
+        distillFailureTrace({
+          issue: tr.issue,
+          stage: "escalation",
+          errorText: `${tr.promptSummary} -> ${tr.diffSummary}`,
+        });
+      if (!candidate) continue;
+      const toks = new Set(String(candidate).toLowerCase().split(/\W+/).filter((t) => t.length > 2));
+      const duplicate = tokenSets.some((existing) => {
+        const union = new Set([...existing, ...toks]);
+        if (!union.size) return false;
+        let inter = 0;
+        for (const t of toks) if (existing.has(t)) inter += 1;
+        return inter / union.size >= 0.75;
+      });
+      if (!duplicate) {
+        rules.push(String(candidate).slice(0, 160));
+        tokenSets.push(toks);
+      }
+      if (rules.length >= maxRules) break;
+    }
+    return rules;
+  }
+
+  function escalationRateStats({ localResolvedCount = 0 } = {}) {
+    const completedRuns = data.runs.filter((r) => r.passed !== undefined);
+    const escalatedPassed = completedRuns.filter((r) => r.passed).length;
+    const totalResolved = Math.max(0, Number(localResolvedCount) || 0) + escalatedPassed;
+    return {
+      escalatedRuns: completedRuns.length,
+      escalatedPassed,
+      localResolvedCount: Math.max(0, Number(localResolvedCount) || 0),
+      escalationShare: totalResolved > 0 ? Number((escalatedPassed / totalResolved).toFixed(4)) : 0,
+      distilledRuleCount: distillEscalationRules().length,
+    };
+  }
+
+  return {
+    unavailable,
+    tiersLeft,
+    gate,
+    begin,
+    finish,
+    stats,
+    hold,
+    held,
+    release,
+    waitingNow,
+    goAhead,
+    reset,
+    config,
+    recordResolvedTrace,
+    distillEscalationRules,
+    escalationRateStats,
+    get tiers() {
+      return currentTiers();
+    },
+  };
 }
 
 module.exports = { createEscalation, tiersFor, TIERS, PER_DAY };

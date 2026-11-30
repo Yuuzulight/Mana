@@ -45,21 +45,37 @@ install required artifacts.
     to tell a thinking pause from the end of a turn (#909).
 
 - pixi.js (npm)
-  - MIT license. Bundled via npm in `windows-launcher` and `desktop-client`
+  - MIT license. Bundled via npm in `desktop-client`
     for the built-in Live2D avatar renderer.
 
 - pixi-live2d-display (npm)
-  - MIT license. Bundled via npm in `windows-launcher` and `desktop-client`;
+  - MIT license. Bundled via npm in `desktop-client`;
     renders Live2D Cubism models inside the avatar UI.
 
-- Live2D Cubism Core (live2dcubismcore.min.js)
-  - Proprietary — Live2D Proprietary Software License Agreement. NOT
-    distributed in this repository. Fetched from Live2D's official CDN by
-    `npm run fetch-live2d-core` in `windows-launcher` and `desktop-client`
-    and kept git-ignored. Use is subject to Live2D's terms:
-    https://www.live2d.com/en/terms/
+- Velopack (`Velopack` NuGet / `vpk` CLI)
+  - MIT license. Used for packaging the standalone Windows native installer
+    and delta auto-updater (`windows-native-launcher`, `scripts/build-release.ps1`).
 
-- Live2D avatar model files (`windows-launcher/avatar/model/`,
+- Folio (`Folio`, `Folio.Diagrams`, `Folio.Scripting`, `Folio.WinForms`, `Folio.ContentHost`)
+  - Bundled standalone HTML/diagram artifact renderer pinned by commit in
+    `windows-native-launcher/ManaNativeLauncher.csproj`.
+
+- Live2D Cubism Core (native `Live2DCubismCore.dll` and Web `live2dcubismcore.min.js`)
+  - Proprietary — Live2D Proprietary Software License Agreement. **Never**
+    bundled or redistributed in this repository or in public installers.
+    In packaged releases, the First-Run Setup Wizard guides users to download
+    the official Cubism SDK under Live2D's terms and import it into
+    `%LOCALAPPDATA%\Mana\native\cubism-core\`. Use is subject to Live2D's
+    terms: https://www.live2d.com/en/terms/
+
+- DeepSeek-chan (大肥鱼) Live2D Model (optional user-imported asset)
+  - Original art & layer separation: **神宫凉子**; Live2D modeling: **霓虹猫_NeonNeko**.
+    Free model for personal streaming/content use; NOT bundled or
+    redistributed by Mana's repo or installers in compliance with the
+    creators' redistribution terms. Users may download it from the creators'
+    official page and import the ZIP via Mana's First-Run Setup Wizard.
+
+- Live2D avatar model files (`windows-native-launcher/assets/avatar/model/`,
   `desktop-client/avatar/model/`)
   - Personal/proprietary artwork, git-ignored. See LICENSE-ARTWORK. The
     model currently loaded in `desktop-client` is a temporary testing
@@ -84,32 +100,20 @@ install required artifacts.
     Mana's backend talks to it only over localhost HTTP. See
     https://github.com/QwenLM/Qwen3-TTS for terms.
 
-What the built installer adds back in (issue #363)
---------------------------------------------------
+What the built `Mana 1.0` installer adds back in (issue #363)
+-------------------------------------------------------------
 
 The notes above describe this *repository*, which deliberately excludes
-large binaries and model weights. The `desktop-client` installer is a
-different artifact and bundles more than the repo contains.
+large binaries, proprietary SDKs, and model weights.
 
-- SearXNG (`tools/searxng`) is bundled into the desktop-client installer via
-  electron-builder `extraResources`, and is licensed **AGPL-3.0**. It is
-  gitignored and untracked here, so the repository distributes no AGPL code
-  -- but an installer built from a working checkout does.
-
-  SearXNG runs as a separate process reached over HTTP on localhost, so this
-  is mere aggregation rather than a derivative work: Mana's own Apache-2.0
-  licensing is unaffected. Distributing it does carry AGPL obligations for
-  that component -- ship the licence text, offer corresponding source, and
-  state whether it was modified. The copy here is unmodified upstream, with
-  Mana's configuration kept outside it in `tools/mana-searxng-settings.yml`.
-
-- Also bundled: `node-bot` and `plugins` (Mana's own, Apache-2.0), an
-  official Node.js binary (MIT), `tts-service` (Mana's own wrappers; heavy
-  dependencies install at runtime rather than being bundled), and a
-  portable Python runtime.
-
-- `windows-launcher` declares no `extraResources`, so its installer is not
-  affected.
+- `windows-native-launcher` Velopack installer & portable ZIP exclude AGPL-3.0
+  `tools/searxng` and exclude third-party Live2D models/Cubism Core so the
+  published Windows bundle remains compliant under Apache-2.0.
+- Bundled in the standalone `Mana 1.0` package: self-contained .NET 10 WinForms
+  launcher, Folio native content host, `node-bot` and `plugins` (Apache-2.0),
+  official portable `node.exe` (MIT), and lightweight TTS service wrappers.
+- Desktop-client `extraResources` (`desktop-client/package.json`) also no
+  longer bundles `tools/searxng`.
 
 Model weights -- GGUF, whisper, and the TTS voices -- are never bundled by
 either installer. Their licences (including the non-commercial terms on

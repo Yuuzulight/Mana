@@ -1,3 +1,28 @@
+function selectSpeculativeStrategy({
+  role = "resident",
+  draftModelPath = "",
+  hasEagleHead = false,
+  supportsFlag = () => false,
+  freeVramMb = null,
+  bin = "",
+} = {}) {
+  const hasDraft = Boolean(String(draftModelPath || "").trim());
+  const fitsDraftVram = freeVramMb === null || Number(freeVramMb) >= 1200;
+  if (hasEagleHead && hasDraft && fitsDraftVram && supportsFlag(bin, "--model-draft")) {
+    return { strategy: "eagle2", specType: "draft-eagle3", usesDraftModel: true };
+  }
+  if (supportsFlag(bin, "--spec-type") && supportsFlag(bin, "--draft-max") && role === "coding") {
+    return { strategy: "medusa_lookahead", specType: "ngram-map-k", usesDraftModel: false };
+  }
+  if (supportsFlag(bin, "--spec-type") && supportsFlag(bin, "--spec-ngram-mod-n-min")) {
+    return { strategy: "ngram-mod", specType: "ngram-mod", usesDraftModel: false };
+  }
+  if (supportsFlag(bin, "--spec-type")) {
+    return { strategy: "ngram-simple", specType: "ngram-simple", usesDraftModel: false };
+  }
+  return { strategy: "none", specType: null, usesDraftModel: false };
+}
+
 function createServerConfig(context) {
 // A GGUF file's size on disk is a rough proxy for its VRAM footprint at
   // full offload (-ngl 99, this runtime's default) -- weights dominate the
@@ -138,7 +163,7 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
       }
     }
 
-    // Issue #660: llama-server keeps a host-RAM prompt cache (b10507
+    // Issue #660 / Wave 1A #3: llama-server keeps a host-RAM prompt cache (b10507
     // default 8 GiB). Uncapped, its working set grew 0.9 -> 4.6 GB over one
     // session. The in-slot KV cache (VRAM) already gives turn-to-turn prefix
     // reuse; the host cache only helps when requests hop slots or sessions,
@@ -151,6 +176,22 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
       const cacheRam = Number(String(setting || "").trim() || fallback);
       args.push("--cache-ram", String(Number.isInteger(cacheRam) && cacheRam >= -1 ? cacheRam : fallback));
     }
+    // Wave 1A #3 (RadixAttention / KV Prefix Reuse): enable KV shifting reuse
+    // on supported llama-server builds so static system/tool prefixes hit near-0ms
+    // prefill even across partial suffix changes.
+    if (context.supportsFlag(bin, "--cache-reuse")) {
+      const rawReuse = String(context.env.LLAMA_CACHE_REUSE ?? "256").trim();
+      const cacheReuse = Number(rawReuse);
+      if (Number.isInteger(cacheReuse) && cacheReuse > 0) {
+        args.push("--cache-reuse", String(cacheReuse));
+      }
+    }
+    if (context.env.LLAMA_SLOT_PROMPT_SIMILARITY && context.supportsFlag(bin, "--slot-prompt-similarity")) {
+      const sim = Number(context.env.LLAMA_SLOT_PROMPT_SIMILARITY);
+      if (Number.isFinite(sim) && sim >= 0 && sim <= 1) {
+        args.push("--slot-prompt-similarity", sim.toFixed(2));
+      }
+    }
 
     // Same opt-in hardware flags as the llama-cli path.
     if (context.env.LLAMA_ENABLE_FLASHATTN === "1") {
@@ -162,6 +203,16 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
     if (kvCache) {
       args.push("-ctk", kvCache);
       args.push("-ctv", kvCache);
+    } else if (context.env.LLAMA_KV_CACHE_TYPE_K || context.env.LLAMA_KV_CACHE_TYPE_V) {
+      if (context.env.LLAMA_KV_CACHE_TYPE_K && context.supportsFlag(bin, "--cache-type-k")) {
+        args.push("--cache-type-k", context.env.LLAMA_KV_CACHE_TYPE_K);
+      }
+      if (context.env.LLAMA_KV_CACHE_TYPE_V && context.supportsFlag(bin, "--cache-type-v")) {
+        args.push("--cache-type-v", context.env.LLAMA_KV_CACHE_TYPE_V);
+      }
+    }
+    if (context.env.LLAMA_SWA_FULL === "1" && context.supportsFlag(bin, "--swa-full")) {
+      args.push("--swa-full");
     }
     if (context.env.LLAMA_ENABLE_NO_KV_OFFLOAD === "1") {
       args.push("--no-kv-offload");
@@ -209,12 +260,48 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
           ? false
           : Boolean(profileDefaults.enableSpecNgram);
     if (specNgramEnabled) {
-      specTypes.push(context.env.LLAMA_SPEC_NGRAM_TYPE || "ngram-simple");
+      const ngramType = context.env.LLAMA_SPEC_NGRAM_TYPE || "ngram-simple";
+      specTypes.push(ngramType);
+      // Wave 1A #1: Context Lookup Speculation tuning flags (gated via supportsFlag)
+      if (ngramType === "ngram-mod") {
+        if (context.env.LLAMA_SPEC_NGRAM_MIN && context.supportsFlag(bin, "--spec-ngram-mod-n-min")) {
+          args.push("--spec-ngram-mod-n-min", String(Number(context.env.LLAMA_SPEC_NGRAM_MIN)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MAX && context.supportsFlag(bin, "--spec-ngram-mod-n-max")) {
+          args.push("--spec-ngram-mod-n-max", String(Number(context.env.LLAMA_SPEC_NGRAM_MAX)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MATCH && context.supportsFlag(bin, "--spec-ngram-mod-n-match")) {
+          args.push("--spec-ngram-mod-n-match", String(Number(context.env.LLAMA_SPEC_NGRAM_MATCH)));
+        }
+      } else if (ngramType === "ngram-simple") {
+        if (context.env.LLAMA_SPEC_NGRAM_MIN && context.supportsFlag(bin, "--spec-ngram-simple-size-n")) {
+          args.push("--spec-ngram-simple-size-n", String(Number(context.env.LLAMA_SPEC_NGRAM_MIN)));
+        }
+        if (context.env.LLAMA_SPEC_NGRAM_MAX && context.supportsFlag(bin, "--spec-ngram-simple-size-m")) {
+          args.push("--spec-ngram-simple-size-m", String(Number(context.env.LLAMA_SPEC_NGRAM_MAX)));
+        }
+      }
     }
     if (context.env.LLAMA_SPEC_DRAFT_MODEL) {
-      specTypes.push("draft-simple");
-      args.push("--spec-draft-model", context.env.LLAMA_SPEC_DRAFT_MODEL);
+      if (context.env.LLAMA_SPEC_EAGLE === "1" && context.supportsFlag(bin, "--model-draft")) {
+        specTypes.push("draft-eagle3");
+        args.push("--model-draft", context.env.LLAMA_SPEC_DRAFT_MODEL);
+      } else {
+        specTypes.push("draft-simple");
+        args.push("--spec-draft-model", context.env.LLAMA_SPEC_DRAFT_MODEL);
+      }
       args.push("--spec-draft-ngl", String(ngl));
+    } else if (context.env.LLAMA_SPEC_LOOKAHEAD === "1" && context.supportsFlag(bin, "--spec-type")) {
+      specTypes.push("ngram-map-k");
+    }
+    if (context.env.LLAMA_SPEC_DRAFT_MAX && context.supportsFlag(bin, "--draft-max")) {
+      args.push("--draft-max", String(Number(context.env.LLAMA_SPEC_DRAFT_MAX)));
+    }
+    if (context.env.LLAMA_SPEC_DRAFT_MIN && context.supportsFlag(bin, "--draft-min")) {
+      args.push("--draft-min", String(Number(context.env.LLAMA_SPEC_DRAFT_MIN)));
+    }
+    if (context.env.LLAMA_SPEC_DRAFT_P_MIN && context.supportsFlag(bin, "--draft-p-min")) {
+      args.push("--draft-p-min", String(Number(context.env.LLAMA_SPEC_DRAFT_P_MIN)));
     }
     if (specTypes.length) {
       args.push("--spec-type", specTypes.join(","));
@@ -279,4 +366,4 @@ function buildServerArgs(model, port, mmproj = null, profile = null, bin = null)
   return { estimateModelFootprintMb, estimateLoadFootprintMb, assertVramForSwap, buildServerEnv, buildServerArgs, kvCacheMb, contextFits };
 }
 
-module.exports = { createServerConfig };
+module.exports = { createServerConfig, selectSpeculativeStrategy };

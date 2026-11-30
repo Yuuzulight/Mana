@@ -24,7 +24,7 @@ from pydantic import BaseModel  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.environ.get("QWEN3_TTS_MODEL_DIR") or os.path.join(
-    HERE, "qwen3-tts", "models", "Qwen3-TTS-12Hz-0.6B-Base"
+    HERE, "qwen3-tts", "models", "Qwen3-TTS-12Hz-1.7B-Base"
 )
 REF_AUDIO = os.environ.get("QWEN3_TTS_REF_AUDIO") or os.environ.get("FISH_TTS_REF_AUDIO", "")
 REF_TEXT = os.environ.get("QWEN3_TTS_REF_TEXT") or os.environ.get("FISH_TTS_REF_TEXT", "")
@@ -103,6 +103,18 @@ def change_rate(audio, rate):
     return (np.fft.irfft(np.fft.rfft(audio), n) * (n / len(audio))).astype(np.float32)
 
 
+def max_reasonable_audio_sec(text: str) -> float:
+    """Script-aware upper bound on plausible speech duration to prevent EOS loops."""
+    s = text.strip()
+    est = sum(0.40 if ord(ch) > 127 else 0.18 for ch in s) + 4.0
+    return max(8.0, min(45.0, est))
+
+
+def max_new_tokens_for_sec(max_sec: float) -> int:
+    """Bounded 12.5 Hz codec token cap matching max_reasonable_audio_sec."""
+    return min(MAX_SEQ_LEN - 128, max(64, int(round(max_sec * 12.5))))
+
+
 def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=None):
     """One clone generation -> WAV bytes. faster-qwen3-tts caches the encoded
     reference per (ref_audio, ref_text), so only the first call pays for it."""
@@ -116,19 +128,46 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         ref_audio = os.path.realpath(ref_audio)
         if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
-    with lock:
+    max_sec = max_reasonable_audio_sec(text)
+    token_cap = max_new_tokens_for_sec(max_sec)
+
+    def _run_once(temperature: float, top_k: int, top_p: float, repetition_penalty: float):
         try:
             wavs, sample_rate = tts.generate_voice_clone(
                 text=text,
                 language=language or "auto",
                 ref_audio=ref_audio or REF_AUDIO,
                 ref_text=ref_text or REF_TEXT,
+                # Keep Alice's speaker embedding without feeding the reference
+                # audio codes into the decoder at every sentence boundary.
+                xvec_only=True,
+                non_streaming_mode=True,
+                do_sample=True,
+                max_new_tokens=token_cap,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty,
             )
+            audio_arr = np.concatenate([np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs])
+            return audio_arr, sample_rate
         finally:
             # Hand the generation's scratch VRAM back (peaks ~1 GB above
             # resident) instead of letting torch's caching allocator keep it.
             torch.cuda.empty_cache()
-    audio = np.concatenate([np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs])
+
+    with lock:
+        audio, sample_rate = _run_once(temperature=0.6, top_k=30, top_p=0.9, repetition_penalty=1.08)
+        duration_sec = len(audio) / max(1, sample_rate)
+        if duration_sec >= max_sec - 0.25:
+            retry_audio, retry_rate = _run_once(temperature=0.8, top_k=50, top_p=0.95, repetition_penalty=1.10)
+            retry_dur = len(retry_audio) / max(1, retry_rate)
+            if retry_dur < duration_sec:
+                audio, sample_rate = retry_audio, retry_rate
+                duration_sec = retry_dur
+        if duration_sec > max_sec:
+            audio = audio[: int(max_sec * sample_rate)]
+
     audio = change_rate(audio, EMOTION_RATES.get(emotion, 1.0))
     buffer = io.BytesIO()
     sf.write(buffer, audio, sample_rate, format="WAV")
@@ -142,6 +181,8 @@ def load_model():
     from faster_qwen3_tts import FasterQwen3TTS
 
     tts = FasterQwen3TTS.from_pretrained(MODEL_DIR, max_seq_len=MAX_SEQ_LEN, local_files_only=True)
+    # Match upstream sampled decoding policy so the captured CUDA predictor graph does not lock into greedy EOS collapse.
+    tts.predictor_graph.do_sample = True
     tts.warmup(prefill_len=100)  # captures the CUDA graphs
     # Encodes and caches the clone prompt now, not on Mana's first reply.
     synthesize_wav(tts, "Ready.", "english")

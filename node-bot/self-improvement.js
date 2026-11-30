@@ -143,4 +143,6 @@ function createLifecycle({ file, now = () => new Date().toISOString(), maxAttemp
   return { onFiled, onRunStart, onRunEnd, onMerged, verify, skip, retry, list, get };
 }
 
-module.exports = { createLifecycle, FAILED, HOLD };
+const { createHarnessEvolver } = require("./ai/harness-evolver");
+
+module.exports = { createLifecycle, FAILED, HOLD, createHarnessEvolver };

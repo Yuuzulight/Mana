@@ -35,6 +35,34 @@ async function postNdjson(baseUrl, path, body) {
   return { response, events };
 }
 
+test("disconnecting a reply stream cancels its pending model work", async () => {
+  const entered = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  const app = createApp({
+    buildAssistantReply: async (...args) => {
+      const { signal } = args[7];
+      entered.resolve();
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      cancelled.resolve(signal.aborted);
+      signal.throwIfAborted();
+    },
+  });
+  await withServer(app, async (baseUrl) => {
+    const client = new AbortController();
+    await fetch(`${baseUrl}/reply/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Local cancellation test" }),
+      signal: client.signal,
+    });
+    await entered.promise;
+    client.abort();
+    const deadline = AbortSignal.timeout(2000);
+    const expired = new Promise(resolve => deadline.addEventListener("abort", () => resolve(false), { once: true }));
+    assert.equal(await Promise.race([cancelled.promise, expired]), true);
+  });
+});
+
 test("POST /reply/stream emits sentence events then one final event", async () => {
   const app = createApp({
     buildAssistantReply: async (

@@ -19,7 +19,13 @@
 // tray-notifier.js's setBroadcaster().
 const { randomUUID } = require("node:crypto");
 
-const DEFAULT_TIMEOUT_MS = 10000;
+  const DEFAULT_TIMEOUT_MS = 10000;
+const SMOLVLM2_PROFILE = Object.freeze({
+  id: "SmolVLM2-256M",
+  vramGb: 1.38,
+  state3Safe: true,
+  maxFps: 0.5,
+});
 
 function createVisionCaptureBridge({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   let sender = null;
@@ -101,9 +107,35 @@ function createVisionCaptureBridge({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
     return true;
   }
 
-  return { requestCapture, requestDesktop, resolveCapture, rejectCapture, setSender, hasCamera, hasDesktop };
+  function requestLowVramGlance({ maxWidth = 768 } = {}) {
+    return request(
+      {
+        type: "capture-request",
+        profile: SMOLVLM2_PROFILE.id,
+        vramBudgetGb: SMOLVLM2_PROFILE.vramGb,
+        maxWidth,
+      },
+      "low-vram-glance",
+    );
+  }
+
+  return {
+    requestCapture,
+    requestLowVramGlance,
+    requestDesktop,
+    resolveCapture,
+    rejectCapture,
+    setSender,
+    hasCamera,
+    hasDesktop,
+  };
 }
 
 const visionCaptureBridge = createVisionCaptureBridge();
 
-module.exports = { createVisionCaptureBridge, visionCaptureBridge, DEFAULT_TIMEOUT_MS };
+module.exports = {
+  createVisionCaptureBridge,
+  visionCaptureBridge,
+  DEFAULT_TIMEOUT_MS,
+  SMOLVLM2_PROFILE,
+};

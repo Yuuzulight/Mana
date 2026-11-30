@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const { createLlamaServerRuntime, withLocalTimeouts } = require("../ai/llama-server-runtime");
+const { createServerStartup } = require("../ai/llama/server-startup");
 
 function makeFakeChild() {
   const listeners = {};
@@ -24,6 +25,34 @@ function makeFakeChild() {
     },
   };
 }
+
+test("low-RAM foreground startup retries without the optional host cache", async () => {
+  const state = {};
+  const reservations = [];
+  let argsAtSpawn;
+  const startup = createServerStartup({
+    state, env: {}, path: require("node:path").win32, resourceRequest: {},
+    configuredContext: () => 4096, findLlamaServerBin: () => "C:\\llama\\llama-server.exe",
+    fetchImpl: async () => ({ ok: !!argsAtSpawn }), nowMs: () => 0,
+    buildServerArgs: () => ["-c", "4096", "-ngl", "99", "--cache-ram", "1024"],
+    estimateLoadFootprintMb: () => 4000, kvCacheMb: () => 500,
+    supportsFlag: () => false, buildServerEnv: () => ({}),
+    spawn: (_, args) => { argsAtSpawn = args; return makeFakeChild(); },
+    refreshLoraAdapters: async () => {}, registerExit: () => {},
+    resourceCoordinator: {
+      async acquire(request) {
+        reservations.push(request.estimate);
+        if (reservations.length === 1) {
+          throw Object.assign(new Error("Waiting for ramMb: needs 6424, available 6000"), { code: "RESOURCE_WAIT_TIMEOUT" });
+        }
+        return { mode: "gpu", attachProcess() {} };
+      },
+    },
+  });
+  await startup.startServer("C:\\models\\mana.gguf");
+  assert.deepEqual(reservations, [{ ramMb: 6424, vramMb: 5400 }, { ramMb: 5400, vramMb: 5400 }]);
+  assert.deepEqual(argsAtSpawn, ["-c", "4096", "-ngl", "99", "--cache-ram", "0"]);
+});
 
 function makeFakeEnv() {
   return {

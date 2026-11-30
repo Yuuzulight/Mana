@@ -17,7 +17,7 @@ $ServiceName = "ManaNodeBot"
 if (Get-Command nssm -ErrorAction SilentlyContinue) {
     nssm stop $ServiceName
     nssm remove $ServiceName confirm
-    Write-Host "Service '$ServiceName' removed. Remember to point windows-launcher's Settings > Connection back to http://localhost:5005 so it resumes spawning node-bot itself."
+    Write-Host "Service '$ServiceName' removed. Remember to point the launcher's Settings > Connection back to http://localhost:5005 so it resumes spawning node-bot itself."
 } else {
     Write-Host "NSSM isn't on PATH -- nothing to remove, or it was never installed."
 }

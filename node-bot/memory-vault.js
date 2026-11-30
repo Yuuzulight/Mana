@@ -855,4 +855,38 @@ function createMemoryVault(options = {}) {
   return { start, stop, sync, refreshViews, writeJournal, getStatus };
 }
 
-module.exports = { VIEWS_MARKER, createMemoryVault, noteName, statusOf, keyFromName, parseNote, renderNote };
+// Wave 1C #55: MemGPT Tiered Context Paging (working context vs archival storage),
+// strictly honoring the 500-character MAX_TEXT_CHARS contract per fact.
+function pageMemoryContext({ activeFacts = [], archivalFacts = [], maxWorkingChars = 4000, query = "" } = {}) {
+  const qTokens = new Set(String(query || "").toLowerCase().match(/[a-z0-9_]{2,}/g) || []);
+  const scoreFact = (f, isArchival) => {
+    let score = f.pinned ? 10 : isArchival ? 1 : 3;
+    const hay = `${f.key || ""} ${f.text || ""}`.toLowerCase();
+    for (const tok of qTokens) {
+      if (hay.includes(tok)) score += 4;
+    }
+    return score;
+  };
+  const combined = [
+    ...(Array.isArray(activeFacts) ? activeFacts.map((f) => ({ ...f, _tier: "active" })) : []),
+    ...(Array.isArray(archivalFacts) ? archivalFacts.map((f) => ({ ...f, _tier: "archival" })) : []),
+  ]
+    .map((f) => ({ ...f, text: cleanText(f.text).slice(0, MAX_TEXT_CHARS), _score: scoreFact(f, f._tier === "archival") }))
+    .sort((a, b) => b._score - a._score);
+
+  const working = [];
+  const pagedOut = [];
+  let usedChars = 0;
+  for (const f of combined) {
+    const lineLen = String(f.key || "").length + String(f.text || "").length + 4;
+    if (usedChars + lineLen <= maxWorkingChars) {
+      working.push({ key: f.key, text: f.text, tier: f._tier, pinned: Boolean(f.pinned) });
+      usedChars += lineLen;
+    } else {
+      pagedOut.push({ key: f.key, text: f.text, tier: "archival" });
+    }
+  }
+  return { working, pagedOut, usedChars, maxWorkingChars };
+}
+
+module.exports = { VIEWS_MARKER, MAX_TEXT_CHARS, createMemoryVault, noteName, statusOf, keyFromName, parseNote, renderNote, pageMemoryContext };

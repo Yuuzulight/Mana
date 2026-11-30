@@ -483,4 +483,10 @@ function createMemoryMaintenance({ store, searchIndex, memoryGraph, dataDir, now
   return { plan: buildPlan, run, status };
 }
 
-module.exports = { createMemoryMaintenance, DEFAULT_RULES };
+const { segmentConversationTopics } = require("./utils/topic-segmenter");
+
+function segmentSessionTurns(turns, opts = {}) {
+  return segmentConversationTopics(turns, opts);
+}
+
+module.exports = { createMemoryMaintenance, DEFAULT_RULES, segmentSessionTurns };

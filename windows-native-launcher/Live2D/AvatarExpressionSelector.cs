@@ -64,4 +64,22 @@ internal static class AvatarExpressionSelector
             ?? Exact(Custom(state.ToString().ToLowerInvariant()))
             ?? (StateKeywords.TryGetValue(state, out var keywords) ? Containing(keywords) : null);
     }
+
+    // Wave 3C #66: route SenseVoice paralinguistic emotion logits into expression selection.
+    public static string? SelectWithParalinguistics(
+        AvatarState state,
+        IEnumerable<string> availableExpressionNames,
+        ParalinguisticResult? paralinguistic,
+        string? preferredName = null,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? overrides = null,
+        string? emotion = null)
+    {
+        var effectiveEmotion = emotion;
+        if (string.IsNullOrWhiteSpace(effectiveEmotion)
+            && paralinguistic is { Confidence: >= 0.6f, SuggestedEmotion: not null } signal)
+        {
+            effectiveEmotion = signal.SuggestedEmotion;
+        }
+        return SelectExpressionName(state, availableExpressionNames, preferredName, overrides, effectiveEmotion);
+    }
 }

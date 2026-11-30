@@ -187,4 +187,43 @@ function thinkingForLevel(level) {
   return Object.hasOwn(THINKING_LEVELS, String(level)) ? THINKING_LEVELS[level] : undefined;
 }
 
-module.exports = { SAMPLER_PRESETS, buildSamplingParams, thinkingForLevel, modelCard };
+// Wave 1B #42: s1 Test-Time Budget Forcing ("Wait" sequential revision).
+const DEFAULT_BUDGET_FORCING = Object.freeze({
+  enabled: false,
+  maxRevisions: 2,
+  minThinkingTokens: 512,
+  waitToken: "Wait, let me double-check that step.",
+});
+
+async function applyBudgetForcing({
+  initialThinking = "",
+  minThinkingTokens = DEFAULT_BUDGET_FORCING.minThinkingTokens,
+  maxRevisions = DEFAULT_BUDGET_FORCING.maxRevisions,
+  waitToken = DEFAULT_BUDGET_FORCING.waitToken,
+  continueThinking,
+} = {}) {
+  let thinking = String(initialThinking || "");
+  const estTokens = (txt) => Math.ceil(String(txt || "").length / 4);
+  if (typeof continueThinking !== "function" || estTokens(thinking) >= minThinkingTokens) {
+    return { thinking, revisionsUsed: 0, estTokens: estTokens(thinking) };
+  }
+  let revisionsUsed = 0;
+  const cap = Math.max(0, Math.min(4, Number(maxRevisions) || 0));
+  while (revisionsUsed < cap && estTokens(thinking) < minThinkingTokens) {
+    revisionsUsed += 1;
+    const promptPrefix = `${thinking}\n${waitToken}\n`;
+    const nextChunk = await continueThinking(promptPrefix, revisionsUsed);
+    if (!nextChunk || !String(nextChunk).trim()) break;
+    thinking = `${promptPrefix}${String(nextChunk).trim()}`;
+  }
+  return { thinking, revisionsUsed, estTokens: estTokens(thinking) };
+}
+
+module.exports = {
+  SAMPLER_PRESETS,
+  DEFAULT_BUDGET_FORCING,
+  applyBudgetForcing,
+  buildSamplingParams,
+  thinkingForLevel,
+  modelCard,
+};
