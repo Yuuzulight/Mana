@@ -26,7 +26,7 @@ function findLlamaServerBin() {
     const llamaServerName = resolveBinaryName("llama-server", platform);
     const pointer = context.readActivePointer(context.toolsDir, context.fs);
     if (pointer) {
-      if (platform === "win32") {
+      if (platform === "win32" || /^[a-zA-Z]:[\\/]/.test(pointer.active)) {
         candidates.push(context.path.win32.join(pointer.active, "llama-server.exe"));
       } else {
         candidates.push(context.path.join(pointer.active, llamaServerName));
