@@ -1,0 +1,35 @@
+{
+  "items": [
+    33,
+    36,
+    40,
+    41
+  ],
+  "ok": true,
+  "baseModel": "Qwen/Qwen2.5-0.5B-Instruct (4-bit NF4 QLoRA)",
+  "device": "NVIDIA GeForce RTX 5080",
+  "trainableSummary": "8,798,208 || all params: 502,830,976 || trainable%: 1.7497",
+  "retainedSamples": 1800,
+  "loggedSteps": 5,
+  "initialLoss": 1.9834,
+  "finalLoss": 0.0013,
+  "elapsedSec": 273.55,
+  "reportedTorchAllocGbMax": 0.73,
+  "peakUsedMiB": 12063,
+  "vramDeltaMiB": 9840,
+  "minFreeMiB": 3917,
+  "postUsedMiB": 2206,
+  "ggufOutput": "D:\\cache\\frontier-weights\\lora-run-companion\\mana-companion-test.gguf",
+  "ggufSizeKb": 34390.5,
+  "rlvrRegistryPromotion": {
+    "promoted": true,
+    "active_version": "v1-rtx5080-nf4",
+    "previous": null
+  },
+  "grpoSampleAdvantages": [
+    -1.5076,
+    -0.3015,
+    0.9045,
+    0.9045
+  ]
+}

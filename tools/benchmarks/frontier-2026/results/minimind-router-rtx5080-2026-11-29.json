@@ -1,0 +1,30 @@
+{
+  "item": 85,
+  "model_name": "MiniMind-3-64M-ManaRouter",
+  "device": "NVIDIA GeForce RTX 5080",
+  "dtype": "bfloat16",
+  "total_params": 64068869,
+  "params_millions": 64.07,
+  "weights_fp16_mb": 122.2,
+  "weights_q8_mb": 61.1,
+  "train_samples": 1600,
+  "val_samples": 400,
+  "epochs": 12,
+  "train_sec": 15.134,
+  "final_train_loss": 0.0005,
+  "val_accuracy": 0.9825,
+  "inference_ms_per_query": 4.416,
+  "peak_train_cuda_mb": 2124.11,
+  "peak_infer_cuda_mb": 146.87,
+  "within_250mb_infer_cap": true,
+  "pre_gpu": {
+    "used_mb": 2175,
+    "free_mb": 13805,
+    "total_mb": 16303
+  },
+  "post_gpu": {
+    "used_mb": 2747,
+    "free_mb": 13233,
+    "total_mb": 16303
+  }
+}

@@ -9,6 +9,11 @@
          requires a versioned Windows SDK target. 10.0.19041.0 is a
          common, safely-below-current-Windows floor for that. -->
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Mana</Product>
+    <Company>Mashiron Labs</Company>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -62,8 +67,10 @@
       <EmbeddingModelUrl>https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/embedding_model.onnx</EmbeddingModelUrl>
     </PropertyGroup>
     <MakeDir Directories="$(WakeWordModelDir)" Condition="!Exists('$(WakeWordModelDir)')" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;Invoke-WebRequest -Uri '$(MelspectrogramModelUrl)' -OutFile '$(MelspectrogramModelPath)' -UserAgent 'mana-fetch-wakeword-backbone'&quot;" Condition="!Exists('$(MelspectrogramModelPath)')" ContinueOnError="WarnAndContinue" />
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;Invoke-WebRequest -Uri '$(EmbeddingModelUrl)' -OutFile '$(EmbeddingModelPath)' -UserAgent 'mana-fetch-wakeword-backbone'&quot;" Condition="!Exists('$(EmbeddingModelPath)')" ContinueOnError="WarnAndContinue" />
+    <!-- Three tries, a few seconds apart (a GitHub blip once dropped one on CI), into a .part file that only
+         becomes the model once it's whole. Still WarnAndContinue: offline, the wake-word tests skip. -->
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;foreach ($attempt in 1..3) { try { Invoke-WebRequest -Uri '$(MelspectrogramModelUrl)' -OutFile '$(MelspectrogramModelPath).part' -UserAgent 'mana-fetch-wakeword-backbone' -ErrorAction Stop; Move-Item -Force '$(MelspectrogramModelPath).part' '$(MelspectrogramModelPath)'; break } catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds (5 * $attempt) } }&quot;" Condition="!Exists('$(MelspectrogramModelPath)')" ContinueOnError="WarnAndContinue" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -Command &quot;foreach ($attempt in 1..3) { try { Invoke-WebRequest -Uri '$(EmbeddingModelUrl)' -OutFile '$(EmbeddingModelPath).part' -UserAgent 'mana-fetch-wakeword-backbone' -ErrorAction Stop; Move-Item -Force '$(EmbeddingModelPath).part' '$(EmbeddingModelPath)'; break } catch { if ($attempt -eq 3) { throw }; Start-Sleep -Seconds (5 * $attempt) } }&quot;" Condition="!Exists('$(EmbeddingModelPath)')" ContinueOnError="WarnAndContinue" />
   </Target>
 
   <!-- #678: WeSpeaker's VoxCeleb ResNet34-LM speaker embedding (CC BY 4.0,
@@ -111,12 +118,20 @@
        formal release. #1267: Mana does this herself once a day
        (node-bot/folio-update.js), as a PR. -->
   <PropertyGroup>
-    <FolioCommit>ca2dd9e425bf422ad5aecb9b0b0f58202721a204</FolioCommit>
-    <FolioVersion>0.1.0-m1.988</FolioVersion>
+    <FolioCommit>1f129afe7f9081390f18a4f5576d81d94abfebf8</FolioCommit>
+    <FolioVersion>1.0.0</FolioVersion>
     <!-- Set this to the complete Folio.ContentHost publish directory for a
          launcher package. Its files are copied under Folio\ beside Mana. -->
-    <FolioContentHostDirectory Condition="'$(FolioContentHostDirectory)' == ''">$(MANA_FOLIO_CONTENT_HOST_DIRECTORY)</FolioContentHostDirectory>
+    <FolioContentHostRuntime Condition="'$(RuntimeIdentifier)' == 'win-arm64'">win-arm64</FolioContentHostRuntime>
+    <FolioContentHostRuntime Condition="'$(FolioContentHostRuntime)' == ''">win-x64</FolioContentHostRuntime>
+    <FolioContentHostDirectory Condition="'$(FolioContentHostDirectory)' == '' and '$(MANA_FOLIO_CONTENT_HOST_DIRECTORY)' != ''">$(MANA_FOLIO_CONTENT_HOST_DIRECTORY)</FolioContentHostDirectory>
+    <FolioContentHostDirectory Condition="'$(FolioContentHostDirectory)' == ''">$(MSBuildProjectDirectory)\folio-feed\content-host\$(FolioCommit)\$(FolioContentHostRuntime)</FolioContentHostDirectory>
   </PropertyGroup>
+
+  <Target Name="RequireFolioContentHostForPublish" BeforeTargets="ComputeFilesToPublish" Condition="'$(OS)' == 'Windows_NT'">
+    <Error Condition="!Exists('$(FolioContentHostDirectory)\Folio.ContentHost.exe') or !Exists('$(FolioContentHostDirectory)\native-build.json')"
+           Text="The standalone Folio host is missing. Run windows-native-launcher/pack-folio.ps1 (with -Runtime win-arm64 for ARM64), or supply FolioContentHostDirectory with a complete validated publish." />
+  </Target>
 
   <ItemGroup Condition="'$(FolioContentHostDirectory)' != '' and Exists('$(FolioContentHostDirectory)')">
     <Content Include="$(FolioContentHostDirectory)\**\*"
@@ -140,14 +155,13 @@
   </Target>
   <Target Name="PrepareNativeAnalysisRuntime" AfterTargets="Build"
           Condition="'$(MANA_NATIVE_TEST_WORKSPACE)' != '1' and '$(OS)' == 'Windows_NT'">
-    <Exec Command="node &quot;$(MSBuildProjectDirectory)\..\desktop-client\scripts\prepare-portable-python.js&quot; --target analysis" />
+    <Exec Command="node &quot;$(MSBuildProjectDirectory)\..\scripts\prepare-portable-python.js&quot; --target analysis" />
   </Target>
 
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.19.2" />
-    <!-- 4.153.0: Folio.Skia's own SkiaSharp, which a lower version here
-         would downgrade (NU1605). -->
+    <!-- Used by Mana's avatar/preview rendering independently of Folio. -->
     <PackageReference Include="SkiaSharp" Version="4.153.0" />
     <!-- #937: draws static HTML artifacts in the viewer (FolioView). -->
     <PackageReference Include="Folio.WinForms" Version="$(FolioVersion)" />
@@ -157,6 +171,7 @@
          AppNotificationManager needs packaging identity this project
          doesn't have. -->
     <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
   <ItemGroup>

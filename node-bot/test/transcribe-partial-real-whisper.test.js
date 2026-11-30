@@ -2,8 +2,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const { createApp } = require("../server");
-const { withServer, useTempDir } = require("./helpers");
+const { withServer, useTempDir, useTestAdminToken } = require("./helpers");
 useTempDir("MANA_UPLOAD_TMP_DIR");
+const fetch = useTestAdminToken();
 const whisperDiscovery = require("../whisper-discovery");
 
 // Exercises the real runWhisperCliPartial/spawnWhisperCliAsync pipeline

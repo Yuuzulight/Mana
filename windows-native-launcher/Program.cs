@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using Velopack;
 
 namespace Mana.NativeLauncher;
 
@@ -10,6 +11,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        // #692: Velopack installer/updater hooks must run first on startup.
+        VelopackApp.Build().Run();
+
         // #995: a staged build asked to install itself -- no UI of its own.
         if (args.Length >= 2 && args[0] == LauncherUpdate.InstallArg && int.TryParse(args[1], out var oldPid))
         {
@@ -37,13 +41,14 @@ internal static class Program
         // rather than WinForms' Continue/Quit dialog waiting for a click.
         // One on another thread still ends the launcher (node-bot goes with
         // it, KillOnCloseJob), logged first.
-        var errorLog = Path.Combine(root, "node-bot", "data", "logs", "launcher-errors.log");
+        var errorLog = ManaPaths.ErrorLogPath(root);
         Application.ThreadException += (_, e) => LogError(errorLog, e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogError(errorLog, e.ExceptionObject);
 
-        // node-bot/.env first, before anything reads its environment --
-        // every env-driven setting below, and every child process, sees it.
-        DotEnvFile.Load(Path.Combine(root, "node-bot", ".env"));
+        // node-bot/.env (or %LOCALAPPDATA%\Mana\mana.env when installed) first,
+        // before anything reads its environment -- every env-driven setting below,
+        // and every child process, sees it.
+        DotEnvFile.Load(ManaPaths.EnvFilePath(root));
 
         // #576: must run before anything else touches DarkTheme -- the
         // class's own static fields (and the SolidBrush instances built
@@ -52,7 +57,9 @@ internal static class Program
         // first such use.
         var theme = ManaThemeSettings.Load();
         DarkTheme.ApplyPreset(theme.Preset, theme.AccentHex);
+        GlassSurface.WallpaperGlass = theme.WallpaperGlass;
 
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         ApplicationConfiguration.Initialize();
         using var context = new ManaApplicationContext(LauncherUpdate.ChatBoundsFrom(args));
         if (updated)

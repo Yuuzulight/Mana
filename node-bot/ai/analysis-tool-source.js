@@ -84,4 +84,11 @@ function createAnalysisToolSource(options = {}) {
   };
 }
 
-module.exports = { createAnalysisToolSource, TOOL_NAME };
+const { DEFAULT_SEMANTIC_GLOSSARY, createSemanticDataLayer } = require("../utils/semantic-data-layer");
+
+module.exports = {
+  createAnalysisToolSource,
+  TOOL_NAME,
+  DEFAULT_SEMANTIC_GLOSSARY,
+  createSemanticDataLayer,
+};

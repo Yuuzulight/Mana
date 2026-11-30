@@ -95,9 +95,78 @@ function wrapWithResultDigest(policy, { runLocalReply }) {
   };
 }
 
+// #38 NVIDIA Modular State vs. Long Context:
+// Compacts verbose raw tool outputs into bounded structured working-state cards
+// without requiring an extra LLM round-trip.
+function compactToolResult(name, result, { maxChars = 1200, maxFacts = 5 } = {}) {
+  const raw = typeof result === "string" ? result : JSON.stringify(result ?? "");
+  if (raw.length <= maxChars) {
+    return { compacted: false, text: raw, summary: null };
+  }
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {}
+
+  const paths = [...new Set((raw.match(/(?:[A-Za-z]:\\|\/)?[\w.-]+(?:[\\/][\w.-]+)+\.[a-z0-9]{1,8}/gi) || []).slice(0, 6))];
+  const errors = raw
+    .split(/\r?\n/)
+    .filter((l) => /\b(error|failed|exception|refuted|denied)\b/i.test(l))
+    .slice(0, 3)
+    .map((l) => l.trim().slice(0, 140));
+
+  const keyFacts = [];
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    for (const [k, v] of Object.entries(parsed)) {
+      if (keyFacts.length >= maxFacts) break;
+      const val = typeof v === "string" ? v.slice(0, 120) : JSON.stringify(v)?.slice(0, 120);
+      keyFacts.push(`${k}=${val}`);
+    }
+  } else {
+    for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+      if (keyFacts.length >= maxFacts) break;
+      keyFacts.push(line.slice(0, 140));
+    }
+  }
+
+  const card = {
+    tool: name || "unknown",
+    status: parsed?.status || (errors.length ? "error" : "ok"),
+    keyFacts,
+    pathsTouched: paths,
+    errors,
+    truncatedChars: raw.length,
+  };
+  const cardText = `[STATE CARD ${card.tool} (${card.truncatedChars} chars compacted)] ${JSON.stringify(card)}`.slice(0, maxChars);
+  return { compacted: true, text: cardText, summary: card };
+}
+
+function createWorkingStateTracker({ maxEntries = 12, maxResultChars = 1200 } = {}) {
+  const entries = [];
+  function record(name, result) {
+    const compacted = compactToolResult(name, result, { maxChars: maxResultChars });
+    entries.push({
+      tool: name,
+      at: entries.length + 1,
+      status: compacted.summary?.status || "ok",
+      chars: typeof result === "string" ? result.length : JSON.stringify(result ?? "").length,
+      card: compacted.summary,
+    });
+    if (entries.length > maxEntries) entries.shift();
+    return compacted;
+  }
+  function snapshot() {
+    return entries.map((e) => ({ ...e }));
+  }
+  return { record, snapshot };
+}
+
 module.exports = {
   MIN_TOOLS_TO_FILTER,
   MAX_RESULT_CHARS_BEFORE_DIGEST,
   filterRelevantTools,
   wrapWithResultDigest,
+  compactToolResult,
+  createWorkingStateTracker,
 };

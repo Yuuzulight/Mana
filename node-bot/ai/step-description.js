@@ -37,7 +37,7 @@ const DESCRIPTION_PARAM = {
 // #1337: her chat reads like a work log. Only on the tool-aware path; kept
 // short (it's in every such prompt).
 const TOOL_NARRATION_PROMPT =
-  "When you use tools: right before a round of tool calls, write one short first-person sentence saying what you're about to do and why (e.g. \"Next I'm checking the test log to see why it failed.\"). After the tools, lead with the outcome. Plain words, no tool names, don't list the steps. If you need no tools, just answer as usual.";
+  "Follow the user's reply-language preference throughout this conversation, including tool updates, even when their next request is in another language. Before tool calls, briefly say what you will do and why. Afterward, lead with the outcome. Use plain words and omit tool names.";
 
 function needsDescription(name) {
   const n = String(name || "");
@@ -112,6 +112,13 @@ const FALLBACKS = {
   self_work__start: (a) => (number(a.issue) ? `Start work on issue #${number(a.issue)}` : "Start work on an issue"),
   self_work__refresh: (a) => (number(a.pr) ? `Bring PR #${number(a.pr)} up to date` : "Bring a PR up to date"),
   mana_update__try_pr: (a) => (number(a.pr) ? `Try PR #${number(a.pr)}` : "Try a PR"),
+  desktop_control__read_screen: (a) => (text(a.target) ? `Read screen for ${text(a.target)}` : "Read the active window on screen"),
+  desktop_control__move: (a) => (text(a.target) ? `Move cursor to ${text(a.target)}` : "Move cursor on screen"),
+  desktop_control__click: (a) => (text(a.target) ? `Click ${text(a.target)}` : "Click on screen"),
+  desktop_control__type: (a) => (text(a.target) ? `Type text into ${text(a.target)}` : "Type text into the active app"),
+  desktop_control__key: (a) => (text(a.key) ? `Press key ${text(a.key)}` : "Press a keyboard key"),
+  desktop_control__scroll: (a) => (text(a.direction) ? `Scroll ${text(a.direction)}` : "Scroll on screen"),
+  desktop_control__drag: () => "Drag on screen",
 };
 
 function fallbackDescription(name, args = {}) {

@@ -3,9 +3,14 @@ const { thinkingForLevel } = require("./sampler-presets");
 const THINK_HARDER_LEVEL_FLOOR = 1024;
 const backendDir = require('node:path').join(__dirname, '..');
 const { wrapUntrusted } = require('./untrusted-content');
+const { stripReplyToolMarkup } = require("../utils/reply-tool-markup");
 const { createAnalysisToolSource } = require('./analysis-tool-source');
 const { createFileToolSource } = require('./file-creation-tool-source');
 const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
+const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
+const { hashStaticPrefix } = require("../prompt-composition-report");
+const { buildDeferredToolPolicy } = require("./tool-source");
+const { shouldRetrieve } = require("./retriever-runtime");
 
 function createChatReply(context) {
 function buildScreenAwarePrompt(transcript, screenText, marketText = "") {
@@ -92,6 +97,7 @@ async function buildAssistantReply(
     // the firstPassStreamed comment below for why it's first-attempt-only.
     onSentence = null,
   ) {
+    replyMeta?.signal?.throwIfAborted();
     const prompt = buildScreenAwarePrompt(transcript, screenText, marketText);
     const analysisCharts = [];
     const analysisFiles = [];
@@ -208,13 +214,16 @@ async function buildAssistantReply(
     // Issue #623: per-sentence emotion tags for the avatar. Static text, so
     // it sits in the cached prefix; every reply path below strips the tags.
     selectedSystemPrompt = `${selectedSystemPrompt}\n\n${context.EMOTION_TAG_PROMPT}`;
+    if (userChat) {
+      selectedSystemPrompt += "\n\nStart the visible reply with what you want the user to read or hear. Keep drafting notes, self-instructions, and private deliberation out of the reply. When the user asks for a reply in another language, begin directly in that language. If they ask for an explanation, give them a clear explanation addressed to them.";
+    }
     // Issue #660: the mode is picked per message, so its text is appended
     // last (after the session goal below) -- spliced in right after the
     // persona, a mode switch changed the prompt prefix and cost
     // llama-server its prompt cache for everything after it.
     const CASUAL_MODE_TEXT = `Use short paragraphs and natural conversational phrasing; include occasional friendly flourishes (e.g. "You got this!"). Ask one clarifying question only when necessary. If the user requests professional or safety-sensitive information, politely indicate you cannot provide it and offer to look up resources or recommend professionals.`;
     const EVERYDAY_MODE_TEXT = `Provide clear, concise, and practical guidance. When giving instructions, present them as short numbered steps and include expected outcomes or simple checks when helpful. Use plain language accessible to non-technical users. Offer follow-up actions and ask clarifying questions only when required. For health, legal, or hazardous topics, recommend professional resources.`;
-    const CODING_MODE_TEXT = `In this mode, be focused, precise, and technical: start with a one-line summary of intent, then provide minimal, runnable code examples in fenced blocks, followed by a short explanation and a suggested test or verification step. Avoid small talk entirely. Ask only necessary clarifying questions. When the user requests structured output (JSON, patch, or commands), return exactly the machine-readable block unless commentary is explicitly requested. Include assumptions and environment notes when relevant.`;
+    const CODING_MODE_TEXT = `In this mode, be focused, precise, and technical: start with a one-line summary of intent, then provide minimal, runnable code examples in fenced blocks (after the language, name the file when there is one, e.g. \`\`\`cs SoftwareCanvas.cs, so the chat's code card shows it), followed by a short explanation and a suggested test or verification step. Avoid small talk entirely. Ask only necessary clarifying questions. When the user requests structured output (JSON, patch, or commands), return exactly the machine-readable block unless commentary is explicitly requested. Include assumptions and environment notes when relevant.`;
 
     let modeText;
     if (mode === "casual" || mode === "chat") {
@@ -243,7 +252,6 @@ async function buildAssistantReply(
     const projectBlock = sessionId ? context.activeProjectsStore?.promptBlockForSession(sessionId) || '' : '';
     if (projectBlock) selectedSystemPrompt += `\n\n${projectBlock}`;
     const projectReferenceText = projectSearch.results.length ? wrapUntrusted('project references', projectSearch.results.map(result => `Reference: ${result.label}\n${result.snippet}`).join('\n\n')) : '';
-    if (projectReferenceText) selectedSystemPrompt += `\n\n${projectReferenceText}`;
 
     // Small server log for selected mode
     try {
@@ -340,6 +348,16 @@ async function buildAssistantReply(
       if (sessionGoal) {
         selectedSystemPrompt = `${selectedSystemPrompt}\n\nSession goal: ${sessionGoal}\nIf you believe this goal has been fully achieved, call session_goal__finish instead of continuing to use more tools.`;
       }
+    }
+    // Wave 1A #3: dynamic per-turn project references go AFTER static blocks
+    // (BACKGROUND_MEMORY_BLOCK, TOOL_NARRATION_PROMPT, skillsIndexBlock, sessionGoal)
+    // and right before modeText so the static prefix remains byte-identical.
+    if (projectReferenceText) {
+      selectedSystemPrompt = `${selectedSystemPrompt}\n\n${projectReferenceText}`;
+    }
+    // Wave 1A #84: strip decorative emojis/spurious formatting noise on coding turns.
+    if (mode === "coding" || mode === "developer") {
+      selectedSystemPrompt = sanitizeCodingPrompt(selectedSystemPrompt);
     }
     selectedSystemPrompt = `${selectedSystemPrompt}\n\n${modeText}`;
     // Issue #677: plugin onUserInput system patches are per turn, so they go
@@ -490,6 +508,7 @@ async function buildAssistantReply(
     };
     let compositionRecord = null;
     try {
+      const staticPrefixHash = hashStaticPrefix([systemPromptText, projectBlock, skillsIndexText]);
       compositionRecord = context.recordPromptComposition(sessionId, [
         { name: "system-prompt", chars: systemPromptText.length, dropped: null },
         { name: "project-instructions", chars: projectBlock.length, dropped: null },
@@ -502,7 +521,7 @@ async function buildAssistantReply(
           dropped: { truncated: relatedFactsTruncated, ...(relatedFactsRecall ? { recall: relatedFactsRecall } : {}) },
         },
         { name: "mood", chars: moodText.length, dropped: null },
-      ]);
+      ], { staticPrefixHash });
     } catch (compErr) {
       // Diagnostic-only; never blocks a reply.
       console.warn("Failed to record prompt composition:", compErr.message);
@@ -522,6 +541,15 @@ async function buildAssistantReply(
         throw Object.assign(new Error("retrieval skipped for this mode"), {
           retrievalSkipped: true,
         });
+      }
+      // Wave 1C #51: Self-RAG adaptive retrieval gate bypasses embedder/reranker on banter.
+      if (String((context.deps.env || process.env).MANA_SELF_RAG_GATE ?? "1") !== "0") {
+        const gate = shouldRetrieve({ text: transcript, mode });
+        if (!gate.retrieve) {
+          throw Object.assign(new Error(`retrieval skipped by Self-RAG gate (${gate.reason})`), {
+            retrievalSkipped: true,
+          });
+        }
       }
       try {
         const retrieverIndex = require("../tools/retriever-index");
@@ -786,7 +814,7 @@ async function buildAssistantReply(
     // speaks it as one clip (not streamed, or rewritten after streaming).
     const untag = (text) => {
       if (typeof text !== "string") return text;
-      const { text: clean, emotions } = context.stripEmotionTags(text);
+      const { text: clean, emotions } = context.stripEmotionTags(stripReplyToolMarkup(text));
       if (replyMeta) replyMeta.emotion = context.replyEmotion(emotions);
       return clean;
     };
@@ -877,13 +905,16 @@ async function buildAssistantReply(
     // a bare tag (the chunker cut it off as its own "sentence") only sets
     // the face for the next.
     let sentenceEmotion = null;
+    const streamedMarkup = { hidden: null };
     const wrappedOnSentence = onSentence
       ? async (tagged) => {
-          const { text: sentence, emotions } = context.stripEmotionTags(tagged);
+          const { text: sentence, emotions } = context.stripEmotionTags(stripReplyToolMarkup(tagged, streamedMarkup));
           if (emotions.length) sentenceEmotion = emotions[0];
           if (!sentence) return;
           fallbackAttempt?.markStarted();
+          const repeated = streamedSentences.at(-1) === sentence;
           streamedSentences.push(sentence);
+          if (repeated) return;
           await onSentence(sentence, sentenceEmotion);
         }
       : null;
@@ -966,7 +997,12 @@ async function buildAssistantReply(
           // #1158: files whose full path I write in my own chat message are
           // the ones her browser may upload (never ones she picks herself).
           if (userChat) context.browserAutomationPlugin.offerFilesFromMessage(transcript);
-          let mergedToolPolicy = await context.buildToolPolicy(context.activeToolPolicy, [
+          const deferredEnabled = String((context.deps.env || process.env).MANA_DEFERRED_TOOLS ?? "1") !== "0";
+          const corePrefixes = (mode === "coding" || mode === "developer") ? ["coding__", "session_goal__"] : ["session_goal__"];
+          const policyComposer = deferredEnabled && context.buildToolPolicy === require("./tool-source").buildToolPolicy
+            ? (base, srcs) => buildDeferredToolPolicy(base, srcs, { queryText: transcript, corePrefixes, enabled: true })
+            : context.buildToolPolicy;
+          let mergedToolPolicy = await policyComposer(context.activeToolPolicy, [
             context.activeMcpClientRegistry,
             context.createMemoryToolSource({
               acpMemoryStore: context.acpMemoryStore,
@@ -1020,6 +1056,34 @@ async function buildAssistantReply(
             // detection. No approvalGate/store needed -- see
             // ai/expression-tool-source.js's own header comment for why.
             context.createExpressionToolSource(),
+            ...(typeof context.createTaskStepsToolSource === "function"
+              ? [
+                  context.createTaskStepsToolSource({
+                    listTasks: context.listBackgroundTasks,
+                    // #1541: a live card for a background task, by id.
+                    onShowTask: (taskId) => {
+                      if (!replyMeta) return;
+                      replyMeta.taskWidgets = [...new Set([...(replyMeta.taskWidgets || []), taskId])];
+                      try {
+                        replyMeta.onTaskWidget?.(taskId);
+                      } catch (e) {}
+                    },
+                    onUpdate: (nextSteps) => {
+                      if (activityRun && typeof context.agentActivity?.setPlanSteps === "function") {
+                        context.agentActivity.setPlanSteps(activityRun, nextSteps);
+                      }
+                      if (replyMeta) {
+                        replyMeta.planSteps = nextSteps;
+                        if (typeof replyMeta.onTaskSteps === "function") {
+                          try {
+                            replyMeta.onTaskSteps(nextSteps);
+                          } catch (e) {}
+                        }
+                      }
+                    },
+                  }),
+                ]
+              : []),
             // #923/#925: speech words and mishearing fixes I ask for;
             // only words from this turn's own text (see the source).
             context.createSpeechToolSource({ speechVocabulary: context.speechVocabulary, userMessage: transcript }),
@@ -1046,7 +1110,7 @@ async function buildAssistantReply(
             // already backs the /editors/* admin routes, just stops short
             // of ever calling approveEditProposal.
             // #787: approvalGate enables coding__run_tests (asks first).
-            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit }),
+            context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit, includeAciTools: true }),
             ...(context.isPluginEnabled(context.browserAutomationPlugin, context.activePluginSettingsStore)
               ? [context.activeBrowserAutomationToolSource.forSession?.(sessionId) || context.activeBrowserAutomationToolSource]
               : []),
@@ -1126,6 +1190,22 @@ async function buildAssistantReply(
                     voice: replyMeta.voice === true,
                     snapshotStore: context.snapshotStore,
                   }),
+                  ...(typeof context.createDesktopControlToolSource === "function" &&
+                  context.desktopControlSession &&
+                  context.desktopControlDriver
+                    ? [
+                        context.createDesktopControlToolSource({
+                          sessionControl: context.desktopControlSession,
+                          sessionId,
+                          driver: context.desktopControlDriver,
+                          captureScreenshot: () => context.visionCaptureBridge?.requestCapture?.(),
+                          runVisionReply:
+                            context.deps.runVisionReply ||
+                            ((prompt, images, maxTokens) => context.llamaServerRuntime.runVisionReply(prompt, images, maxTokens)),
+                          isGaming: context.deps.isGaming || context.gamingWatch.isGaming,
+                        }),
+                      ]
+                    : []),
                 ]
               : []),
             // #907: "brief me".
@@ -1247,7 +1327,7 @@ async function buildAssistantReply(
           // #1318: each step's description/status/duration goes to the
           // activity record and, as a "tool" event, to the chat's step lines.
           const reportTool = (name, phase, extra) => {
-            if (!name || context.isExpressionToolName(name)) return;
+            if (!name || context.isExpressionToolName?.(name) || context.isTaskStepsToolName?.(name)) return;
             const step =
               phase === "start"
                 ? context.agentActivity.toolStarted(run, name, extra)
@@ -1493,7 +1573,10 @@ async function buildAssistantReply(
     const BACKUP_NOTICE = "My main model isn't answering, so I'm using my backup.";
     const fallbackConfig = replyMeta && !replyMeta.scheduled && !selectedChatModel?.remoteConfig && !selectedChatModel?.localOnly ? context.openAiFallbackConfig?.() : null;
     fallbackAttempt = (context.createChatAttempt || require('./chat-attempt').createChatAttempt)(fallbackConfig?.timeoutSeconds);
-    memoryExtraMessages.signal = fallbackAttempt.signal;
+    const turnSignal = replyMeta?.signal;
+    memoryExtraMessages.signal = turnSignal
+      ? AbortSignal.any([turnSignal, fallbackAttempt.signal])
+      : fallbackAttempt.signal;
     memoryExtraMessages.onReplyStarted = fallbackAttempt.markStarted;
     memoryExtraMessages.requireCancellable = [10, 30, 60].includes(fallbackConfig?.timeoutSeconds);
     let replyWithBackup;
@@ -1515,7 +1598,7 @@ async function buildAssistantReply(
           normalizedModelProfile,
           onSentence ? () => onSentence("Give me a second, I'm waking up.") : null,
           memoryExtraMessages.images,
-          { signal: fallbackAttempt.signal },
+          { signal: memoryExtraMessages.signal },
         );
         if (readyProfile !== normalizedModelProfile) {
           console.warn(`Mana: ${normalizedModelProfile} model unavailable, answering with ${readyProfile}`);
@@ -1524,7 +1607,12 @@ async function buildAssistantReply(
           usedBackup = true;
         }
       } catch (e) {
+        turnSignal?.throwIfAborted();
         if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
+        if (e?.code === 'RESOURCE_WAIT_TIMEOUT') {
+          e.message += ' Try a smaller installed chat model or free some memory, then retry.';
+          throw e;
+        }
         console.warn("llama-server still unavailable after waiting:", e && e.message ? e.message : e);
       }
     }
@@ -1551,7 +1639,7 @@ async function buildAssistantReply(
         return backupReply;
       } catch (e) {
         if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
-        fallbackAttempt.signal.throwIfAborted();
+        memoryExtraMessages.signal.throwIfAborted();
         console.warn("Backup model reply failed, falling back to llama-cli:", e && e.message ? e.message : e);
         return null;
       }
@@ -1562,6 +1650,7 @@ async function buildAssistantReply(
     let localError;
     try { reply = untag(await replyMaybeWithBestOfN(finalPrompt)); }
     catch (error) { localError = error; }
+    turnSignal?.throwIfAborted();
     if (localError?.code === 'LOCAL_CLEANUP_FAILED') throw localError;
     if (!(typeof reply === 'string' && reply.trim())) {
       if (fallbackConfig && !fallbackAttempt.started) {
@@ -1749,6 +1838,13 @@ async function buildAssistantReply(
             toolCalls: lastToolCalls,
             // #1337: the reply's step lines, for the chat when it's reopened.
             steps: activityRun ? context.agentActivity.steps(activityRun.id) : null,
+            planSteps:
+              replyMeta?.planSteps?.length
+                ? replyMeta.planSteps
+                : activityRun && typeof context.agentActivity?.planSteps === "function"
+                  ? context.agentActivity.planSteps(activityRun.id)
+                  : null,
+            taskWidgets: replyMeta?.taskWidgets,
             speaker: context.characterStore.active().name,
             answerModel: replyMeta?.answerModel,
             cloudFallback: replyMeta?.cloudFallback,

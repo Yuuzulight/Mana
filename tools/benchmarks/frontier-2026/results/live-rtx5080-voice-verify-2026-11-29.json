@@ -1,0 +1,84 @@
+{
+  "generatedAt": "2026-11-29T04:02:36.866Z",
+  "idleGpu": {
+    "usedMiB": 1944,
+    "freeMiB": 14036,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "endGpu": {
+    "usedMiB": 1928,
+    "freeMiB": 14052,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "llmResults": [],
+  "voiceResults": [
+    {
+      "id": "qwen3_tts_0.6b",
+      "ok": true,
+      "startupMs": 24608,
+      "peakUsedMiB": 4640,
+      "vramDeltaMiB": 2696,
+      "minFreeMiB": 11340,
+      "clips": [
+        {
+          "id": "en1",
+          "lang": "en",
+          "expectedText": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-4twYRB\\qwen3_tts_0.6b-en1.wav",
+          "synthMs": 1365,
+          "durationSec": 4.615,
+          "sampleRate": 24000,
+          "rtf": 0.296,
+          "transcript": "Good morning! All local tests passed and the GPU still has plenty of headroom.",
+          "wer": 0
+        },
+        {
+          "id": "en2",
+          "lang": "en",
+          "expectedText": "Wait a second, let me check that diff before we merge it into main.",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-4twYRB\\qwen3_tts_0.6b-en2.wav",
+          "synthMs": 2711,
+          "durationSec": 10.538,
+          "sampleRate": 24000,
+          "rtf": 0.257,
+          "transcript": "Wait a second! Let me check that diff before we merge it into main.",
+          "wer": 0
+        },
+        {
+          "id": "ja1",
+          "lang": "ja",
+          "expectedText": "おはよう、お姉ちゃん。今日のビルドもテストも全部通ったよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-4twYRB\\qwen3_tts_0.6b-ja1.wav",
+          "synthMs": 1235,
+          "durationSec": 4.308,
+          "sampleRate": 24000,
+          "rtf": 0.287,
+          "transcript": "おはようお姉ちゃん今日のビルドもテストも全部通ったよ",
+          "cer": 0
+        },
+        {
+          "id": "ja2",
+          "lang": "ja",
+          "expectedText": "ちょっと待ってね、今のコードをもう少しだけ確認してみるよ。",
+          "wavPath": "C:\\Users\\User\\AppData\\Local\\Temp\\mana-voice-shootout-4twYRB\\qwen3_tts_0.6b-ja2.wav",
+          "synthMs": 1320,
+          "durationSec": 4.846,
+          "sampleRate": 24000,
+          "rtf": 0.272,
+          "transcript": "ちょっと待ってね今のコードをもう少しだけ確認してみるよ",
+          "cer": 0
+        }
+      ],
+      "summary": {
+        "avgSynthMs": 1658,
+        "avgRtf": 0.278,
+        "meanEnWer": 0,
+        "meanJaCer": 0,
+        "passesWerGate": true,
+        "passesCerGate": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,333 @@
+export type InferenceBackend = "cuda" | "metal" | "rocm" | "vulkan" | "cpu";
+
+export interface GpuDeviceInfo {
+  name: string;
+  vendor: string;
+  vramTotalMb: number | null;
+  vramFreeMb: number | null;
+  unifiedMemory: boolean;
+  driver: string | null;
+  supportedBackends: InferenceBackend[];
+}
+
+export interface HardwareProfile {
+  os: string;
+  arch: string;
+  cpuBrand: string;
+  cpuCores: number;
+  ramTotalMb: number;
+  ramFreeMb: number;
+  gpus: GpuDeviceInfo[];
+  recommendedBackend: InferenceBackend;
+  availableBackends: InferenceBackend[];
+  recommendedGpuLayers: number;
+  recommendedModelTier: string;
+  diagnostics: string[];
+}
+
+export interface PlatformInfo {
+  os: string;
+  arch: string;
+  displayServer: string;
+  supportsTransparentWindows: boolean;
+  supportsClickThrough: boolean;
+  supportsGlobalWindowPosition: boolean;
+  webviewEngine: string;
+  limitationNotes: string[];
+}
+
+export interface ServiceRowStatus {
+  key: string;
+  label: string;
+  status: "starting" | "ready" | "unavailable" | "external" | "stopped";
+  detail?: string | null;
+}
+
+export interface BackendConnectionInfo {
+  baseUrl: string;
+  launcherKey: string;
+  isLocal: boolean;
+}
+
+export interface ManaSettings {
+  schemaVersion: number;
+  backendBaseUrl: string;
+  themePreset: string;
+  accentHex: string | null;
+  userName: string | null;
+  wakePrefilter: string | null;
+  wakeWordRequired: boolean;
+  echoCancellation: boolean;
+  silenceBufferMs: number | null;
+  vadThreshold: number | null;
+  localOnly: boolean;
+  noCheckIns: boolean;
+  bargeInMode: string;
+  voiceprintGate: string | null;
+  speakerThreshold: number | null;
+  activePresetId: string | null;
+  avatarClickThrough: boolean;
+  avatarLeft: number | null;
+  avatarTop: number | null;
+  hotkeys: Record<string, string>;
+  chatBubbles: boolean;
+  captions: boolean | null;
+  dictateAnywhere: boolean;
+  dictateKey: string | null;
+  dictateHoldThresholdMs: number | null;
+  avatarHidesWithChat: boolean;
+  showAvatar: boolean;
+  gamingModeDetection: boolean;
+  holdSpeechDuringAudio: boolean;
+  cameraSnapshots: boolean;
+  keepVoiceClips: boolean;
+  cameraSnapshotFolder: string | null;
+  desktopActionFolders: string[] | null;
+  addOnsAllowed: string[];
+  pinnedChats: string[];
+  seenChats: Record<string, string>;
+  chatsSeenSince: string | null;
+  avatarFraming: string;
+  overlayFraming: string;
+  overlayScale: number;
+  lastSessionId: string | null;
+  lastSessionAuto: boolean;
+  railTool: string | null;
+  railToolPinned: boolean;
+  railToolWidth: number | null;
+  settingsGroup: string;
+  firstRunWizardDismissed: boolean;
+  inferenceBackendOverride: string | null;
+  gpuLayersOverride: number | null;
+  audioInputDevice: string | null;
+  audioOutputDevice: string | null;
+  startOnLogin: boolean;
+  autoCheckUpdates: boolean;
+  activeAvatarSlug: string | null;
+}
+
+export interface InstalledAvatarInfo {
+  slug: string;
+  model3RelativePath: string;
+  model3Url: string;
+  previewImageUrl?: string | null;
+  hasPreset: boolean;
+}
+
+export interface Live2DStatus {
+  webCoreInstalled: boolean;
+  nativeCoreInstalled: boolean;
+  webCoreUrl: string | null;
+  avatars: InstalledAvatarInfo[];
+  activeAvatarSlug: string | null;
+}
+
+export interface AvatarImportResult {
+  success: boolean;
+  model3JsonPath: string | null;
+  avatarName: string | null;
+  presetWritten: boolean;
+  error: string | null;
+}
+
+export interface CubismCoreImportResult {
+  success: boolean;
+  corePath: string | null;
+  webCoreAvailable: boolean;
+  nativeCoreAvailable: boolean;
+  error: string | null;
+}
+
+export interface MigrationStatus {
+  v1Detected: boolean;
+  v1SettingsPath: string;
+  v2Migrated: boolean;
+  backupPath: string | null;
+  migratedAt: string | null;
+  hasAvatars: boolean;
+  hasModels: boolean;
+  hasNodeBotData: boolean;
+  notes: string[];
+}
+
+export interface MigrationResult {
+  success: boolean;
+  backupPath: string | null;
+  settingsMigrated: boolean;
+  adminTokenMigrated: boolean;
+  notes: string[];
+  error: string | null;
+}
+
+export interface AudioDevicesReport {
+  hostName: string;
+  inputs: string[];
+  outputs: string[];
+  defaultInput: string | null;
+  defaultOutput: string | null;
+  error: string | null;
+}
+
+export interface DiscoveredGguf {
+  name: string;
+  path: string;
+  sizeMb: number;
+  validGgufHeader: boolean;
+}
+
+export interface ModelCompatibility {
+  fileSizeMb: number;
+  estimatedVramMb: number;
+  fitsAccelerator: boolean;
+  recommendedNgl: number;
+  warning: string | null;
+}
+
+export interface UpdateCheckReport {
+  enabled: boolean;
+  updateAvailable: boolean;
+  version: string | null;
+  notes: string | null;
+  error: string | null;
+}
+
+export type AvatarStateName =
+  | "idle"
+  | "talking"
+  | "excited"
+  | "sad"
+  | "angry"
+  | "disgusted"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "done"
+  | "dreaming"
+  | "listening";
+
+export interface DetectedArtifact {
+  id: string;
+  language: string;
+  title: string;
+  content: string;
+  threadId: string;
+  versionIndex: number;
+  totalVersions: number;
+  sessionId?: string;
+  createdAt: string;
+}
+
+export interface ManaSessionSummary {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  turnCount?: number;
+  folder?: string | null;
+}
+
+export type TaskStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+
+export interface TaskChecklistStep {
+  title: string;
+  status: TaskStepStatus;
+}
+
+// #1541: one entry of GET /background-tasks (node-bot's
+// background-tasks-capability.js). progress and etaSeconds are only set where
+// the backend really measures them; steps is a checklist where it has one.
+export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed";
+
+export interface BackgroundTask {
+  id: string;
+  kind: string;
+  title: string;
+  status: BackgroundTaskStatus;
+  startedAt?: string;
+  endedAt?: string;
+  nextRunAt?: string;
+  progress?: { done: number; total: number; unit?: string };
+  etaSeconds?: number;
+  detail?: string;
+  currentAction?: string;
+  steps?: TaskChecklistStep[];
+  canCancel?: boolean;
+  sessionId?: string;
+}
+
+export interface ReplyStreamEvent {
+  type: string;
+  taskId?: string;
+  taskWidgets?: string[];
+  text?: string;
+  sentence?: string;
+  reply?: string;
+  sessionId?: string;
+  expression?: string;
+  step?: string;
+  steps?: TaskChecklistStep[];
+  planSteps?: TaskChecklistStep[];
+  description?: string;
+  label?: string;
+  name?: string;
+  phase?: string;
+  status?: string;
+  ok?: boolean;
+  error?: string;
+}
+
+export interface ChatTurn {
+  user: string;
+  assistant: string;
+  at?: string;
+  expression?: string;
+  versions?: string[];
+  activeVersion?: number;
+  steps?: { label?: string; description?: string; detail?: string; status?: string }[];
+  planSteps?: TaskChecklistStep[];
+  // #1541: background tasks she pinned as live cards in this reply.
+  taskWidgets?: string[];
+}
+
+export interface DoctorCheck {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  message: string;
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  summary: { pass: number; warn: number; fail: number };
+  checks: DoctorCheck[];
+}
+
+export interface BrowserAutomationActivity {
+  active: boolean;
+  url?: string;
+  title?: string;
+  screenshotDataUrl?: string;
+  steps?: string[];
+  blockedUrl?: string | null;
+  pages?: { source: string; url: string; title?: string }[];
+  manualControl?: boolean;
+  viewport?: { width: number; height: number };
+}
+
+export interface DesktopControlActionLog {
+  at: string;
+  app: string | null;
+  action: string;
+  status: string;
+  summary?: string;
+  reason?: string;
+}
+
+export interface DesktopControlStatus {
+  sessionId: string;
+  enabled: boolean;
+  paused: boolean;
+  pauseReason: string | null;
+  allowedApps: string[];
+  activeApp: string | null;
+  lastCursor: { x: number; y: number } | null;
+  recentActions: DesktopControlActionLog[];
+}

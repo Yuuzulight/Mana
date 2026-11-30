@@ -5,22 +5,17 @@ overlay — no VTube Studio required. She drives it herself: idle motions while
 waiting, lip sync from her own voice while speaking, and reaction motions
 based on the emotion of each reply.
 
-This doc covers the original `windows-launcher` implementation. The same
-driver has also been ported into `desktop-client` (the installer-packaged
-app) — `desktop-client/package.json`'s `fetch-live2d-core` / `fetch-sample-avatar`
-scripts and `avatar\model\` folder work the same way there. Everything below
-(tuning knobs, `mana-avatar.json`, env vars) applies to both.
+This doc covers the native launcher (`windows-native-launcher`). In an
+installed copy, the Setup Wizard (Tray > Maintenance > Setup wizard...) does
+steps 1 and 2 for you: it imports the Cubism Core and a Live2D avatar ZIP.
 
 ## Setup
 
-1. **Fetch the Live2D runtime** (one-time; it is proprietary and never
-   committed to the repo):
-
-   ```powershell
-   cd C:\ManaAI\Mana\windows-launcher
-   npm install
-   npm run fetch-live2d-core
-   ```
+1. **Add the Live2D Cubism Core** (one-time; it is proprietary and never
+   committed to the repo). Download Cubism SDK for Native from Live2D after
+   accepting their terms, then import the ZIP or `Live2DCubismCore.dll` in the
+   Setup Wizard, or copy the files by hand as described in
+   `windows-native-launcher\native\cubism-core\README.md`.
 
 2. **Add a model** — two options:
 
@@ -32,23 +27,23 @@ scripts and `avatar\model\` folder work the same way there. Everything below
      this repo:
 
      ```powershell
-     npm run fetch-sample-avatar
+     node windows-native-launcher\scripts\fetch-sample-avatar.js
      ```
 
      Live2D's download contains two rigs of Hiyori. The script keeps
      **Hiyori Pro** (the full rig: 70 parameters, more physics and motions,
-     arm poses) in `avatar\model\`, and moves the simplified **Hiyori Free**
-     to `avatar\test-models\`, where no launcher looks. The native launcher's
-     tests use it as a fixture.
+     arm poses) in `windows-native-launcher\assets\avatar\model\`, and moves
+     the simplified **Hiyori Free** to `assets\avatar\test-models\`, where the
+     launcher doesn't look. The launcher's tests use it as a fixture.
 
    - **Have your own model?** Copy the whole model folder (the one
      containing `*.model3.json`, `*.moc3`, textures, and motions) into:
 
      ```text
-     C:\ManaAI\Mana\windows-launcher\avatar\model\
+     C:\ManaAI\Mana\windows-native-launcher\assets\avatar\model\
      ```
 
-   Either way, both launchers (Electron and native) auto-detect the first
+   Either way, the launcher auto-detects the first
    `.model3.json` they find there, alphabetically by path, in any subfolder
    (`fetch-sample-avatar` skips itself entirely if one is already
    present, so it never clobbers a model you dropped in), or you can point
@@ -157,24 +152,13 @@ scripts and `avatar\model\` folder work the same way there. Everything below
 
 The model is fully drop-in:
 
-1. Delete the old folder under `windows-launcher\avatar\model\` and copy the
+1. Delete the old folder under `windows-native-launcher\assets\avatar\model\` and copy the
    new model folder in (keep exactly one model; with several, the
    alphabetically first `.model3.json` wins).
-2. Preview what Mana will do with it:
-
-   ```powershell
-   cd C:\ManaAI\Mana\windows-launcher
-   npm run check-live2d-model
-   ```
-
-   This prints the detected model, whether every file it references
-   (Moc/Textures/Physics/Expression/Motion files) actually exists on disk,
-   its motion groups, expressions, whether the lip-sync parameter exists,
-   and the state → motion/expression mapping. A missing Moc or Texture is
-   fatal (the avatar falls back to the sprite avatar at runtime); anything
-   else missing is just a warning -- that one feature won't work, the rest
-   of the model still loads.
-3. Restart the launcher.
+2. Start Mana and open **Show status** in the tray menu. It names the model
+   it loaded and lists any texture, expression, motion, pose or physics file
+   it had to skip. A model that can't load at all raises a tray notification
+   explaining why.
 
 Models whose motions/expressions are loose VTube Studio-style files (not
 registered in `model3.json`) are registered automatically.

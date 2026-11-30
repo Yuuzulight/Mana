@@ -24,13 +24,20 @@ function cooldownMs() {
   return (Number(process.env.MANA_SCREEN_INTENT_COOLDOWN_MINUTES) || DEFAULT_COOLDOWN_MINUTES) * 60 * 1000;
 }
 
-function createScreenIntents({ matchIntents, offer, isGaming = () => false, now = Date.now }) {
+function createScreenIntents({
+  matchIntents,
+  offer,
+  isGaming = () => false,
+  allowLowVramGaming = false,
+  now = Date.now,
+}) {
   // ponytail: in memory, so a restart can repeat a remark once; persist if that bites.
   const lastFired = new Map();
 
   // screen: { app, title, text, gaming }. Resolves to the intents offered.
   async function check({ app = "", title = "", text = "", gaming = false } = {}) {
-    if (gaming || isGaming() || isPrivateWindow({ app, title })) return [];
+    const activeGame = Boolean(gaming || isGaming());
+    if ((activeGame && !allowLowVramGaming) || isPrivateWindow({ app, title })) return [];
     const screen = [app, title, text].filter(Boolean).join("\n").trim();
     if (!screen) return [];
     const matched = await matchIntents(screen);

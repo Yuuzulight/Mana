@@ -130,6 +130,10 @@ test("textLooksLikeWikiQuestion detects wiki phrasing", () => {
 test("extractSearchQuery and extractWikiTerm strip the leading phrase", () => {
   assert.equal(extractSearchQuery("search for FFXIV patch notes"), "FFXIV patch notes");
   assert.equal(extractSearchQuery("look up the best chocobo food."), "the best chocobo food");
+  assert.equal(
+    extractSearchQuery("tell me about the weather in singapore today, search online for the information"),
+    "the weather in singapore today",
+  );
   assert.equal(extractWikiTerm("wikipedia for moogles"), "moogles");
 });
 

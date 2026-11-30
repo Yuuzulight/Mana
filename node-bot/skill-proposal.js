@@ -242,4 +242,25 @@ function createSkillProposalRunner(options = {}) {
   return { run };
 }
 
-module.exports = { createSkillProposalRunner, IDLE_SKILL_WRITE_ACTION };
+// Wave 1B #37: detect deterministic multi-step tool chains repeated >= minRepeats
+// times as candidates for cached local JS/Python skill script compilation.
+function detectCompilableWorkflow(toolTraces = [], { minRepeats = 3 } = {}) {
+  const counts = new Map();
+  for (const trace of Array.isArray(toolTraces) ? toolTraces : []) {
+    const steps = Array.isArray(trace?.steps) ? trace.steps : Array.isArray(trace) ? trace : [];
+    if (steps.length < 2) continue;
+    const signature = steps.map((s) => (typeof s === "string" ? s : s?.name)).filter(Boolean).join(" -> ");
+    if (!signature) continue;
+    counts.set(signature, (counts.get(signature) || 0) + 1);
+  }
+  const candidates = [];
+  for (const [signature, count] of counts.entries()) {
+    if (count >= minRepeats) {
+      candidates.push({ signature, count, steps: signature.split(" -> ") });
+    }
+  }
+  candidates.sort((a, b) => b.count - a.count || a.signature.localeCompare(b.signature));
+  return candidates;
+}
+
+module.exports = { createSkillProposalRunner, IDLE_SKILL_WRITE_ACTION, detectCompilableWorkflow };

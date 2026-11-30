@@ -1,13 +1,13 @@
-Quick start (Windows, legacy Electron path)
+Quick start (Windows, from source)
 
-This document describes the `windows-launcher` (Electron) setup as of June 18, 2026. `windows-launcher` is now kept only as a fallback -- `windows-native-launcher` is the primary, supported launcher; see [docs/native_launcher_plan.md](native_launcher_plan.md) for its build/run steps (`node-bot` setup below still applies either way).
+This document sets Mana up from a repo checkout with the native launcher (`windows-native-launcher`). The Electron launcher this guide used to describe was removed in #479; see [docs/legacy_launcher.md](legacy_launcher.md). For the launcher itself, see [docs/native_launcher_plan.md](native_launcher_plan.md).
 
 Architecture
-- `windows-launcher` runs the Electron UI.
-- The Electron main process starts `node-bot/server.js`.
+- `windows-native-launcher` is the tray app, chat window and avatar overlay.
+- The launcher starts `node-bot/server.js`.
 - `node-bot` calls local `whisper.cpp` and `llama.cpp` binaries.
 - `node-bot` can call local Kokoro ONNX, Fish Speech, or GPT-SoVITS TTS services to synthesize reply audio.
-- The renderer records short audio chunks in the browser, converts them to WAV, and uses the local backend for transcription and replies.
+- The launcher records audio, splits it into turns, and uses the local backend for transcription and replies.
 
 Project goal
 - This repository is for a local AI assistant running on your own machine.
@@ -63,8 +63,9 @@ Project goal
    - In PowerShell:
      - `cd C:\ManaAI\Mana\node-bot`
      - `npm install`
-     - `cd C:\ManaAI\Mana\windows-launcher`
-     - `npm install`
+     - `cd C:\ManaAI\Mana\windows-native-launcher`
+     - `powershell -File pack-folio.ps1`
+     - `dotnet build` (needs the .NET 10 SDK)
 
 4) Install the local TTS services
    - In PowerShell:
@@ -76,8 +77,8 @@ Project goal
 
 5) Start the launcher
    - In PowerShell:
-     - `cd C:\ManaAI\Mana\windows-launcher`
-     - `npm run start`
+     - `cd C:\ManaAI\Mana\windows-native-launcher`
+     - `dotnet run`
 
    The launcher starts `node-bot` automatically and will also try to start whichever launcher-managed TTS provider is configured (Kokoro or GPT-SoVITS; Fish Speech runs separately, see docs/fish_speech_tts.md).
 

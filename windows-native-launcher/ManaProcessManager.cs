@@ -170,6 +170,7 @@ internal sealed class ManaProcessManager : IDisposable
         backendTask = StartAndReport("backend", backendHealthUrl, () => Task.FromResult<Process?>(isBackendLocal ? StartBackend() : null));
         async Task<(Process? Process, bool Available)> StartFishSpeechIfUsedAsync()
         {
+            if (UsesHostedFishAudio()) return (null, false);
             // #1076: TTS_PROVIDER unset -- node-bot picks the voice, so wait
             // for its answer instead of guessing, and never start Fish next
             // to a backend that speaks through Kokoro. Its row then gets no
@@ -274,7 +275,7 @@ internal sealed class ManaProcessManager : IDisposable
     // as StartFishSpeech()'s own non-fatal degrade path.
     public async Task RestartFishSpeech()
     {
-        if (fishRestarting) return;
+        if (fishRestarting || UsesHostedFishAudio()) return;
         fishRestarting = true;
         try
         {
@@ -550,6 +551,10 @@ internal sealed class ManaProcessManager : IDisposable
     // relative to cwd) and takes no arguments of its own -- it hardcodes
     // `--compile` internally before handing off to the vendored
     // api_server.py.
+    private static bool UsesHostedFishAudio() =>
+        Uri.TryCreate(Environment.GetEnvironmentVariable("FISH_TTS_URL"), UriKind.Absolute, out var url)
+        && url.Scheme == Uri.UriSchemeHttps && url.Host == "api.fish.audio" && url.IsDefaultPort;
+
     private Process? StartFishSpeech()
     {
         var fishDir = Path.Combine(RootDirectory, "tools", "fish-speech");
@@ -843,7 +848,7 @@ internal sealed class ManaProcessManager : IDisposable
         var whisperDir = Path.Combine(RootDirectory, "tools", "whisper");
         var startInfo = new ProcessStartInfo
         {
-            FileName = "node",
+            FileName = ManaPaths.NodeExecutablePath(RootDirectory),
             Arguments = Quote(nodeServer),
             WorkingDirectory = nodeBotDir,
             UseShellExecute = false,
@@ -851,6 +856,23 @@ internal sealed class ManaProcessManager : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+
+        var userDataOverride = Environment.GetEnvironmentVariable(ManaPaths.UserDataDirVar);
+        if (ManaPaths.IsInstalledLayout(RootDirectory) || !string.IsNullOrWhiteSpace(userDataOverride))
+        {
+            var userDataRoot = ManaPaths.UserDataDirectory(RootDirectory, userDataOverride);
+            foreach (var (key, value) in ManaPaths.BuildBackendDataDirEnv(userDataRoot))
+            {
+                if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(key)))
+                {
+                    startInfo.Environment[key] = value;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ManaPaths.EnvFileVar)))
+            {
+                startInfo.Environment[ManaPaths.EnvFileVar] = ManaPaths.EnvFilePath(RootDirectory, userDataOverride);
+            }
+        }
 
         startInfo.Environment["WHISPER_BIN"] =
             Environment.GetEnvironmentVariable("WHISPER_BIN") ??
@@ -896,10 +918,11 @@ internal sealed class ManaProcessManager : IDisposable
         }
 
         // The same lines as Settings > Logs, also on disk; the last run's as
-        // backend.prev.log. Under node-bot\data (never the launcher's own
-        // folder, which an update renames). Once node has started, so a
-        // failed start never creates folders; before reading its output.
-        BackendLog.StartFile(Path.Combine(nodeBotDir, "data", "logs", "backend.log"));
+        // backend.prev.log. Stored under %LOCALAPPDATA%\Mana\logs when installed,
+        // or node-bot\data\logs in repo checkouts (never the app install dir,
+        // which updates swap/rename). Once node has started, so a failed start
+        // never creates folders; before reading its output.
+        BackendLog.StartFile(ManaPaths.BackendLogPath(RootDirectory));
 
         void OnLine(object? sender, DataReceivedEventArgs e)
         {

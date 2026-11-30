@@ -6,7 +6,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const test = require('node:test');
-const { download } = require('../../desktop-client/scripts/prepare-portable-python');
+const { download } = require('../../scripts/prepare-portable-python');
 
 test('bundle downloads follow redirects without opening an incomplete output file', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-runtime-download-'));

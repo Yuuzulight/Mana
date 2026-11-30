@@ -1,5 +1,5 @@
 # Registers node-bot as a genuine Windows service via NSSM, so it starts on
-# boot and restarts on crash instead of only running while windows-launcher
+# boot and restarts on crash instead of only running while the launcher
 # happens to be open. See README.md in this folder for the reasoning and
 # the ADMIN_TOKEN a launcher needs to use it.
 #
@@ -41,7 +41,7 @@ nssm set $ServiceName AppRestartDelay 3000
 nssm set $ServiceName AppStdout (Join-Path $LogDir "service-stdout.log")
 nssm set $ServiceName AppStderr (Join-Path $LogDir "service-stderr.log")
 
-# Same defaults windows-launcher's main.js passes when it spawns node-bot
+# Same defaults the launcher passes when it spawns node-bot
 # itself (startWindowsServices()) -- replicated explicitly here since a
 # standalone `node server.js` doesn't get them for free. USE_EMBEDDINGS is
 # the one that actually matters: node-bot's own default is OFF

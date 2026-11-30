@@ -832,14 +832,43 @@ function createModelManagement(options = {}) {
   };
 }
 
+const {
+  computeExactVramBudget,
+  planQuantMixForBudget,
+  dryRunQuantize,
+} = require("./utils/exact-vram-quant-profiler");
+
+function validateStateVramBudget({
+  modelFootprintMb,
+  state = "state1b",
+  totalVramMb = 16303,
+  reserveHeadroomMb = 1536,
+  kvCacheMb,
+} = {}) {
+  const budget = computeExactVramBudget({ totalVramMb, state, reserveHeadroomMb, kvCacheMb });
+  const projectedTotalMb = budget.nonWeightMb + Math.round((Number(modelFootprintMb) || 0) * 1.05);
+  const freeMb = totalVramMb - projectedTotalMb;
+  return {
+    ...budget,
+    modelFootprintMb: Number(modelFootprintMb) || 0,
+    projectedTotalMb,
+    freeMb,
+    withinBudget: projectedTotalMb <= budget.maxAllowedTotalMb && freeMb >= 1024,
+  };
+}
+
 module.exports = {
+  computeExactVramBudget,
   createModelManagement,
   detectGpu,
   detectGpuVramMb,
   detectGpuVramUsageMb,
   detectSystemMemoryMb,
+  dryRunQuantize,
   estimateModelFit,
   FISH_VRAM_MB,
   getGpu,
+  planQuantMixForBudget,
   recommendModelProfile,
+  validateStateVramBudget,
 };

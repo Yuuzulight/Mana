@@ -1135,7 +1135,9 @@ async function runDoctorChecksAsync(options = {}) {
 }
 
 if (require.main === module) {
-  runDoctorChecksAsync({ plainTextSecrets: require("./load-env").plainTextSecretKeys(), selfWorkSandbox: {} })
+  const { loadEnvFile, plainTextSecretKeys } = require("./load-env");
+  loadEnvFile();
+  runDoctorChecksAsync({ plainTextSecrets: plainTextSecretKeys(), selfWorkSandbox: {} })
     .then((result) => {
       process.stdout.write(`${JSON.stringify(result, null, 2)}${os.EOL}`);
       process.exitCode = result.ok ? 0 : 1;

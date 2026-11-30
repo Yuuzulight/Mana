@@ -7,6 +7,6 @@
 # Specific owners for major areas
 /node-bot/          @Yuuzulight
 /desktop-client/    @Yuuzulight
-/windows-launcher/  @Yuuzulight
+/windows-native-launcher/  @Yuuzulight
 /sprites/           @Yuuzulight
 /docs/              @Yuuzulight

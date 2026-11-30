@@ -10,7 +10,7 @@ const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-helper-gate-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   fs.mkdirSync(path.join(root, 'bundle'));
   const exe = path.join(root, 'bundle', 'node.exe');
   fs.copyFileSync(process.execPath, exe);
@@ -88,7 +88,7 @@ test('publisher waits for active sandbox scripts before replacing the helper', {
   const native = require('../tools/native-execution');
   const { HELPER_PATH } = require('../tools/analysis-sandbox');
   const source = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-helper-publish-'));
-  t.after(() => fs.rmSync(source, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(source, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   fs.writeFileSync(path.join(source, 'wait.js'), "console.log('ready'); const timer=setInterval(()=>{if(require('node:fs').existsSync('release')) clearInterval(timer);},100);");
   const prepared = native.prepareTestExecution('node wait.js', source, 'standard');
   const child = native.launchNativeProcess(prepared.work, prepared.request);

@@ -54,7 +54,7 @@ internal sealed class CaptionOverlayForm : Form
 
     // Left-aligned (the bar is sized to the whole text) so a word appearing
     // never moves the ones before it.
-    private static readonly StringFormat Layout = new() { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near };
+    private static readonly new StringFormat Layout = new() { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Near };
     private static readonly Regex SentenceEnd = new(@"(?<=[.!?。！？…])\s+|\n+", RegexOptions.Compiled);
     private static readonly (int X, int Y)[] HaloOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)];
 
@@ -384,7 +384,7 @@ internal sealed class CaptionOverlayForm : Form
 
     private static string Joined(string previous, string current) => previous.Length > 0 ? $"{previous} {current}" : current;
 
-    private string Shown() =>
+    private new string Shown() =>
         Joined(previous, RevealedWords(current, Environment.TickCount64 - currentStart, currentMs));
 
     // Entrance animation, hover fade, and the hover poll. Stops itself once

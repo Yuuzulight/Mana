@@ -8,7 +8,9 @@ const {
   DEFAULT_MAX_PROMPT_CHARS,
 } = require("./document-extract");
 
-const DOCS_DIR = path.join(__dirname, "..", "..", "node-bot", "data", "documents");
+const DOCS_DIR = process.env.MANA_USER_DATA_DIR
+  ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "documents")
+  : path.join(__dirname, "..", "..", "node-bot", "data", "documents");
 const MAX_PDF_BYTES = 25 * 1024 * 1024; // 25MB local-file ceiling
 const MAX_INGEST_CHARS = 20000; // matches retriever-index.js's per-file cap
 

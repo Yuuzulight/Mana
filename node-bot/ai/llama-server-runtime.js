@@ -64,22 +64,64 @@ const CONTEXT_SWITCH_WAIT_MS = 2 * 60 * 1000;
 const TOOL_CALL_UNPARSED_NOTE =
   "Your last tool call couldn't be parsed: its arguments were cut off or weren't valid JSON. Make the call again with shorter arguments (for a code change, replace only the lines that change).";
 
-// #621: whether a tool call's arguments can run: they parse to a JSON
-// object with every parameter its schema requires. Calls read from text
-// (#1263) and native tool_calls both go through this, so neither runs with
-// {} in place of arguments that didn't parse. No arguments at all is {}.
+// #621 & Wave 1B #35 (ToolACE / Agent-FLAN Negative Rejection):
+// Whether a tool call's arguments can run: they parse to a JSON object with
+// every required parameter present, matching schema types/enums, and rejecting
+// unexpected fields when additionalProperties is false.
+function matchesSchemaType(val, expected) {
+  if (!expected) return true;
+  if (Array.isArray(expected)) return expected.some((t) => matchesSchemaType(val, t));
+  if (expected === "string") return typeof val === "string";
+  if (expected === "number") return typeof val === "number" && Number.isFinite(val);
+  if (expected === "integer") return typeof val === "number" && Number.isInteger(val);
+  if (expected === "boolean") return typeof val === "boolean";
+  if (expected === "array") return Array.isArray(val);
+  if (expected === "object") return Boolean(val) && typeof val === "object" && !Array.isArray(val);
+  if (expected === "null") return val === null;
+  return true;
+}
+
 function checkToolCallArgs(raw, parameters) {
   let args = raw ?? {};
   if (typeof args === "string") {
     try {
       args = args.trim() ? JSON.parse(args) : {};
     } catch (e) {
-      return { problem: "weren't valid JSON", missing: [] };
+      return { problem: "weren't valid JSON", missing: [], invalid: [] };
     }
   }
-  if (!args || typeof args !== "object" || Array.isArray(args)) return { problem: "weren't a JSON object", missing: [] };
-  const missing = ((parameters && parameters.required) || []).filter((key) => !(key in args));
-  return { args, missing };
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return { problem: "weren't a JSON object", missing: [], invalid: [] };
+  }
+  const required = (parameters && parameters.required) || [];
+  const props = (parameters && parameters.properties) || {};
+  const missing = required.filter((key) => !(key in args) || args[key] === undefined || args[key] === null);
+  const invalid = [];
+
+  for (const [key, val] of Object.entries(args)) {
+    const spec = props[key];
+    if (!spec) {
+      if (parameters && parameters.additionalProperties === false) {
+        invalid.push(`${key}: unexpected parameter`);
+      }
+      continue;
+    }
+    if (val === undefined || val === null) continue;
+    if (spec.type && !matchesSchemaType(val, spec.type)) {
+      invalid.push(`${key}: expected ${spec.type}, got ${Array.isArray(val) ? "array" : typeof val}`);
+      continue;
+    }
+    if (spec.type === "string" && required.includes(key) && !String(val).trim()) {
+      invalid.push(`${key}: required string cannot be empty`);
+      continue;
+    }
+    if (Array.isArray(spec.enum) && !spec.enum.includes(val)) {
+      invalid.push(`${key}: must be one of [${spec.enum.join(", ")}]`);
+    }
+  }
+
+  const problem = invalid.length ? `had invalid parameter(s): ${invalid.join("; ")}` : undefined;
+  return { args, missing, invalid, ...(problem ? { problem } : {}) };
 }
 
 // "saved" when a memory__remember call wrote (or was approved), "pending"
@@ -149,7 +191,7 @@ function createLlamaServerRuntime(options = {}) {
     const request = resourceContext.getStore() || {};
     const lease = await resourceCoordinator.acquire({ owner: request.background ? 'Self-work inference' : 'Chat model operation',
       background: !!request.background, cancelled: request.cancelled, onWait: request.onWait, signal: request.signal,
-      exclusive: 'chat-model', estimate: { cpu } });
+      exclusive: 'chat-model', estimate: { cpu }, timeoutMs: request.background ? 1000 : 5000 });
     let transferred = false;
     const finish = () => {
       state.resourceExecuting -= 1;
@@ -709,4 +751,4 @@ function createLlamaServerRuntime(options = {}) {
   };
 }
 
-module.exports = { createLlamaServerRuntime, withLocalTimeouts };
+module.exports = { createLlamaServerRuntime, withLocalTimeouts, checkToolCallArgs, matchesSchemaType };

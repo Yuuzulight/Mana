@@ -152,6 +152,21 @@ test("executeTool runs the real session action once the approval gate always-all
   assert.equal(approvalGate.listPending().length, 0);
 });
 
+test("a Browser-panel annotation is pinned into the next agent result once", async () => {
+  const approvalGate = createApprovalGate({ dataDir: createTempDir() });
+  const { source } = createSource({ approvalGate });
+  await source.executeTool("browser_automation__navigate", { url: "https://example.com" }).catch(() => {});
+  const [pending] = approvalGate.listPending();
+  await approvalGate.decide(pending.id, "always-allow");
+
+  source.activityLog.recordAnnotation({ selector: "#continue", role: "button", name: "Continue", markup: "<button>Continue</button>" });
+  const first = await source.executeTool("browser_automation__snapshot", {});
+  assert.match(first, /User pinned an element from the Browser panel/);
+  assert.match(first, /selector=#continue/);
+  const second = await source.executeTool("browser_automation__snapshot", {});
+  assert.doesNotMatch(second, /User pinned an element from the Browser panel/);
+});
+
 // Issue #418: the human-facing activity feed, entirely separate from what
 // executeTool returns to the model.
 test("executeTool records a successful action and its screenshot in the activity log", async () => {
@@ -370,6 +385,15 @@ test("#1139: landing on a password page flags it for the user, with a note outsi
   await source.executeTool("browser_automation__type", { ref: "e2", text: "x" }).catch(() => {});
   await answerSite(source, "always-allow");
   await assert.rejects(() => source.executeTool("browser_automation__type", { ref: "e2", text: "hunter2" }), /so it's the user's to do/);
+});
+
+test("Folio navigation refusal requests handoff for the rejected destination", async () => {
+  const requests = [];
+  const page = createFakePage();
+  page.goto = async () => { throw Object.assign(new Error("Folio refused navigation"), { code: "policy_refused" }); };
+  const source = await approvedSource(undefined, { page, requestHandOver: (reason, _deps, url) => requests.push([reason, url]) });
+  await assert.rejects(source.executeTool("browser_automation__navigate", { url: "https://example.test/login" }), /Folio refused navigation/);
+  assert.deepEqual(requests, [["Arcana cannot open this destination under its navigation policy.", "https://example.test/login"]]);
 });
 
 test("#1154: the first click on a site asks; reading doesn't, and allow once lets one action through", async () => {

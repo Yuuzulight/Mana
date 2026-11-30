@@ -69,6 +69,9 @@ const BUILTIN_TIERS = {
   vision__camera: "read", // #912: behind its own off-by-default toggle in the launcher
   vision__save_snapshot: "write", // #962: writes a photo to disk, only when I ask
   expression__set: "read",
+  expression__play_motion: "read",
+  task_steps__update: "read",
+  task_steps__show_task: "read", // #1541: only pins a card in the chat
   session_goal__finish: "read",
   deep_thinking__set: "read",
   // #923: only Mana's own speech word list, and only words from my own
@@ -109,6 +112,13 @@ const BUILTIN_TIERS = {
   desktop__media: "low",
   desktop__set_volume: "low",
   desktop__open_app: "low",
+  desktop_control__read_screen: "read",
+  desktop_control__move: "write",
+  desktop_control__click: "write",
+  desktop_control__type: "write",
+  desktop_control__key: "write",
+  desktop_control__scroll: "write",
+  desktop_control__drag: "write",
   // #907: no arguments; searches only the topics and games I set in Settings.
   briefing__now: "read",
   // #1190 (ai/git-tool-source.js): git and GitHub reads in allowed repos

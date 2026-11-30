@@ -1,0 +1,73 @@
+{
+  "generatedAt": "2026-11-29T04:07:58.968Z",
+  "idleGpu": {
+    "usedMiB": 2189,
+    "freeMiB": 13791,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "endGpu": {
+    "usedMiB": 2086,
+    "freeMiB": 13893,
+    "totalMiB": 16303,
+    "available": true
+  },
+  "results": [
+    {
+      "label": "resident_qwen35_9b_heretic_v2",
+      "ok": true,
+      "model": "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+      "loadMs": 5851,
+      "wallMs": 1644,
+      "peakUsedMiB": 7720,
+      "vramDeltaMiB": 5537,
+      "minFreeMiB": 8260,
+      "promptTokens": 57,
+      "promptMs": 866.1,
+      "predictedTokens": 83,
+      "genTokPerSec": 120.4
+    },
+    {
+      "label": "resident_qwen35_9b_base",
+      "ok": true,
+      "model": "Qwen3.5-9B-Q4_K_M.gguf",
+      "loadMs": 6623,
+      "wallMs": 1187,
+      "peakUsedMiB": 7904,
+      "vramDeltaMiB": 5658,
+      "minFreeMiB": 8076,
+      "promptTokens": 57,
+      "promptMs": 283.1,
+      "predictedTokens": 101,
+      "genTokPerSec": 120
+    },
+    {
+      "label": "coder_7b_mana_imat_ngram",
+      "ok": true,
+      "model": "qwen2.5-coder-7b-instruct-mana-imat-Q4_K_M.gguf",
+      "loadMs": 4483,
+      "wallMs": 685,
+      "peakUsedMiB": 6934,
+      "vramDeltaMiB": 4832,
+      "minFreeMiB": 9046,
+      "promptTokens": 54,
+      "promptMs": 125.4,
+      "predictedTokens": 74,
+      "genTokPerSec": 149.7
+    },
+    {
+      "label": "coder_14b_q4km_ngram",
+      "ok": true,
+      "model": "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+      "loadMs": 6298,
+      "wallMs": 1029,
+      "peakUsedMiB": 11498,
+      "vramDeltaMiB": 9412,
+      "minFreeMiB": 4482,
+      "promptTokens": 54,
+      "promptMs": 113.9,
+      "predictedTokens": 67,
+      "genTokPerSec": 77.6
+    }
+  ]
+}

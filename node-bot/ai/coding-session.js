@@ -1,3 +1,5 @@
+const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
+
 // Issue #1343 Phase 3: Tri-mode multi-LoRA & on-demand engineering session manager.
 // Maintains sticky coding mode across conversation turns, prevents regex profile ping-pong,
 // masks model load latency via spoken phrases, and enforces strict gaming VRAM guards.
@@ -176,4 +178,5 @@ module.exports = {
   isExitCommand,
   isEnterCommand,
   getMaskingPhrase,
+  sanitizeCodingContext: sanitizeCodingPrompt,
 };

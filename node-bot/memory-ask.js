@@ -12,14 +12,18 @@ const MAX_TEXT_CHARS = 500;
 
 const liveFacts = (store) => store.listFacts().filter((f) => f.status === "active" || f.status === "pending");
 
-function buildPrompt(facts, request) {
+function buildPrompt(facts, request, rawExcerpts = []) {
   const known = facts.length
     ? facts.map((f) => `- ${f.key}: ${f.text} [${f.category || "other"}]`).join("\n")
     : "(nothing yet)";
+  const rawBlock = Array.isArray(rawExcerpts) && rawExcerpts.length
+    ? ["", "Relevant raw conversation excerpts:", ...rawExcerpts.slice(0, 3).map((e) => `- ${String(e.text || e).replace(/\s+/g, " ").slice(0, 260)}`)]
+    : [];
   return [
     "You help the user edit what Mana, their desktop companion, remembers about them.",
     "What she remembers now, one fact per line as key: text [category]:",
     known,
+    ...rawBlock,
     "",
     `The user says: ${JSON.stringify(request)}`,
     "",
@@ -73,11 +77,23 @@ function cleanChanges(changes, facts) {
 
 // runModel(prompt, maxTokens) -> reply text, or null when no model is
 // loaded. Returns {reply, changes}, or {error, status}.
-async function askMemory({ store, runModel, request }) {
+async function askMemory({ store, searchIndex = null, runModel, request }) {
   const said = String(request || "").trim().slice(0, MAX_REQUEST_CHARS);
   if (!said) return { status: 400, error: "Tell her what to remember or change first" };
   const facts = liveFacts(store);
-  const reply = runModel ? await runModel(buildPrompt(facts, said), 500) : null;
+  let rawExcerpts = [];
+  if (searchIndex) {
+    try {
+      const words = said.toLowerCase().match(/[a-z0-9_]{3,}/g) || [];
+      if (words.length) {
+        const ftsQuery = words.slice(0, 6).map((w) => `"${w}"`).join(" OR ");
+        rawExcerpts = typeof searchIndex.hybridSearch === "function"
+          ? searchIndex.hybridSearch({ query: ftsQuery, limit: 3 })
+          : searchIndex.search({ query: ftsQuery, limit: 3 });
+      }
+    } catch {}
+  }
+  const reply = runModel ? await runModel(buildPrompt(facts, said, rawExcerpts), 500) : null;
   if (reply == null) return { status: 503, error: "Her model isn't loaded right now. Try again in a moment." };
   const answer = parseAnswer(reply);
   if (!answer) return { status: 422, error: "She couldn't work out a change from that. Try saying it another way." };

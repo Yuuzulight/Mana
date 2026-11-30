@@ -244,6 +244,82 @@ function wantsThinkHarder(prompt) {
   return /\bthink (harder|carefully|it through)\b/.test(String(prompt || "").toLowerCase());
 }
 
+// Wave 1B #49: Muse Ember Intelligence-per-Dollar Routing.
+function scoreTaskComplexity({ text = "", mode = "everyday", toolCount = 0, estimatedTokens = 0, isGaming = false } = {}) {
+  let score = 0.2;
+  const s = String(text || "");
+  if (mode === "coding" || mode === "developer") score += 0.3;
+  if (/\b(architect|refactor|migrate|multi-file|debug|race condition|proof|theorem|benchmark)\b/i.test(s)) score += 0.25;
+  if (toolCount >= 4) score += 0.15;
+  if (estimatedTokens >= 8000) score += 0.15;
+  if (s.length < 80 && !/\b(code|fix|bug|error|test)\b/i.test(s)) score -= 0.1;
+  return {
+    score: Math.max(0, Math.min(1, Math.round(score * 100) / 100)),
+    isGaming: Boolean(isGaming),
+  };
+}
+
+function selectCostOptimalTier({
+  complexity = 0.3,
+  spendingSummary = null,
+  dailyBudgetUsd = 2.0,
+  localOnly = true,
+  isGaming = false,
+  localFailed = false,
+  availableModels = {},
+} = {}) {
+  const score = typeof complexity === "number" ? complexity : Number(complexity?.score ?? 0.3);
+  if (isGaming) {
+    return {
+      tier: "local:gaming-4b",
+      model: availableModels.gaming || "Qwen3.5-4B-IQ4_XS.gguf",
+      costUsdPer1M: 0,
+      reason: "state3_gaming_guard",
+    };
+  }
+  if (score < 0.5 || localOnly || (!localFailed && score < 0.85)) {
+    const useCoder = score >= 0.5 && (availableModels.coder || true);
+    return useCoder
+      ? {
+          tier: "local:coder-14b",
+          model: availableModels.coder || "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+          costUsdPer1M: 0,
+          reason: localOnly ? "local_only_coding" : "free_local_coder",
+        }
+      : {
+          tier: "local:resident-9b",
+          model: availableModels.resident || "Qwen3.5-9B-heretic-v2-Q4_K_M.gguf",
+          costUsdPer1M: 0,
+          reason: "free_local_resident",
+        };
+  }
+
+  const spentToday = Number(spendingSummary?.today?.usd ?? 0);
+  const remaining = Math.max(0, Number(dailyBudgetUsd) - spentToday);
+  if (remaining <= 0.01) {
+    return {
+      tier: "local:coder-14b",
+      model: availableModels.coder || "Qwen2.5-Coder-14B-Instruct-Q4_K_M.gguf",
+      costUsdPer1M: 0,
+      reason: "daily_budget_exhausted",
+    };
+  }
+  if (!localFailed || score < 0.9 || remaining < 0.25) {
+    return {
+      tier: "remote:deepseek-flash",
+      model: "deepseek-flash",
+      costUsdPer1M: 0.15,
+      reason: "cheapest_frontier_escalation",
+    };
+  }
+  return {
+    tier: "remote:deepseek-v4-pro",
+    model: "deepseek-v4-pro",
+    costUsdPer1M: 0.66,
+    reason: "frontier_pro_escalation",
+  };
+}
+
 module.exports = {
   DEFAULT_LLAMA_MODEL,
   LLAMA_MODEL_PROFILES,
@@ -254,6 +330,8 @@ module.exports = {
   isLocalOrPrivateHost,
   normalizeLlamaModelProfile,
   pickPreferredLlamaModel,
+  scoreTaskComplexity,
+  selectCostOptimalTier,
   selectLlamaModelProfileForPrompt,
   shouldUseRemoteAi,
   wantsThinkHarder,

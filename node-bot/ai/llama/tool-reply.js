@@ -1,3 +1,4 @@
+const { compactToolResult } = require("../tool-context-guard");
 const CONNECTION_RESET = new Set(["ECONNRESET", "UND_ERR_SOCKET"]);
 
 function createToolReply(context) {
@@ -156,13 +157,18 @@ async function runToolAwareReply(
       return context.withModelOperation ? context.withModelOperation(generate, Math.max(1, Number(context.threads) || 1)) : generate();
     }
 
-    // #1214: all but the last few tool results, cut to their first lines.
+    // #1214 & Wave 1B #38: compact older verbose tool results into bounded
+    // structured working-state cards while preserving the #1214 trimmed header.
     const trimmed = new context.WeakSet();
     function trimOldToolResults() {
       const results = messages.filter((m) => m.role === "tool");
       for (const m of results.slice(0, -context.KEEP_RECENT_TOOL_RESULTS)) {
         if (trimmed.has(m) || String(m.content).length <= 400) continue;
-        m.content = `${String(m.content).slice(0, 200)}\n...[older result trimmed to save room; call the tool again if you need it]`;
+        const compacted = compactToolResult(m.name || "tool", m.content, { maxChars: 600 });
+        const stateTag = compacted.compacted && compacted.summary
+          ? ` | state=${JSON.stringify(compacted.summary).slice(0, 360)}`
+          : "";
+        m.content = `${String(m.content).slice(0, 200)}\n...[older result trimmed to save room; call the tool again if you need it${stateTag}]`;
         trimmed.add(m);
       }
     }

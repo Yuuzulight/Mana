@@ -34,6 +34,9 @@ internal sealed class LipSyncDriver
     // Q6: mana-avatar.json mouthMaxOpen -- the cap on how wide she opens.
     public float MouthMaxOpen { get; set; } = 1f;
 
+    // Wave 3C #73: optional CPU ONNX / neural vowel deformer provider.
+    public NeuralVisemeProvider? NeuralVisemes { get; set; }
+
     // Matches SamplesReadHandler's shape -- pass this directly as
     // AudioPlayer's onSamplesPlayed.
     public void OnSamplesPlayed(ReadOnlySpan<float> samples, int sampleRate)
@@ -68,6 +71,14 @@ internal sealed class LipSyncDriver
 
     private void AnalyzeWindow(float[] window, int sampleRate)
     {
+        if (NeuralVisemes is { } neural)
+        {
+            var weights = neural.PredictFromSpectrum(window, sampleRate, MouthGain, MouthMaxOpen);
+            mouthOpen = weights.MouthOpen;
+            mouthForm = weights.MouthForm;
+            return;
+        }
+
         double sumSquares = 0;
         foreach (var sample in window)
         {

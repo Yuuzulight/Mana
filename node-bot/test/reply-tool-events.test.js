@@ -2,14 +2,22 @@
 // replyMeta.onToolCall (relayed by /reply/stream so the native avatar can
 // show she's working) -- except expression__set, which is her face, not work.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 
+const { createApprovalGate } = require("../approval-gate");
 const { createApp } = require("../server");
 
 test("tool-aware replies report tool start/end via replyMeta.onToolCall, skipping expression tools", async () => {
   process.env.MANA_TOOL_CALLING_ENABLED = "1";
+  const prevApprovalEnv = process.env.MANA_TOOL_APPROVAL;
+  delete process.env.MANA_TOOL_APPROVAL;
+  const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-reply-tool-events-"));
   try {
     const app = createApp({
+      approvalGate: createApprovalGate({ dataDir: gateDir }),
       llamaServerRuntime: { isEnabled: () => true },
       runToolAwareReply: async (prompt, toolPolicy) => {
         await Promise.resolve(toolPolicy.executeTool("expression__set", { name: "smile" })).catch(() => {});
@@ -36,5 +44,7 @@ test("tool-aware replies report tool start/end via replyMeta.onToolCall, skippin
     assert.equal(events[0].description, "No such tool");
   } finally {
     delete process.env.MANA_TOOL_CALLING_ENABLED;
+    if (prevApprovalEnv !== undefined) process.env.MANA_TOOL_APPROVAL = prevApprovalEnv;
+    fs.rmSync(gateDir, { recursive: true, force: true });
   }
 });

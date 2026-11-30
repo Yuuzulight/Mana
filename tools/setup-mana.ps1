@@ -1,6 +1,6 @@
 ﻿<#
 Automates the safely-automatable parts of Mana's first-time setup:
-  - installs npm dependencies for node-bot, windows-launcher, desktop-client
+  - installs npm dependencies for node-bot and desktop-client
   - creates node-bot\.env from .env.sample (never overwrites an existing one)
   - scaffolds the directories whisper.cpp/llama.cpp binaries and models go in
   - runs node-bot's doctor.js at the end to report what's configured
@@ -82,7 +82,7 @@ if ($obsidianInstalled) {
 # --- npm install ----------------------------------------------------------
 if (-not $SkipInstall) {
   Write-Step "Installing npm dependencies"
-  $npmProjects = @("node-bot", "windows-launcher", "desktop-client")
+  $npmProjects = @("node-bot", "desktop-client")
   foreach ($project in $npmProjects) {
     $projectPath = Join-Path $repoRoot $project
     if (-not (Test-Path (Join-Path $projectPath "package.json"))) {
@@ -180,12 +180,13 @@ rather than auto-downloaded by this script:
      - Web search/wiki access: tools\setup-searxng.ps1
      - GPT-SoVITS trial voice: tools\setup-gpt-sovits.ps1
      - Vision (screen description): docs\vision_setup.md
-     - Live2D avatar: cd windows-launcher; npm run fetch-live2d-core
+     - Live2D avatar: run the Setup Wizard (Tray > Maintenance), or for
+       the free Hiyori sample: node windows-native-launcher\scripts\fetch-sample-avatar.js
 
 Full details for every step: docs\quick_start_windows.md
 
 Once your .env is filled in, start Mana with:
-  cd windows-launcher
-  npm run start
+  cd windows-native-launcher
+  dotnet run
 '@
 Write-Host $manualSteps
