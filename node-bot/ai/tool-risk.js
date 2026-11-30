@@ -69,6 +69,7 @@ const BUILTIN_TIERS = {
   expression__set: "read",
   expression__play_motion: "read",
   task_steps__update: "read",
+  task_steps__show_task: "read", // #1541: only pins a card in the chat
   session_goal__finish: "read",
   deep_thinking__set: "read",
   // #923: only Mana's own speech word list, and only words from my own

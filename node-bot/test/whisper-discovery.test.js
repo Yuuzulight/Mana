@@ -24,6 +24,8 @@ test("findWhisperBin prefers an explicit WHISPER_BIN when set", () => {
   assert.equal(found, explicit);
 });
 
+// The binary name follows the platform (utils/platform-adapter.js), so each
+// case pins one rather than depending on the runner's OS.
 test("findWhisperBin auto-detects Release/whisper-cli.exe when unset", () => {
   const toolsDir = tempToolsDir();
   fs.mkdirSync(path.join(toolsDir, "Release"), { recursive: true });
@@ -31,6 +33,15 @@ test("findWhisperBin auto-detects Release/whisper-cli.exe when unset", () => {
   fs.writeFileSync(expected, "");
   const found = findWhisperBin({ env: {}, toolsDir, platform: "win32" });
   assert.equal(found, expected);
+});
+
+test("findWhisperBin auto-detects Release/whisper-cli (no .exe) off Windows", () => {
+  const toolsDir = tempToolsDir();
+  fs.mkdirSync(path.join(toolsDir, "Release"), { recursive: true });
+  const expected = path.join(toolsDir, "Release", "whisper-cli");
+  fs.writeFileSync(expected, "");
+  assert.equal(findWhisperBin({ env: {}, toolsDir, platform: "linux" }), expected);
+  assert.equal(findWhisperBin({ env: {}, toolsDir, platform: "win32" }), null);
 });
 
 test("findWhisperBin returns null when nothing is found", () => {

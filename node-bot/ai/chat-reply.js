@@ -1059,6 +1059,15 @@ async function buildAssistantReply(
             ...(typeof context.createTaskStepsToolSource === "function"
               ? [
                   context.createTaskStepsToolSource({
+                    listTasks: context.listBackgroundTasks,
+                    // #1541: a live card for a background task, by id.
+                    onShowTask: (taskId) => {
+                      if (!replyMeta) return;
+                      replyMeta.taskWidgets = [...new Set([...(replyMeta.taskWidgets || []), taskId])];
+                      try {
+                        replyMeta.onTaskWidget?.(taskId);
+                      } catch (e) {}
+                    },
                     onUpdate: (nextSteps) => {
                       if (activityRun && typeof context.agentActivity?.setPlanSteps === "function") {
                         context.agentActivity.setPlanSteps(activityRun, nextSteps);
@@ -1819,6 +1828,7 @@ async function buildAssistantReply(
                 : activityRun && typeof context.agentActivity?.planSteps === "function"
                   ? context.agentActivity.planSteps(activityRun.id)
                   : null,
+            taskWidgets: replyMeta?.taskWidgets,
             speaker: context.characterStore.active().name,
             answerModel: replyMeta?.answerModel,
             cloudFallback: replyMeta?.cloudFallback,
