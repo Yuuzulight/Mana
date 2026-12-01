@@ -4,8 +4,8 @@ use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use zip::ZipArchive;
 
-pub const DEEPSEEK_CHAN_SEARCH_URL: &str =
-    "https://search.bilibili.com/upuser?keyword=%E7%A5%9E%E5%AE%AB%E5%87%89%E5%AD%90";
+pub const DEEPSEEK_CHAN_PAGE_URL: &str =
+    "https://vgen.co/KAMIYA/product/deepseek-chan-deepseek-free-live2d-model-layered-psd-psd/1c55a71a-2747-4616-819d-2dc0a934089d";
 pub const LIVE2D_CUBISM_WEB_URL: &str = "https://www.live2d.com/en/sdk/download/web/";
 pub const LIVE2D_CUBISM_NATIVE_URL: &str = "https://www.live2d.com/en/sdk/download/native/";
 pub const MAX_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024;

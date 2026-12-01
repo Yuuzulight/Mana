@@ -24,7 +24,7 @@ internal sealed record CubismCoreImportResult(
 // and Live2D Cubism Core (after accepting Live2D's license) with zero terminal steps.
 internal static class Live2DZipImporter
 {
-    public const string DeepSeekChanSearchUrl = "https://search.bilibili.com/upuser?keyword=%E7%A5%9E%E5%AE%AB%E5%87%89%E5%AD%90";
+    public const string DeepSeekChanPageUrl = "https://vgen.co/KAMIYA/product/deepseek-chan-deepseek-free-live2d-model-layered-psd-psd/1c55a71a-2747-4616-819d-2dc0a934089d";
     public const string Live2DCubismNativeUrl = "https://www.live2d.com/en/sdk/download/native/";
     public const long MaxUncompressedBytes = 512L * 1024 * 1024;
 
