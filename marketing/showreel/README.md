@@ -7,7 +7,13 @@ A ~95s VTuber-debut-style launch video for Mana 1.0, 1920x1080/60fps
 (art 神宫凉子, Live2D 霓虹猫_NeonNeko), loaded from the main checkout's
 `windows-native-launcher/assets/avatar/model/deepseek-chan/` and never copied
 here. Its README asks creators to get the author's OK before using it for
-product promotion.
+product promotion, and to credit the creators when sharing: "DeepSeek-chan --
+illustration & PSD layer separation: Kamiya Ryoko (神宫凉子); Live2D rigging:
+霓虹猫_NeonNeko". The model files and PSD must never be re-uploaded or resold.
+The author's listing is on
+[VGen](https://vgen.co/KAMIYA/product/deepseek-chan-deepseek-free-live2d-model-layered-psd-psd/1c55a71a-2747-4616-819d-2dc0a934089d),
+which offers a free Commercial: Content licence; I'm also getting her OK for
+the debut video.
 
 The narration is one continuous Fish Audio take (`audio/narration/v2.mp3`),
 script in `debut-v2-script.md`. Everything is
