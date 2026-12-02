@@ -1,5 +1,91 @@
+function mapPluginHealthStatus(enabled, health) {
+  if (!enabled) return "disabled";
+  if (!health || typeof health !== "object") return "idle";
+  const raw = String(health.status || "").toLowerCase();
+  if (
+    health.error ||
+    raw === "error" ||
+    raw === "failed" ||
+    raw === "unhealthy" ||
+    raw === "unconfigured" ||
+    raw === "degraded" ||
+    health.configured === false
+  ) {
+    return "failed";
+  }
+  if (raw === "connected" || raw === "ready" || raw === "ok" || raw === "healthy" || health.configured === true) {
+    return "connected";
+  }
+  return "idle";
+}
+
+function buildConnectorsList({
+  mcpClientRegistry = null,
+  capabilities = [],
+  capabilityContext = {},
+  activePluginSettingsStore = null,
+} = {}) {
+  const connectors = [];
+  const mcpServers = mcpClientRegistry
+    ? typeof mcpClientRegistry.listServerStatuses === "function"
+      ? mcpClientRegistry.listServerStatuses()
+      : mcpClientRegistry.listServers()
+    : [];
+
+  for (const s of mcpServers) {
+    const status = s.status || "disconnected";
+    const toolCount = Number.isFinite(s.toolCount) ? s.toolCount : 0;
+    connectors.push({
+      kind: "mcp",
+      key: s.id,
+      name: s.name,
+      enabled: true,
+      status,
+      message:
+        s.lastError ||
+        (status === "connected" ? `Connected (${toolCount} tool(s))` : "Registered (not connected yet)"),
+      toolCount,
+      registeredToolCount: Number.isFinite(s.registeredToolCount)
+        ? s.registeredToolCount
+        : Array.isArray(s.allowedTools)
+          ? s.allowedTools.length
+          : 0,
+      lastSeen: s.lastSeen || null,
+      lastError: s.lastError || null,
+      transport: s.transport || null,
+    });
+  }
+
+  for (const capability of capabilities || []) {
+    if (!capability?.category) continue;
+    const enabled = activePluginSettingsStore
+      ? activePluginSettingsStore.isEnabled(capability.key, capability.defaultEnabled !== false)
+      : capability.defaultEnabled !== false;
+    const health =
+      enabled && typeof capability.getHealth === "function"
+        ? capability.getHealth(capabilityContext || {})
+        : null;
+    const status = mapPluginHealthStatus(enabled, health);
+    const message = !enabled
+      ? `${capability.name || capability.key} is disabled.`
+      : String(health?.error || health?.message || (status === "connected" ? "Connected" : "Ready"));
+    connectors.push({
+      kind: "plugin",
+      key: capability.key,
+      name: capability.name || capability.key,
+      category: capability.category,
+      description: capability.description || null,
+      enabled,
+      status,
+      message,
+    });
+  }
+
+  return connectors;
+}
+
 function registerPluginRoutes(context) {
-context.app.get("/plugins", (req, res) => {
+  context.app.get("/plugins", (req, res) => {
     const grouped = {};
     for (const capability of context.capabilities) {
       if (!capability.category) continue;
@@ -17,7 +103,16 @@ context.app.get("/plugins", (req, res) => {
     return res.json({ ok: true, plugins: grouped });
   });
 
-context.app.post("/plugins/:key/enabled", (req, res) => {
+  context.app.get("/connectors", (req, res) => {
+    try {
+      return res.json({ ok: true, connectors: buildConnectorsList(context) });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: String(e) });
+    }
+  });
+
+  context.app.post("/plugins/:key/enabled", (req, res) => {
     const capability = context.capabilities.find(
       (c) => c.category && c.key === req.params.key,
     );
@@ -33,4 +128,4 @@ context.app.post("/plugins/:key/enabled", (req, res) => {
   });
 }
 
-module.exports = { registerPluginRoutes };
+module.exports = { registerPluginRoutes, buildConnectorsList };

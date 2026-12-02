@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
 import { THEME_PRESETS } from "../theme/presets";
+import type { ManaBackendClient } from "../api/backendClient";
+import { McpServersPanel } from "./McpServersPanel";
 import type {
   AudioDevicesReport,
   HardwareProfile,
@@ -43,6 +45,7 @@ const GROUPS: { id: GroupId; label: string; desc: string; keywords: string }[] =
 ];
 
 interface SettingsViewProps {
+  client?: ManaBackendClient;
   settings: ManaSettings;
   hardware: HardwareProfile | null;
   audioDevices: AudioDevicesReport | null;
@@ -52,6 +55,7 @@ interface SettingsViewProps {
 }
 
 export function SettingsView({
+  client,
   settings,
   hardware,
   audioDevices,
@@ -367,16 +371,20 @@ export function SettingsView({
           )}
 
           {activeGroup === "connections" && (
-            <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1.5">
-              <div className="flex items-center gap-1.5 font-medium">
-                <Mic className="w-4 h-4 text-[var(--mana-accent)]" />
-                <span>Plugins, MCP &amp; External Bridges</span>
+            client ? (
+              <McpServersPanel client={client} />
+            ) : (
+              <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1.5">
+                <div className="flex items-center gap-1.5 font-medium">
+                  <Mic className="w-4 h-4 text-[var(--mana-accent)]" />
+                  <span>Plugins, MCP &amp; External Bridges</span>
+                </div>
+                <p className="text-[11px] text-[var(--mana-muted)]">
+                  All 21 plugins (Arcana browser automation, Obsidian vault, Telegram, Discord, Neuro-Bridge, FFXIV)
+                  run through the local Node backend with per-platform graceful degradation.
+                </p>
               </div>
-              <p className="text-[11px] text-[var(--mana-muted)]">
-                All 21 plugins (Arcana browser automation, Obsidian vault, Telegram, Discord, Neuro-Bridge, FFXIV)
-                run through the local Node backend with per-platform graceful degradation.
-              </p>
-            </div>
+            )
           )}
 
           {activeGroup === "advanced" && (

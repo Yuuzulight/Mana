@@ -996,6 +996,7 @@ export default function App() {
             {railTab === "doctor" && <DoctorPanel client={clientRef.current} />}
             {railTab === "settings" && settings && (
               <SettingsView
+                client={clientRef.current}
                 settings={settings}
                 hardware={hardware}
                 audioDevices={audioDevices}

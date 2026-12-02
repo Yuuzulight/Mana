@@ -3896,6 +3896,8 @@ function registerRoutes(app, upload, deps = {}) {
     get activePluginSettingsStore() { return activePluginSettingsStore; },
     get app() { return app; },
     get capabilities() { return capabilities; },
+    get capabilityContext() { return capabilityContext; },
+    get mcpClientRegistry() { return activeMcpClientRegistry; },
   });
 
 

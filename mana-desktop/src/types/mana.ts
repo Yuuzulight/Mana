@@ -352,3 +352,53 @@ export interface DesktopControlStatus {
   lastCursor: { x: number; y: number } | null;
   recentActions: DesktopControlActionLog[];
 }
+
+export interface McpServerTransport {
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  envAllowlist?: string[];
+  url?: string;
+}
+
+export interface McpServerStatus {
+  id: string;
+  name: string;
+  transport: McpServerTransport;
+  allowedTools: string[];
+  registeredAt?: string;
+  status: "connected" | "disconnected" | "failed";
+  lastSeen: string | null;
+  lastError: string | null;
+  toolCount: number;
+  registeredToolCount: number;
+  discoveredTools?: string[];
+}
+
+export interface McpHealthReport {
+  ok?: boolean;
+  status: string;
+  configured: boolean;
+  message: string;
+  count: number;
+  connectedCount: number;
+  failedCount: number;
+  disconnectedCount: number;
+  servers: McpServerStatus[];
+}
+
+export interface ConnectorItem {
+  kind: "mcp" | "plugin";
+  key: string;
+  name: string;
+  category?: string;
+  description?: string | null;
+  enabled: boolean;
+  status: "connected" | "disconnected" | "failed" | "disabled" | "idle";
+  message: string;
+  toolCount?: number;
+  registeredToolCount?: number;
+  lastSeen?: string | null;
+  lastError?: string | null;
+  transport?: McpServerTransport | null;
+}
