@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
 import { THEME_PRESETS } from "../theme/presets";
 import type { ManaBackendClient } from "../api/backendClient";
 import { McpServersPanel } from "./McpServersPanel";
 import type {
   AudioDevicesReport,
+  EmbedderStatus,
   HardwareProfile,
   ManaSettings,
   MigrationStatus,
@@ -37,7 +38,7 @@ const GROUPS: { id: GroupId; label: string; desc: string; keywords: string }[] =
   { id: "voice", label: "Voice", desc: "Audio devices, wake word, VAD, barge-in, dictate anywhere", keywords: "mic speaker audio wake word vad silero barge-in tts qwen3 kokoro" },
   { id: "checkins", label: "Check-ins", desc: "Proactive messages, gentle check-ins & heartbeat", keywords: "proactive check-ins briefing mood" },
   { id: "memory", label: "Memory", desc: "Hebbian graph, Obsidian vault, Dream Mode & session search", keywords: "memory facts obsidian dream mode sleep" },
-  { id: "models", label: "Models", desc: "Hardware backend (CUDA/Metal/ROCm/Vulkan/CPU), GPU layers & GGUF", keywords: "gguf llama cuda metal rocm vulkan cpu gpu offload" },
+  { id: "models", label: "Models", desc: "Hardware backend (CUDA/Metal/ROCm/Vulkan/CPU), GPU layers, embedder & GGUF", keywords: "gguf llama cuda metal rocm vulkan cpu gpu offload embedder embedding vram" },
   { id: "permissions", label: "Permissions", desc: "Tool approvals, Git/GitHub tiers & desktop folders", keywords: "approvals git github folders desktop" },
   { id: "privacy", label: "Privacy", desc: "Local-only policy, camera snapshots & voice clip retention", keywords: "local-only privacy camera voice clips telemetry" },
   { id: "connections", label: "Connections", desc: "Plugins, MCP, skills, presets, mobile PWA, Telegram & Discord", keywords: "plugins mcp skills presets telegram discord obsidian ffxiv" },
@@ -70,6 +71,40 @@ export function SettingsView({
   const [undoStack, setUndoStack] = useState<ManaSettings[]>([]);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [updateReport, setUpdateReport] = useState<UpdateCheckReport | null>(null);
+  const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus | null>(null);
+  const [embedderBusy, setEmbedderBusy] = useState(false);
+  const [embedderError, setEmbedderError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!client || activeGroup !== "models") return;
+    let active = true;
+    void client
+      .getModelStatus()
+      .then((res) => {
+        if (active && res?.embedder) {
+          setEmbedderStatus(res.embedder);
+          setEmbedderError(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [client, activeGroup]);
+
+  const handleSelectEmbedderDevice = async (device: "cpu" | "gpu") => {
+    if (!client) return;
+    setEmbedderBusy(true);
+    setEmbedderError(null);
+    try {
+      const res = await client.setEmbedderDevice(device);
+      if (res?.embedder) setEmbedderStatus(res.embedder);
+    } catch (e) {
+      setEmbedderError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setEmbedderBusy(false);
+    }
+  };
 
   const commit = async (patch: Partial<ManaSettings>) => {
     setUndoStack((prev) => [...prev.slice(-19), settings]);
@@ -340,6 +375,72 @@ export function SettingsView({
                   <FolderOpen className="w-3.5 h-3.5" /> Open Models Folder
                 </button>
               </Row>
+
+              {client && (
+                <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[var(--mana-text)]">Memory Embedder</div>
+                      <div className="text-[11px] text-[var(--mana-muted)]" data-testid="embedder-live-status">
+                        {(() => {
+                          if (!embedderStatus) return "Checking embedder status...";
+                          if (!embedderStatus.enabled) return "Off — no embedding GGUF model configured";
+                          const dev = (embedderStatus.activeDevice || embedderStatus.device).toUpperCase();
+                          const est = embedderStatus.estimate;
+                          const footprint = est?.vramMb
+                            ? `~${(est.vramMb / 1024).toFixed(1)} GB VRAM`
+                            : est?.ramMb
+                              ? `~${(est.ramMb / 1024).toFixed(1)} GB RAM`
+                              : dev === "CPU"
+                                ? "~1.1 GB RAM"
+                                : "~2.3 GB VRAM";
+                          return embedderStatus.running
+                            ? `Running on ${dev} (${footprint})`
+                            : `Idle — next start on ${dev} (${footprint})`;
+                        })()}
+                      </div>
+                    </div>
+                    <div className="inline-flex rounded-lg border border-[var(--mana-border)] bg-[var(--mana-panel)] p-0.5">
+                      {(["cpu", "gpu"] as const).map((opt) => {
+                        const active = embedderStatus?.device === opt;
+                        const locked = Boolean(embedderStatus?.envOverride);
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            disabled={embedderBusy || locked}
+                            aria-pressed={active}
+                            onClick={() => void handleSelectEmbedderDevice(opt)}
+                            className={`px-3 py-1 rounded text-[11px] font-medium uppercase transition-colors ${
+                              active
+                                ? "bg-[var(--mana-accent)] text-white"
+                                : "text-[var(--mana-muted)] hover:text-[var(--mana-text)]"
+                            } disabled:opacity-50`}
+                          >
+                            {opt.toUpperCase()}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  {embedderStatus?.envOverride && (
+                    <div className="text-[11px] text-amber-400">
+                      Overridden by MANA_EMBEDDER_DEVICE={embedderStatus.envOverride} in node-bot/.env
+                    </div>
+                  )}
+                  {embedderError && (
+                    <div className="text-[11px] text-red-400" role="alert">
+                      {embedderError}
+                    </div>
+                  )}
+                  <p className="text-[11px] text-[var(--mana-muted)] leading-relaxed">
+                    Takes effect on next use without restarting Mana (stops any active embedder process immediately).
+                    Single-turn recall is ~30 ms on CPU vs ~17–39 ms on GPU (~1.1 GB RAM vs ~2.3 GB VRAM); GPU is
+                    mainly worth it for bulk re-embedding (256 memories: ~2.5 s on GPU vs ~63.8 s on CPU) when spare
+                    VRAM is available.
+                  </p>
+                </div>
+              )}
             </>
           )}
 

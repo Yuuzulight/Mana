@@ -70,15 +70,33 @@ function createEmbedder(options = {}) {
   // server.js's cached watched-game status (utils/gaming-watch.js).
   const gaming = options.gaming || (() => false);
 
-  // MANA_EMBEDDER_DEVICE=cpu keeps the embedder off the GPU: it asks the resource manager for RAM only (so it is
-  // started in CPU mode, no VRAM booked), the same run the "Run on CPU instead?" approval picks.
-  const cpuOnly = () => String(env.MANA_EMBEDDER_DEVICE || "").trim().toLowerCase() === "cpu";
-  const cpuEstimate = () => ({ ramMb: Math.ceil(fs.statSync(modelPath()).size / 1048576) + 512 });
+  // MANA_EMBEDDER_DEVICE=cpu (or the saved Settings choice via getDevice)
+  // keeps the embedder off the GPU: it asks the resource manager for RAM only,
+  // the same run the "Run on CPU instead?" approval picks.
+  const getDevice = typeof options.getDevice === "function" ? options.getDevice : () => env.MANA_EMBEDDER_DEVICE;
+  const cpuOnly = () => String(getDevice() || "").trim().toLowerCase() === "cpu";
+  const modelSizeMb = () => {
+    const file = modelPath();
+    if (!file) return null;
+    try {
+      return Math.ceil(fs.statSync(file).size / 1048576);
+    } catch {
+      return null;
+    }
+  };
+  const cpuEstimate = () => {
+    const sizeMb = modelSizeMb();
+    return sizeMb !== null ? { ramMb: sizeMb + 512 } : null;
+  };
+  const gpuEstimate = () => {
+    const sizeMb = modelSizeMb();
+    return sizeMb !== null ? { ramMb: sizeMb, vramMb: Math.max(2300, Math.ceil(sizeMb * 1.2)) } : null;
+  };
 
   const server = createOnDemandProcess({
     resourceCoordinator: options.resourceCoordinator,
-    resourceEstimate: () => cpuOnly() ? cpuEstimate() : ({ ramMb: Math.ceil(fs.statSync(modelPath()).size / 1048576), vramMb: Math.max(2300, Math.ceil(fs.statSync(modelPath()).size / 1048576 * 1.2)) }),
-    cpuAlternative: () => cpuOnly() ? undefined : cpuEstimate(),
+    resourceEstimate: () => (cpuOnly() ? cpuEstimate() : gpuEstimate()),
+    cpuAlternative: () => (cpuOnly() ? undefined : cpuEstimate()),
     name: "Embedding llama-server",
     healthUrl: () => `http://127.0.0.1:${port()}/health`,
     command: (mode) => {
@@ -189,7 +207,23 @@ function createEmbedder(options = {}) {
     if (isEnabled() && !gaming()) server.ensure({ background: true }).then(server.touch, () => {});
   }
 
-  return { embed, warm, isEnabled, modelId, stop: server.stop };
+  function getStatus() {
+    const file = modelPath();
+    const configuredDevice = cpuOnly() ? "cpu" : "gpu";
+    const running = server.isRunning();
+    const activeDevice = server.currentMode();
+    const effective = running ? activeDevice || configuredDevice : configuredDevice;
+    return {
+      enabled: isEnabled(),
+      model: file ? path.basename(file) : null,
+      configuredDevice,
+      running,
+      activeDevice,
+      estimate: file ? (effective === "cpu" ? cpuEstimate() : gpuEstimate()) : null,
+    };
+  }
+
+  return { embed, warm, isEnabled, modelId, stop: server.stop, getStatus };
 }
 
 const { eMeansCluster, assignNearestCentroid } = require("../utils/emeans-cluster");

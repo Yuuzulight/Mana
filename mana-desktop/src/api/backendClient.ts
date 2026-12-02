@@ -5,6 +5,7 @@ import type {
   ConnectorItem,
   DesktopControlStatus,
   DoctorReport,
+  EmbedderStatus,
   ManaSessionSummary,
   McpHealthReport,
   McpServerStatus,
@@ -198,8 +199,16 @@ export class ManaBackendClient {
     return (await res.json()) as { text: string; reply?: string };
   }
 
-  async getModelStatus(): Promise<Record<string, unknown>> {
+  async getModelStatus(): Promise<Record<string, unknown> & { embedder?: EmbedderStatus }> {
     return this.requestJson("/models/status");
+  }
+
+  async setEmbedderDevice(device: "cpu" | "gpu"): Promise<Record<string, unknown> & { embedder?: EmbedderStatus }> {
+    return this.requestJson("/models/embedder-device", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device }),
+    });
   }
 
   async setModelProfile(profile: string): Promise<void> {

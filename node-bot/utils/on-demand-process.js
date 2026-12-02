@@ -35,7 +35,7 @@ function createOnDemandProcess({
   // running after the stop bound (false); start() waits on it.
   let stopping = Promise.resolve(true);
   let exitHandlerRegistered = false;
-  let users = 0, stopPending = false, resourceLease = null, pendingRequest = null, startController = null, foregroundRequested = false;
+  let users = 0, stopPending = false, resourceLease = null, pendingRequest = null, startController = null, foregroundRequested = false, activeMode = null;
 
   function stop() {
     if (users > 0 && state.child) { stopPending = true; return null; }
@@ -43,6 +43,7 @@ function createOnDemandProcess({
     clearTimeout(state.idleTimer);
     state.idleTimer = null;
     state.ready = false;
+    activeMode = null;
     const child = state.child;
     state.child = null;
     if (child) {
@@ -99,14 +100,15 @@ function createOnDemandProcess({
         },
       });
     }
-    const { bin, args, options } = command(resourceLease?.mode || 'gpu');
+    activeMode = resourceLease?.mode || "gpu";
+    const { bin, args, options } = command(activeMode);
     console.log(`Starting ${name}:`, bin, args.join(" "));
     let child;
     try { child = spawn(bin, args, {
       stdio: ["ignore", "ignore", "pipe"],
       windowsHide: true,
       ...options,
-    }); } catch (error) { resourceLease?.release(); throw error; }
+    }); } catch (error) { activeMode = null; resourceLease?.release(); throw error; }
     resourceLease?.attachProcess(child);
     let stderrTail = "";
     let exited = false;
@@ -121,6 +123,7 @@ function createOnDemandProcess({
       if (state.child === child) {
         state.child = null;
         state.ready = false;
+        activeMode = null;
         console.warn(`${name} exited (code ${code})`);
       }
     });
@@ -202,7 +205,14 @@ function createOnDemandProcess({
     }
   }
 
-  return { ensure, touch, stop, use };
+  return {
+    ensure,
+    touch,
+    stop,
+    use,
+    isRunning: () => Boolean(state.ready && state.child),
+    currentMode: () => (state.ready && state.child ? activeMode : null),
+  };
 }
 
 module.exports = { createOnDemandProcess };

@@ -429,10 +429,44 @@ function createModelSettingsStore(options = {}) {
     return settings.loadIntoVram;
   }
 
+  // #1483: choose whether the memory embedder runs on CPU or GPU.
+  // Saved preference persists across starts; MANA_EMBEDDER_DEVICE overrides it.
+  function normalizeEmbedderDevice(value) {
+    const norm = String(value || "").trim().toLowerCase();
+    return norm === "cpu" || norm === "gpu" ? norm : null;
+  }
+
+  function getEmbedderDeviceEnvOverride(env = process.env) {
+    return normalizeEmbedderDevice(env.MANA_EMBEDDER_DEVICE);
+  }
+
+  function getSavedEmbedderDevice() {
+    return normalizeEmbedderDevice(readAll().embedderDevice);
+  }
+
+  function getEmbedderDevice(env = process.env) {
+    return getEmbedderDeviceEnvOverride(env) || getSavedEmbedderDevice() || "gpu";
+  }
+
+  function setEmbedderDevice(device) {
+    const norm = normalizeEmbedderDevice(device);
+    if (!norm) {
+      throw new Error('embedder device must be "cpu" or "gpu"');
+    }
+    const settings = readAll();
+    settings.embedderDevice = norm;
+    writeAll(settings);
+    return norm;
+  }
+
   return {
     dataDir,
     isLoadIntoVram,
     setLoadIntoVram,
+    getEmbedderDeviceEnvOverride,
+    getSavedEmbedderDevice,
+    getEmbedderDevice,
+    setEmbedderDevice,
     getModelPath,
     setModelPath,
     getBrainSettings,
