@@ -275,13 +275,34 @@ export interface ReplyStreamEvent {
   error?: string;
 }
 
+export interface ChatTurnVersion {
+  assistant: string;
+  thought?: string;
+  steps?: { label?: string; description?: string; detail?: string; status?: string }[];
+  at?: string;
+}
+
+export type MinimapTurnAccent = "error" | "approval" | "artifact" | "tools" | "edited";
+
+export interface ChatMinimapEntry {
+  index: number;
+  promptPreview: string;
+  replyPreview: string;
+  accent: MinimapTurnAccent | null;
+  accentLabel: string | null;
+  versionLabel: string | null;
+  ariaLabel: string;
+}
+
 export interface ChatTurn {
   user: string;
   assistant: string;
   at?: string;
   expression?: string;
-  versions?: string[];
+  versions?: (string | ChatTurnVersion)[];
   activeVersion?: number;
+  versionIndex?: number;
+  edited?: boolean;
   steps?: { label?: string; description?: string; detail?: string; status?: string }[];
   planSteps?: TaskChecklistStep[];
   // #1541: background tasks she pinned as live cards in this reply.
