@@ -195,7 +195,7 @@ internal sealed class FirstRunWizardForm : Form
     private Panel BuildAvatarImportCard()
     {
         var openCreatorButton = CreateActionButton("Open Creator Page (神宫凉子)");
-        openCreatorButton.Click += (_, _) => OpenUrl(Live2DZipImporter.DeepSeekChanSearchUrl);
+        openCreatorButton.Click += (_, _) => OpenUrl(Live2DZipImporter.DeepSeekChanPageUrl);
 
         var importAvatarButton = CreateActionButton("Import Live2D Avatar ZIP...");
         importAvatarButton.Click += (_, _) => PromptImportAvatarZip();

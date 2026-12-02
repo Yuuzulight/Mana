@@ -234,7 +234,7 @@ export function FirstRunWizard({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void openUrl("https://search.bilibili.com/upuser?keyword=%E7%A5%9E%E5%AE%AB%E5%87%89%E5%AD%90")}
+                onClick={() => void openUrl("https://vgen.co/KAMIYA/product/deepseek-chan-deepseek-free-live2d-model-layered-psd-psd/1c55a71a-2747-4616-819d-2dc0a934089d")}
                 className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
               >
                 Open Creator Page (神宫凉子)
