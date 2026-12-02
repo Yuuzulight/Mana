@@ -5,6 +5,7 @@
 // requestId}; the caller then uses the existing /approvals/:id/decide
 // route (approval-gate-capability.js) to approve or deny it, same as any
 // other gated action.
+const rateLimit = require("express-rate-limit");
 const {
   ValidationError,
   requireString,
@@ -12,6 +13,15 @@ const {
 } = require("../request-validation");
 
 const KEY = "mcpClients";
+
+// The app-wide limiter in server.js covers these too; CodeQL can't see it
+// through registerRoutes.
+const mcpOAuthRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.MANA_RATE_LIMIT_MAX || 300),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 function registerMcpClientRoutes(app, context = {}) {
   const mcpClientRegistry = context.mcpClientRegistry;
@@ -72,6 +82,41 @@ function registerMcpClientRoutes(app, context = {}) {
           ? mcpClientRegistry.listServerStatuses().find((s) => s.id === id) || existing
           : existing;
       return res.json({ ok: true, server: updated });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      return res.status(400).json({ error: e.message || String(e) });
+    }
+  });
+
+  app.post("/mcp-clients/servers/:id/oauth/start", mcpOAuthRateLimiter, async (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      if (typeof mcpClientRegistry.startServerOAuth !== "function") {
+        return res.status(501).json({ error: "OAuth sign-in is not supported" });
+      }
+      const result = await mcpClientRegistry.startServerOAuth(id);
+      if (!result) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      return res.json({ ok: true, ...result });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      const statusCode = e?.code === "LOCAL_ONLY" ? 403 : 400;
+      return res.status(statusCode).json({ error: e.message || String(e) });
+    }
+  });
+
+  app.post("/mcp-clients/servers/:id/oauth/disconnect", mcpOAuthRateLimiter, (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      if (typeof mcpClientRegistry.signOutServerOAuth !== "function") {
+        return res.status(501).json({ error: "OAuth sign-out is not supported" });
+      }
+      const server = mcpClientRegistry.signOutServerOAuth(id);
+      if (!server) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      return res.json({ ok: true, server });
     } catch (e) {
       if (e instanceof ValidationError) return sendValidationError(res, e);
       return res.status(400).json({ error: e.message || String(e) });

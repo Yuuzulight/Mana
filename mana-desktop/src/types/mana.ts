@@ -353,12 +353,31 @@ export interface DesktopControlStatus {
   recentActions: DesktopControlActionLog[];
 }
 
+export interface McpServerOAuthConfig {
+  enabled: boolean;
+  clientId?: string;
+  authorizationUrl?: string;
+  tokenUrl?: string;
+  scope?: string;
+}
+
+export interface McpServerAuthStatus {
+  required: boolean;
+  status: "none" | "signed_out" | "authorizing" | "signed_in" | "expired";
+  expiresAt: string | null;
+  hasRefreshToken: boolean;
+  scope: string | null;
+  issuer: string | null;
+  lastAuthError: string | null;
+}
+
 export interface McpServerTransport {
   kind: "stdio" | "http";
   command?: string;
   args?: string[];
   envAllowlist?: string[];
   url?: string;
+  oauth?: McpServerOAuthConfig;
 }
 
 export interface McpServerStatus {
@@ -373,6 +392,7 @@ export interface McpServerStatus {
   toolCount: number;
   registeredToolCount: number;
   discoveredTools?: string[];
+  auth?: McpServerAuthStatus;
 }
 
 export interface McpHealthReport {

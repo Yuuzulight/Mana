@@ -114,4 +114,101 @@ describe("McpServersPanel (#644)", () => {
       expect(client.disconnectMcpServer).toHaveBeenCalledWith("s-ok");
     });
   });
+
+  it("shows Signed in / Expired badges, launches browser for OAuth Sign in again, Sign out, and local-only blocks (#1330)", async () => {
+    const startMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        authorizationUrl: "https://auth.example.com/authorize?code_challenge=xyz",
+        redirectUri: "http://127.0.0.1:4444/oauth/callback",
+        auth: null,
+      })
+      .mockRejectedValueOnce(new Error("Local-only mode is on, so signing in is blocked."));
+
+    const client = {
+      getMcpHealth: vi.fn().mockResolvedValue({
+        status: "degraded",
+        configured: true,
+        message: "2 MCP server(s) registered",
+        count: 2,
+        connectedCount: 1,
+        failedCount: 0,
+        disconnectedCount: 1,
+        servers: [
+          {
+            id: "oauth-ok",
+            name: "linear-mcp",
+            transport: { kind: "http", url: "https://mcp.linear.app/mcp", oauth: { enabled: true } },
+            allowedTools: ["list_issues"],
+            status: "connected",
+            lastSeen: "2026-12-02T12:00:00Z",
+            lastError: null,
+            toolCount: 1,
+            registeredToolCount: 1,
+            auth: {
+              required: true,
+              status: "signed_in",
+              expiresAt: "2026-12-03T00:00:00Z",
+              hasRefreshToken: true,
+              scope: "read",
+              issuer: "https://auth.linear.app",
+              lastAuthError: null,
+            },
+          },
+          {
+            id: "oauth-exp",
+            name: "notion-mcp",
+            transport: { kind: "http", url: "https://mcp.notion.com/mcp", oauth: { enabled: true } },
+            allowedTools: ["search"],
+            status: "disconnected",
+            lastSeen: null,
+            lastError: null,
+            toolCount: 0,
+            registeredToolCount: 1,
+            auth: {
+              required: true,
+              status: "expired",
+              expiresAt: "2026-12-01T00:00:00Z",
+              hasRefreshToken: false,
+              scope: null,
+              issuer: null,
+              lastAuthError: "Access token expired; sign in again.",
+            },
+          },
+        ],
+      }),
+      getConnectors: vi.fn().mockResolvedValue({ ok: true, connectors: [] }),
+      checkMcpServer: vi.fn(),
+      disconnectMcpServer: vi.fn(),
+      setPluginEnabled: vi.fn(),
+      startMcpOAuth: startMock,
+      disconnectMcpOAuth: vi.fn().mockResolvedValue({ ok: true }),
+      registerMcpServer: vi.fn(),
+    } as unknown as ManaBackendClient;
+
+    const openedUrls: string[] = [];
+    render(<McpServersPanel client={client} openExternalUrl={(u) => { openedUrls.push(u); }} />);
+
+    expect(await screen.findByText("Signed in")).toBeInTheDocument();
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(screen.getByText("Access token expired; sign in again.")).toBeInTheDocument();
+
+    const signInButtons = screen.getAllByRole("button", { name: /Sign in again/i });
+    fireEvent.click(signInButtons[0]);
+    await waitFor(() => {
+      expect(startMock).toHaveBeenCalledWith("oauth-ok");
+      expect(openedUrls).toEqual(["https://auth.example.com/authorize?code_challenge=xyz"]);
+    });
+
+    const signOutButtons = screen.getAllByRole("button", { name: /Sign out/i });
+    fireEvent.click(signOutButtons[0]);
+    await waitFor(() => {
+      expect(client.disconnectMcpOAuth).toHaveBeenCalledWith("oauth-ok");
+    });
+
+    // Second start fails due to local-only mode and surfaces the explanation banner
+    fireEvent.click(signInButtons[1]);
+    expect(await screen.findByText(/Local-only mode is on/i)).toBeInTheDocument();
+  });
 });
