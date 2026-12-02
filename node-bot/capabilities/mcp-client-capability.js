@@ -5,6 +5,7 @@
 // requestId}; the caller then uses the existing /approvals/:id/decide
 // route (approval-gate-capability.js) to approve or deny it, same as any
 // other gated action.
+const rateLimit = require("express-rate-limit");
 const {
   ValidationError,
   requireString,
@@ -12,6 +13,15 @@ const {
 } = require("../request-validation");
 
 const KEY = "mcpClients";
+
+// The app-wide limiter in server.js covers these too; CodeQL can't see it
+// through registerRoutes.
+const mcpOAuthRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.MANA_RATE_LIMIT_MAX || 300),
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 function registerMcpClientRoutes(app, context = {}) {
   const mcpClientRegistry = context.mcpClientRegistry;
@@ -78,7 +88,7 @@ function registerMcpClientRoutes(app, context = {}) {
     }
   });
 
-  app.post("/mcp-clients/servers/:id/oauth/start", async (req, res) => {
+  app.post("/mcp-clients/servers/:id/oauth/start", mcpOAuthRateLimiter, async (req, res) => {
     try {
       const id = requireString(req.params?.id, "id");
       if (typeof mcpClientRegistry.startServerOAuth !== "function") {
@@ -96,7 +106,7 @@ function registerMcpClientRoutes(app, context = {}) {
     }
   });
 
-  app.post("/mcp-clients/servers/:id/oauth/disconnect", (req, res) => {
+  app.post("/mcp-clients/servers/:id/oauth/disconnect", mcpOAuthRateLimiter, (req, res) => {
     try {
       const id = requireString(req.params?.id, "id");
       if (typeof mcpClientRegistry.signOutServerOAuth !== "function") {
