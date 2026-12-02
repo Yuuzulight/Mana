@@ -370,6 +370,7 @@ function createModelManagement(options = {}) {
   const totalmem = options.totalmem || os.totalmem;
   const modelSettingsStore =
     options.modelSettingsStore || createModelSettingsStore();
+  const embedder = options.embedder || null;
   let activeProfile = normalizeLlamaModelProfile(
     options.activeProfile || "default",
   );
@@ -538,6 +539,38 @@ function createModelManagement(options = {}) {
       })(),
       vision: modelSettingsStore.getVisionSettings(),
       loadIntoVram: modelSettingsStore.isLoadIntoVram(env),
+      embedder: (() => {
+        const envOverride =
+          typeof modelSettingsStore.getEmbedderDeviceEnvOverride === "function"
+            ? modelSettingsStore.getEmbedderDeviceEnvOverride(env)
+            : (() => {
+                const raw = String(env.MANA_EMBEDDER_DEVICE || "").trim().toLowerCase();
+                return raw === "cpu" || raw === "gpu" ? raw : null;
+              })();
+        const savedDevice =
+          typeof modelSettingsStore.getSavedEmbedderDevice === "function"
+            ? modelSettingsStore.getSavedEmbedderDevice()
+            : null;
+        const device =
+          typeof modelSettingsStore.getEmbedderDevice === "function"
+            ? modelSettingsStore.getEmbedderDevice(env)
+            : envOverride || savedDevice || "gpu";
+        return {
+          device,
+          savedDevice,
+          envOverride,
+          ...(embedder && typeof embedder.getStatus === "function"
+            ? embedder.getStatus()
+            : {
+                enabled: false,
+                model: null,
+                configuredDevice: device,
+                running: false,
+                activeDevice: null,
+                estimate: null,
+              }),
+        };
+      })(),
     };
   }
 
@@ -547,6 +580,13 @@ function createModelManagement(options = {}) {
       throw new Error("loadIntoVram must be true or false");
     }
     modelSettingsStore.setLoadIntoVram(loadIntoVram);
+    return getModelStatus();
+  }
+
+  // #1483: stops any running embedder so the next use comes back in the chosen mode.
+  function setEmbedderDevice(device) {
+    modelSettingsStore.setEmbedderDevice(device);
+    embedder?.stop?.();
     return getModelStatus();
   }
 
@@ -818,6 +858,7 @@ function createModelManagement(options = {}) {
     scanForModels,
     setActiveProfile,
     setBrainSettings,
+    setEmbedderDevice,
     setFallbackSettings,
     setLoadIntoVram,
     setModelPath,

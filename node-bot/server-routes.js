@@ -363,6 +363,16 @@ function registerModelRoutes(app, deps) {
       return res.status(400).json({ error: error.message });
     }
   });
+
+  // #1483: swap memory embedder between CPU and GPU without restarting Mana.
+  app.post("/models/embedder-device", (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      return res.json(modelManagement.setEmbedderDevice(req.body?.device));
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  });
 }
 
 // Issue #500: each of these just serves a static admin HTML file from

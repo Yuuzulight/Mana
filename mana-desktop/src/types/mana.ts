@@ -402,3 +402,15 @@ export interface ConnectorItem {
   lastError?: string | null;
   transport?: McpServerTransport | null;
 }
+
+export interface EmbedderStatus {
+  device: "cpu" | "gpu";
+  savedDevice: "cpu" | "gpu" | null;
+  envOverride: "cpu" | "gpu" | null;
+  enabled: boolean;
+  model: string | null;
+  configuredDevice: "cpu" | "gpu";
+  running: boolean;
+  activeDevice: "cpu" | "gpu" | null;
+  estimate: { ramMb?: number; vramMb?: number } | null;
+}

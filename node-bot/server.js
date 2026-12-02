@@ -712,6 +712,7 @@ const reranker = createReranker({
 const embedder = createEmbedder({
   resourceCoordinator,
   env: process.env,
+  getDevice: () => modelSettingsStore.getEmbedderDevice(process.env),
   findServerBin: llamaServerRuntime.findLlamaServerBin,
   supportsLoadMode: llamaServerRuntime.supportsLoadMode,
   gaming: gamingWatch.isGaming,
@@ -2605,6 +2606,7 @@ function registerRoutes(app, upload, deps = {}) {
     createModelManagement({
       env: deps.env || process.env,
       modelSettingsStore,
+      embedder,
       // #1086: the recommendation subtracts what these hold in VRAM.
       ttsProvider: TTS_PROVIDER,
       whisperModel: whisperDiscovery.findWhisperModel({ env: deps.env || process.env }),
