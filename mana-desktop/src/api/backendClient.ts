@@ -2,9 +2,12 @@ import type {
   BackgroundTask,
   BrowserAutomationActivity,
   ChatTurn,
+  ConnectorItem,
   DesktopControlStatus,
   DoctorReport,
   ManaSessionSummary,
+  McpHealthReport,
+  McpServerStatus,
   ReplyStreamEvent,
   TaskChecklistStep,
 } from "../types/mana";
@@ -393,5 +396,36 @@ export class ManaBackendClient {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ sessionId: sessionId || "default", reason }),
     });
+  }
+
+  async getMcpHealth(probe = false): Promise<McpHealthReport> {
+    const q = probe ? "?probe=1" : "";
+    return this.requestJson(`/mcp-clients/health${q}`);
+  }
+
+  async getMcpServers(): Promise<{ servers: McpServerStatus[] }> {
+    return this.requestJson("/mcp-clients/servers");
+  }
+
+  async checkMcpServer(id: string): Promise<{ ok: boolean; server: McpServerStatus }> {
+    return this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}/check`, {
+      method: "POST",
+    });
+  }
+
+  async disconnectMcpServer(id: string): Promise<{ ok: boolean; server: McpServerStatus }> {
+    return this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}/disconnect`, {
+      method: "POST",
+    });
+  }
+
+  async removeMcpServer(id: string): Promise<void> {
+    await this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async getConnectors(): Promise<{ ok: boolean; connectors: ConnectorItem[] }> {
+    return this.requestJson("/connectors");
   }
 }

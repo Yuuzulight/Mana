@@ -18,10 +18,63 @@ function registerMcpClientRoutes(app, context = {}) {
 
   app.get("/mcp-clients/servers", (req, res) => {
     try {
-      return res.json({ servers: mcpClientRegistry.listServers() });
+      const servers =
+        typeof mcpClientRegistry.listServerStatuses === "function"
+          ? mcpClientRegistry.listServerStatuses()
+          : mcpClientRegistry.listServers();
+      return res.json({ servers });
     } catch (e) {
       console.error(e);
       return res.status(500).json({ error: String(e) });
+    }
+  });
+
+  app.get("/mcp-clients/health", async (req, res) => {
+    try {
+      const shouldProbe = req.query?.probe === "1" || req.query?.probe === "true";
+      if (shouldProbe && typeof mcpClientRegistry.probeAllServers === "function") {
+        await mcpClientRegistry.probeAllServers();
+      }
+      return res.json({ ok: true, ...mcpClientCapability.getHealth({ mcpClientRegistry }) });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: String(e) });
+    }
+  });
+
+  app.post("/mcp-clients/servers/:id/check", async (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      if (typeof mcpClientRegistry.probeServer !== "function") {
+        return res.status(501).json({ error: "server probe not supported" });
+      }
+      const server = await mcpClientRegistry.probeServer(id);
+      if (!server) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      return res.json({ ok: true, server });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      return res.status(400).json({ error: e.message || String(e) });
+    }
+  });
+
+  app.post("/mcp-clients/servers/:id/disconnect", (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      const existing = mcpClientRegistry.getServer?.(id);
+      if (!existing) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      mcpClientRegistry.disconnect?.(id);
+      const updated =
+        typeof mcpClientRegistry.listServerStatuses === "function"
+          ? mcpClientRegistry.listServerStatuses().find((s) => s.id === id) || existing
+          : existing;
+      return res.json({ ok: true, server: updated });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      return res.status(400).json({ error: e.message || String(e) });
     }
   });
 
@@ -58,12 +111,27 @@ const mcpClientCapability = {
   registerRoutes: registerMcpClientRoutes,
   getHealth: (context = {}) => {
     const mcpClientRegistry = context.mcpClientRegistry;
-    const count = mcpClientRegistry ? mcpClientRegistry.listServers().length : 0;
+    const servers = mcpClientRegistry
+      ? typeof mcpClientRegistry.listServerStatuses === "function"
+        ? mcpClientRegistry.listServerStatuses()
+        : mcpClientRegistry.listServers()
+      : [];
+    const count = servers.length;
+    const connectedCount = servers.filter((s) => s.status === "connected").length;
+    const failedCount = servers.filter((s) => s.status === "failed").length;
+    const disconnectedCount = count - connectedCount - failedCount;
     return {
-      status: "configured",
+      status: failedCount > 0 ? "degraded" : "configured",
       configured: true,
-      message: count > 0 ? `${count} MCP server(s) registered.` : "No MCP servers registered.",
+      message:
+        count > 0
+          ? `${count} MCP server(s) registered (${connectedCount} connected, ${failedCount} failed).`
+          : "No MCP servers registered.",
       count,
+      connectedCount,
+      failedCount,
+      disconnectedCount,
+      servers,
     };
   },
 };

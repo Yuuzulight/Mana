@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, Cpu, CheckCircle2, AlertTriangle, XCircle } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { getBackendLogs, getHardwareProfile, getPlatformInfo } from "../api/tauriBridge";
-import type { DoctorReport, HardwareProfile, PlatformInfo } from "../types/mana";
+import type { DoctorReport, HardwareProfile, McpHealthReport, PlatformInfo } from "../types/mana";
 
 interface DoctorPanelProps {
   client: ManaBackendClient;
@@ -13,24 +13,27 @@ export function DoctorPanel({ client }: DoctorPanelProps) {
   const [hw, setHw] = useState<HardwareProfile | null>(null);
   const [platform, setPlatform] = useState<PlatformInfo | null>(null);
   const [resources, setResources] = useState<Record<string, unknown> | null>(null);
+  const [mcpHealth, setMcpHealth] = useState<McpHealthReport | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
   const runChecks = async () => {
     setLoading(true);
     try {
-      const [d, h, p, r, l] = await Promise.allSettled([
+      const [d, h, p, r, l, m] = await Promise.allSettled([
         client.getDoctor(),
         getHardwareProfile(),
         getPlatformInfo(),
         client.getResourcesStatus(),
         getBackendLogs(),
+        client.getMcpHealth(false),
       ]);
       if (d.status === "fulfilled") setDoctor(d.value);
       if (h.status === "fulfilled") setHw(h.value);
       if (p.status === "fulfilled") setPlatform(p.value);
       if (r.status === "fulfilled") setResources(r.value);
       if (l.status === "fulfilled") setLogs(l.value);
+      if (m.status === "fulfilled") setMcpHealth(m.value);
     } finally {
       setLoading(false);
     }
@@ -83,6 +86,20 @@ export function DoctorPanel({ client }: DoctorPanelProps) {
       {resources && (
         <div className="p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[11px] font-mono">
           Resource Coordinator: {JSON.stringify(resources).slice(0, 180)}
+        </div>
+      )}
+
+      {mcpHealth && (
+        <div className="p-2.5 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1">
+          <div className="font-medium text-[var(--mana-text)]">MCP Servers</div>
+          <div className="text-[11px] text-[var(--mana-muted)]">{mcpHealth.message}</div>
+          {mcpHealth.servers
+            .filter((s) => s.status === "failed" && s.lastError)
+            .map((s) => (
+              <div key={s.id} className="text-[11px] text-red-400 break-words">
+                {s.name}: {s.lastError}
+              </div>
+            ))}
         </div>
       )}
 

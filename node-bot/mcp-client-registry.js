@@ -121,6 +121,50 @@ function createMcpClientRegistry(options = {}) {
   // llama-server-runtime.js's own lazy-started, cached server process --
   // a fresh node-bot process starts with nothing connected.
   const connectedClients = new Map();
+  // #644: per-server runtime health state exposed to UI and diagnostics.
+  const serverHealth = new Map();
+
+  function ensureHealth(id) {
+    let entry = serverHealth.get(id);
+    if (!entry) {
+      entry = {
+        status: "disconnected",
+        lastSeen: null,
+        lastError: null,
+        toolCount: 0,
+        discoveredTools: [],
+      };
+      serverHealth.set(id, entry);
+    }
+    return entry;
+  }
+
+  function formatServerStatus(server) {
+    const entry = serverHealth.get(server.id);
+    return {
+      ...server,
+      status: entry?.status || "disconnected",
+      lastSeen: entry?.lastSeen || null,
+      lastError: entry?.lastError || null,
+      toolCount: Number.isFinite(entry?.toolCount) ? entry.toolCount : 0,
+      registeredToolCount: Array.isArray(server.allowedTools) ? server.allowedTools.length : 0,
+      discoveredTools: Array.isArray(entry?.discoveredTools) ? [...entry.discoveredTools] : [],
+    };
+  }
+
+  function getServerHealth(id) {
+    const server = typeof id === "object" && id !== null ? id : getServer(id);
+    if (!server) return null;
+    const formatted = formatServerStatus(server);
+    return {
+      status: formatted.status,
+      lastSeen: formatted.lastSeen,
+      lastError: formatted.lastError,
+      toolCount: formatted.toolCount,
+      registeredToolCount: formatted.registeredToolCount,
+      discoveredTools: formatted.discoveredTools,
+    };
+  }
 
   function ensureDir() {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -196,62 +240,88 @@ function createMcpClientRegistry(options = {}) {
     if (next.length === servers.length) return false;
     writeServers(next);
     disconnect(id);
+    serverHealth.delete(id);
     return true;
   }
 
   async function getConnectedClient(server) {
     if (connectedClients.has(server.id)) return connectedClients.get(server.id);
 
-    const client = new sdk.Client(DEFAULT_CLIENT_INFO, { capabilities: {} });
-    let transport;
-    if (server.transport.kind === "stdio") {
-      // #670: a stdio server is its own program, outside node-bot's
-      // connection guard, so local-only mode doesn't start it at all.
-      refuseIfLocalOnly(`starting the MCP server "${server.name}" (its own program, which can go online by itself)`);
-      // Issue #670: re-checked on every start, since npx/uvx fetch whatever
-      // the package is now; a hit refuses to start it.
-      await malwareCheck(server.transport.command, server.transport.args);
-      const env = { ...sdk.getDefaultEnvironment() };
-      for (const key of server.transport.envAllowlist) {
-        if (process.env[key] !== undefined) env[key] = process.env[key];
-      }
-      transport = new sdk.StdioClientTransport({
-        command: server.transport.command,
-        args: server.transport.args,
-        env,
-        // #1121: its stderr is what the Terminal tool shows for it; it
-        // still reaches the backend's log as before.
-        stderr: "pipe",
-      });
-      transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
-    } else {
-      transport = new sdk.StreamableHTTPClientTransport(new URL(server.transport.url));
-    }
-    // #1121: the server's launch shows in the Terminal tool until the
-    // connection closes. Disconnecting it (Settings > MCP) is its stop.
-    const run =
-      server.transport.kind === "stdio"
-        ? terminalFeed.track(
-            { stderr: transport.stderr },
-            { source: "mcp", command: [server.transport.command, ...server.transport.args].join(" "), stop: null },
-          )
-        : null;
-    if (run) client.onclose = () => run.end(null);
+    let run = null;
+    let client = null;
     try {
+      client = new sdk.Client(DEFAULT_CLIENT_INFO, { capabilities: {} });
+      let transport;
+      if (server.transport.kind === "stdio") {
+        // #670: a stdio server is its own program, outside node-bot's
+        // connection guard, so local-only mode doesn't start it at all.
+        refuseIfLocalOnly(`starting the MCP server "${server.name}" (its own program, which can go online by itself)`);
+        // Issue #670: re-checked on every start, since npx/uvx fetch whatever
+        // the package is now; a hit refuses to start it.
+        await malwareCheck(server.transport.command, server.transport.args);
+        const env = { ...sdk.getDefaultEnvironment() };
+        for (const key of server.transport.envAllowlist) {
+          if (process.env[key] !== undefined) env[key] = process.env[key];
+        }
+        transport = new sdk.StdioClientTransport({
+          command: server.transport.command,
+          args: server.transport.args,
+          env,
+          // #1121: its stderr is what the Terminal tool shows for it; it
+          // still reaches the backend's log as before.
+          stderr: "pipe",
+        });
+        transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
+      } else {
+        transport = new sdk.StreamableHTTPClientTransport(new URL(server.transport.url));
+      }
+      // #1121: the server's launch shows in the Terminal tool until the
+      // connection closes. Disconnecting it (Settings > MCP) is its stop.
+      run =
+        server.transport.kind === "stdio"
+          ? terminalFeed.track(
+              { stderr: transport.stderr },
+              { source: "mcp", command: [server.transport.command, ...server.transport.args].join(" "), stop: null },
+            )
+          : null;
+      client.onclose = () => {
+        run?.end(null);
+        if (connectedClients.get(server.id) === client) {
+          connectedClients.delete(server.id);
+        }
+        const entry = serverHealth.get(server.id);
+        if (entry && entry.status === "connected") {
+          entry.status = "disconnected";
+        }
+      };
       await client.connect(transport);
     } catch (e) {
       run?.end(null);
+      const entry = ensureHealth(server.id);
+      entry.status = "failed";
+      entry.lastError = e?.message || String(e);
+      entry.toolCount = 0;
+      entry.discoveredTools = [];
       throw e;
     }
     connectedClients.set(server.id, client);
+    const entry = ensureHealth(server.id);
+    entry.status = "connected";
+    entry.lastSeen = now();
+    entry.lastError = null;
     return client;
   }
 
   function disconnect(id) {
     const client = connectedClients.get(id);
     if (client) {
-      Promise.resolve(client.close()).catch(() => {});
       connectedClients.delete(id);
+      Promise.resolve(client.close()).catch(() => {});
+    }
+    if (getServer(id)) {
+      const entry = ensureHealth(id);
+      entry.status = "disconnected";
+      entry.lastError = null;
     }
   }
 
@@ -290,8 +360,10 @@ function createMcpClientRegistry(options = {}) {
           `listing tools for MCP server "${server.name}"`,
         );
         const allowed = new Set(server.allowedTools);
-        for (const tool of tools) {
+        const matchedNames = [];
+        for (const tool of tools || []) {
           if (!allowed.has(tool.name)) continue;
+          matchedNames.push(tool.name);
           schemas.push({
             type: "function",
             function: {
@@ -301,7 +373,18 @@ function createMcpClientRegistry(options = {}) {
             },
           });
         }
+        const entry = ensureHealth(server.id);
+        entry.status = "connected";
+        entry.lastSeen = now();
+        entry.lastError = null;
+        entry.toolCount = matchedNames.length;
+        entry.discoveredTools = matchedNames;
       } catch (e) {
+        const entry = ensureHealth(server.id);
+        entry.status = "failed";
+        entry.lastError = e?.message || String(e);
+        entry.toolCount = 0;
+        entry.discoveredTools = [];
         console.warn(`mcp-client-registry: skipping unreachable server "${server.name}": ${e.message}`);
       }
     }
@@ -320,20 +403,76 @@ function createMcpClientRegistry(options = {}) {
     if (!server.allowedTools.includes(toolName)) {
       throw new Error(`tool "${toolName}" is not allowed for MCP server "${serverName}"`);
     }
-    const client = await getConnectedClient(server);
-    const result = await client.callTool({ name: toolName, arguments: args || {} });
-    const textParts = Array.isArray(result.content)
-      ? result.content.filter((c) => c.type === "text").map((c) => c.text)
-      : [];
-    return textParts.length ? textParts.join("\n") : JSON.stringify(result);
+    try {
+      const client = await getConnectedClient(server);
+      const result = await client.callTool({ name: toolName, arguments: args || {} });
+      const entry = ensureHealth(server.id);
+      entry.status = "connected";
+      entry.lastSeen = now();
+      entry.lastError = null;
+      const textParts = Array.isArray(result.content)
+        ? result.content.filter((c) => c.type === "text").map((c) => c.text)
+        : [];
+      return textParts.length ? textParts.join("\n") : JSON.stringify(result);
+    } catch (e) {
+      const entry = ensureHealth(server.id);
+      entry.lastError = e?.message || String(e);
+      throw e;
+    }
+  }
+
+  function listServerStatuses() {
+    return readServers().map(formatServerStatus);
+  }
+
+  async function probeServer(id) {
+    const server = getServer(id);
+    if (!server) return null;
+    try {
+      const client = await withTimeout(
+        getConnectedClient(server),
+        listToolsTimeoutMs,
+        `connecting to MCP server "${server.name}"`,
+      );
+      const { tools } = await withTimeout(
+        client.listTools(),
+        listToolsTimeoutMs,
+        `listing tools for MCP server "${server.name}"`,
+      );
+      const allowed = new Set(server.allowedTools);
+      const matchedNames = (tools || []).map((t) => t.name).filter((n) => allowed.has(n));
+      const entry = ensureHealth(server.id);
+      entry.status = "connected";
+      entry.lastSeen = now();
+      entry.lastError = null;
+      entry.toolCount = matchedNames.length;
+      entry.discoveredTools = matchedNames;
+    } catch (e) {
+      const entry = ensureHealth(server.id);
+      entry.status = "failed";
+      entry.lastError = e?.message || String(e);
+      entry.toolCount = 0;
+      entry.discoveredTools = [];
+    }
+    return formatServerStatus(server);
+  }
+
+  async function probeAllServers() {
+    await Promise.all(readServers().map((s) => probeServer(s.id)));
+    return listServerStatuses();
   }
 
   return {
     dataDir,
     listServers,
+    listServerStatuses,
     getServer,
+    getServerHealth,
+    probeServer,
+    probeAllServers,
     registerServer,
     removeServer,
+    disconnect,
     listApprovedToolSchemas,
     isMcpToolName,
     // Issue #267: aliases matching the generic tool-source shape
@@ -345,7 +484,10 @@ function createMcpClientRegistry(options = {}) {
     isKnownToolName: isMcpToolName,
     executeTool,
     disconnectAll,
-    _resetForTests: () => disconnectAll(),
+    _resetForTests: () => {
+      disconnectAll();
+      serverHealth.clear();
+    },
   };
 }
 
