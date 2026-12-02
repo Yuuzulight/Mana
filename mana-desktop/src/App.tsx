@@ -55,6 +55,12 @@ import { SettingsView } from "./components/SettingsView";
 import { TaskProgressCard, normalizeChecklistSteps } from "./components/TaskProgressCard";
 import { PinnedTaskCard } from "./components/LiveTaskCard";
 import { DesktopControlBar } from "./components/DesktopControlBar";
+import {
+  ChatMinimap,
+  buildMinimapEntries,
+  resolveVisibleTurnReply,
+  resolveVisibleTurnSteps,
+} from "./components/ChatMinimap";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
 import type {
   AudioDevicesReport,
@@ -77,6 +83,9 @@ export default function App() {
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const highlightTimerRef = useRef<number | null>(null);
 
   const [settings, setSettings] = useState<ManaSettings | null>(null);
   const [services, setServices] = useState<ServiceRowStatus[]>([]);
@@ -104,6 +113,8 @@ export default function App() {
   const [micActive, setMicActive] = useState(false);
   const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
+  const [activeTurnIndex, setActiveTurnIndex] = useState(0);
+  const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -403,11 +414,73 @@ export default function App() {
     setIsReplying(false);
   };
 
+  useEffect(() => {
+    turnRefs.current.length = turns.length;
+    setActiveTurnIndex((prev) => {
+      if (turns.length === 0) return 0;
+      if (prev >= turns.length) return turns.length - 1;
+      return prev;
+    });
+  }, [turns.length]);
+
+  useEffect(() => {
+    setActiveTurnIndex(turns.length > 0 ? turns.length - 1 : 0);
+    setHighlightedTurnIndex(null);
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const updateActiveTurnFromScroll = () => {
+    const el = transcriptRef.current;
+    if (!el || turns.length === 0) return;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 24) {
+      setActiveTurnIndex(turns.length - 1);
+      return;
+    }
+    const anchorY = el.scrollTop + Math.max(48, el.clientHeight * 0.25);
+    let current = 0;
+    for (let i = 0; i < turns.length; i += 1) {
+      const node = turnRefs.current[i];
+      if (node && node.offsetTop <= anchorY) {
+        current = i;
+      }
+    }
+    setActiveTurnIndex(current);
+  };
+
+  const handleJumpToTurn = (index: number) => {
+    const clamped = Math.max(0, Math.min(turns.length - 1, index));
+    setActiveTurnIndex(clamped);
+    setHighlightedTurnIndex(clamped);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTurnIndex(null);
+    }, 1200);
+    const node = turnRefs.current[clamped];
+    if (node && typeof node.scrollIntoView === "function") {
+      node.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const minimapEntries = useMemo(
+    () => buildMinimapEntries(turns, { isReplying, streamingText, sessionId: activeSessionId }),
+    [turns, isReplying, streamingText, activeSessionId]
+  );
+
   const artifacts = useMemo(() => {
     const collected: DetectedArtifact[] = [];
     for (const t of turns) {
-      if (t.assistant) {
-        collected.push(...detectArtifactsInMarkdown(t.assistant, activeSessionId, collected));
+      const visible = resolveVisibleTurnReply(t);
+      if (visible) {
+        collected.push(...detectArtifactsInMarkdown(visible, activeSessionId, collected));
       }
     }
     return collected;
@@ -634,42 +707,61 @@ export default function App() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {turns.length === 0 && (
-            <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
-              {activeAvatarPreviewUrl && (
-                <img
-                  src={activeAvatarPreviewUrl}
-                  alt={activeAvatar?.slug || "Mana avatar"}
-                  className="w-44 h-44 object-contain mb-1"
-                />
-              )}
-              <div className="text-lg font-semibold">Good to see you{greetingName}~</div>
-              <p className="text-[var(--mana-muted)]">
-                Ask anything, paste code or HTML for Folio artifacts, run Deep Research, or talk hands-free with local Whisper &amp; Qwen3-TTS.
-              </p>
-            </div>
-          )}
+        <div className="flex-1 flex min-h-0 relative">
+          <div
+            ref={transcriptRef}
+            onScroll={updateActiveTurnFromScroll}
+            className="flex-1 overflow-y-auto p-5 space-y-4"
+          >
+            {turns.length === 0 && (
+              <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
+                {activeAvatarPreviewUrl && (
+                  <img
+                    src={activeAvatarPreviewUrl}
+                    alt={activeAvatar?.slug || "Mana avatar"}
+                    className="w-44 h-44 object-contain mb-1"
+                  />
+                )}
+                <div className="text-lg font-semibold">Good to see you{greetingName}~</div>
+                <p className="text-[var(--mana-muted)]">
+                  Ask anything, paste code or HTML for Folio artifacts, run Deep Research, or talk hands-free with local Whisper &amp; Qwen3-TTS.
+                </p>
+              </div>
+            )}
 
-          {turns.map((turn, idx) => {
-            const isLast = idx === turns.length - 1;
-            const replyText = isLast && isReplying && streamingText ? streamingText : turn.assistant;
-            const html = DOMPurify.sanitize(marked.parse(replyText || "", { async: false }) as string);
-            const turnArtifacts = detectArtifactsInMarkdown(replyText || "", activeSessionId);
-            const checklistSteps =
-              isLast && isReplying
-                ? streamingPlanSteps.length > 0
-                  ? streamingPlanSteps
-                  : streamingToolSteps
-                : turn.planSteps && turn.planSteps.length > 0
-                  ? turn.planSteps
-                  : turn.steps && turn.steps.length > 1
-                    ? normalizeChecklistSteps(turn.steps)
-                    : [];
-            const pinnedTasks = isLast && isReplying ? streamingTaskWidgets : turn.taskWidgets ?? [];
+            {turns.map((turn, idx) => {
+              const isLast = idx === turns.length - 1;
+              const replyText = resolveVisibleTurnReply(
+                turn,
+                isLast && isReplying && streamingText ? streamingText : undefined
+              );
+              const visibleSteps = resolveVisibleTurnSteps(turn);
+              const html = DOMPurify.sanitize(marked.parse(replyText || "", { async: false }) as string);
+              const turnArtifacts = detectArtifactsInMarkdown(replyText || "", activeSessionId);
+              const checklistSteps =
+                isLast && isReplying
+                  ? streamingPlanSteps.length > 0
+                    ? streamingPlanSteps
+                    : streamingToolSteps
+                  : turn.planSteps && turn.planSteps.length > 0
+                    ? turn.planSteps
+                    : visibleSteps && visibleSteps.length > 1
+                      ? normalizeChecklistSteps(visibleSteps)
+                      : [];
+              const pinnedTasks = isLast && isReplying ? streamingTaskWidgets : turn.taskWidgets ?? [];
+              const isHighlighted = highlightedTurnIndex === idx;
 
-            return (
-              <div key={idx} className="space-y-2.5">
+              return (
+                <div
+                  key={idx}
+                  ref={(el) => {
+                    turnRefs.current[idx] = el;
+                  }}
+                  data-turn-index={idx}
+                  className={`space-y-2.5 rounded-2xl transition-colors ${
+                    isHighlighted ? "ring-1 ring-[var(--mana-accent)]/60 bg-[var(--mana-accent)]/5 p-2 -m-2" : ""
+                  }`}
+                >
                 <div className="flex justify-end">
                   <div className="max-w-[78%] px-3.5 py-2.5 rounded-2xl rounded-br-sm bg-[var(--mana-user-bubble)] text-[var(--mana-text)] shadow-sm">
                     <div className="whitespace-pre-wrap">{turn.user}</div>
@@ -748,8 +840,14 @@ export default function App() {
                 )}
               </div>
             );
-          })}
-          <div ref={messagesEndRef} />
+            })}
+            <div ref={messagesEndRef} />
+          </div>
+          <ChatMinimap
+            entries={minimapEntries}
+            activeIndex={activeTurnIndex}
+            onSelectTurn={handleJumpToTurn}
+          />
         </div>
 
         {/* Desktop GUI Control (#1333) */}
