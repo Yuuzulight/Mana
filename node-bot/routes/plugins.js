@@ -35,14 +35,23 @@ function buildConnectorsList({
   for (const s of mcpServers) {
     const status = s.status || "disconnected";
     const toolCount = Number.isFinite(s.toolCount) ? s.toolCount : 0;
+    const authStatus = s.auth?.status || "none";
+    const authMsg =
+      authStatus === "expired"
+        ? "Sign in expired — sign in again"
+        : authStatus === "signed_out"
+          ? "Sign in required"
+          : null;
     connectors.push({
       kind: "mcp",
       key: s.id,
       name: s.name,
       enabled: true,
       status,
+      authStatus,
       message:
         s.lastError ||
+        authMsg ||
         (status === "connected" ? `Connected (${toolCount} tool(s))` : "Registered (not connected yet)"),
       toolCount,
       registeredToolCount: Number.isFinite(s.registeredToolCount)

@@ -8,7 +8,9 @@ import type {
   EmbedderStatus,
   ManaSessionSummary,
   McpHealthReport,
+  McpServerAuthStatus,
   McpServerStatus,
+  McpServerTransport,
   ReplyStreamEvent,
   TaskChecklistStep,
 } from "../types/mana";
@@ -436,5 +438,34 @@ export class ManaBackendClient {
 
   async getConnectors(): Promise<{ ok: boolean; connectors: ConnectorItem[] }> {
     return this.requestJson("/connectors");
+  }
+
+  async registerMcpServer(payload: {
+    name: string;
+    transport: McpServerTransport;
+    allowedTools: string[];
+  }): Promise<{ status: string; requestId?: string; serverId?: string }> {
+    return this.requestJson("/mcp-clients/servers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async startMcpOAuth(id: string): Promise<{
+    ok: boolean;
+    authorizationUrl: string;
+    redirectUri: string;
+    auth: McpServerAuthStatus | null;
+  }> {
+    return this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}/oauth/start`, {
+      method: "POST",
+    });
+  }
+
+  async disconnectMcpOAuth(id: string): Promise<{ ok: boolean; server: McpServerStatus }> {
+    return this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}/oauth/disconnect`, {
+      method: "POST",
+    });
   }
 }

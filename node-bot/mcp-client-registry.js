@@ -7,8 +7,10 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { assertNoKnownMalware } = require("./osv-malware-check");
-const { refuseIfLocalOnly } = require("./local-only");
+const { refuseIfLocalOnly, assertLocalUrl } = require("./local-only");
 const { terminalFeed } = require("./terminal-feed");
+const { createMcpOAuthStore } = require("./mcp-oauth-store");
+const { createMcpOAuthManager } = require("./mcp-oauth-manager");
 
 const DEFAULT_DATA_DIR = process.env.MANA_USER_DATA_DIR
   ? path.join(process.env.MANA_USER_DATA_DIR, "node-bot-data", "mcp-client-registry")
@@ -80,7 +82,20 @@ function validateTransport(transport) {
   }
   if (transport.kind === "http") {
     const url = assertValidHttpUrl(transport.url);
-    return { kind: "http", url: url.href };
+    const out = { kind: "http", url: url.href };
+    if (transport.oauth && typeof transport.oauth === "object") {
+      const oauth = { enabled: transport.oauth.enabled !== false };
+      if (transport.oauth.clientId) oauth.clientId = String(transport.oauth.clientId).trim();
+      if (transport.oauth.scope) oauth.scope = String(transport.oauth.scope).trim();
+      if (transport.oauth.authorizationUrl) {
+        oauth.authorizationUrl = assertValidHttpUrl(String(transport.oauth.authorizationUrl).trim()).href;
+      }
+      if (transport.oauth.tokenUrl) {
+        oauth.tokenUrl = assertValidHttpUrl(String(transport.oauth.tokenUrl).trim()).href;
+      }
+      out.oauth = oauth;
+    }
+    return out;
   }
   throw new Error(`unsupported transport kind: ${transport && transport.kind}`);
 }
@@ -115,6 +130,10 @@ function createMcpClientRegistry(options = {}) {
   const listToolsTimeoutMs = Number(options.listToolsTimeoutMs) || DEFAULT_LIST_TOOLS_TIMEOUT_MS;
   // Injectable so tests never query the real OSV API.
   const malwareCheck = options.malwareCheck || assertNoKnownMalware;
+  const env = options.env || process.env;
+  const oauthStore = options.oauthStore || createMcpOAuthStore({ dataDir });
+  const oauthManager =
+    options.oauthManager || createMcpOAuthManager({ store: oauthStore, env });
 
   // Connected clients (one persistent connection per server, lazily
   // established on first need) live only in memory, same reasoning as
@@ -141,6 +160,7 @@ function createMcpClientRegistry(options = {}) {
 
   function formatServerStatus(server) {
     const entry = serverHealth.get(server.id);
+    const auth = oauthManager.getAuthStatus(server);
     return {
       ...server,
       status: entry?.status || "disconnected",
@@ -149,6 +169,7 @@ function createMcpClientRegistry(options = {}) {
       toolCount: Number.isFinite(entry?.toolCount) ? entry.toolCount : 0,
       registeredToolCount: Array.isArray(server.allowedTools) ? server.allowedTools.length : 0,
       discoveredTools: Array.isArray(entry?.discoveredTools) ? [...entry.discoveredTools] : [],
+      ...(auth ? { auth } : {}),
     };
   }
 
@@ -240,6 +261,7 @@ function createMcpClientRegistry(options = {}) {
     if (next.length === servers.length) return false;
     writeServers(next);
     disconnect(id);
+    oauthManager.clearServer(id);
     serverHealth.delete(id);
     return true;
   }
@@ -273,7 +295,31 @@ function createMcpClientRegistry(options = {}) {
         });
         transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
       } else {
-        transport = new sdk.StreamableHTTPClientTransport(new URL(server.transport.url));
+        const authStatus = oauthManager.getAuthStatus(server);
+        const wantsOAuth = Boolean(server.transport.oauth?.enabled || (authStatus && authStatus.status !== "none"));
+        if (wantsOAuth) {
+          assertLocalUrl(server.transport.url, `connecting to MCP server "${server.name}"`, env);
+          const token = await oauthManager.ensureFreshToken(server);
+          if (!token) {
+            const refreshedStatus = oauthManager.getAuthStatus(server);
+            const reason =
+              refreshedStatus?.lastAuthError ||
+              (refreshedStatus?.status === "expired"
+                ? `OAuth session expired for "${server.name}"; sign in again.`
+                : `Sign in required for MCP server "${server.name}".`);
+            throw new Error(reason);
+          }
+          transport = new sdk.StreamableHTTPClientTransport(new URL(server.transport.url), {
+            requestInit: {
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
+            },
+            authProvider: oauthManager.createAuthProvider(server),
+          });
+        } else {
+          transport = new sdk.StreamableHTTPClientTransport(new URL(server.transport.url));
+        }
       }
       // #1121: the server's launch shows in the Terminal tool until the
       // connection closes. Disconnecting it (Settings > MCP) is its stop.
@@ -327,6 +373,26 @@ function createMcpClientRegistry(options = {}) {
 
   function disconnectAll() {
     for (const id of [...connectedClients.keys()]) disconnect(id);
+    oauthManager.closeAll();
+  }
+
+  async function startServerOAuth(id) {
+    const server = getServer(id);
+    if (!server) return null;
+    disconnect(id);
+    return oauthManager.startSignIn(server, {
+      onComplete: async () => {
+        await probeServer(id).catch(() => {});
+      },
+    });
+  }
+
+  function signOutServerOAuth(id) {
+    const server = getServer(id);
+    if (!server) return null;
+    oauthManager.signOut(id);
+    disconnect(id);
+    return formatServerStatus(server);
   }
 
   function qualifyToolName(server, toolName) {
@@ -473,6 +539,9 @@ function createMcpClientRegistry(options = {}) {
     registerServer,
     removeServer,
     disconnect,
+    startServerOAuth,
+    signOutServerOAuth,
+    oauthStore,
     listApprovedToolSchemas,
     isMcpToolName,
     // Issue #267: aliases matching the generic tool-source shape

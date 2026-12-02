@@ -78,6 +78,41 @@ function registerMcpClientRoutes(app, context = {}) {
     }
   });
 
+  app.post("/mcp-clients/servers/:id/oauth/start", async (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      if (typeof mcpClientRegistry.startServerOAuth !== "function") {
+        return res.status(501).json({ error: "OAuth sign-in is not supported" });
+      }
+      const result = await mcpClientRegistry.startServerOAuth(id);
+      if (!result) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      return res.json({ ok: true, ...result });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      const statusCode = e?.code === "LOCAL_ONLY" ? 403 : 400;
+      return res.status(statusCode).json({ error: e.message || String(e) });
+    }
+  });
+
+  app.post("/mcp-clients/servers/:id/oauth/disconnect", (req, res) => {
+    try {
+      const id = requireString(req.params?.id, "id");
+      if (typeof mcpClientRegistry.signOutServerOAuth !== "function") {
+        return res.status(501).json({ error: "OAuth sign-out is not supported" });
+      }
+      const server = mcpClientRegistry.signOutServerOAuth(id);
+      if (!server) {
+        return res.status(404).json({ error: "no registered MCP server matches that id" });
+      }
+      return res.json({ ok: true, server });
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      return res.status(400).json({ error: e.message || String(e) });
+    }
+  });
+
   app.post("/mcp-clients/servers", async (req, res) => {
     try {
       const name = requireString(req.body?.name, "name");
