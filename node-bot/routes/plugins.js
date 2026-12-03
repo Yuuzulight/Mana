@@ -96,9 +96,11 @@ function buildConnectorsList({
 function registerPluginRoutes(context) {
   context.app.get("/plugins", (req, res) => {
     const grouped = {};
+    const seenKeys = new Set();
     for (const capability of context.capabilities) {
       if (!capability.category) continue;
       const bucket = grouped[capability.category] || (grouped[capability.category] = []);
+      seenKeys.add(capability.key);
       bucket.push({
         key: capability.key,
         name: capability.name || capability.key,
@@ -108,6 +110,20 @@ function registerPluginRoutes(context) {
           capability.defaultEnabled !== false,
         ),
       });
+    }
+    if (context.pluginStore && typeof context.pluginStore.list === "function") {
+      for (const installed of context.pluginStore.list()) {
+        if (!installed?.name || seenKeys.has(installed.name)) continue;
+        seenKeys.add(installed.name);
+        const bucket = grouped["User Installed"] || (grouped["User Installed"] = []);
+        bucket.push({
+          key: installed.name,
+          name: installed.name,
+          description: installed.description || null,
+          version: installed.version || null,
+          enabled: context.activePluginSettingsStore.isEnabled(installed.name, false),
+        });
+      }
     }
     return res.json({ ok: true, plugins: grouped });
   });
@@ -125,15 +141,20 @@ function registerPluginRoutes(context) {
     const capability = context.capabilities.find(
       (c) => c.category && c.key === req.params.key,
     );
-    if (!capability) {
+    const installedPlugin =
+      !capability && context.pluginStore && typeof context.pluginStore.get === "function"
+        ? context.pluginStore.get(req.params.key)
+        : null;
+    if (!capability && !installedPlugin) {
       return res.status(404).json({ ok: false, error: "no such plugin" });
     }
     const { enabled } = req.body || {};
     if (typeof enabled !== "boolean") {
       return res.status(400).json({ ok: false, error: "enabled must be a boolean" });
     }
-    const resolved = context.activePluginSettingsStore.setEnabled(capability.key, enabled);
-    return res.json({ ok: true, key: capability.key, enabled: resolved });
+    const key = capability ? capability.key : req.params.key;
+    const resolved = context.activePluginSettingsStore.setEnabled(key, enabled);
+    return res.json({ ok: true, key, enabled: resolved });
   });
 }
 
