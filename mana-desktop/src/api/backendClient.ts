@@ -317,6 +317,19 @@ export class ManaBackendClient {
     await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
   }
 
+  // #491: hold a run at its next step so I can take over, then hand it back.
+  async pauseBackgroundTask(id: string): Promise<void> {
+    await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/pause`, { method: "POST" });
+  }
+
+  async resumeBackgroundTask(id: string, note?: string): Promise<void> {
+    await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note }),
+    });
+  }
+
   async getEditorProposals(): Promise<{ proposals: Record<string, unknown>[] }> {
     return this.requestJson("/editors/workspace/proposals");
   }

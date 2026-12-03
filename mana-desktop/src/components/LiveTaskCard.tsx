@@ -3,7 +3,7 @@
 // rail and pinned in chat (PinnedTaskCard); both read the same shared
 // snapshot (api/backgroundTasks.ts), so they never disagree.
 import { memo, useCallback, useEffect, useState } from "react";
-import { AlertTriangle, Check, Clock, Pause, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, Hand, Pause, Play, X } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
 import type { BackgroundTask } from "../types/mana";
@@ -61,11 +61,15 @@ function StatusIcon({ status }: { status: string }) {
 interface LiveTaskCardProps {
   task: BackgroundTask;
   onCancel?: (task: BackgroundTask) => void;
+  // #491: pause (no note) or, when paused, hand back with an optional note.
+  onHandoff?: (task: BackgroundTask, note?: string) => void;
 }
 
-function LiveTaskCardInner({ task, onCancel }: LiveTaskCardProps) {
+function LiveTaskCardInner({ task, onCancel, onHandoff }: LiveTaskCardProps) {
   const running = task.status === "running";
-  const open = running || task.status === "waiting";
+  const paused = Boolean(task.paused);
+  const open = running || task.status === "waiting" || paused;
+  const [note, setNote] = useState("");
   const now = useNow(open);
   const style = STATUS[task.status] ?? STATUS.scheduled;
   const started = task.startedAt ? Date.parse(task.startedAt) : NaN;
@@ -79,7 +83,7 @@ function LiveTaskCardInner({ task, onCancel }: LiveTaskCardProps) {
       ? undefined
       : running
         ? `running ${formatDuration(elapsed)}`
-        : task.status === "waiting"
+        : task.status === "waiting" || paused
           ? `started ${formatDuration(elapsed)} ago`
           : `took ${formatDuration(elapsed)}`,
     running && task.etaSeconds ? `about ${formatDuration(task.etaSeconds)} left` : undefined,
@@ -125,14 +129,44 @@ function LiveTaskCardInner({ task, onCancel }: LiveTaskCardProps) {
         </div>
       )}
 
-      {onCancel && task.canCancel && (
-        <button
-          type="button"
-          onClick={() => onCancel(task)}
-          className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-rose-400 hover:bg-rose-500/10"
-        >
-          <X className="h-3 w-3" /> Stop
-        </button>
+      {onHandoff && paused && (
+        <div className="space-y-1.5">
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={2}
+            placeholder="What you did or want next (optional)"
+            aria-label="Note for Mana"
+            className="w-full resize-none rounded-md border border-[var(--mana-border)] bg-[var(--mana-panel2)] px-2 py-1 text-[12px] text-[var(--mana-text)] placeholder:text-[var(--mana-muted)] focus:border-[var(--mana-accent)] focus:outline-none"
+          />
+        </div>
+      )}
+
+      {((onHandoff && task.canPause) || (onCancel && task.canCancel)) && (
+        <div className="flex items-center gap-1">
+          {onHandoff && task.canPause && (
+            <button
+              type="button"
+              onClick={() => {
+                onHandoff(task, paused ? note.trim() || undefined : undefined);
+                setNote("");
+              }}
+              className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[var(--mana-accent)] hover:bg-[var(--mana-accent)]/10"
+              title={paused ? "Let Mana carry on from here" : "Pause at the next step so you can take over"}
+            >
+              {paused ? <Play className="h-3 w-3" /> : <Hand className="h-3 w-3" />} {paused ? "Hand back" : "Take over"}
+            </button>
+          )}
+          {onCancel && task.canCancel && (
+            <button
+              type="button"
+              onClick={() => onCancel(task)}
+              className="flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-rose-400 hover:bg-rose-500/10"
+            >
+              <X className="h-3 w-3" /> Stop
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -141,13 +175,14 @@ function LiveTaskCardInner({ task, onCancel }: LiveTaskCardProps) {
 // Redraw a card only when its own task changed.
 export const LiveTaskCard = memo(
   LiveTaskCardInner,
-  (a, b) => a.onCancel === b.onCancel && JSON.stringify(a.task) === JSON.stringify(b.task)
+  (a, b) => a.onCancel === b.onCancel && a.onHandoff === b.onHandoff && JSON.stringify(a.task) === JSON.stringify(b.task)
 );
 
 // A card pinned in chat: follows one task by id from the shared snapshot.
 export function PinnedTaskCard({ client, taskId }: { client: ManaBackendClient; taskId: string }) {
   const tasks = useBackgroundTasks(client);
   const onCancel = useCallback((t: BackgroundTask) => void cancelTask(client, t), [client]);
+  const onHandoff = useCallback((t: BackgroundTask, note?: string) => void handoffTask(client, t, note), [client]);
   if (tasks === null) return null; // first fetch still on its way
   const task = tasks.find((t) => t.id === taskId);
   if (!task) {
@@ -157,7 +192,17 @@ export function PinnedTaskCard({ client, taskId }: { client: ManaBackendClient; 
       </div>
     );
   }
-  return <LiveTaskCard task={task} onCancel={onCancel} />;
+  return <LiveTaskCard task={task} onCancel={onCancel} onHandoff={onHandoff} />;
+}
+
+// #491: pause a running task, or hand a paused one back with an optional note.
+export async function handoffTask(client: ManaBackendClient, task: BackgroundTask, note?: string) {
+  try {
+    if (task.paused) await client.resumeBackgroundTask(task.id, note);
+    else await client.pauseBackgroundTask(task.id);
+  } finally {
+    await refreshBackgroundTasks();
+  }
 }
 
 export async function cancelTask(client: ManaBackendClient, task: BackgroundTask) {

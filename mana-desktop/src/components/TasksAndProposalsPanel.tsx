@@ -3,12 +3,13 @@ import { ListTodo, Check, X, GitPullRequest, RefreshCw } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
 import type { BackgroundTask } from "../types/mana";
-import { LiveTaskCard, cancelTask } from "./LiveTaskCard";
+import { LiveTaskCard, cancelTask, handoffTask } from "./LiveTaskCard";
 
 // #1541: what needs me first, then what's moving; scheduled jobs and finished
 // tasks go to compact lists below.
+// #491: a task paused for my handoff waits on me, so it sits up top with Hand back.
 const ORDER: Record<string, number> = { waiting: 0, failed: 1, running: 2 };
-const isActive = (t: BackgroundTask) => t.status in ORDER;
+const isActive = (t: BackgroundTask) => t.status in ORDER || Boolean(t.paused);
 
 interface TasksAndProposalsPanelProps {
   client: ManaBackendClient;
@@ -17,8 +18,9 @@ interface TasksAndProposalsPanelProps {
 export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) {
   const tasks = useBackgroundTasks(client) ?? [];
   const onCancel = useCallback((t: BackgroundTask) => void cancelTask(client, t), [client]);
-  const active = tasks.filter(isActive).sort((a, b) => ORDER[a.status] - ORDER[b.status]);
-  const scheduled = tasks.filter((t) => t.status === "scheduled" || t.status === "paused");
+  const onHandoff = useCallback((t: BackgroundTask, note?: string) => void handoffTask(client, t, note), [client]);
+  const active = tasks.filter(isActive).sort((a, b) => (a.paused ? 0 : ORDER[a.status]) - (b.paused ? 0 : ORDER[b.status]));
+  const scheduled = tasks.filter((t) => !t.paused && (t.status === "scheduled" || t.status === "paused"));
   const finished = tasks.filter((t) => t.status === "done").slice(-5).reverse();
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [proposals, setProposals] = useState<Record<string, unknown>[]>([]);
@@ -91,7 +93,7 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
       <div className="space-y-1.5">
         <div className="font-medium text-[var(--mana-muted)]">Background Tasks ({active.length} active)</div>
         {active.map((t) => (
-          <LiveTaskCard key={t.id} task={t} onCancel={onCancel} />
+          <LiveTaskCard key={t.id} task={t} onCancel={onCancel} onHandoff={onHandoff} />
         ))}
         {active.length === 0 && <div className="text-[var(--mana-muted)]">Nothing running right now.</div>}
         {scheduled.length > 0 && <CompactList title="Scheduled" tasks={scheduled} />}

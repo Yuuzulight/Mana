@@ -1712,3 +1712,32 @@ test("#1467: a plan may name a file in a new folder when it says it's new", asyn
   assert.match(results[1], /neither does its folder/, "only one new level");
   assert.match(results[2], /node-bot\/helpers\/sum\.js/);
 });
+
+test("#491: pause holds her at the next round; resume hands back with a note, and Stop frees a paused run", async () => {
+  const repos = makeRepos();
+  const holder = {};
+  const handoffs = [];
+  const runLoop = async (prompt, tools, opts) => {
+    assert.equal(holder.sw.pause(), true);
+    assert.equal(holder.sw.status().paused, true);
+    const next = opts.onRound(1);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(holder.sw.resume("I wrote the parser myself"), true);
+    handoffs.push(await next);
+    handoffs.push(await opts.onRound(2)); // no new pause: nothing to say
+    holder.sw.pause();
+    const held = opts.onRound(3);
+    holder.sw.stop();
+    handoffs.push(await held);
+    return { content: "stopped" };
+  };
+  const { sw } = selfWork(repos, { calls: [], runLoop });
+  holder.sw = sw;
+  await sw.start(7);
+  await sw._current().done;
+  assert.match(handoffs[0], /paused you mid-task[\s\S]*read a file again[\s\S]*I wrote the parser myself/);
+  assert.equal(handoffs[1], null);
+  assert.equal(handoffs[2], null);
+  assert.equal(sw.status().state, "stopped");
+  assert.equal(sw.pause(), false); // nothing running to pause
+});

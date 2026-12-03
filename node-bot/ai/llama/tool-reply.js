@@ -259,7 +259,9 @@ async function runToolAwareReply(
 
     for (let round = 1; round <= roundLimit; round += 1) {
       rounds = round;
-      onRound?.(round, roundLimit);
+      // #491: onRound may wait (a mid-task handoff) and return a note for her.
+      const handoff = await onRound?.(round, roundLimit);
+      if (typeof handoff === "string" && handoff) messages.push({ role: "user", content: handoff });
       // #1214: past 60% of the context, older tool results shrink to a
       // stub she can fetch again, before the 80% guard ends the run.
       if (goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();

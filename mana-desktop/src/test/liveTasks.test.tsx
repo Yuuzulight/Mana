@@ -116,3 +116,19 @@ describe("live task cards (#1541)", () => {
     expect(getBackgroundTasks).toHaveBeenCalledTimes(2); // no one watching: no polling
   });
 });
+
+describe("mid-task handoff (#491)", () => {
+  it("Take over pauses a running task; a paused one hands back with the typed note", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    const onHandoff = vi.fn();
+    const { rerender } = render(<LiveTaskCard task={{ ...research, canPause: true }} onHandoff={onHandoff} />);
+    fireEvent.click(screen.getByText("Take over"));
+    expect(onHandoff).toHaveBeenLastCalledWith(expect.objectContaining({ id: research.id }), undefined);
+
+    rerender(<LiveTaskCard task={{ ...research, status: "paused", paused: true, canPause: true, detail: "Paused for you." }} onHandoff={onHandoff} />);
+    expect(screen.getByText("Paused")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Note for Mana"), { target: { value: " skip the forums " } });
+    fireEvent.click(screen.getByText("Hand back"));
+    expect(onHandoff).toHaveBeenLastCalledWith(expect.objectContaining({ paused: true }), "skip the forums");
+  });
+});
