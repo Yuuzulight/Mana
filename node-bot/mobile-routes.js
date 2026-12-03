@@ -1,9 +1,11 @@
 const express = require("express");
+const rateLimit = require("express-rate-limit");
 const multer = require("multer");
 const path = require("path");
 const crypto = require('crypto');
 
-const { hasAdminKey, isLocalRestartRequest } = require("./admin-key");
+const { hasAdminKey, isLocalRestartRequest, presentedDeviceToken, resolvePairedDevice } = require("./admin-key");
+const { createActiveVoiceDevice } = require("./active-voice-device");
 const { createMobileAuth } = require("./mobile-auth");
 const { uploadDestination } = require("./utils/live-dirs");
 const { EMOTION_TAGS } = require("./utils/emotion-tags");
@@ -178,8 +180,36 @@ function registerMobileRoutes(app, deps = {}) {
   const requireAuth = mobileAuth.requireAuth;
 
   // pairing support (deviceStore expected in deps)
-  const deviceStore = deps.deviceStore; // may be undefined in older setups
+  const deviceStore = deps.deviceStore || app.locals?.deviceStore; // may be undefined in older setups
+  const activeVoiceDevice = deps.activeVoiceDevice || app.locals?.activeVoiceDevice || createActiveVoiceDevice();
+  if (app?.locals && !app.locals.activeVoiceDevice) {
+    app.locals.activeVoiceDevice = activeVoiceDevice;
+  }
   const pairLimiter = new RateLimiter(5, 60 * 1000);
+  const isTestContext = process.env.NODE_ENV === "test" || Boolean(process.env.NODE_TEST_CONTEXT);
+  const satelliteLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: isTestContext ? Number.MAX_SAFE_INTEGER : Number(process.env.MANA_SATELLITE_RATE_LIMIT_MAX || 120),
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  function disconnectDeviceConnections(deviceId) {
+    try { deps.onDeviceInvalidated?.(deviceId); } catch (_) {}
+    try { (deps.trayServer || app.locals?.trayServer)?.disconnectDevice?.(deviceId); } catch (_) {}
+    try { (deps.captionServer || app.locals?.captionServer)?.disconnectDevice?.(deviceId); } catch (_) {}
+    try { activeVoiceDevice?.clearIfDevice?.(deviceId); } catch (_) {}
+  }
+
+  function requireMobileOrDeviceAuth(req, res, next) {
+    const dev = resolvePairedDevice(req, deviceStore);
+    if (dev) {
+      req.pairedDevice = dev;
+      deviceStore.updateLastSeen(dev.id);
+      return next();
+    }
+    return requireAuth(req, res, next);
+  }
 
   router.get("/health", (req, res) => {
     return res.json({
@@ -201,12 +231,12 @@ function registerMobileRoutes(app, deps = {}) {
     res.json({ code, expiresAt });
   });
 
-  // complete pairing: mobile provides code and deviceName
+  // complete pairing: mobile/satellite provides code and deviceName
   router.post('/pair/complete', express.json(), (req, res) => {
     const ip = (req.ip || '').replace('::ffff:', '');
     if (!pairLimiter.allow(ip)) return res.status(429).json({ error: 'rate_limited' });
     if (!deviceStore) return res.status(500).json({ error: 'device_store_not_configured' });
-    const { code, deviceName, totpCode } = req.body || {};
+    const { code, deviceName, totpCode, deviceType, platform } = req.body || {};
     if (!code || !deviceName) return res.status(400).json({ error: 'missing' });
     // Issue #48: checked before consuming the pairing code -- a wrong TOTP
     // attempt should not burn the single-use pairing code the admin issued.
@@ -219,8 +249,23 @@ function registerMobileRoutes(app, deps = {}) {
     const ok = deviceStore.consumePairingCode(String(code));
     if (!ok) return res.status(400).json({ error: 'invalid_or_expired_code' });
     const token = randomToken();
-    const dev = deviceStore.addDevice({ name: deviceName, token, allowMemorySync: false });
-    res.json({ token, device: { id: dev.id, name: dev.name, createdAt: dev.createdAt } });
+    const dev = deviceStore.addDevice({
+      name: deviceName,
+      token,
+      allowMemorySync: false,
+      deviceType: typeof deviceType === 'string' ? deviceType : 'mobile',
+      platform: typeof platform === 'string' ? platform : null,
+    });
+    res.json({
+      token,
+      device: {
+        id: dev.id,
+        name: dev.name,
+        deviceType: dev.deviceType,
+        platform: dev.platform,
+        createdAt: dev.createdAt,
+      },
+    });
   });
 
   // Admin: list devices
@@ -240,6 +285,7 @@ function registerMobileRoutes(app, deps = {}) {
     const id = req.params.id;
     const ok = deviceStore.revokeDevice(id);
     if (!ok) return res.status(404).json({ error: 'not_found' });
+    disconnectDeviceConnections(id);
     res.json({ ok: true });
   });
 
@@ -252,19 +298,22 @@ function registerMobileRoutes(app, deps = {}) {
     const newToken = randomToken();
     const ok = deviceStore.rotateToken(id, newToken);
     if (!ok) return res.status(404).json({ error: 'not_found' });
+    disconnectDeviceConnections(id);
     res.json({ token: newToken });
   });
 
-  // token-protected simple ping
+  // token-protected simple ping (supports Bearer or x-device-token)
   router.get('/ping', (req, res) => {
-    const auth = req.get('authorization') || '';
-    if (!auth.startsWith('Bearer ')) return res.status(401).json({ error: 'missing_token' });
-    const token = auth.slice('Bearer '.length).trim();
+    const token = presentedDeviceToken(req);
+    if (!token) return res.status(401).json({ error: 'missing_token' });
     if (!deviceStore) return res.status(401).json({ error: 'invalid_token' });
     const dev = deviceStore.findDeviceByToken(token);
     if (!dev) return res.status(401).json({ error: 'invalid_token' });
     deviceStore.updateLastSeen(dev.id);
-    res.json({ ok: true, device: { id: dev.id, name: dev.name } });
+    res.json({
+      ok: true,
+      device: { id: dev.id, name: dev.name, deviceType: dev.deviceType, platform: dev.platform },
+    });
   });
 
   // existing mobile routes for auth, chat, synth, summaries
@@ -305,7 +354,7 @@ function registerMobileRoutes(app, deps = {}) {
     });
   });
 
-  router.post("/chat/text", requireAuth, async (req, res) => {
+  router.post("/chat/text", requireMobileOrDeviceAuth, async (req, res) => {
     try {
       const text = requireString(req.body?.text, "text");
 
@@ -335,7 +384,7 @@ function registerMobileRoutes(app, deps = {}) {
 
   router.post(
     "/chat/audio",
-    requireAuth,
+    requireMobileOrDeviceAuth,
     upload.single("file"),
     async (req, res) => {
       let uploadPaths = null;
@@ -378,7 +427,7 @@ function registerMobileRoutes(app, deps = {}) {
     },
   );
 
-  router.post("/synthesize", requireAuth, async (req, res) => {
+  router.post("/synthesize", requireMobileOrDeviceAuth, async (req, res) => {
     try {
       const text = requireString(req.body?.text, "text");
 
@@ -398,7 +447,7 @@ function registerMobileRoutes(app, deps = {}) {
     }
   });
 
-  router.post("/summaries", requireAuth, (req, res) => {
+  router.post("/summaries", requireMobileOrDeviceAuth, (req, res) => {
     try {
       const summary = mobileMemoryStore.saveSummary({
         id: optionalString(req.body?.id, "id", ""),
@@ -417,7 +466,7 @@ function registerMobileRoutes(app, deps = {}) {
     }
   });
 
-  router.get("/summaries", requireAuth, (req, res) => {
+  router.get("/summaries", requireMobileOrDeviceAuth, (req, res) => {
     try {
       const direction = cleanText(req.query?.direction);
       const filter = direction ? { direction } : {};
@@ -436,6 +485,73 @@ function registerMobileRoutes(app, deps = {}) {
   );
 
   app.use("/mobile", router);
+
+  // Satellite routes (#707): active-voice ownership ("one voice at a time") and status.
+  const satelliteRouter = express.Router();
+  satelliteRouter.use(satelliteLimiter);
+
+  satelliteRouter.get("/active-voice", (req, res) => {
+    return res.json({ ok: true, active: activeVoiceDevice.getActive() });
+  });
+
+  satelliteRouter.post("/active-voice", express.json(), (req, res) => {
+    try {
+      const paired = req.pairedDevice || null;
+      const deviceId = paired
+        ? paired.id
+        : optionalString(req.body?.deviceId, "deviceId", "desktop") || "desktop";
+      const deviceName = paired
+        ? paired.name
+        : optionalString(req.body?.deviceName, "deviceName", "Desktop") || "Desktop";
+      const deviceType = paired
+        ? paired.deviceType || "satellite"
+        : optionalString(req.body?.deviceType, "deviceType", "desktop") || "desktop";
+      const source = optionalString(req.body?.source, "source", "voice") || "voice";
+      const result = activeVoiceDevice.claim({ deviceId, deviceName, deviceType, source });
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        return sendValidationError(res, error);
+      }
+      return res.status(400).json({ ok: false, error: error.message });
+    }
+  });
+
+  function handleReleaseActiveVoice(req, res) {
+    try {
+      const paired = req.pairedDevice || null;
+      const requestedId = paired
+        ? paired.id
+        : optionalString(req.body?.deviceId, "deviceId", null);
+      const result = activeVoiceDevice.release(requestedId);
+      return res.json({ ok: true, ...result });
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        return sendValidationError(res, error);
+      }
+      return res.status(400).json({ ok: false, error: error.message });
+    }
+  }
+
+  satelliteRouter.delete("/active-voice", express.json(), handleReleaseActiveVoice);
+  satelliteRouter.post("/active-voice/release", express.json(), handleReleaseActiveVoice);
+
+  satelliteRouter.get("/status", (req, res) => {
+    return res.json({
+      ok: true,
+      device: req.pairedDevice
+        ? {
+            id: req.pairedDevice.id,
+            name: req.pairedDevice.name,
+            deviceType: req.pairedDevice.deviceType || "satellite",
+            platform: req.pairedDevice.platform || null,
+          }
+        : null,
+      activeVoice: activeVoiceDevice.getActive(),
+    });
+  });
+
+  app.use("/satellite", satelliteRouter);
 }
 
 module.exports = {

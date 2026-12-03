@@ -26,11 +26,12 @@
 // admin-key.js lists it as public, so an allowed Origin (a browser
 // extension, say) still gets nothing else without the key.
 const net = require("net");
-const { presentsAdminKey } = require("./admin-key");
+const { presentedDeviceToken, presentsAdminKey, resolvePairedDevice } = require("./admin-key");
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const EXTENSION_ORIGIN = /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/;
 const API_KEY_PATHS = /^\/(v1\/|api\/memory(\/|$))/;
+const SATELLITE_WS_PATHS = new Set(["/ws/tray", "/ws/captions"]);
 
 function splitList(value) {
   return String(value || "")
@@ -47,7 +48,51 @@ function hostnameOf(hostHeader) {
   return host.replace(/:\d+$/, "").replace(/\.$/, "");
 }
 
-function createRequestGuard(env = process.env) {
+function isAllowedIpLiteral(ip) {
+  let candidate = String(ip || "").toLowerCase();
+  if (candidate.startsWith("::ffff:")) {
+    candidate = candidate.slice(7);
+  }
+  const version = net.isIP(candidate);
+  if (version === 4) {
+    const octets = candidate.split(".").map((n) => Number(n));
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return false;
+    }
+    const [a, b] = octets;
+    if (a === 127) return true; // Loopback 127.0.0.0/8
+    if (a === 10) return true; // RFC1918 10.0.0.0/8
+    if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
+    if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
+    if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale CGNAT 100.64.0.0/10
+    return false;
+  }
+  if (version === 6) {
+    if (candidate === "::1" || candidate === "0:0:0:0:0:0:0:1") return true;
+    const firstGroup = candidate.split(":")[0] || "";
+    const firstVal = parseInt(firstGroup, 16);
+    if (Number.isFinite(firstVal)) {
+      // fc00::/7 (ULA, includes Tailscale fd7a:115c:a1e0::/48)
+      if ((firstVal & 0xfe00) === 0xfc00) return true;
+      // fe80::/10 (link-local)
+      if ((firstVal & 0xffc0) === 0xfe80) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function isSafeSuffixHost(hostname, suffix) {
+  return (
+    hostname.endsWith(suffix) &&
+    hostname.length > suffix.length &&
+    !hostname.includes("..") &&
+    /^[a-z0-9.-]+$/.test(hostname)
+  );
+}
+
+function createRequestGuard(env = process.env, options = {}) {
+  let deviceStore = options.deviceStore || null;
   const allowedHosts = new Set(["localhost", ...splitList(env.MANA_ALLOWED_HOSTS)]);
   for (const name of ["MANA_TUNNEL_URL", "CLOUDFLARE_TUNNEL_URL"]) {
     try {
@@ -59,12 +104,24 @@ function createRequestGuard(env = process.env) {
   const allowedOrigins = new Set(["file://", ...splitList(env.MANA_ALLOWED_ORIGINS)]);
   const warned = new Set();
 
+  function setDeviceStore(store) {
+    deviceStore = store || null;
+  }
+
   function isAllowedHost(req) {
     const header = req.headers.host;
     // Browsers always send Host, so a request without one isn't rebinding.
     if (header === undefined) return true;
     const hostname = hostnameOf(header);
-    return net.isIP(hostname) !== 0 || allowedHosts.has(hostname);
+    if (!hostname) return false;
+    if (allowedHosts.has(hostname)) return true;
+    if (isSafeSuffixHost(hostname, ".ts.net") || isSafeSuffixHost(hostname, ".local")) {
+      return true;
+    }
+    if (net.isIP(hostname) !== 0) {
+      return isAllowedIpLiteral(hostname);
+    }
+    return false;
   }
 
   function isAllowedOrigin(req) {
@@ -83,7 +140,7 @@ function createRequestGuard(env = process.env) {
 
   function blockReason(req, { upgrade = false } = {}) {
     if (!isAllowedHost(req)) {
-      return `Host "${req.headers.host}" is not allowed. Add it to MANA_ALLOWED_HOSTS if you reach Mana through that name.`;
+      return `Host "${req.headers.host}" is not allowed. Add it to MANA_ALLOWED_HOSTS or configure MANA_TUNNEL_URL / CLOUDFLARE_TUNNEL_URL.`;
     }
     const checkOrigin =
       upgrade || (STATE_CHANGING_METHODS.has(req.method) && !API_KEY_PATHS.test(req.path));
@@ -114,15 +171,42 @@ function createRequestGuard(env = process.env) {
 
   // A WebSocket sends the admin key as a header, or -- browser WebSockets
   // (the Electron renderers) can't set headers -- as ?key=.
+  // Paired satellite devices send x-device-token, Authorization: Bearer, or ?deviceToken=.
   function upgradeHasKey(req) {
     if (presentsAdminKey(req, env)) return true;
-    let key = "";
+    let parsedUrl = null;
     try {
-      key = new URL(req.url || "/", "http://localhost").searchParams.get("key") || "";
+      parsedUrl = new URL(req.url || "/", "http://localhost");
     } catch {
       return false;
     }
-    return Boolean(key) && presentsAdminKey({ headers: { ...req.headers, "x-admin-token": key }, socket: req.socket }, env);
+    const key = parsedUrl.searchParams.get("key") || "";
+    if (key && presentsAdminKey({ headers: { ...req.headers, "x-admin-token": key }, socket: req.socket }, env)) {
+      return true;
+    }
+
+    if (deviceStore) {
+      const wsPath = parsedUrl.pathname;
+      const queryDeviceToken = parsedUrl.searchParams.get("deviceToken") || "";
+      const token = presentedDeviceToken(req) || queryDeviceToken;
+      if (token) {
+        const device = resolvePairedDevice(
+          { headers: { ...req.headers, "x-device-token": token }, socket: req.socket },
+          deviceStore,
+        );
+        if (device) {
+          if (!SATELLITE_WS_PATHS.has(wsPath)) {
+            return "forbidden";
+          }
+          req.pairedDevice = device;
+          if (typeof deviceStore.updateLastSeen === "function") {
+            deviceStore.updateLastSeen(device.id);
+          }
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   // For the ws servers' 'upgrade' handlers: true if the socket was rejected.
@@ -133,12 +217,17 @@ function createRequestGuard(env = process.env) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return true;
     }
-    if (upgradeHasKey(req)) return false;
+    const authResult = upgradeHasKey(req);
+    if (authResult === true) return false;
+    if (authResult === "forbidden") {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return true;
+    }
     socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
     return true;
   }
 
-  return { corsOptions, isAllowedHost, isAllowedOrigin, middleware, rejectUpgrade };
+  return { corsOptions, isAllowedHost, isAllowedOrigin, middleware, rejectUpgrade, setDeviceStore };
 }
 
 module.exports = { createRequestGuard };

@@ -139,9 +139,92 @@ function presentsAdminKey(req, env = process.env) {
   );
 }
 
-function requireAdminKeyByDefault(env = process.env) {
+function presentedDeviceToken(req) {
+  const headerToken = req?.headers?.["x-device-token"];
+  if (typeof headerToken === "string" && headerToken.trim()) return headerToken.trim();
+  if (Array.isArray(headerToken) && typeof headerToken[0] === "string" && headerToken[0].trim()) {
+    return headerToken[0].trim();
+  }
+  const auth = String(req?.headers?.authorization || "");
+  if (auth.startsWith("Bearer ")) {
+    const bearer = auth.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  return "";
+}
+
+function resolvePairedDevice(req, deviceStore) {
+  if (!deviceStore || typeof deviceStore.findDeviceByToken !== "function") return null;
+  const token = presentedDeviceToken(req);
+  if (!token) return null;
+  return deviceStore.findDeviceByToken(token) || null;
+}
+
+// #707: paired satellite/mobile device tokens are strictly scoped to the
+// remote-client endpoints (voice, chat, sessions, overlay/status, satellite
+// active-voice). Admin, settings, plugins, skills, approvals, editors,
+// terminal, and device-management routes return 403 Forbidden.
+const SATELLITE_EXACT_ROUTES = new Set([
+  "GET /satellite/active-voice",
+  "POST /satellite/active-voice",
+  "DELETE /satellite/active-voice",
+  "POST /satellite/active-voice/release",
+  "GET /satellite/status",
+  "GET /mobile/ping",
+  "POST /reply",
+  "POST /reply/stream",
+  "POST /transcribe",
+  "POST /transcribe-only",
+  "POST /transcribe-partial",
+  "POST /synthesize",
+  "POST /barge-in/classify",
+  "POST /screen/read",
+  "POST /vision/describe",
+  "POST /screen-sensing/glance",
+  "GET /perf/status",
+  "GET /gaming/status",
+  "GET /mood",
+  "GET /speech",
+  "GET /characters",
+  "GET /models/chat",
+  "GET /projects",
+  "GET /presets",
+  "GET /sessions",
+  "GET /coding-session/status",
+  "GET /agent/activity",
+  "GET /background-tasks",
+  "POST /research/start",
+]);
+
+function isSatelliteAllowedRoute(method, routePath) {
+  const verb = method === "HEAD" ? "GET" : String(method || "").toUpperCase();
+  const cleanPath = String(routePath || "");
+  if (SATELLITE_EXACT_ROUTES.has(`${verb} ${cleanPath}`)) return true;
+  if (verb === "GET" && /^\/sessions\/[^/]+(?:\/(?:turns|artifacts(?:\/\d+)?|export))?$/.test(cleanPath)) return true;
+  if (verb === "PATCH" && /^\/sessions\/[^/]+(?:\/turns\/\d+\/version)?$/.test(cleanPath)) return true;
+  if (verb === "POST" && /^\/sessions\/[^/]+\/(?:fork|truncate)$/.test(cleanPath)) return true;
+  if (verb === "GET" && /^\/background-tasks\/[^/]+\/transcript$/.test(cleanPath)) return true;
+  if (verb === "GET" && /^\/research\/[^/]+$/.test(cleanPath)) return true;
+  if (verb === "POST" && /^\/research\/[^/]+\/cancel$/.test(cleanPath)) return true;
+  if (verb === "GET" && /^\/prompt-composition\/[^/]+$/.test(cleanPath)) return true;
+  return false;
+}
+
+function requireAdminKeyByDefault(env = process.env, options = {}) {
   return (req, res, next) => {
     if (isPublicRoute(req.method, req.path) || presentsAdminKey(req, env)) return next();
+    const deviceStore = options.deviceStore || req.app?.locals?.deviceStore || null;
+    const device = resolvePairedDevice(req, deviceStore);
+    if (device) {
+      req.pairedDevice = device;
+      if (typeof deviceStore.updateLastSeen === "function") {
+        deviceStore.updateLastSeen(device.id);
+      }
+      if (isSatelliteAllowedRoute(req.method, req.path)) {
+        return next();
+      }
+      return res.status(403).json({ ok: false, error: "device_token_forbidden" });
+    }
     return res.status(401).json({ ok: false, error: ADMIN_KEY_REQUIRED_ERROR });
   };
 }
@@ -153,6 +236,9 @@ module.exports = {
   hasLauncherKey,
   isLocalRestartRequest,
   isPublicRoute,
+  isSatelliteAllowedRoute,
+  presentedDeviceToken,
   presentsAdminKey,
   requireAdminKeyByDefault,
+  resolvePairedDevice,
 };

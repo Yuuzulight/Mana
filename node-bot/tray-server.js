@@ -2,9 +2,12 @@ const WebSocket = require('ws');
 
 let wss_tray = null;
 let trayClients = new Set();
+let clientDeviceIds = new WeakMap();
+let trayOptions = {};
 
 function registerTrayServer(httpServer, options = {}) {
   const path = options.path || '/ws/tray';
+  trayOptions = options || {};
   if (wss_tray) return;
   // noServer + a manual path check before handing off to handleUpgrade --
   // NOT `{ server: httpServer, path }`. That shorthand makes ws attach its
@@ -18,6 +21,8 @@ function registerTrayServer(httpServer, options = {}) {
   wss_tray.on('connection', (socket, req) => {
     try {
       trayClients.add(socket);
+      const deviceId = req?.pairedDevice?.id || null;
+      if (deviceId) clientDeviceIds.set(socket, deviceId);
       socket.on('close', () => trayClients.delete(socket));
       socket.on('error', () => trayClients.delete(socket));
       // Issue #914: state a newly connected client needs now, not at the
@@ -36,9 +41,21 @@ function registerTrayServer(httpServer, options = {}) {
   });
 }
 
+function enrichTrayPayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const activeVoiceId = trayOptions.getTargetDeviceId?.() || null;
+  if (!activeVoiceId) return payload;
+  const isSpoken = typeof payload.speak === 'string' && payload.speak.trim().length > 0;
+  if (!isSpoken && payload.activeVoiceDeviceId !== undefined) return payload;
+  const out = { ...payload };
+  if (out.activeVoiceDeviceId === undefined) out.activeVoiceDeviceId = activeVoiceId;
+  if (isSpoken && out.targetDeviceId === undefined) out.targetDeviceId = activeVoiceId;
+  return out;
+}
+
 function broadcastTrayNotification(payload) {
   try {
-    const msg = JSON.stringify(payload);
+    const msg = JSON.stringify(enrichTrayPayload(payload));
     for (const c of trayClients) {
       try {
         if (c.readyState === WebSocket.OPEN) c.send(msg);
@@ -47,9 +64,26 @@ function broadcastTrayNotification(payload) {
   } catch (e) {}
 }
 
+function disconnectDevice(deviceId) {
+  if (!deviceId) return 0;
+  let closed = 0;
+  for (const c of Array.from(trayClients)) {
+    if (clientDeviceIds.get(c) === deviceId) {
+      closed += 1;
+      trayClients.delete(c);
+      try {
+        c.close(4001, 'device_revoked');
+      } catch (e) {
+        try { c.terminate(); } catch (_) {}
+      }
+    }
+  }
+  return closed;
+}
+
 function hasTrayClients() {
   for (const c of trayClients) if (c.readyState === WebSocket.OPEN) return true;
   return false;
 }
 
-module.exports = { registerTrayServer, broadcastTrayNotification, hasTrayClients };
+module.exports = { registerTrayServer, broadcastTrayNotification, hasTrayClients, disconnectDevice };

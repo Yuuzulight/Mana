@@ -29,6 +29,9 @@ internal sealed class TrayNotificationClient : IDisposable
     private readonly Action<TrayNotificationPayload>? onSelfWork;
     private readonly Action<TrayNotificationPayload>? onBrowserDownload;
     private readonly Action<TrayNotificationPayload>? onBackgroundTaskDone;
+    private readonly Action<TrayNotificationPayload>? onVoiceInterrupt;
+    private readonly string? localDeviceId;
+    private readonly bool isSatellite;
     private readonly bool proactiveToasts;
     private readonly CancellationTokenSource cts = new();
 
@@ -45,8 +48,11 @@ internal sealed class TrayNotificationClient : IDisposable
     // thread-pool thread.
     // #1008: onSelfWork gets the starts and ends of Mana's work on her own
     // code, on a thread-pool thread.
-    public TrayNotificationClient(Action openChat, string? backendBaseUrl = null, Action<TrayNotificationPayload>? onDoctor = null, Action<TrayNotificationPayload>? onSpeak = null, Action<TrayNotificationPayload>? onCharacter = null, Action<TrayNotificationPayload>? onSelfWork = null, ManaBackendClient? backendClient = null, Action<TrayNotificationPayload>? onBrowserDownload = null, Action<TrayNotificationPayload>? onBackgroundTaskDone = null)
+    public TrayNotificationClient(Action openChat, string? backendBaseUrl = null, Action<TrayNotificationPayload>? onDoctor = null, Action<TrayNotificationPayload>? onSpeak = null, Action<TrayNotificationPayload>? onCharacter = null, Action<TrayNotificationPayload>? onSelfWork = null, ManaBackendClient? backendClient = null, Action<TrayNotificationPayload>? onBrowserDownload = null, Action<TrayNotificationPayload>? onBackgroundTaskDone = null, Action<TrayNotificationPayload>? onVoiceInterrupt = null, string? localDeviceId = null, bool isSatellite = false)
     {
+        this.onVoiceInterrupt = onVoiceInterrupt;
+        this.localDeviceId = localDeviceId;
+        this.isSatellite = isSatellite;
         this.onBackgroundTaskDone = onBackgroundTaskDone;
         this.onBrowserDownload = onBrowserDownload;
         this.backendClient = backendClient;
@@ -80,7 +86,7 @@ internal sealed class TrayNotificationClient : IDisposable
 
     public void Start()
     {
-        if (!proactiveToasts && onDoctor is null && onCharacter is null)
+        if (!proactiveToasts && onDoctor is null && onCharacter is null && onVoiceInterrupt is null && onSpeak is null)
         {
             return;
         }
@@ -137,9 +143,18 @@ internal sealed class TrayNotificationClient : IDisposable
         }
     }
 
-    private void HandleMessage(byte[] json)
+    internal void HandleMessage(byte[] json)
     {
         var payload = TrayNotificationPayload.TryParse(json);
+        if (payload is not null && TrayNotificationPayload.ShouldInterruptDevice(payload, localDeviceId))
+        {
+            onVoiceInterrupt?.Invoke(payload);
+            return;
+        }
+        if (payload?.Type == "voice_interrupt")
+        {
+            return;
+        }
         if (payload?.Type == "doctor")
         {
             onDoctor?.Invoke(payload);
@@ -182,7 +197,7 @@ internal sealed class TrayNotificationClient : IDisposable
             }
             return;
         }
-        if (!string.IsNullOrWhiteSpace(payload?.Speak))
+        if (payload is not null && !string.IsNullOrWhiteSpace(payload.Speak) && TrayNotificationPayload.ShouldSpeakOnDevice(payload, localDeviceId, isSatellite))
         {
             onSpeak?.Invoke(payload);
         }

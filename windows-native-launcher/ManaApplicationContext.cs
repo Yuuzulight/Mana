@@ -22,6 +22,8 @@ internal sealed class ManaApplicationContext : ApplicationContext
     private readonly NotifyIcon trayIcon;
     private readonly ManaProcessManager processManager;
     private readonly ManaBackendClient backendClient;
+    private readonly bool isSatelliteMode;
+    private readonly string localVoiceDeviceId;
     private readonly System.Windows.Forms.Timer statusTimer;
     private readonly System.Windows.Forms.Timer idleReportTimer;
     private readonly SileroVadRunner? sileroVad; // #858: null = RMS fallback
@@ -157,7 +159,13 @@ internal sealed class ManaApplicationContext : ApplicationContext
         rootDir = FindRootDirectory();
         var settings = ManaSettingsStore.Load();
         processManager = new ManaProcessManager(rootDir, backendBaseUrl: settings.BackendBaseUrl, localOnly: settings.LocalOnly, noCheckIns: settings.NoCheckIns);
-        backendClient = new ManaBackendClient(baseUrl: settings.BackendBaseUrl, adminToken: settings.AdminToken, launcherKey: processManager.LauncherKey);
+        isSatelliteMode = !processManager.IsBackendLocal && !string.IsNullOrWhiteSpace(settings.SatelliteDeviceToken);
+        localVoiceDeviceId = !string.IsNullOrWhiteSpace(settings.SatelliteDeviceId) ? settings.SatelliteDeviceId : "desktop";
+        backendClient = new ManaBackendClient(
+            baseUrl: settings.BackendBaseUrl,
+            adminToken: settings.AdminToken,
+            launcherKey: processManager.IsBackendLocal ? processManager.LauncherKey : null,
+            deviceToken: settings.SatelliteDeviceToken);
         avatarOverlay = new AvatarOverlayForm(rootDir);
         // #578: ambient indicator, no tray entry -- starts polling
         // immediately and shows itself only while browser automation is
@@ -221,6 +229,8 @@ internal sealed class ManaApplicationContext : ApplicationContext
         // #914 group mode: her sister's mouth closes when the reply ends, and
         // her avatar shows and hides with Mana's.
         voiceLoop.TalkingEnded += () => RunOnUi(() => partnerOverlay?.LipSyncDriver.Reset());
+        // #707: claim active voice when the user speaks or wakes Mana on this machine.
+        voiceLoop.VoiceActivityStarted += source => _ = ClaimActiveVoiceBestEffortAsync(source);
         avatarOverlay.VisibleChanged += (_, _) =>
         {
             if (partnerOverlay is not null && partnerId is not null)
@@ -365,7 +375,10 @@ internal sealed class ManaApplicationContext : ApplicationContext
                 {
                     chatLog.AppendTaskNotice(new ManaTaskNotice(taskId, payload.Title, payload.Status, null));
                 }
-            }));
+            }),
+            onVoiceInterrupt: _ => voiceLoop.InterruptSpeech(),
+            localDeviceId: localVoiceDeviceId,
+            isSatellite: isSatelliteMode);
         // #689: a second launcher started -- show this one's window instead.
         showRequests = SingleInstance.ListenForShow(() => RunOnUi(ShowSessionList));
         updateRequests = SingleInstance.ListenForUpdate(false, () => RunOnUi(() => ApplyUpdate(now: false)));
@@ -415,7 +428,10 @@ internal sealed class ManaApplicationContext : ApplicationContext
             }
         };
         trayNotifications.Start();
-        visionCaptureClient.Start();
+        if (!isSatelliteMode)
+        {
+            visionCaptureClient.Start();
+        }
         // #991: node-bot's own /restart.
         processManager.BackendRestartRequested += () => RunOnUi(() => _ = RestartBackendAsync());
         processManager.BackendCrashed += exitCode => RunOnUi(() => OnBackendCrashed(exitCode));
@@ -718,9 +734,22 @@ internal sealed class ManaApplicationContext : ApplicationContext
         wizardForm.Show();
     }
 
+    private async Task ClaimActiveVoiceBestEffortAsync(string source)
+    {
+        try
+        {
+            await backendClient.ClaimActiveVoiceAsync(localVoiceDeviceId, Environment.MachineName, source);
+        }
+        catch
+        {
+            // Best-effort: backend may still be starting or momentarily offline.
+        }
+    }
+
     private async Task MaybeOpenFirstRunWizardAsync()
     {
-        if (!ManaPaths.IsInstalledLayout(rootDir)
+        if (!processManager.IsBackendLocal
+            || !ManaPaths.IsInstalledLayout(rootDir)
             || ManaSettingsStore.Load().FirstRunWizardDismissed
             || string.Equals(Environment.GetEnvironmentVariable("MANA_SKIP_FIRST_RUN_WIZARD"), "1", StringComparison.Ordinal))
         {

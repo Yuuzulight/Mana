@@ -13,8 +13,49 @@ namespace Mana.NativeLauncher;
 // active character (null: nobody, so her avatar goes away).
 // #1337: SessionId, TaskId and Status, on "background_task_done", say which
 // chat's task ended and how.
-internal sealed record TrayNotificationPayload(string? Type, string Title, string Text, string? Speak = null, string? Model = null, string? Url = null, string? Kind = null, string? Emotion = null, string? Id = null, string? SessionId = null, string? TaskId = null, string? Status = null)
+internal sealed record TrayNotificationPayload(
+    string? Type,
+    string Title,
+    string Text,
+    string? Speak = null,
+    string? Model = null,
+    string? Url = null,
+    string? Kind = null,
+    string? Emotion = null,
+    string? Id = null,
+    string? SessionId = null,
+    string? TaskId = null,
+    string? Status = null,
+    string? TargetDeviceId = null,
+    string? ActiveVoiceDeviceId = null,
+    string? PreviousDeviceId = null)
 {
+    public static bool ShouldSpeakOnDevice(TrayNotificationPayload payload, string? localDeviceId, bool isSatellite)
+    {
+        if (!string.IsNullOrWhiteSpace(payload.TargetDeviceId))
+        {
+            return string.Equals(payload.TargetDeviceId, localDeviceId, StringComparison.Ordinal);
+        }
+        if (!string.IsNullOrWhiteSpace(payload.ActiveVoiceDeviceId))
+        {
+            return string.Equals(payload.ActiveVoiceDeviceId, localDeviceId, StringComparison.Ordinal);
+        }
+        return !isSatellite;
+    }
+
+    public static bool ShouldInterruptDevice(TrayNotificationPayload payload, string? localDeviceId)
+    {
+        if (!string.Equals(payload.Type, "voice_interrupt", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(payload.TargetDeviceId))
+        {
+            return string.Equals(payload.TargetDeviceId, localDeviceId, StringComparison.Ordinal);
+        }
+        return !string.Equals(payload.ActiveVoiceDeviceId, localDeviceId, StringComparison.Ordinal);
+    }
+
     // Returns null for anything that isn't a well-formed JSON object --
     // a malformed or unexpectedly-shaped message (e.g. "type" present but
     // not a string, or the root not an object at all) should be skipped,
@@ -39,7 +80,22 @@ internal sealed record TrayNotificationPayload(string? Type, string Title, strin
             var emotion = root.TryGetProperty("emotion", out var emotionElement) ? emotionElement.GetString() : null;
             var id = root.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String ? idElement.GetString() : null;
             string? Str(string name) => root.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
-            return new TrayNotificationPayload(type, title, text, speak, model, url, kind, emotion, id, Str("sessionId"), Str("taskId"), Str("status"));
+            return new TrayNotificationPayload(
+                type,
+                title,
+                text,
+                speak,
+                model,
+                url,
+                kind,
+                emotion,
+                id,
+                Str("sessionId"),
+                Str("taskId"),
+                Str("status"),
+                Str("targetDeviceId"),
+                Str("activeVoiceDeviceId"),
+                Str("previousDeviceId"));
         }
         catch
         {
