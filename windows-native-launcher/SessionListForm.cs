@@ -293,6 +293,7 @@ internal sealed partial class SessionListForm : Form
         avatarZoomButton.ForeColor = DarkTheme.Muted;
         avatarZoomButton.FlatAppearance.BorderColor = DarkTheme.Border;
         avatarZoomButton.FlatAppearance.BorderSize = 1;
+        AccessibilityHelpers.AttachFocusCue(avatarZoomButton, inset: 1);
         if (avatarOverlay.HasLiveModel)
         {
             // #685: the live avatar replaces the placeholder, drawn from the
@@ -728,6 +729,7 @@ internal sealed partial class SessionListForm : Form
         GlassSurface.Shimmer(list, 2200, () => list.Items.Cast<ListViewItem>().FirstOrDefault(i => (string?)i.Tag == activeSessionId)?.Bounds ?? Rectangle.Empty);
         GlassSurface.Shimmer(avatarCard, 4500);
         GlassSurface.Shimmer(toolRail, 5600);
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
     }
 
     // #652 part 5: a typed-message box under the chat, sending through the
@@ -1085,13 +1087,7 @@ internal sealed partial class SessionListForm : Form
         {
             ShowSendOrStop(send, replying: !voiceLoop.IsIdle || researchJobId is not null);
             // #687: the status line follows VoiceLoop between avatar state changes.
-            var status = StatusLine(avatarOverlay.CurrentState);
-            if (avatarStatusLabel.Text != status)
-            {
-                avatarStatusLabel.Text = status;
-                avatarStatusLabel.Invalidate();
-                railToolTip.SetToolTip(avatarStatusLabel, status); // an error can be longer than the card
-            }
+            SetAvatarStatus(StatusLine(avatarOverlay.CurrentState));
         };
         sendButtonTimer.Start();
 
@@ -1213,12 +1209,20 @@ internal sealed partial class SessionListForm : Form
         {
             using var square = new SolidBrush(DarkTheme.OnAccent);
             g.FillRectangle(square, cx - 5, cy - 5, 10, 10);
+            if (button.Focused && GlassSurface.ShowsFocusCues(button))
+            {
+                AccessibilityHelpers.DrawFocusRing(g, button.ClientRectangle, inset: 2);
+            }
             return;
         }
         using var pen = new Pen(DarkTheme.OnAccent, 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         // The mockups' arrow, pointing on.
         g.DrawLine(pen, cx - 5.5f, cy, cx + 5, cy);
         g.DrawLines(pen, new[] { new PointF(cx + 0.5f, cy - 4.5f), new PointF(cx + 5, cy), new PointF(cx + 0.5f, cy + 4.5f) });
+        if (button.Focused && GlassSurface.ShowsFocusCues(button))
+        {
+            AccessibilityHelpers.DrawFocusRing(g, button.ClientRectangle, inset: 2);
+        }
     }
 
     // #1426: the row under the field, a size smaller than the message box.
@@ -1249,6 +1253,7 @@ internal sealed partial class SessionListForm : Form
         };
         button.FlatAppearance.BorderSize = 0;
         button.FlatAppearance.MouseOverBackColor = DarkTheme.Panel2;
+        AccessibilityHelpers.AttachFocusCue(button, inset: 2);
         return button;
     }
 
@@ -1682,6 +1687,10 @@ internal sealed partial class SessionListForm : Form
             {
                 DrawRailBadge(e.Graphics, button.ClientRectangle, count);
             }
+            if (button.Focused && GlassSurface.ShowsFocusCues(button))
+            {
+                AccessibilityHelpers.DrawFocusRing(e.Graphics, button.ClientRectangle, inset: 3);
+            }
         };
         railToolTip.SetToolTip(button, tooltip);
         button.AccessibleName = tooltip;
@@ -1836,9 +1845,28 @@ internal sealed partial class SessionListForm : Form
     // the real state.
     private void RefreshAvatarCard(AvatarState state)
     {
-        avatarStatusLabel.Text = StatusLine(state);
-        avatarStatusLabel.Invalidate(); // repaints the status dot too -- see OnPaintAvatarStatusDot
+        SetAvatarStatus(StatusLine(state));
         avatarVisual.Invalidate();
+    }
+
+    private void SetAvatarStatus(string status)
+    {
+        if (avatarStatusLabel.Text == status)
+        {
+            return;
+        }
+        avatarStatusLabel.Text = status;
+        avatarStatusLabel.AccessibleName = $"Mana status: {status}";
+        avatarStatusLabel.Invalidate(); // repaints the status dot too -- see OnPaintAvatarStatusDot
+        railToolTip.SetToolTip(avatarStatusLabel, status); // an error can be longer than the card
+        if (IsHandleCreated)
+        {
+            ScreenReaderAnnouncer.Announce(
+                avatarStatusLabel,
+                $"Mana: {status}",
+                System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
+                System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent);
+        }
     }
 
     // #687: VoiceLoop's status (waiting/awake/thinking/synthesizing, or the

@@ -105,6 +105,7 @@ internal sealed class ArtifactsPanel : UserControl
             }
         };
         RefreshList();
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     private VersionedArtifact Current => thread[index].Artifact;

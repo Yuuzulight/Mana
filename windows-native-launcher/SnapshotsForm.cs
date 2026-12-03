@@ -32,6 +32,7 @@ internal sealed class SnapshotsForm : Form
         list.Dock = DockStyle.Fill;
         list.View = View.Details;
         list.FullRowSelect = true;
+        list.AccessibleName = "Edit snapshots";
         list.Columns.Add("File", 260);
         list.Columns.Add("Summary", 280);
         list.Columns.Add("Recorded", 140);
@@ -41,6 +42,7 @@ internal sealed class SnapshotsForm : Form
         statusLabel.Height = 20;
         statusLabel.ForeColor = DarkTheme.Muted;
         statusLabel.Padding = new Padding(4, 0, 0, 0);
+        statusLabel.AccessibleName = "Snapshots status";
 
         restoreButton.Text = "Restore Selected";
         restoreButton.Dock = DockStyle.Bottom;
@@ -51,6 +53,7 @@ internal sealed class SnapshotsForm : Form
         Controls.Add(list);
         Controls.Add(statusLabel);
         Controls.Add(restoreButton);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         Load += async (_, _) => await RefreshAsync();
     }

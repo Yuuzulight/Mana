@@ -31,8 +31,10 @@ internal sealed class SessionMemoryForm : Form
             BorderStyle = BorderStyle.None,
             Font = new Font("Consolas", 9.5f),
             Text = FormatDetail(detail),
+            AccessibleName = "Session memory details",
         };
         Controls.Add(textBox);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     internal static string FormatDetail(ManaSessionDetail? detail)

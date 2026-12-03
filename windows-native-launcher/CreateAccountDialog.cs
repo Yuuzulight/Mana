@@ -7,8 +7,8 @@ namespace Mana.NativeLauncher;
 // role is "admin"/"user" itself, so this dialog doesn't duplicate that).
 internal sealed class CreateAccountDialog : Form
 {
-    private readonly TextBox emailBox = new() { Width = 240 };
-    private readonly ComboBox roleBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+    private readonly TextBox emailBox = new() { Width = 240, AccessibleName = "Email" };
+    private readonly ComboBox roleBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = "Role" };
 
     public string Email => emailBox.Text.Trim();
     public string Role => (string)roleBox.SelectedItem!;
@@ -60,5 +60,6 @@ internal sealed class CreateAccountDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

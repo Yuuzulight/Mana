@@ -68,6 +68,7 @@ internal sealed class TextActionForm : Form
         this.selection = selection;
         this.cursor = cursor;
         FormBorderStyle = FormBorderStyle.None;
+        Text = "Text Actions";
         ShowInTaskbar = false;
         TopMost = true;
         StartPosition = FormStartPosition.Manual;
@@ -111,6 +112,7 @@ internal sealed class TextActionForm : Form
         dismissTimer.Start();
         PerformLayout();
         KeepNearCursor();
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -163,6 +165,7 @@ internal sealed class TextActionForm : Form
             BackColor = DarkTheme.Panel2,
             ForeColor = DarkTheme.Text,
             BorderStyle = BorderStyle.None,
+            AccessibleName = "Text action result",
         });
         var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false };
         row.Controls.Add(MakeButton("Copy", () =>

@@ -62,8 +62,10 @@ internal sealed class MemoryGraphForm : Form
         minWeightInput.Minimum = 1;
         minWeightInput.Maximum = 10000;
         minWeightInput.Width = 60;
+        minWeightInput.AccessibleName = "Minimum weight";
         minWeightInput.ValueChanged += (_, _) => ApplyFilters();
         recencyInput.DropDownStyle = ComboBoxStyle.DropDownList;
+        recencyInput.AccessibleName = "Reinforced time range";
         recencyInput.Items.AddRange(new object[] { "All time", "Last 30 days", "Last 7 days" });
         recencyInput.SelectedIndex = 0;
         recencyInput.SelectedIndexChanged += (_, _) => ApplyFilters();
@@ -76,6 +78,7 @@ internal sealed class MemoryGraphForm : Form
         statusLabel.AutoSize = true;
         statusLabel.ForeColor = DarkTheme.Muted;
         statusLabel.Margin = new Padding(8, 6, 0, 0);
+        statusLabel.AccessibleName = "Memory graph status";
 
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(4) };
         toolbar.Controls.Add(new Label { Text = "Min weight", AutoSize = true, Margin = new Padding(0, 6, 4, 0) });
@@ -88,6 +91,75 @@ internal sealed class MemoryGraphForm : Form
 
         canvas.Dock = DockStyle.Fill;
         canvas.BackColor = DarkTheme.Background;
+        canvas.AccessibleName = "Memory association graph";
+        canvas.AccessibleRole = AccessibleRole.Graphic;
+        canvas.TabStop = true;
+        canvas.GotFocus += (_, _) => canvas.Invalidate();
+        canvas.LostFocus += (_, _) => canvas.Invalidate();
+        canvas.PreviewKeyDown += (_, e) =>
+        {
+            if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Enter or Keys.Space or Keys.Oemplus or Keys.OemMinus or Keys.Add or Keys.Subtract or Keys.D0 or Keys.NumPad0)
+            {
+                e.IsInputKey = true;
+            }
+        };
+        canvas.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode is Keys.Oemplus or Keys.Add)
+            {
+                var next = Math.Clamp(zoom * 1.25f, 0.5f, 8f);
+                pan = ZoomAt(zoom, pan, new Point(canvas.ClientSize.Width / 2, canvas.ClientSize.Height / 2), next);
+                zoom = next;
+                canvas.Invalidate();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode is Keys.OemMinus or Keys.Subtract)
+            {
+                var next = Math.Clamp(zoom * 0.8f, 0.5f, 8f);
+                pan = ZoomAt(zoom, pan, new Point(canvas.ClientSize.Width / 2, canvas.ClientSize.Height / 2), next);
+                zoom = next;
+                canvas.Invalidate();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode is Keys.D0 or Keys.NumPad0)
+            {
+                ResetView();
+                e.Handled = true;
+                return;
+            }
+            if (shownNodes.Count == 0)
+            {
+                return;
+            }
+            if (e.KeyCode is Keys.Right or Keys.Down)
+            {
+                var cur = shownNodes.FindIndex(n => n.Key == selectedKey);
+                var next = cur < 0 ? 0 : (cur + 1) % shownNodes.Count;
+                SelectEntity(shownNodes[next].Key);
+                e.Handled = true;
+            }
+            else if (e.KeyCode is Keys.Left or Keys.Up)
+            {
+                var cur = shownNodes.FindIndex(n => n.Key == selectedKey);
+                var prev = cur <= 0 ? shownNodes.Count - 1 : cur - 1;
+                SelectEntity(shownNodes[prev].Key);
+                e.Handled = true;
+            }
+            else if (e.KeyCode is Keys.Enter or Keys.Space)
+            {
+                if (selectedKey is not null)
+                {
+                    SelectEntity(null);
+                }
+                else
+                {
+                    SelectEntity(shownNodes[0].Key);
+                }
+                e.Handled = true;
+            }
+        };
         canvas.Paint += (_, e) => DrawGraph(e.Graphics, canvas.ClientSize);
         canvas.Resize += (_, _) => canvas.Invalidate();
         canvas.MouseWheel += (_, e) =>
@@ -99,6 +171,7 @@ internal sealed class MemoryGraphForm : Form
         };
         canvas.MouseDown += (_, e) =>
         {
+            canvas.Focus();
             if (e.Button == MouseButtons.Left)
             {
                 dragFrom = e.Location;
@@ -138,6 +211,7 @@ internal sealed class MemoryGraphForm : Form
         factsList.Dock = DockStyle.Fill;
         factsList.View = View.Details;
         factsList.FullRowSelect = true;
+        factsList.AccessibleName = "Remembered facts";
         factsList.Columns.Add("Valid from", 110);
         factsList.Columns.Add("Until", 110);
         factsList.Columns.Add("Key", 110);
@@ -148,6 +222,7 @@ internal sealed class MemoryGraphForm : Form
         linksList.Height = 130;
         linksList.View = View.Details;
         linksList.FullRowSelect = true;
+        linksList.AccessibleName = "Entity associations";
         linksList.Columns.Add("Linked to", 200);
         linksList.Columns.Add("Weight", 60);
         linksList.Columns.Add("Last reinforced", 130);
@@ -157,6 +232,7 @@ internal sealed class MemoryGraphForm : Form
         selectionLabel.Height = 26;
         selectionLabel.Padding = new Padding(4, 6, 0, 0);
         selectionLabel.ForeColor = DarkTheme.Muted;
+        selectionLabel.AccessibleName = "Selected entity summary";
 
         var split = new SplitContainer { Dock = DockStyle.Fill, BackColor = DarkTheme.Border };
         split.Panel1.Controls.Add(canvas);
@@ -167,6 +243,7 @@ internal sealed class MemoryGraphForm : Form
 
         Controls.Add(split);
         Controls.Add(toolbar);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         Load += async (_, _) =>
         {
@@ -435,7 +512,11 @@ internal sealed class MemoryGraphForm : Form
         }
         using var mutedBrush = new SolidBrush(DarkTheme.Muted);
         g.DrawString("thicker line = stronger association", font, mutedBrush, 8, y + 4);
-        g.DrawString("wheel = zoom, drag = pan, click = details", font, mutedBrush, 8, y + 20);
+        g.DrawString("wheel / +/- = zoom, drag = pan, click or arrows = details", font, mutedBrush, 8, y + 20);
+        if (canvas.Focused && GlassSurface.ShowsFocusCues(canvas))
+        {
+            AccessibilityHelpers.DrawFocusRing(g, canvas.ClientRectangle, inset: 2);
+        }
     }
 
     private static Color ColorFor(string? type) =>

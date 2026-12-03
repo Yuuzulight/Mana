@@ -64,6 +64,10 @@ internal sealed class ReaderView : UserControl
         Controls.Add(noteLabel);
         Controls.Add(sourceLink);
         Controls.Add(bar);
+        AccessibleName = "Page reader";
+        titleLabel.AccessibleName = "Page title";
+        noteLabel.AccessibleName = "Reader note";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     // Reads the page and draws it; a newer page replaces a slower one.

@@ -6,8 +6,8 @@ namespace Mana.NativeLauncher;
 // pre-filled for Edit, blank for New (see SettingsPanel's own call sites).
 internal sealed class PresetDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 320 };
-    private readonly TextBox instructionsBox = new() { Width = 320, Height = 160, Multiline = true, ScrollBars = ScrollBars.Vertical };
+    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = "Name" };
+    private readonly TextBox instructionsBox = new() { Width = 320, Height = 160, Multiline = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Instructions" };
 
     public string PresetName => nameBox.Text.Trim();
     public string Instructions => instructionsBox.Text.Trim();
@@ -59,5 +59,6 @@ internal sealed class PresetDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

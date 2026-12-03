@@ -42,15 +42,20 @@ internal sealed class AgentActivityPanel : Form
         statusLabel.ForeColor = DarkTheme.Text;
         statusLabel.Font = new Font("Segoe UI", 8.5F);
         statusLabel.Padding = new Padding(8, 6, 4, 6);
+        statusLabel.AccessibleName = "Agent activity status";
+        statusLabel.AccessibleRole = AccessibleRole.StatusBar;
 
         stopButton.Dock = DockStyle.Right;
         stopButton.Width = 64;
         stopButton.Text = "Stop";
+        stopButton.AccessibleName = "Stop agent run";
         DarkTheme.ApplyButton(stopButton);
         stopButton.Click += async (_, _) => await StopAsync();
 
         Controls.Add(statusLabel);
         Controls.Add(stopButton);
+        Text = "Agent Activity";
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
 
         // Same constructor-time handle as BrowserAutomationPanel -- the
         // timer can tick before the form is ever shown.

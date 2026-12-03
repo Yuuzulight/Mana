@@ -122,6 +122,7 @@ internal sealed class BackgroundTasksPanel : Panel
                 card.Phase = phase;
             }
         };
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     internal bool Polling => refreshTimer.Enabled;
@@ -509,6 +510,13 @@ internal sealed class BackgroundTasksPanel : Panel
             };
             Controls.Add(stopButton);
             Controls.Add(transcriptLink);
+            AccessibilityHelpers.EnableKeyboardActivation(this, () =>
+            {
+                if (transcriptLink.Visible && Task is { } task)
+                {
+                    openTranscript(task);
+                }
+            });
         }
 
         public ManaBackgroundTask? Task { get; private set; }

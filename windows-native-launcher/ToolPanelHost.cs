@@ -81,6 +81,8 @@ internal sealed class ToolPanelHost : Panel
         titleLabel.Font = titleFont;
         pinButton.FlatAppearance.BorderSize = 0;
         closeButton.FlatAppearance.BorderSize = 0;
+        AccessibilityHelpers.AttachFocusCue(pinButton, inset: 2);
+        AccessibilityHelpers.AttachFocusCue(closeButton, inset: 2);
         closeButton.AccessibleName = "Close panel";
         toolTip.SetToolTip(closeButton, "Close");
         closeButton.Click += (_, _) => Close();
@@ -113,6 +115,7 @@ internal sealed class ToolPanelHost : Panel
             Width = Math.Clamp(Width, MinWidth, MaxWidth);
             Save(s => s.RailToolWidth = Width);
         };
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     public bool Pinned

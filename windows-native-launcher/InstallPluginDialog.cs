@@ -114,6 +114,7 @@ internal sealed class InstallPluginDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     internal static string? ValidateInput(string sourceType, string urlOrPath)

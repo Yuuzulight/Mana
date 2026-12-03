@@ -45,6 +45,7 @@ internal sealed class TaskTranscriptForm : Form
         Controls.Add(steps);
         Controls.Add(statusLabel);
         refreshTimer.Tick += async (_, _) => await RefreshAsync();
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     internal TreeView Steps => steps;

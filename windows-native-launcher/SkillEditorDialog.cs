@@ -8,10 +8,10 @@ namespace Mana.NativeLauncher;
 // silently discarding a typed change.
 internal sealed class SkillEditorDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 320 };
-    private readonly TextBox descriptionBox = new() { Width = 320 };
-    private readonly TextBox bodyBox = new() { Width = 320, Height = 220, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new System.Drawing.Font(System.Drawing.FontFamily.GenericMonospace, 9) };
-    private readonly TextBox categoryBox = new() { Width = 320 };
+    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = "Name" };
+    private readonly TextBox descriptionBox = new() { Width = 320, AccessibleName = "Description" };
+    private readonly TextBox bodyBox = new() { Width = 320, Height = 220, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new System.Drawing.Font(System.Drawing.FontFamily.GenericMonospace, 9), AccessibleName = "Body" };
+    private readonly TextBox categoryBox = new() { Width = 320, AccessibleName = "Category" };
 
     public string SkillName => nameBox.Text.Trim();
     public string Description => descriptionBox.Text.Trim();
@@ -72,5 +72,6 @@ internal sealed class SkillEditorDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

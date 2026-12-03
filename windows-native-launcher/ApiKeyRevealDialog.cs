@@ -35,6 +35,7 @@ internal sealed class ApiKeyRevealDialog : Form
             BackColor = DarkTheme.Panel2,
             ForeColor = DarkTheme.Text,
             Margin = new Padding(12, 0, 12, 6),
+            AccessibleName = "API key",
         };
 
         var copyButton = new Button { Text = "Copy to Clipboard" };
@@ -54,5 +55,7 @@ internal sealed class ApiKeyRevealDialog : Form
         Controls.Add(layout);
         Controls.Add(buttonRow);
         AcceptButton = closeButton;
+        CancelButton = closeButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

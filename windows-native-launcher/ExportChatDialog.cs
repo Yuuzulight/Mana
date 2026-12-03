@@ -7,7 +7,7 @@ namespace Mana.NativeLauncher;
 // and JSONL, with checkboxes to include tool calls and hidden reasoning.
 internal sealed class ExportChatDialog : Form
 {
-    private readonly ComboBox formatPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240 };
+    private readonly ComboBox formatPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = "Export format" };
     private readonly CheckBox toolsCheckBox = new() { Text = "Include tool calls", AutoSize = true };
     private readonly CheckBox thoughtsCheckBox = new() { Text = "Include reasoning / thought process", AutoSize = true };
 
@@ -95,5 +95,6 @@ internal sealed class ExportChatDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }
