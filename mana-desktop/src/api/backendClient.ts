@@ -13,6 +13,9 @@ import type {
   McpServerTransport,
   ReplyStreamEvent,
   TaskChecklistStep,
+  VideoAspect,
+  VideoJob,
+  VideoMeta,
 } from "../types/mana";
 
 export class ManaBackendClient {
@@ -53,6 +56,35 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  // #315: MiniMax H3 video clips (plugins/video-generation).
+  async generateVideo(req: { prompt: string; seconds?: number; aspect?: VideoAspect; firstFrameBase64?: string }): Promise<VideoJob> {
+    const body = await this.requestJson<{ job: VideoJob }>("/video/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    return body.job;
+  }
+
+  async listVideoJobs(): Promise<VideoJob[]> {
+    return (await this.requestJson<{ jobs: VideoJob[] }>("/video/jobs")).jobs;
+  }
+
+  async cancelVideoJob(id: string): Promise<void> {
+    await this.requestJson(`/video/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+
+  async listVideos(): Promise<VideoMeta[]> {
+    return (await this.requestJson<{ videos: VideoMeta[] }>("/videos")).videos;
+  }
+
+  // Fetched with the admin header (a bare <video src> can't send it); the caller makes an object URL.
+  async getVideoBlob(id: string): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/videos/${encodeURIComponent(id)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    return res.blob();
   }
 
   async getHealth(): Promise<{ ok: boolean; ttsProvider?: string; model?: string }> {

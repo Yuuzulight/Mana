@@ -25,6 +25,7 @@ import {
   Paperclip,
   PanelRightClose,
   Maximize2,
+  Clapperboard,
 } from "lucide-react";
 import { ManaBackendClient } from "./api/backendClient";
 import {
@@ -48,6 +49,7 @@ import { StreamingTtsQueue } from "./voice/voicePipeline";
 import { StartupOverlay } from "./components/StartupOverlay";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { BrowserToolPanel } from "./components/BrowserToolPanel";
+import { VideosPanel } from "./components/VideosPanel";
 import { MemoryAndResearchPanel } from "./components/MemoryAndResearchPanel";
 import { TasksAndProposalsPanel } from "./components/TasksAndProposalsPanel";
 import { DoctorPanel } from "./components/DoctorPanel";
@@ -76,7 +78,7 @@ import type {
   TaskChecklistStep,
 } from "./types/mana";
 
-type RailTab = "artifacts" | "browser" | "memory" | "research" | "tasks" | "doctor" | "settings";
+type RailTab = "artifacts" | "browser" | "videos" | "memory" | "research" | "tasks" | "doctor" | "settings";
 
 export default function App() {
   const clientRef = useRef(new ManaBackendClient());
@@ -990,6 +992,7 @@ export default function App() {
               />
             )}
             {railTab === "browser" && <BrowserToolPanel client={clientRef.current} />}
+            {railTab === "videos" && <VideosPanel client={clientRef.current} />}
             {railTab === "memory" && <MemoryAndResearchPanel client={clientRef.current} mode="memory" />}
             {railTab === "research" && <MemoryAndResearchPanel client={clientRef.current} mode="research" />}
             {railTab === "tasks" && <TasksAndProposalsPanel client={clientRef.current} />}
@@ -1018,6 +1021,7 @@ export default function App() {
           [
             { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
             { id: "browser", label: "Browser (Arcana)", icon: Globe },
+            { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
             { id: "memory", label: "Memory & Dream Mode", icon: Brain },
             { id: "research", label: "Deep Research", icon: Telescope },
             { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
