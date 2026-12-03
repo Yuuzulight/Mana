@@ -106,6 +106,9 @@ const { createVTubeRuntime } = require("./vtube-runtime");
   registerAdminStaticRoutes,
   registerPendingWritesRoutes,
 } = require("./server-routes");
+const { createCodingHub } = require("./coding-hub/coding-hub");
+const { createWorktreePolicy } = require("./coding-hub/agent-adapters");
+const { registerCodingHubRoutes } = require("./routes/coding-hub");
 	const { ADMIN_KEY_REQUIRED_ERROR, checkAdminSecret, requireAdminKeyByDefault } = require("./admin-key");
 	const { registerOpenAiCompatRoutes } = require("./openai-compat-routes");
 	const { registerAdminAccountsRoutes } = require("./admin-accounts-routes");
@@ -3081,6 +3084,50 @@ function registerRoutes(app, upload, deps = {}) {
   });
 
   require('./routes/projects').registerProjectRoutes(app, { projectsStore: activeProjectsStore, projectReferences, checkAdminAuth, isLocalAdminRequest: deps.isLocalAdminRequest || isLocalAdminRequest });
+  const defaultCodingHubLocalRunner = async ({ task, worktreePath, signal, onProgress }) => {
+    const policy = createWorktreePolicy(worktreePath);
+    const result = await llamaServerRuntime.runToolAwareReply(task, policy, {
+      goal: task,
+      profile: "coding",
+      extraMessages: { signal },
+      onRound: (round, roundLimit) =>
+        onProgress?.({
+          stage: "running",
+          message: `Mana local agent round ${round}/${roundLimit}`,
+          percent: Math.min(85, 15 + round * 10),
+        }),
+    });
+    return {
+      ok: true,
+      summary: result?.content || "Mana local agent completed",
+      output: result?.content || "",
+    };
+  };
+  const codingHub =
+    deps.codingHub ||
+    createCodingHub({
+      env: deps.env || process.env,
+      preferencesFilePath:
+        deps.codingHubPreferencesPath ||
+        path.join(
+          (deps.acpMemoryStore || acpMemoryStore).dataDir || path.join(__dirname, "data"),
+          "coding-hub-preferences.json",
+        ),
+      worktreeRoot: deps.codingHubWorktreeRoot,
+      getZedIntegration: getEditorIntegrations,
+      agentActivity,
+      notifyTray: deps.notifyTray || notifyTray,
+      snapshotStore,
+      localRunner: deps.codingHubLocalRunner || defaultCodingHubLocalRunner,
+      isLocalAvailable: deps.isCodingHubLocalAvailable,
+      claudeRunner: deps.codingHubClaudeRunner,
+      claudeCodeAvailableFn: deps.claudeCodeAvailableFn,
+      codexBin: deps.codexBin,
+      execFileFn: deps.codingHubExecFileFn,
+      adapters: deps.codingHubAdapters,
+    });
+  app.locals.codingHub = codingHub;
+  registerCodingHubRoutes(app, { codingHub, checkAdminAuth });
   registerDesktopControlRoutes(app, {
     desktopControlSession,
     checkAdminAuth,

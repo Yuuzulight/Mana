@@ -163,7 +163,7 @@ function resolvePairedDevice(req, deviceStore) {
 // #707: paired satellite/mobile device tokens are strictly scoped to the
 // remote-client endpoints (voice, chat, sessions, overlay/status, satellite
 // active-voice). Admin, settings, plugins, skills, approvals, editors,
-// terminal, and device-management routes return 403 Forbidden.
+// coding-hub, terminal, and device-management routes return 403 Forbidden.
 const SATELLITE_EXACT_ROUTES = new Set([
   "GET /satellite/active-voice",
   "POST /satellite/active-voice",
