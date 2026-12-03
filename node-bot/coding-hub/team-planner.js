@@ -98,20 +98,25 @@ function splitClauses(text) {
     .filter(Boolean);
   if (byLineOrSemi.length >= 2) return byLineOrSemi;
 
-  const byComma = text
+  const collapsed = text
+    .split(/[ \t]+/)
+    .join(" ")
+    .trim();
+
+  const byComma = collapsed
     .split(",")
-    .map((s) => s.trim().replace(/^(?:and[ \t]+then|then|and|also)[ \t]+/i, "").trim())
+    .map((s) => s.trim().replace(/^(?:and then|then|and|also) /i, "").trim())
     .filter(Boolean);
   if (byComma.length >= 2) return byComma;
 
-  const byThen = text
-    .split(/[ \t]+(?:and[ \t]+)?then[ \t]+/i)
+  const byThen = collapsed
+    .split(/ (?:and )?then /i)
     .map((s) => s.trim())
     .filter(Boolean);
   if (byThen.length >= 2) return byThen;
 
-  const byAnd = text
-    .split(/[ \t]+and[ \t]+(?=(?:add|build|clean|create|doc|docs|document|edit|fix|implement|refactor|remove|test|update|wire|write)\b)/i)
+  const byAnd = collapsed
+    .split(/ and (?=(?:add|build|clean|create|doc|docs|document|edit|fix|implement|refactor|remove|test|update|wire|write)\b)/i)
     .map((s) => s.trim())
     .filter(Boolean);
   if (byAnd.length >= 2) return byAnd;
