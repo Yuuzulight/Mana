@@ -1,6 +1,6 @@
-const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { execFile } = require("node:child_process");
 const { validateSafeRunId, validateSafeRef } = require("./worktree-manager");
 const { assertSafeProjectPath } = require("./preferences-store");
 const {
@@ -178,7 +178,26 @@ function createTeamCoordinator(options = {}) {
     }
   }
 
-  function resolveProjectPath(projectPath) {
+  function verifyGitProjectPath(dirPath) {
+    return new Promise((resolve, reject) => {
+      execFile(
+        "git",
+        ["-C", dirPath, "rev-parse", "--show-toplevel"],
+        { shell: false, windowsHide: true },
+        (error, stdout) => {
+          if (error) {
+            return reject(
+              createHttpError("projectPath does not exist or is not a git repository", 400),
+            );
+          }
+          const top = String(stdout || "").trim();
+          resolve(top ? path.resolve(top) : dirPath);
+        },
+      );
+    });
+  }
+
+  async function resolveProjectPath(projectPath) {
     const zed =
       typeof codingHub.getZedIntegration === "function" ? codingHub.getZedIntegration() : null;
     const raw = projectPath || zed?.getWorkspace?.()?.path;
@@ -187,9 +206,7 @@ function createTeamCoordinator(options = {}) {
     }
     const safeRaw = assertSafeProjectPath(raw);
     const resolved = path.resolve(safeRaw);
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-      throw createHttpError("projectPath does not exist or is not a directory", 400);
-    }
+    await verifyGitProjectPath(resolved);
     return resolved;
   }
 
@@ -248,7 +265,7 @@ function createTeamCoordinator(options = {}) {
     if (!cleanGoal) {
       throw createHttpError("goal is required", 400);
     }
-    const cleanProjectPath = resolveProjectPath(projectPath);
+    const cleanProjectPath = await resolveProjectPath(projectPath);
     const safeBaseRef = validateSafeRef(baseRef);
     const adapters = codingHub.agentRegistry.list();
     const availableAgentIds = adapters.map((a) => a.id);

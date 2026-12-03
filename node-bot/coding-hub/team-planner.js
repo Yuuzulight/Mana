@@ -67,7 +67,7 @@ function formatPieceTitle(text) {
 }
 
 function splitNumberedItems(text) {
-  const matches = [...text.matchAll(/(?:^|[\n,;])\s*\d{1,2}\s*[.):-]\s+/g)];
+  const matches = [...text.matchAll(/(?:^|[\n,;])[ \t]*\d{1,2}[.):-][ \t]+/g)];
   if (matches.length < 2) return null;
   const items = [];
   for (let i = 0; i < matches.length; i += 1) {
@@ -93,19 +93,25 @@ function splitBulletItems(text) {
 
 function splitClauses(text) {
   const byLineOrSemi = text
-    .split(/\s*(?:\r?\n+|;)\s*/)
+    .split(/[\r\n;]+/)
     .map((s) => s.trim())
     .filter(Boolean);
   if (byLineOrSemi.length >= 2) return byLineOrSemi;
 
-  const byCommaThen = text
-    .split(/\s*(?:,\s*(?:and\s+then\s+|then\s+|and\s+|also\s+)?|\s+and\s+then\s+|\s+then\s+)\s*/i)
+  const byComma = text
+    .split(",")
+    .map((s) => s.trim().replace(/^(?:and[ \t]+then|then|and|also)[ \t]+/i, "").trim())
+    .filter(Boolean);
+  if (byComma.length >= 2) return byComma;
+
+  const byThen = text
+    .split(/[ \t]+(?:and[ \t]+)?then[ \t]+/i)
     .map((s) => s.trim())
     .filter(Boolean);
-  if (byCommaThen.length >= 2) return byCommaThen;
+  if (byThen.length >= 2) return byThen;
 
   const byAnd = text
-    .split(/\s+and\s+(?=(?:add|build|clean|create|doc|docs|document|edit|fix|implement|refactor|remove|test|update|wire|write)\b)/i)
+    .split(/[ \t]+and[ \t]+(?=(?:add|build|clean|create|doc|docs|document|edit|fix|implement|refactor|remove|test|update|wire|write)\b)/i)
     .map((s) => s.trim())
     .filter(Boolean);
   if (byAnd.length >= 2) return byAnd;
