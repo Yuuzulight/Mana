@@ -13,7 +13,7 @@ CPU/CUDA build/model size for your hardware) yourself. This script prints
 exactly what's still needed and where each file goes.
 
 Usage:
-  cd C:\ManaAI\Mana\tools
+  cd D:\Mana\tools
   .\setup-mana.ps1
 
   # Skip npm install (e.g. you've already run it and just want the .env/

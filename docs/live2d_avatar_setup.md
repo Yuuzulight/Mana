@@ -40,7 +40,7 @@ steps 1 and 2 for you: it imports the Cubism Core and a Live2D avatar ZIP.
      containing `*.model3.json`, `*.moc3`, textures, and motions) into:
 
      ```text
-     C:\ManaAI\Mana\windows-native-launcher\assets\avatar\model\
+     D:\Mana\windows-native-launcher\assets\avatar\model\
      ```
 
    Either way, the launcher auto-detects the first

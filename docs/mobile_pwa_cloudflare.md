@@ -14,7 +14,7 @@ This guide exposes the Mana backend through a dedicated Cloudflare-protected hos
 Generate a passcode hash from `node-bot`:
 
 ```powershell
-cd C:\ManaAI\Mana\node-bot
+cd D:\Mana\node-bot
 $passcode = Read-Host -AsSecureString "Mana mobile passcode"
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($passcode)
 try {

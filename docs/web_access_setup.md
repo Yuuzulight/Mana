@@ -14,7 +14,7 @@ page you name necessarily means fetching that page).
 once per machine:
 
 ```powershell
-cd C:\ManaAI\Mana\tools
+cd D:\Mana\tools
 .\setup-searxng.ps1
 ```
 
@@ -85,7 +85,7 @@ the search feature depends on it.
 To restart SearXNG by hand:
 
 ```powershell
-cd C:\ManaAI\Mana\tools\searxng
-$env:SEARXNG_SETTINGS_PATH = "C:\ManaAI\Mana\tools\searxng\mana-settings.yml"
+cd D:\Mana\tools\searxng
+$env:SEARXNG_SETTINGS_PATH = "D:\Mana\tools\searxng\mana-settings.yml"
 .\venv\Scripts\python.exe -m searx.webapp
 ```

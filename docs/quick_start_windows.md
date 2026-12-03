@@ -61,15 +61,15 @@ Project goal
 
 3) Install launcher and backend dependencies
    - In PowerShell:
-     - `cd C:\ManaAI\Mana\node-bot`
+     - `cd D:\Mana\node-bot`
      - `npm install`
-     - `cd C:\ManaAI\Mana\windows-native-launcher`
+     - `cd D:\Mana\windows-native-launcher`
      - `powershell -File pack-folio.ps1`
      - `dotnet build` (needs the .NET 10 SDK)
 
 4) Install the local TTS services
    - In PowerShell:
-     - `cd C:\ManaAI\Mana\tts-service`
+     - `cd D:\Mana\tts-service`
      - `python -m venv venv`
      - `.\start_kokoro.ps1`
 
@@ -77,7 +77,7 @@ Project goal
 
 5) Start the launcher
    - In PowerShell:
-     - `cd C:\ManaAI\Mana\windows-native-launcher`
+     - `cd D:\Mana\windows-native-launcher`
      - `dotnet run`
 
    The launcher starts `node-bot` automatically and will also try to start whichever launcher-managed TTS provider is configured (Kokoro or GPT-SoVITS; Fish Speech runs separately, see docs/fish_speech_tts.md).

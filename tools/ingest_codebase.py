@@ -4,8 +4,8 @@ Ingest a codebase into an embedding + ANN index (Annoy).
 
 Usage:
   python tools/ingest_codebase.py \
-    --root "C:\\ManaAI\\Mana" \
-    --out "C:\\ManaAI\\Mana\\tools\\vector_store" \
+    --root "D:\\Mana" \
+    --out "D:\\Mana\\tools\\vector_store" \
     --chunk-size 1500 \
     --chunk-overlap 200
 

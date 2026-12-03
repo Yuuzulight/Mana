@@ -14,7 +14,7 @@ Add this to your Zed settings, adjusting the path if Mana is installed somewhere
     "mana": {
       "type": "custom",
       "command": "node",
-      "args": ["C:\\ManaAI\\Mana\\node-bot\\mana-acp-agent.js", "--acp"],
+      "args": ["D:\\Mana\\node-bot\\mana-acp-agent.js", "--acp"],
       "env": {
         "MANA_ALLOW_REMOTE_AI": "0",
         "MANA_DEFAULT_EDITOR": "zed",
@@ -32,14 +32,14 @@ To enable the autonomous coding loop, change `MANA_AGENT_AUTONOMOUS` to `1`.
 You can print the same snippet from the backend folder:
 
 ```powershell
-cd C:\ManaAI\Mana\node-bot
+cd D:\Mana\node-bot
 node .\mana-acp-agent.js --print-zed-config
 ```
 
 Start Mana's local backend before using the Zed External Agent:
 
 ```powershell
-cd C:\ManaAI\Mana\node-bot
+cd D:\Mana\node-bot
 npm start
 ```
 
@@ -52,7 +52,7 @@ Mana stores Zed External Agent conversation memory locally so future ACP/model p
 Default location:
 
 ```text
-C:\ManaAI\Mana\node-bot\data\acp-memory\sessions
+D:\Mana\node-bot\data\acp-memory\sessions
 ```
 
 Each session is saved as a local JSON file with compact summary text and recent turns. No cloud sync or remote AI is used for this memory path.
@@ -68,7 +68,7 @@ To move the memory folder, set `MANA_ACP_MEMORY_DIR` in the Zed `env` block:
 Run Doctor after configuring Zed:
 
 ```powershell
-cd C:\ManaAI\Mana\node-bot
+cd D:\Mana\node-bot
 npm run doctor
 ```
 

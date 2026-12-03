@@ -8,7 +8,7 @@
 # Python dev-server path this script sets up).
 #
 # Usage:
-#   cd C:\ManaAI\Mana\tools
+#   cd D:\Mana\tools
 #   .\setup-searxng.ps1
 
 $ErrorActionPreference = "Stop"

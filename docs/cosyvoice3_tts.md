@@ -29,7 +29,7 @@ other choice.
 (~5.4 GB) and the service logs.
 
 ```powershell
-cd C:\ManaAI\Mana\tools\cosyvoice
+cd D:\Mana\tools\cosyvoice
 git clone --recursive https://github.com/FunAudioLLM/CosyVoice.git CosyVoice
 git -C CosyVoice checkout 074ca6d
 git -C CosyVoice submodule update --init --recursive
@@ -55,7 +55,7 @@ In `node-bot\.env`:
 
 ```
 TTS_PROVIDER=cosyvoice3
-COSYVOICE3_TTS_REF_AUDIO=C:\ManaAI\Mana\tts-service\references\alice-ref.wav
+COSYVOICE3_TTS_REF_AUDIO=D:\Mana\tts-service\references\alice-ref.wav
 COSYVOICE3_TTS_REF_TEXT=the exact words said in that clip
 ```
 

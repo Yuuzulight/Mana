@@ -36,7 +36,7 @@ are matched by the `mmproj` prefix).
 Recommended for 8 GB VRAM (fits alongside a running game):
 
 ```powershell
-cd C:\ManaAI\Mana\tools\llama\gguf-models
+cd D:\Mana\tools\llama\gguf-models
 curl -L -O "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
 curl -L -O "https://huggingface.co/ggml-org/Qwen2.5-VL-3B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf"
 ```
@@ -53,8 +53,8 @@ curl -L -O "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/
 Auto-detection can be overridden:
 
 ```powershell
-$env:LLAMA_VISION_MODEL = "C:\ManaAI\Mana\tools\llama\gguf-models\Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
-$env:LLAMA_VISION_MMPROJ = "C:\ManaAI\Mana\tools\llama\gguf-models\mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf"
+$env:LLAMA_VISION_MODEL = "D:\Mana\tools\llama\gguf-models\Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
+$env:LLAMA_VISION_MMPROJ = "D:\Mana\tools\llama\gguf-models\mmproj-Qwen2.5-VL-3B-Instruct-f16.gguf"
 ```
 
 Run `npm run doctor` in `node-bot` to confirm the vision model check.
@@ -69,9 +69,9 @@ model, since its filename won't contain a vision-signaling token like
 candidate either:
 
 ```powershell
-$env:LLAMA_MODEL = "C:\ManaAI\Mana\tools\llama\gguf-models\Qwen3.5-9B-Q4_K_M.gguf"
-$env:LLAMA_VISION_MODEL = "C:\ManaAI\Mana\tools\llama\gguf-models\Qwen3.5-9B-Q4_K_M.gguf"
-$env:LLAMA_VISION_MMPROJ = "C:\ManaAI\Mana\tools\llama\gguf-models\mmproj-Qwen3.5-9B-Q8_0.gguf"
+$env:LLAMA_MODEL = "D:\Mana\tools\llama\gguf-models\Qwen3.5-9B-Q4_K_M.gguf"
+$env:LLAMA_VISION_MODEL = "D:\Mana\tools\llama\gguf-models\Qwen3.5-9B-Q4_K_M.gguf"
+$env:LLAMA_VISION_MMPROJ = "D:\Mana\tools\llama\gguf-models\mmproj-Qwen3.5-9B-Q8_0.gguf"
 ```
 
 Use the Q8_0 mmproj. On Qwen3.5-9B it read 8 test images as accurately as
