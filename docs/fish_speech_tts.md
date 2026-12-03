@@ -179,7 +179,7 @@ an accurate transcript of what's said in it.
 
 **Verified working**: `gpt-sovits-mitsuki.wav` with its documented transcript:
 ```powershell
-$env:FISH_TTS_REF_AUDIO = "C:\ManaAI\Mana\tts-service\references\gpt-sovits-mitsuki.wav"
+$env:FISH_TTS_REF_AUDIO = "D:\Mana\tts-service\references\gpt-sovits-mitsuki.wav"
 $env:FISH_TTS_REF_TEXT = "In a quiet village where the sky brushes the fields in hues of gold, young Mia discovered a map leading to forgotten treasures."
 ```
 

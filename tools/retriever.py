@@ -3,7 +3,7 @@
 Simple retriever that loads the Annoy index + metadata and returns top-k matching chunks.
 
 Usage:
-  python tools/retriever.py --index "C:\\ManaAI\\Mana\\tools\\vector_store" --query "how do I start the server" --k 5
+  python tools/retriever.py --index "D:\\Mana\\tools\\vector_store" --query "how do I start the server" --k 5
 """
 
 import argparse

@@ -31,7 +31,7 @@ Environment
 Start
 -----
 ```powershell
-cd C:\ManaAI\Mana\tts-service
+cd D:\Mana\tts-service
 python -m venv venv
 .\start_kokoro.ps1
 ```

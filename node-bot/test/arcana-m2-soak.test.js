@@ -115,7 +115,7 @@ test('fallback report: clean 72h window with sufficient starts yields clean', { 
 });
 
 test('fallback report: validates preserved AWS run evidence as unverified/failed', { skip: !psBinary }, () => {
-  const awsLog = 'C:\\ManaAI\\Mana-soak\\node-bot\\data\\browser-profile\\arcana-events.jsonl';
+  const awsLog = 'D:\\ManaAI\\Mana-soak\\node-bot\\data\\browser-profile\\arcana-events.jsonl';
   if (fs.existsSync(awsLog)) {
     const report = runReport(['-Path', awsLog, '-Days', '3', '-MinStarts', '5', '-Since', '2026-11-12T00:00:00Z', '-Until', '2026-11-14T00:00:00Z']);
     assert.notEqual(report.status, 'clean', 'AWS soak evidence must NOT be marked clean');

@@ -27,7 +27,7 @@ Build steps (local)
 
 1. Open a Developer PowerShell / CMD as administrator (recommended) and navigate to the repo root:
 
-   cd C:\ManaAI\Mana
+   cd D:\Mana
 
 2. Prepare a bundled Node runtime (optional for standalone)
 

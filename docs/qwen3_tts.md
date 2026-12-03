@@ -59,7 +59,7 @@ Limits:
 the venv, the weights (~2.5 GB) and the service logs.
 
 ```powershell
-cd C:\ManaAI\Mana\tools\qwen3-tts
+cd D:\Mana\tools\qwen3-tts
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\hf.exe download Qwen/Qwen3-TTS-12Hz-0.6B-Base --local-dir models\Qwen3-TTS-12Hz-0.6B-Base

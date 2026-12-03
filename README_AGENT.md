@@ -74,7 +74,7 @@ venv\Scripts\python -m pip install fastapi uvicorn sentence-transformers
 Copy-Item node-bot\.env.sample node-bot\.env
 ```
 
-Edit `node-bot/.env`: replace the example `C:\ManaAI\Mana\...` paths with
+Edit `node-bot/.env`: replace the example `D:\Mana\...` paths with
 this checkout's paths (or delete those lines and rely on the defaults in
 section 3). The `MOBILE_*` lines are only for the phone companion; delete
 them if unused.

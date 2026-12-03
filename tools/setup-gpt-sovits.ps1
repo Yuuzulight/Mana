@@ -8,7 +8,7 @@
 # installs it via winget if missing.
 #
 # Usage:
-#   cd C:\ManaAI\Mana\tools
+#   cd D:\Mana\tools
 #   .\setup-gpt-sovits.ps1
 
 $ErrorActionPreference = "Stop"
