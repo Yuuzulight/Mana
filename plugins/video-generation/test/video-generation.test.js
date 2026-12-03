@@ -54,6 +54,7 @@ function fakeComfy({ historyStatus } = {}) {
         : { status: { status_str: "success" }, outputs: { 16: { images: [{ filename: "mana/video_00001_.mp4", subfolder: "", type: "output" }] } } } });
     }
     if (url.includes("/view?")) return { ok: true, arrayBuffer: async () => Buffer.from("MP4DATA") };
+    if (url.endsWith("/queue") || url.endsWith("/interrupt")) return json({});
     throw new Error(`unexpected ${url}`);
   };
   return { calls, fetchImpl };
@@ -74,6 +75,35 @@ test("ComfyUI execution errors surface their real cause", async () => {
   const comfy = fakeComfy({ historyStatus: { status_str: "error", messages: [["execution_error", { exception_message: "CUDA out of memory" }]] } });
   const backend = createComfyUiVideoBackend({ baseUrl: "http://127.0.0.1:8188", fetchImpl: comfy.fetchImpl, pollIntervalMs: 1 });
   await assert.rejects(backend({ prompt: "x", seconds: 5, aspect: "landscape" }), /CUDA out of memory/);
+});
+
+test("a render that stops making progress is stopped in ComfyUI and reported", async () => {
+  const comfy = fakeComfy({ historyStatus: { status_str: "running" } });
+  let socket;
+  class FakeWs { constructor(url) { this.url = url; socket = this; } close() { this.closed = true; } }
+  const backend = createComfyUiVideoBackend({
+    baseUrl: "http://127.0.0.1:8188", fetchImpl: comfy.fetchImpl, pollIntervalMs: 2, stallMs: 30, WebSocketImpl: FakeWs,
+  });
+  const run = backend({ prompt: "x", seconds: 5, aspect: "landscape" });
+  await new Promise((r) => setTimeout(r, 5));
+  socket.onmessage({ data: JSON.stringify({ type: "progress", data: { prompt_id: "someone-else" } }) }); // ignored
+  socket.onmessage({ data: JSON.stringify({ type: "progress", data: { prompt_id: "p1", value: 1, max: 8 } }) });
+  await assert.rejects(run, /no progress for/);
+  assert.match(socket.url, /^ws:\/\/127\.0\.0\.1:8188\/ws\?clientId=/);
+  assert.ok(socket.closed);
+  const interrupt = comfy.calls.find((c) => c.url.endsWith("/interrupt"));
+  assert.deepEqual(JSON.parse(interrupt.init.body), { prompt_id: "p1" });
+});
+
+test("cancelling a running render also cancels it in ComfyUI", async () => {
+  const comfy = fakeComfy({ historyStatus: { status_str: "running" } });
+  const backend = createComfyUiVideoBackend({ baseUrl: "http://127.0.0.1:8188", fetchImpl: comfy.fetchImpl, pollIntervalMs: 2, WebSocketImpl: null });
+  const controller = new AbortController();
+  const run = backend({ prompt: "x", seconds: 5, aspect: "landscape" }, { signal: controller.signal });
+  setTimeout(() => controller.abort(), 10);
+  await assert.rejects(run, /cancelled/);
+  assert.deepEqual(JSON.parse(comfy.calls.find((c) => c.url.endsWith("/queue")).init.body), { delete: ["p1"] });
+  assert.ok(comfy.calls.some((c) => c.url.endsWith("/interrupt")));
 });
 
 test("store runs jobs one at a time inside the lease and prunes the oldest videos", async () => {

@@ -19,6 +19,7 @@ const ASPECTS = { landscape: [1344, 768], portrait: [768, 1344], square: [1024, 
 const DEFAULT_MAX_VIDEOS = 30;
 const DEFAULT_MAX_BYTES = 4 * 1024 ** 3;
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000; // offloaded 21 GB model: minutes per clip, not seconds
+const DEFAULT_STALL_MS = 10 * 60 * 1000; // no step/node event for our prompt this long = treat the render as hung
 
 // Files from ComfyUI's own "Image to Video (MiniMax H3)" template.
 const DEFAULT_FILES = {
@@ -96,8 +97,38 @@ function comfyError(status) {
 function createComfyUiVideoBackend({
   baseUrl, files = DEFAULT_FILES, turbo = true, timeoutMs = DEFAULT_TIMEOUT_MS,
   pollIntervalMs = 2000, fetchImpl = fetch,
+  stallMs = DEFAULT_STALL_MS, WebSocketImpl = globalThis.WebSocket,
 } = {}) {
   const origin = assertValidBackendUrl(baseUrl).origin;
+
+  // ComfyUI only reports step progress over its WebSocket. `last` is the time of
+  // the latest event for our prompt (null until it starts), so a render that
+  // stops moving -- e.g. the GPU hung, as in the first #315 test -- is caught.
+  function watchProgress(clientId) {
+    const state = { promptId: null, last: null, close: () => {} };
+    if (!WebSocketImpl) return state;
+    try {
+      const ws = new WebSocketImpl(`${origin.replace(/^http/, "ws")}/ws?clientId=${clientId}`);
+      ws.onmessage = (event) => {
+        try {
+          const { data } = JSON.parse(String(event.data));
+          if (data?.prompt_id && data.prompt_id === state.promptId) state.last = Date.now();
+        } catch { /* binary preview frames */ }
+      };
+      ws.onerror = () => {};
+      state.close = () => { try { ws.close(); } catch { /* already closed */ } };
+    } catch { /* no progress watch; the overall timeout still applies */ }
+    return state;
+  }
+
+  // Best effort: drop it from the queue if waiting, interrupt it if running.
+  async function stopPrompt(promptId) {
+    const post = (route, body) => fetchImpl(`${origin}${route}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }).catch(() => {});
+    await post("/queue", { delete: [promptId] });
+    await post("/interrupt", { prompt_id: promptId });
+  }
 
   async function uploadImage(base64) {
     const form = new FormData();
@@ -109,10 +140,13 @@ function createComfyUiVideoBackend({
     return body.subfolder ? `${body.subfolder}/${body.name}` : body.name;
   }
 
-  async function waitForOutputs(promptId, signal) {
+  async function waitForOutputs(promptId, signal, progress) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (signal?.aborted) throw new Error("video generation cancelled");
+      if (progress.last && Date.now() - progress.last > stallMs) {
+        throw new Error(`ComfyUI made no progress for ${Math.round(stallMs / 60000)} min (the GPU may be hung); render stopped`);
+      }
       const res = await fetchImpl(`${origin}/history/${promptId}`);
       if (res.ok) {
         const entry = (await res.json())[promptId];
@@ -127,16 +161,28 @@ function createComfyUiVideoBackend({
   return async function backend({ prompt, seconds, aspect, firstFrameBase64 }, { signal } = {}) {
     const firstFrameName = firstFrameBase64 ? await uploadImage(firstFrameBase64) : null;
     const graph = buildH3Graph({ prompt, seconds, aspect, firstFrameName, turbo, files, seed: crypto.randomInt(0, 2 ** 47) });
-    const queued = await fetchImpl(`${origin}/prompt`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: graph, client_id: crypto.randomUUID() }),
-    });
-    if (!queued.ok) throw new Error(`ComfyUI queue request failed: ${queued.status} ${await queued.text().catch(() => "")}`.trim());
-    const { prompt_id: promptId } = await queued.json();
-    if (!promptId) throw new Error("ComfyUI did not return a prompt_id");
-
-    const outputs = await waitForOutputs(promptId, signal);
+    const clientId = crypto.randomUUID();
+    const progress = watchProgress(clientId);
+    let outputs;
+    try {
+      const queued = await fetchImpl(`${origin}/prompt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: graph, client_id: clientId }),
+      });
+      if (!queued.ok) throw new Error(`ComfyUI queue request failed: ${queued.status} ${await queued.text().catch(() => "")}`.trim());
+      const { prompt_id: promptId } = await queued.json();
+      if (!promptId) throw new Error("ComfyUI did not return a prompt_id");
+      progress.promptId = promptId;
+      try {
+        outputs = await waitForOutputs(promptId, signal, progress);
+      } catch (err) {
+        await stopPrompt(promptId); // cancelled, stalled or timed out: free the GPU too
+        throw err;
+      }
+    } finally {
+      progress.close();
+    }
     const file = outputs[SAVE_NODE_ID]?.images?.[0];
     if (!file) throw new Error("ComfyUI reported no output video");
     const params = new URLSearchParams({ filename: file.filename, subfolder: file.subfolder || "", type: file.type || "output" });
