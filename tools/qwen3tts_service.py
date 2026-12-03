@@ -54,6 +54,7 @@ CANONICAL_EMOTIONS = (
     "wink",
 )
 _CANONICAL_SET = frozenset(CANONICAL_EMOTIONS)
+EMOTION_FILES = {emo: (f"{emo}.wav", f"{emo}.txt") for emo in CANONICAL_EMOTIONS}
 EMOTION_ALIASES = {
     "joy": "happy",
     "smile": "happy",
@@ -149,9 +150,11 @@ def canonical_emotion(raw):
     if not isinstance(raw, str):
         return None
     key = raw.strip().lower()
-    if key in _CANONICAL_SET:
-        return key
-    return EMOTION_ALIASES.get(key)
+    mapped = EMOTION_ALIASES.get(key, key)
+    for allowed in CANONICAL_EMOTIONS:
+        if mapped == allowed:
+            return allowed
+    return None
 
 
 def _emotion_refs_dir_for(base_ref_audio, refs_dir=None):
@@ -165,19 +168,25 @@ def _emotion_refs_dir_for(base_ref_audio, refs_dir=None):
     return ""
 
 
-def resolve_emotion_ref(emotion, base_ref_audio, refs_dir=None):
+def resolve_emotion_ref(emotion, base_ref_audio, refs_dir=None, allowed_dir=None):
     """Return (wav_path, ref_text) for a canonical emotion clip inside the refs dir, or None."""
     canon = canonical_emotion(emotion)
-    if not canon:
+    pair = EMOTION_FILES.get(canon) if canon else None
+    if pair is None:
         return None
     candidate_dir = _emotion_refs_dir_for(base_ref_audio, refs_dir=refs_dir)
     if not candidate_dir:
         return None
     resolved_dir = os.path.realpath(candidate_dir)
+    if allowed_dir is not None:
+        resolved_allowed = os.path.realpath(allowed_dir)
+        if not resolved_dir.startswith(resolved_allowed + os.sep):
+            return None
     if not os.path.isdir(resolved_dir):
         return None
-    wav_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.wav"))
-    txt_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.txt"))
+    wav_name, txt_name = pair
+    wav_path = os.path.realpath(os.path.join(resolved_dir, wav_name))
+    txt_path = os.path.realpath(os.path.join(resolved_dir, txt_name))
     if not (wav_path.startswith(resolved_dir + os.sep) and txt_path.startswith(resolved_dir + os.sep)):
         return None
     if not (os.path.isfile(wav_path) and os.path.isfile(txt_path)):
@@ -222,23 +231,22 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         raise ValueError("ref_audio and ref_text go together")
     custom_voice = bool(ref_audio)
     if ref_audio:
-        ref_audio = os.path.realpath(ref_audio)
-        if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
+        safe_ref = os.path.realpath(ref_audio)
+        if not safe_ref.startswith(VOICES_DIR + os.sep) or not os.path.isfile(safe_ref):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
-    active_ref_audio = ref_audio or REF_AUDIO
-    active_ref_text = ref_text or REF_TEXT
+        active_ref_audio, active_ref_text = safe_ref, ref_text
+    else:
+        active_ref_audio, active_ref_text = REF_AUDIO, REF_TEXT
 
     canon = canonical_emotion(emotion)
     emotion_off = _is_emotion_off()
-    emo_ref = (
-        resolve_emotion_ref(
-            canon,
-            active_ref_audio,
-            refs_dir=os.path.join(os.path.dirname(active_ref_audio), "emotions") if custom_voice else None,
-        )
-        if not emotion_off and canon
-        else None
-    )
+    emo_ref = None
+    if not emotion_off and canon:
+        if custom_voice:
+            custom_emo_dir = os.path.realpath(os.path.join(os.path.dirname(active_ref_audio), "emotions"))
+            emo_ref = resolve_emotion_ref(canon, REF_AUDIO, refs_dir=custom_emo_dir, allowed_dir=VOICES_DIR)
+        else:
+            emo_ref = resolve_emotion_ref(canon, REF_AUDIO)
     if emo_ref is not None:
         use_ref_audio, use_ref_text = emo_ref
         use_xvec_only = _emotion_icl_disabled()
