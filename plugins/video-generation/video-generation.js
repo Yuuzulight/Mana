@@ -2,6 +2,9 @@
 // ComfyUI (0.30+ ships the H3 nodes). Separate from image-generation: the
 // graph, node types and output (MP4 + audio, minutes per clip) differ too
 // much to share its backend.
+// On a 32 GB RAM / 16 GB VRAM PC, start ComfyUI with
+// `--reserve-vram 2 --fast-disk --disable-pinned-memory`: without them the
+// two models (~20 + ~15 GB) are held in RAM and it runs out before step 1.
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
