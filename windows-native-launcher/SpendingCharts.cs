@@ -247,8 +247,41 @@ internal sealed class DailySpendChart : SpendingChartBase
 
     public DailySpendChart()
     {
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
         AccessibleRole = AccessibleRole.Chart;
         Cursor = Cursors.Hand;
+        GotFocus += (_, _) => Invalidate();
+        LostFocus += (_, _) => Invalidate();
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right or Keys.Enter or Keys.Space || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (Days.Count == 0)
+        {
+            return;
+        }
+        if (e.KeyCode == Keys.Left)
+        {
+            var next = SelectedIndex <= 0 ? Days.Count - 1 : SelectedIndex - 1;
+            PickDay(next);
+            e.Handled = true;
+        }
+        else if (e.KeyCode == Keys.Right)
+        {
+            var next = SelectedIndex < 0 || SelectedIndex >= Days.Count - 1 ? 0 : SelectedIndex + 1;
+            PickDay(next);
+            e.Handled = true;
+        }
+        else if (e.KeyCode is Keys.Enter or Keys.Space)
+        {
+            PickDay(SelectedIndex >= 0 ? SelectedIndex : Days.Count - 1);
+            e.Handled = true;
+        }
     }
 
     public int RangeDays
@@ -444,6 +477,10 @@ internal sealed class DailySpendChart : SpendingChartBase
             var issues = d.Issues?.Count ?? 0;
             if (issues > 0) rows.Add((null, issues == 1 ? "1 issue" : $"{issues} issues", "click to see"));
             DrawTooltip(g, DayLabel(d.Day, true), rows);
+        }
+        if (Focused && GlassSurface.ShowsFocusCues(this))
+        {
+            AccessibilityHelpers.DrawFocusRing(g, ClientRectangle, inset: 2);
         }
     }
 

@@ -520,6 +520,69 @@ public class SettingsPanelLayoutTests
         Assert.Equal("didn't answer: Chat: answered 401", ProvidersPanel.Light(With(new() { At = at, Ok = false, Chat = false, Error = "Chat: answered 401" }), now).Said);
     }
 
+    // #561: install-by-URL/path dialog validation + SettingsPanel install & refresh flow.
+    [Fact]
+    public void InstallPluginDialog_ValidateInput_ChecksSourceAndUrl()
+    {
+        Assert.NotNull(InstallPluginDialog.ValidateInput("github", ""));
+        Assert.NotNull(InstallPluginDialog.ValidateInput("github", "http://github.com/owner/repo"));
+        Assert.Null(InstallPluginDialog.ValidateInput("github", "https://github.com/owner/repo"));
+        Assert.NotNull(InstallPluginDialog.ValidateInput("local", "   "));
+        Assert.Null(InstallPluginDialog.ValidateInput("local", @"C:\Users\me\my-plugin"));
+    }
+
+    [Fact]
+    public void Connections_InstallPluginFromSource_PostsAndRefreshesPluginsList()
+    {
+        ToolPanelHostTests.RunSta(() =>
+        {
+            var installed = false;
+            var posts = new List<string>();
+            var client = new ManaBackendClient(new FakeHttpMessageHandler(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                if (request.Method == HttpMethod.Post && path == "/plugins/store/install")
+                {
+                    posts.Add(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                    installed = true;
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"success":true,"name":"my-addon","version":"1.0.0"}""",
+                            System.Text.Encoding.UTF8,
+                            "application/json"),
+                    };
+                }
+                if (path == "/plugins")
+                {
+                    var json = installed
+                        ? """{"plugins":{"User Installed":[{"key":"my-addon","name":"my-addon","description":"User add-on","enabled":false}]}}"""
+                        : """{"plugins":{}}""";
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }));
+
+            using var panel = new SettingsPanel(client, new BackendLogBuffer()) { Dock = DockStyle.None, Width = 900 };
+            panel.RefreshAllAsync().GetAwaiter().GetResult();
+            Assert.Single(panel.PluginsList.Items);
+            Assert.Equal("No plugins", panel.PluginsList.Items[0].Text);
+
+            var result = panel.InstallPluginFromSourceAsync("github", "https://github.com/owner/my-addon").GetAwaiter().GetResult();
+            Assert.True(result.Success);
+            Assert.Equal("my-addon", result.Name);
+            Assert.Single(posts);
+            Assert.Contains("https://github.com/owner/my-addon", posts[0]);
+
+            var items = panel.PluginsList.Items.Cast<ListViewItem>().ToList();
+            Assert.Equal(new[] { "User Installed", "my-addon" }, items.Select(i => RowList.IsHeader(i) ? i.Text : panel.PluginsList.EntryOf(i)!.Name));
+            Assert.Equal("Add-on", panel.PluginsList.EntryOf(items[1])!.Tag);
+        });
+    }
+
     private static System.Collections.Generic.IEnumerable<Control> GetAllDescendants(Control control)
     {
         yield return control;

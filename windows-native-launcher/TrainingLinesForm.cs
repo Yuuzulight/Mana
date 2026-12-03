@@ -39,7 +39,10 @@ internal sealed class TrainingLinesForm : Form
 
         mode.BackColor = DarkTheme.Panel2;
         mode.ForeColor = DarkTheme.Text;
+        mode.AccessibleName = "Training mode";
         mode.Items.AddRange(new object[] { "Single lines", "Conversations with Mana" });
+        record.AccessibleName = "Record or stop";
+        next.AccessibleName = "Next or skip line";
         foreach (var button in new[] { record, play, next })
         {
             DarkTheme.ApplyButton(button);
@@ -74,6 +77,7 @@ internal sealed class TrainingLinesForm : Form
             ShowState();
         };
         mode.SelectedIndex = 0;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     // Space records and stops, wherever the focus is.

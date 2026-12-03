@@ -3,6 +3,7 @@ import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } fro
 import { THEME_PRESETS } from "../theme/presets";
 import type { ManaBackendClient } from "../api/backendClient";
 import { McpServersPanel } from "./McpServersPanel";
+import { PluginStorePanel } from "./PluginStorePanel";
 import type {
   AudioDevicesReport,
   EmbedderStatus,
@@ -473,7 +474,10 @@ export function SettingsView({
 
           {activeGroup === "connections" && (
             client ? (
-              <McpServersPanel client={client} />
+              <div className="space-y-4">
+                <PluginStorePanel client={client} />
+                <McpServersPanel client={client} />
+              </div>
             ) : (
               <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1.5">
                 <div className="flex items-center gap-1.5 font-medium">

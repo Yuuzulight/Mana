@@ -58,6 +58,7 @@ internal sealed class ProposalsForm : Form
         list.Width = 300;
         list.View = View.Details;
         list.FullRowSelect = true;
+        list.AccessibleName = "Pending edits";
         list.Columns.Add("File", 180);
         list.Columns.Add("Summary", 200);
         list.Columns.Add("Hunks", 50);
@@ -70,13 +71,16 @@ internal sealed class ProposalsForm : Form
         hunksPanel.AutoScroll = true;
         hunksPanel.BackColor = DarkTheme.Background;
         hunksPanel.Padding = new Padding(8);
+        hunksPanel.AccessibleName = "Edit hunks";
 
         statusLabel.Dock = DockStyle.Bottom;
         statusLabel.Height = 20;
         statusLabel.ForeColor = DarkTheme.Muted;
         statusLabel.Padding = new Padding(4, 0, 0, 0);
+        statusLabel.AccessibleName = "Proposal status";
 
         approveButton.Text = "Approve Selected Hunks";
+        approveButton.AccessibleName = "Approve Selected Hunks";
         approveButton.Dock = DockStyle.Bottom;
         approveButton.Height = 30;
         approveButton.Enabled = false;
@@ -90,6 +94,7 @@ internal sealed class ProposalsForm : Form
 
         Controls.Add(detailPanel);
         Controls.Add(list);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         Load += async (_, _) => await RefreshListAsync();
     }
@@ -213,6 +218,7 @@ internal sealed class ProposalsForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             Dock = DockStyle.Top,
             Height = Math.Max(24, (hunk.Lines.Count + 1) * 16),
+            AccessibleName = $"Diff for hunk at line {hunk.NewStart}",
         };
 
         var container = new Panel

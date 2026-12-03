@@ -39,11 +39,14 @@ internal sealed class MiniMessageBoxForm : Form
         input.ForeColor = DarkTheme.Text;
         input.Font = new Font("Segoe UI", 10.5F);
         input.PlaceholderText = "Message Mana...";
+        input.AccessibleName = "Message Mana";
         input.Location = new Point(PadX, (BoxHeight - input.PreferredHeight) / 2);
         input.Width = BoxWidth - (PadX * 2);
         input.KeyDown += OnInputKeyDown;
 
         Controls.Add(input);
+        Text = "Quick Message";
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
 
         DarkTheme.Changed += () =>
         {

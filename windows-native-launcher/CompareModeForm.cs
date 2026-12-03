@@ -53,11 +53,14 @@ internal sealed class CompareModeForm : Form
         promptBox.BackColor = DarkTheme.Panel;
         promptBox.ForeColor = DarkTheme.Text;
         promptBox.BorderStyle = BorderStyle.FixedSingle;
+        promptBox.AccessibleName = "Comparison prompt";
         runButton.Text = "Run";
+        runButton.AccessibleName = "Run comparison";
         runButton.Dock = DockStyle.Fill;
         runButton.Click += async (_, _) => await RunAsync();
         DarkTheme.ApplyButton(runButton);
         cancelButton.Text = "Cancel";
+        cancelButton.AccessibleName = "Cancel comparison";
         cancelButton.Dock = DockStyle.Fill;
         cancelButton.Enabled = false;
         cancelButton.Click += (_, _) => runCts?.Cancel();
@@ -74,10 +77,12 @@ internal sealed class CompareModeForm : Form
         profileABox.DropDownStyle = ComboBoxStyle.DropDownList;
         profileABox.BackColor = DarkTheme.Panel;
         profileABox.ForeColor = DarkTheme.Text;
+        profileABox.AccessibleName = "Model profile A";
         profileBBox.Dock = DockStyle.Fill;
         profileBBox.DropDownStyle = ComboBoxStyle.DropDownList;
         profileBBox.BackColor = DarkTheme.Panel;
         profileBBox.ForeColor = DarkTheme.Text;
+        profileBBox.AccessibleName = "Model profile B";
         pickerRow.Controls.Add(profileABox, 0, 0);
         pickerRow.Controls.Add(profileBBox, 1, 0);
         pickerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -91,6 +96,7 @@ internal sealed class CompareModeForm : Form
         resultABox.BackColor = DarkTheme.Panel;
         resultABox.ForeColor = DarkTheme.Text;
         resultABox.BorderStyle = BorderStyle.FixedSingle;
+        resultABox.AccessibleName = "Reply from model A";
         resultBBox.Multiline = true;
         resultBBox.ReadOnly = true;
         resultBBox.ScrollBars = ScrollBars.Vertical;
@@ -98,6 +104,7 @@ internal sealed class CompareModeForm : Form
         resultBBox.BackColor = DarkTheme.Panel;
         resultBBox.ForeColor = DarkTheme.Text;
         resultBBox.BorderStyle = BorderStyle.FixedSingle;
+        resultBBox.AccessibleName = "Reply from model B";
         preferAButton.Text = "Prefer A";
         preferAButton.Dock = DockStyle.Fill;
         preferAButton.Click += (_, _) => SetPreferred(preferredA: true);
@@ -118,6 +125,8 @@ internal sealed class CompareModeForm : Form
         Controls.Add(resultsRow);
         Controls.Add(pickerRow);
         Controls.Add(topRow);
+        AcceptButton = runButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         Load += async (_, _) => await LoadModelStatusAsync();
     }
@@ -126,8 +135,9 @@ internal sealed class CompareModeForm : Form
     {
         // Purely a visual highlight -- matches the reference's own
         // setComparePreferred, no backend call, nothing persisted.
-        resultABox.BackColor = preferredA ? PreferredColor : DarkTheme.Panel;
-        resultBBox.BackColor = preferredA ? DarkTheme.Panel : PreferredColor;
+        var highlight = DarkTheme.IsLight ? DarkTheme.UserBubble : PreferredColor;
+        resultABox.BackColor = preferredA ? highlight : DarkTheme.Panel;
+        resultBBox.BackColor = preferredA ? DarkTheme.Panel : highlight;
     }
 
     private async Task LoadModelStatusAsync()

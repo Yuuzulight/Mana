@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mana Plugin Store &amp; Installer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0a0e27;
+      color: #e0e0e0;
+      padding: 20px;
+    }
+    .container { max-width: 900px; margin: 0 auto; }
+    h1 { margin-bottom: 8px; font-size: 28px; color: #fff; }
+    .subtitle { color: #b0b0b0; font-size: 14px; margin-bottom: 24px; }
+    .section { background: #1a1f3a; border-radius: 8px; padding: 24px; margin-bottom: 24px; }
+    .section h2 { font-size: 18px; margin-bottom: 16px; color: #fff; }
+
+    .form-group { margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: #b0b0b0; }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #333;
+      border-radius: 6px;
+      background: #0a0e27;
+      color: #e0e0e0;
+      font-size: 14px;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: #4a7c9e;
+      box-shadow: 0 0 0 2px rgba(74, 124, 158, 0.25);
+    }
+
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .actions-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+    button {
+      padding: 10px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: #4a7c9e; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #5a8cae; }
+    .btn-small { padding: 6px 12px; font-size: 13px; background: #2c355d; color: #e0e0e0; }
+    .btn-small:hover:not(:disabled) { background: #3b4679; }
+    .btn-danger { background: #d32f2f; color: #fff; padding: 6px 12px; font-size: 13px; }
+    .btn-danger:hover:not(:disabled) { background: #e53935; }
+
+    .status-message {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      display: none;
+    }
+    .status-message.visible { display: block; }
+    .status-success { background: rgba(76, 175, 80, 0.15); border: 1px solid #4caf50; color: #a5d6a7; }
+    .status-error { background: rgba(211, 47, 47, 0.15); border: 1px solid #ef5350; color: #ef9a9a; }
+
+    .plugin-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      background: #0a0e27;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      border: 1px solid #222;
+    }
+    .plugin-info { flex: 1; min-width: 0; }
+    .plugin-name { color: #fff; font-weight: 500; }
+    .plugin-meta { font-size: 12px; color: #999; margin-top: 3px; word-break: break-word; }
+    .plugin-actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .empty-note { color: #8c93b0; font-size: 13px; padding: 8px 0; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Plugin Store &amp; Installer</h1>
+    <p class="subtitle">Install Mana plugins from a GitHub URL or a local folder / .zip archive / manifest.json path.</p>
+
+    <div class="section">
+      <h2>Admin Authentication</h2>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="adminToken">Admin Token (<code>x-admin-token</code>)</label>
+          <input id="adminToken" type="password" placeholder="Optional unless MANA_ADMIN_SECRET / ADMIN_TOKEN is required">
+        </div>
+        <div class="form-group">
+          <label for="bearerKey">API Key (<code>Authorization: Bearer</code>)</label>
+          <input id="bearerKey" type="password" placeholder="Optional Bearer key">
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Install Plugin by URL or Path</h2>
+      <form id="installForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="sourceType">Source Type</label>
+            <select id="sourceType">
+              <option value="github">GitHub URL</option>
+              <option value="local">Local folder, .zip, or manifest.json</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="urlOrPath">GitHub URL or Local Path</label>
+            <input id="urlOrPath" type="text" placeholder="https://github.com/owner/plugin-repo" required>
+          </div>
+        </div>
+        <div class="actions-row">
+          <button id="installBtn" type="submit" class="btn-primary">Install Plugin</button>
+          <button id="refreshBtn" type="button" class="btn-small">Refresh Store List</button>
+        </div>
+        <div id="installStatus" class="status-message" role="status" aria-live="polite"></div>
+      </form>
+    </div>
+
+    <div class="section">
+      <h2>Installed User Plugins</h2>
+      <div id="installedList" class="empty-note">Loading installed plugins...</div>
+    </div>
+
+    <div class="section">
+      <h2>Available Official Plugins</h2>
+      <div id="availableList" class="empty-note">Loading available plugins...</div>
+    </div>
+  </div>
+
+  <script>
+    const sourceTypeEl = document.getElementById("sourceType");
+    const urlOrPathEl = document.getElementById("urlOrPath");
+    const installForm = document.getElementById("installForm");
+    const installBtn = document.getElementById("installBtn");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const installStatus = document.getElementById("installStatus");
+    const adminTokenEl = document.getElementById("adminToken");
+    const bearerKeyEl = document.getElementById("bearerKey");
+    const installedListEl = document.getElementById("installedList");
+    const availableListEl = document.getElementById("availableList");
+
+    function updatePlaceholder() {
+      urlOrPathEl.placeholder = sourceTypeEl.value === "github"
+        ? "https://github.com/owner/plugin-repo"
+        : "C:\\Users\\you\\my-plugin or /path/to/plugin.zip";
+    }
+    sourceTypeEl.addEventListener("change", updatePlaceholder);
+    updatePlaceholder();
+
+    function buildHeaders(extra) {
+      const headers = Object.assign({}, extra || {});
+      const token = adminTokenEl.value.trim();
+      const bearer = bearerKeyEl.value.trim();
+      if (token) headers["x-admin-token"] = token;
+      if (bearer) headers["Authorization"] = "Bearer " + bearer;
+      return headers;
+    }
+
+    function showStatus(msg, isError) {
+      installStatus.textContent = msg || "";
+      installStatus.className = "status-message" + (msg ? (" visible " + (isError ? "status-error" : "status-success")) : "");
+    }
+
+    async function apiJson(url, options) {
+      const opts = Object.assign({}, options || {});
+      opts.headers = buildHeaders(opts.headers);
+      const res = await fetch(url, opts);
+      let data = {};
+      try {
+        data = await res.json();
+      } catch (_) {
+        data = {};
+      }
+      if (!res.ok) {
+        throw new Error(data.error || ("HTTP " + res.status));
+      }
+      return data;
+    }
+
+    function createPluginRow(title, metaText, buttons) {
+      const row = document.createElement("div");
+      row.className = "plugin-item";
+
+      const info = document.createElement("div");
+      info.className = "plugin-info";
+
+      const nameEl = document.createElement("div");
+      nameEl.className = "plugin-name";
+      nameEl.textContent = title;
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "plugin-meta";
+      metaEl.textContent = metaText;
+
+      info.appendChild(nameEl);
+      info.appendChild(metaEl);
+
+      const actions = document.createElement("div");
+      actions.className = "plugin-actions";
+      for (const btn of buttons) {
+        actions.appendChild(btn);
+      }
+
+      row.appendChild(info);
+      row.appendChild(actions);
+      return row;
+    }
+
+    function clearAndAppendNote(container, text) {
+      container.textContent = "";
+      const note = document.createElement("div");
+      note.className = "empty-note";
+      note.textContent = text;
+      container.appendChild(note);
+    }
+
+    async function installFromSource(sourceType, urlOrPath) {
+      installBtn.disabled = true;
+      showStatus("", false);
+      try {
+        const result = await apiJson("/plugins/store/install", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sourceType, urlOrPath }),
+        });
+        if (result && result.success === false) {
+          throw new Error(result.error || "Plugin installation failed.");
+        }
+        const details = [result.name || urlOrPath, result.version ? ("v" + result.version) : "", result.path || ""].filter(Boolean).join(" • ");
+        showStatus("Installed " + details, false);
+        await loadStore();
+      } catch (err) {
+        showStatus("Install failed: " + err.message, true);
+      } finally {
+        installBtn.disabled = false;
+      }
+    }
+
+    async function togglePlugin(name, enabled) {
+      try {
+        await apiJson("/plugins/store/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, enabled }),
+        });
+        showStatus((enabled ? "Enabled " : "Disabled ") + name + ".", false);
+        await loadStore();
+      } catch (err) {
+        showStatus("Toggle failed: " + err.message, true);
+      }
+    }
+
+    async function uninstallPlugin(name) {
+      try {
+        await apiJson("/plugins/store/uninstall", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        showStatus("Uninstalled " + name + ".", false);
+        await loadStore();
+      } catch (err) {
+        showStatus("Uninstall failed: " + err.message, true);
+      }
+    }
+
+    async function loadStore() {
+      try {
+        const data = await apiJson("/plugins/store");
+        const all = Array.isArray(data.all) ? data.all : [];
+        const installed = all.filter((p) => p && p.installed);
+        const available = all.filter((p) => p && !p.installed);
+
+        installedListEl.textContent = "";
+        if (!installed.length) {
+          clearAndAppendNote(installedListEl, "No user-installed plugins yet.");
+        } else {
+          for (const plugin of installed) {
+            const meta = [
+              plugin.version ? ("v" + plugin.version) : "",
+              plugin.author ? ("by " + plugin.author) : "",
+              plugin.description || "",
+            ].filter(Boolean).join(" • ");
+
+            const nextEnabled = !plugin.enabled;
+            const toggleBtn = document.createElement("button");
+            toggleBtn.type = "button";
+            toggleBtn.className = "btn-small";
+            toggleBtn.textContent = plugin.enabled ? "Disable" : "Enable";
+            toggleBtn.addEventListener("click", () => togglePlugin(plugin.name, nextEnabled));
+
+            const removeBtn = document.createElement("button");
+            removeBtn.type = "button";
+            removeBtn.className = "btn-danger";
+            removeBtn.textContent = "Uninstall";
+            removeBtn.addEventListener("click", () => uninstallPlugin(plugin.name));
+
+            installedListEl.appendChild(createPluginRow(plugin.name, meta || "Installed plugin", [toggleBtn, removeBtn]));
+          }
+        }
+
+        availableListEl.textContent = "";
+        if (!available.length) {
+          clearAndAppendNote(availableListEl, "No uninstalled official plugins found.");
+        } else {
+          for (const plugin of available) {
+            const installOneBtn = document.createElement("button");
+            installOneBtn.type = "button";
+            installOneBtn.className = "btn-primary";
+            installOneBtn.textContent = "Install";
+            installOneBtn.addEventListener("click", () => installFromSource("github", plugin.url));
+
+            availableListEl.appendChild(
+              createPluginRow(plugin.name, plugin.description || plugin.url || "Official plugin", [installOneBtn]),
+            );
+          }
+        }
+      } catch (err) {
+        clearAndAppendNote(installedListEl, "Failed to load store: " + err.message);
+        clearAndAppendNote(availableListEl, "Unavailable.");
+      }
+    }
+
+    installForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const sourceType = sourceTypeEl.value;
+      const urlOrPath = urlOrPathEl.value.trim();
+      if (!urlOrPath) {
+        showStatus("Please enter a GitHub URL or local path.", true);
+        return;
+      }
+      installFromSource(sourceType, urlOrPath);
+    });
+
+    refreshBtn.addEventListener("click", loadStore);
+    loadStore();
+  </script>
+</body>
+</html>

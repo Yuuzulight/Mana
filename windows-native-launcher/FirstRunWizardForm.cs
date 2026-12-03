@@ -144,6 +144,7 @@ internal sealed class FirstRunWizardForm : Form
         Controls.Add(cardsHost);
         Controls.Add(footer);
         Controls.Add(header);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         DragEnter += OnWizardDragEnter;
         DragDrop += OnWizardDragDrop;

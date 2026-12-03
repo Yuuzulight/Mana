@@ -27,7 +27,7 @@ internal static class DarkTheme
     public static Color Panel2 = ColorTranslator.FromHtml("#2c2a27");
     public static Color Border = ColorTranslator.FromHtml("#3a3733");
     public static Color Text = ColorTranslator.FromHtml("#e8e4de");
-    public static Color Muted = ColorTranslator.FromHtml("#948d84");
+    public static Color Muted = ColorTranslator.FromHtml("#9d968d");
     public static Color Accent = ColorTranslator.FromHtml("#9d8ce0");
     public static Color UserBubble = ColorTranslator.FromHtml("#3a3560");
     public static Color ManaBubble = ColorTranslator.FromHtml("#2a2725");
@@ -96,10 +96,10 @@ internal static class DarkTheme
 
     private static readonly Dictionary<string, ThemeColors> PresetColors = new()
     {
-        ["violet"] = new ThemeColors("#1c1a18", "#242220", "#2c2a27", "#3a3733", "#e8e4de", "#948d84", "#9d8ce0", "#3a3560", "#2a2725"),
+        ["violet"] = new ThemeColors("#1c1a18", "#242220", "#2c2a27", "#3a3733", "#e8e4de", "#9d968d", "#9d8ce0", "#3a3560", "#2a2725"),
         ["neutral"] = new ThemeColors("#18191b", "#202225", "#2a2d31", "#383c41", "#e8e9eb", "#9a9ea5", "#4fb3a8", "#283838", "#212427"),
-        ["light"] = new ThemeColors("#f5f5f7", "#ffffff", "#eceef3", "#d9dce3", "#1c1c24", "#6a6e78", "#7a5fe0", "#e4e1fb", "#eef0f5",
-            codeText: "#5b48c2", green: "#23874a", warn: "#a86b0c"),
+        ["light"] = new ThemeColors("#f5f5f7", "#ffffff", "#eceef3", "#d9dce3", "#1c1c24", "#595d67", "#7a5fe0", "#e4e1fb", "#eef0f5",
+            codeText: "#5b48c2", green: "#23874a", warn: "#9b6007"),
         // Issue #458 upstream: an accessibility theme, not an aesthetic
         // one -- pure black/white plus the conventional "high contrast
         // mode" yellow accent, so it reads immediately as the
@@ -110,7 +110,7 @@ internal static class DarkTheme
         // periwinkle accent (deepened for contrast), hoodie-lavender user
         // bubble and sky-blue (her glowing hair ends) Mana bubble.
         ["mana"] = new ThemeColors("#f5f3fa", "#ffffff", "#eee7f8", "#d9d0ec", "#1b1e3f", "#67628a", "#6a5fb8", "#e7defa", "#e3f1fd",
-            codeText: "#4f4596", green: "#23874a", warn: "#a86b0c"),
+            codeText: "#4f4596", green: "#23874a", warn: "#9b6007"),
         // Her colours after dark, for focus and long sessions: a navy-violet page (her headphone navy), periwinkle
         // text, her lavender as the accent, hoodie-lavender and sky-blue bubbles dimmed onto the dark glass.
         ["manaNight"] = new ThemeColors("#181624", "#221f33", "#2a2640", "#3a3556", "#ece9f8", "#a39fc0", "#a99ef0", "#3b3460", "#22304a",
@@ -312,16 +312,96 @@ internal static class DarkTheme
         }
     }
 
+    private sealed class FormFontState
+    {
+        public string Family { get; init; } = "Segoe UI";
+        public float BaseSize { get; init; }
+        public FontStyle Style { get; init; }
+        public Font? CreatedFont { get; set; }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Form, FormFontState> FormFonts = new();
+    private static float? testTextScaleFactor;
+
+    // #1334: Windows Ease of Access "Text size" slider (100%..225% -> 1.0..2.25).
+    public static float TextScaleFactor
+    {
+        get
+        {
+            if (testTextScaleFactor is float test)
+            {
+                return Math.Clamp(test, 1.0f, 2.25f);
+            }
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Accessibility");
+                if (key?.GetValue("TextScaleFactor") is { } raw)
+                {
+                    var percent = Convert.ToSingle(raw, System.Globalization.CultureInfo.InvariantCulture);
+                    if (percent > 0f)
+                    {
+                        return Math.Clamp(percent / 100f, 1.0f, 2.25f);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException or FormatException or InvalidCastException)
+            {
+                // Fall back to default 1.0x when registry access is unavailable.
+            }
+            return 1.0f;
+        }
+    }
+
+    internal static void SetTextScaleFactorForTesting(float? factor) =>
+        testTextScaleFactor = factor is float f ? Math.Clamp(f, 1.0f, 2.25f) : null;
+
+    public static float ScaledFontSize(float basePt) => (float)Math.Round(basePt * TextScaleFactor, 2);
+
+    public static Font CreateScaledFont(string family, float basePt, FontStyle style = FontStyle.Regular) =>
+        new(family, ScaledFontSize(basePt), style);
+
     public static void ApplyForm(Form form)
     {
         Remember(ThemedForms, form);
         form.BackColor = Background;
         form.ForeColor = Text;
+        ApplyScaledFormFont(form);
         ApplyTitleBarMode(form);
         if (IsGlass)
         {
             GlassSurface.Attach(form);
         }
+    }
+
+    private static void ApplyScaledFormFont(Form form)
+    {
+        var state = FormFonts.GetValue(form, f =>
+        {
+            var spec = new FormFontState
+            {
+                Family = f.Font.FontFamily.Name,
+                BaseSize = f.Font.SizeInPoints,
+                Style = f.Font.Style,
+            };
+            f.Disposed += (_, _) =>
+            {
+                spec.CreatedFont?.Dispose();
+                spec.CreatedFont = null;
+            };
+            return spec;
+        });
+
+        var scale = TextScaleFactor;
+        if (Math.Abs(scale - 1.0f) <= 0.001f && state.CreatedFont is null)
+        {
+            return;
+        }
+
+        var scaled = CreateScaledFont(state.Family, state.BaseSize, state.Style);
+        var previous = state.CreatedFont;
+        state.CreatedFont = scaled;
+        form.Font = scaled;
+        previous?.Dispose();
     }
 
     // Best-effort: the DWM immersive-dark-mode attribute only exists on
@@ -377,6 +457,7 @@ internal static class DarkTheme
         button.FlatAppearance.BorderColor = Border;
         button.FlatAppearance.BorderSize = 1;
         button.FlatAppearance.MouseOverBackColor = Border;
+        AccessibilityHelpers.AttachFocusCue(button, inset: 2);
     }
 
     public static void ApplyTabControl(TabControl tabs)
@@ -388,6 +469,10 @@ internal static class DarkTheme
             var selected = e.Index == tabs.SelectedIndex;
             e.Graphics.FillRectangle(selected ? TabPanel2Brush : TabPanelBrush, e.Bounds);
             e.Graphics.DrawString(page.Text, tabs.Font, selected ? TabTextBrush : TabMutedBrush, e.Bounds, TabTextFormat);
+            if (selected && tabs.Focused && GlassSurface.ShowsFocusCues(tabs))
+            {
+                AccessibilityHelpers.DrawFocusRing(e.Graphics, e.Bounds, inset: 2);
+            }
         };
     }
 
@@ -400,6 +485,16 @@ internal static class DarkTheme
             return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
         }
         return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+    }
+
+    // WCAG 2.1 contrast ratio between foreground and background (1.0 to 21.0).
+    internal static double ContrastRatio(Color foreground, Color background)
+    {
+        var l1 = Luminance(foreground);
+        var l2 = Luminance(background);
+        var lighter = Math.Max(l1, l2);
+        var darker = Math.Min(l1, l2);
+        return (lighter + 0.05) / (darker + 0.05);
     }
 
     private const int DwmwaUseImmersiveDarkMode = 20;

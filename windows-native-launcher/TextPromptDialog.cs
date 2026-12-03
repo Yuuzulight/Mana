@@ -34,6 +34,7 @@ internal sealed class TextPromptDialog : Form
         };
 
         textBox.Text = initialValue;
+        textBox.AccessibleName = label.TrimEnd(':', ' ');
         textBox.BackColor = DarkTheme.Panel2;
         textBox.ForeColor = DarkTheme.Text;
         textBox.BorderStyle = BorderStyle.FixedSingle;
@@ -61,5 +62,6 @@ internal sealed class TextPromptDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

@@ -80,6 +80,9 @@ internal sealed class DocsPanel : UserControl
         bar.Controls.Add(backButton);
         Controls.Add(view);
         Controls.Add(bar);
+        AccessibleName = "Documentation";
+        titleLabel.AccessibleName = "Document path";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     public static void OpenWindow(string root, string path)
@@ -89,6 +92,7 @@ internal sealed class DocsPanel : UserControl
         DarkTheme.ApplyForm(window);
         window.Controls.Add(docs);
         docs.Open(path);
+        AccessibilityHelpers.ApplyFormAccessibility(window);
         window.Show();
     }
 

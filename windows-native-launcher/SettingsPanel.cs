@@ -164,6 +164,8 @@ internal sealed class SettingsPanel : UserControl
             titleFont.Dispose();
         };
         ShowGroup("general");
+        AccessibleName = "Settings";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     internal sealed record SettingsGroup(string Id, string Label, string Description, TabControl Tabs);
@@ -1993,9 +1995,12 @@ internal sealed class SettingsPanel : UserControl
             new SettingsRow("Accounts", "API keys for other people and apps that reach her", "accounts api keys users",
                 below: true, SettingsRows.RoundPanel(accountsList), SettingsRows.Line(SettingsRows.Action("Create…", () => _ = CreateAccountAsync()))),
             SettingsRows.Section("Plugins"),
-            new SettingsRow("Plugins and add-ons", "What she can do beyond chat. Add-ons are ones you installed, and ask before they first run", "plugins addon add-on extension enable disable",
+            new SettingsRow("Plugins and add-ons", "What she can do beyond chat. Add-ons are ones you installed, and ask before they first run", "plugins addon add-on extension enable disable install",
                 below: true,
-                SettingsRows.Line(SettingsRows.RoundField(pluginsSearch, 220), SettingsRows.Action("How to add one", OpenPluginGuide)),
+                SettingsRows.Line(
+                    SettingsRows.RoundField(pluginsSearch, 220),
+                    SettingsRows.Action("Install…", () => _ = InstallPluginAsync()),
+                    SettingsRows.Action("How to add one", OpenPluginGuide)),
                 SettingsRows.RoundPanel(pluginsList)),
             SettingsRows.Section("MCP servers"),
             new SettingsRow("Servers", "Other tools she can use. A new one waits for your OK first", "mcp servers tools clients",
@@ -2064,6 +2069,46 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
         await RefreshPluginsAsync();
+    }
+
+    // #561: install a plugin by GitHub URL or local folder / .zip path.
+    internal async Task<ManaPluginInstallResult> InstallPluginFromSourceAsync(string sourceType, string urlOrPath)
+    {
+        var result = await backendClient.InstallPluginAsync(sourceType, urlOrPath);
+        await RefreshPluginsAsync();
+        return result;
+    }
+
+    private async Task InstallPluginAsync()
+    {
+        using var dialog = new InstallPluginDialog();
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        ManaPluginInstallResult result;
+        try
+        {
+            result = await InstallPluginFromSourceAsync(dialog.SourceType, dialog.UrlOrPath);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Failed to install plugin: {ex.Message}", "Install Plugin", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+
+        if (!IsDisposed)
+        {
+            var name = string.IsNullOrWhiteSpace(result.Name) ? dialog.UrlOrPath : result.Name;
+            var versionSuffix = string.IsNullOrWhiteSpace(result.Version) ? "" : $" (v{result.Version})";
+            MessageBox.Show(
+                this,
+                $"Installed {name}{versionSuffix}. Switch it on under User Installed when you are ready to run it.",
+                "Install Plugin",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
     }
 
 

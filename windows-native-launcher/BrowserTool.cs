@@ -183,6 +183,11 @@ internal sealed class BrowserTool : Panel
             else StopActivityStream();
         };
         Render();
+        AccessibleName = "Browser";
+        titleLabel.AccessibleName = "Browser page title";
+        urlLabel.AccessibleName = "Browser page URL";
+        blockedLabel.AccessibleName = "Blocked trackers status";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     internal async Task RefreshAsync()
@@ -468,12 +473,15 @@ internal sealed class BrowserTool : Panel
         var sessionId = currentSession();
         if (string.IsNullOrWhiteSpace(sessionId)) { note = "Choose a chat before connecting Chrome."; Render(); return; }
         using var dialog = new Form { Text = "Connect Personal Chrome", Size = new Size(460, 220), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
-        var consent = new Label { Text = "Connect selected Chrome tabs to this chat? Mana will ask before each action. Disconnect ends her access without closing Chrome.", Dock = DockStyle.Top, Height = 56, Padding = new Padding(8) };
-        var sites = new TextBox { Dock = DockStyle.Top, AccessibleName = "Allowed site origins, comma separated; blank permits any web site" };
-        var label = new Label { Text = "Allowed sites (optional, e.g. https://example.com)", Dock = DockStyle.Top, Height = 26 };
+        DarkTheme.ApplyForm(dialog);
+        var consent = new Label { Text = "Connect selected Chrome tabs to this chat? Mana will ask before each action. Disconnect ends her access without closing Chrome.", Dock = DockStyle.Top, Height = 56, Padding = new Padding(8), ForeColor = DarkTheme.Text };
+        var sites = new TextBox { Dock = DockStyle.Top, AccessibleName = "Allowed site origins, comma separated; blank permits any web site", BackColor = DarkTheme.Panel2, ForeColor = DarkTheme.Text };
+        var label = new Label { Text = "Allowed sites (optional, e.g. https://example.com)", Dock = DockStyle.Top, Height = 26, ForeColor = DarkTheme.Text };
         var accept = new Button { Text = "Connect", DialogResult = DialogResult.OK, Dock = DockStyle.Bottom, Height = 32 };
+        DarkTheme.ApplyButton(accept);
         dialog.Controls.Add(sites); dialog.Controls.Add(label); dialog.Controls.Add(consent); dialog.Controls.Add(accept);
         dialog.AcceptButton = accept;
+        AccessibilityHelpers.ApplyFormAccessibility(dialog);
         if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
         chromeButton.Enabled = false;
         try
@@ -604,8 +612,23 @@ internal sealed class BrowserTool : Panel
 
 internal sealed class BrowserPageView : PictureBox
 {
-    public BrowserPageView() { SetStyle(ControlStyles.Selectable, true); TabStop = true; }
+    public BrowserPageView()
+    {
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
+        GotFocus += (_, _) => Invalidate();
+        LostFocus += (_, _) => Invalidate();
+    }
     protected override bool IsInputKey(Keys keyData) => true;
+
+    protected override void OnPaint(PaintEventArgs pe)
+    {
+        base.OnPaint(pe);
+        if (Focused && GlassSurface.ShowsFocusCues(this))
+        {
+            AccessibilityHelpers.DrawFocusRing(pe.Graphics, ClientRectangle, inset: 2);
+        }
+    }
 
     internal static Point? PagePoint(Point point, Size control, Size viewport)
     {

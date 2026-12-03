@@ -1449,6 +1449,80 @@ internal sealed class ManaBackendClient
         response.EnsureSuccessStatusCode();
     }
 
+    // #561: install a plugin from GitHub or a local folder / .zip / manifest.json.
+    public async Task<ManaPluginInstallResult> InstallPluginAsync(string sourceType, string urlOrPath)
+    {
+        var payload = JsonSerializer.Serialize(new { sourceType, urlOrPath });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/plugins/store/install", content);
+        var bodyText = await response.Content.ReadAsStringAsync();
+
+        if (!response.IsSuccessStatusCode)
+        {
+            string? serverError = null;
+            try
+            {
+                using var errDoc = JsonDocument.Parse(bodyText);
+                if (errDoc.RootElement.TryGetProperty("error", out var errEl))
+                {
+                    serverError = errEl.GetString();
+                }
+            }
+            catch
+            {
+                // fall back to HTTP status error
+            }
+            if (!string.IsNullOrWhiteSpace(serverError))
+            {
+                throw new InvalidOperationException(serverError);
+            }
+            response.EnsureSuccessStatusCode();
+        }
+
+        using var doc = JsonDocument.Parse(bodyText);
+        var root = doc.RootElement;
+        var success = !root.TryGetProperty("success", out var successEl) || successEl.ValueKind != JsonValueKind.False;
+        var result = new ManaPluginInstallResult
+        {
+            Success = success,
+            Name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "",
+            Version = root.TryGetProperty("version", out var verEl) ? verEl.GetString() : null,
+            Description = root.TryGetProperty("description", out var descEl) ? descEl.GetString() : null,
+            Path = root.TryGetProperty("path", out var pathEl) ? pathEl.GetString() : null,
+            Error = root.TryGetProperty("error", out var errorEl) ? errorEl.GetString() : null,
+        };
+        if (!result.Success)
+        {
+            throw new InvalidOperationException(result.Error ?? "Plugin installation failed.");
+        }
+        return result;
+    }
+
+    // #561: uninstall a user-installed plugin via POST /plugins/store/uninstall.
+    public async Task UninstallPluginAsync(string name)
+    {
+        var payload = JsonSerializer.Serialize(new { name });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/plugins/store/uninstall", content);
+        if (!response.IsSuccessStatusCode)
+        {
+            var bodyText = await response.Content.ReadAsStringAsync();
+            try
+            {
+                using var errDoc = JsonDocument.Parse(bodyText);
+                if (errDoc.RootElement.TryGetProperty("error", out var errEl) && !string.IsNullOrWhiteSpace(errEl.GetString()))
+                {
+                    throw new InvalidOperationException(errEl.GetString());
+                }
+            }
+            catch (JsonException)
+            {
+                // fall back to EnsureSuccessStatusCode
+            }
+            response.EnsureSuccessStatusCode();
+        }
+    }
+
     // #529/#565: requires an admin bearer token when node-bot has
     // MANA_ADMIN_SECRET configured; unset (the common case), checkAdminAuth
     // takes this launcher's per-run key instead (#842). The Connection settings tab
@@ -3919,6 +3993,17 @@ internal sealed class ManaPlugin
     public string? Description { get; init; }
     public bool Enabled { get; init; }
     public string Category { get; init; } = ""; // #1426: the group it shows under
+}
+
+// #561: POST /plugins/store/install response.
+internal sealed class ManaPluginInstallResult
+{
+    public bool Success { get; init; }
+    public string Name { get; init; } = "";
+    public string? Version { get; init; }
+    public string? Description { get; init; }
+    public string? Path { get; init; }
+    public string? Error { get; init; }
 }
 
 // #529: GET /admin/memory/facts.

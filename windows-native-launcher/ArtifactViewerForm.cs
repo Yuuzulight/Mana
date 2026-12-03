@@ -76,16 +76,19 @@ internal sealed class ArtifactViewerForm : Form
 
         var navRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 32, ColumnCount = 3, BackColor = DarkTheme.Background };
         prevButton.Text = "< Prev";
+        prevButton.AccessibleName = "Previous version";
         prevButton.Dock = DockStyle.Fill;
         prevButton.Click += (_, _) => Navigate(-1);
         DarkTheme.ApplyButton(prevButton);
         nextButton.Text = "Next >";
+        nextButton.AccessibleName = "Next version";
         nextButton.Dock = DockStyle.Fill;
         nextButton.Click += (_, _) => Navigate(1);
         DarkTheme.ApplyButton(nextButton);
         titleLabel.Dock = DockStyle.Fill;
         titleLabel.TextAlign = ContentAlignment.MiddleCenter;
         titleLabel.ForeColor = DarkTheme.Text;
+        titleLabel.AccessibleName = "Artifact version";
         navRow.Controls.Add(prevButton, 0, 0);
         navRow.Controls.Add(titleLabel, 1, 0);
         navRow.Controls.Add(nextButton, 2, 0);
@@ -95,6 +98,7 @@ internal sealed class ArtifactViewerForm : Form
 
         Controls.Add(view);
         Controls.Add(navRow);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -282,7 +286,11 @@ internal sealed class ArtifactView : Panel
         diagramPanel.Dock = DockStyle.Fill;
         diagramPanel.AutoScroll = true;
         diagramPanel.BackColor = DarkTheme.Background;
+        diagramPanel.AccessibleName = "Mermaid diagram";
+        diagramPanel.AccessibleRole = AccessibleRole.Graphic;
+        diagramPanel.TabStop = true;
         diagramPanel.Paint += OnDiagramPaint;
+        AccessibilityHelpers.AttachFocusCue(diagramPanel);
 
         // A clicked web link opens in the default browser; other schemes
         // (file:, mailto:, protocol handlers) do nothing.

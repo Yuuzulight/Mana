@@ -52,6 +52,9 @@ internal sealed class WaitingPanel : Panel
         Controls.Add(gap);
         Controls.Add(rulesButton);
         Show(WaitingSnapshot.Empty, null);
+        AccessibleName = "Waiting for you";
+        status.AccessibleName = "Waiting status";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     internal RowList List => list; // tests

@@ -31,6 +31,7 @@ internal sealed class VTubeStudioForm : Form
         statusLabel.Height = 48;
         statusLabel.Padding = new Padding(8);
         statusLabel.ForeColor = DarkTheme.Text;
+        statusLabel.AccessibleName = "VTube Studio status";
 
         DarkTheme.ApplyButton(authenticateButton);
         DarkTheme.ApplyButton(triggerButton);
@@ -44,6 +45,7 @@ internal sealed class VTubeStudioForm : Form
         hotkeysList.Dock = DockStyle.Fill;
         hotkeysList.View = View.Details;
         hotkeysList.FullRowSelect = true;
+        hotkeysList.AccessibleName = "VTube Studio hotkeys";
         hotkeysList.Columns.Add("Hotkey", 300);
         DarkTheme.ApplyListView(hotkeysList);
 
@@ -52,6 +54,7 @@ internal sealed class VTubeStudioForm : Form
         Controls.Add(statusLabel);
 
         Load += async (_, _) => await RefreshAsync();
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private async System.Threading.Tasks.Task RefreshAsync()

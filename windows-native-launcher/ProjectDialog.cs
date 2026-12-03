@@ -47,6 +47,7 @@ internal sealed class ProjectDialog : Form
         AddAction("Save", async () => { await SaveAsync(); DialogResult = DialogResult.OK; Close(); });
         Controls.Add(layout);
         ShowReferences();
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private static Label Label(string text) => new() { Text = text, Dock = DockStyle.Fill, ForeColor = DarkTheme.Text, TextAlign = System.Drawing.ContentAlignment.MiddleLeft };

@@ -38,14 +38,17 @@ internal sealed class SelfWorkForm : Form
         var topRow = new TableLayoutPanel { Dock = DockStyle.Top, Height = 32, ColumnCount = 4, BackColor = DarkTheme.Background };
         issueBox.Dock = DockStyle.Fill;
         issueBox.PlaceholderText = "Issue number for her to work on";
+        issueBox.AccessibleName = "Issue number";
         issueBox.BackColor = DarkTheme.Panel;
         issueBox.ForeColor = DarkTheme.Text;
         issueBox.BorderStyle = BorderStyle.FixedSingle;
         startButton.Text = "Start";
+        startButton.AccessibleName = "Start self-work";
         startButton.Dock = DockStyle.Fill;
         startButton.Click += async (_, _) => await StartAsync();
         DarkTheme.ApplyButton(startButton);
         stopButton.Text = "Stop";
+        stopButton.AccessibleName = "Stop self-work";
         stopButton.Dock = DockStyle.Fill;
         stopButton.Enabled = false;
         stopButton.Click += async (_, _) => await StopAsync();
@@ -83,6 +86,7 @@ internal sealed class SelfWorkForm : Form
         prLink.Height = 22;
         prLink.Padding = new Padding(4, 0, 0, 0);
         prLink.LinkColor = DarkTheme.Accent;
+        prLink.AccessibleName = "Pull request link";
         prLink.LinkClicked += (_, _) => OpenPr(prLink.Tag as string);
 
         stepsBox.Multiline = true;
@@ -92,6 +96,7 @@ internal sealed class SelfWorkForm : Form
         stepsBox.BackColor = DarkTheme.Panel;
         stepsBox.ForeColor = DarkTheme.Text;
         stepsBox.BorderStyle = BorderStyle.FixedSingle;
+        stepsBox.AccessibleName = "Self-work steps log";
 
         Controls.Add(stepsBox);
         Controls.Add(prLink);
@@ -99,6 +104,8 @@ internal sealed class SelfWorkForm : Form
         Controls.Add(summaryLabel);
         Controls.Add(noteLabel);
         Controls.Add(topRow);
+        AcceptButton = startButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         refreshTimer.Tick += async (_, _) => await RefreshAsync();
         Load += async (_, _) =>

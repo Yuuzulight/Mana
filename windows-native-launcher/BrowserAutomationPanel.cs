@@ -58,14 +58,19 @@ internal sealed class BrowserAutomationPanel : Form
         logLabel.ForeColor = DarkTheme.Text;
         logLabel.Font = new Font("Segoe UI", 8.5F);
         logLabel.Padding = new Padding(8);
+        logLabel.AccessibleName = "Browser automation log";
 
         screenshotBox.Dock = DockStyle.Fill;
         screenshotBox.SizeMode = PictureBoxSizeMode.Zoom;
         screenshotBox.BackColor = DarkTheme.Background;
         screenshotBox.Visible = false;
+        screenshotBox.AccessibleName = "Browser screenshot";
+        screenshotBox.AccessibleRole = AccessibleRole.Graphic;
 
         Controls.Add(screenshotBox);
         Controls.Add(logLabel);
+        Text = "Browser Automation";
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
 
         // Forces the handle to exist immediately -- pollTimer's Tick can
         // fire before this form is ever shown, same reasoning as
