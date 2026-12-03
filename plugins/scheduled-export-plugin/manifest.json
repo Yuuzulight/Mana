@@ -1,0 +1,6 @@
+{
+  "name": "@mana/scheduled-export",
+  "version": "1.0.0",
+  "description": "Automated write-back to Notion, Linear, and Jira",
+  "main": "src/index.js"
+}
