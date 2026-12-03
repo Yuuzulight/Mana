@@ -24,7 +24,7 @@ function splitList(value) {
 }
 
 function teamDomain(team) {
-  const t = String(team || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const t = String(team || "").trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0];
   if (!t) return "";
   return t.includes(".") ? t : `${t}.cloudflareaccess.com`;
 }

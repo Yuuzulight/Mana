@@ -59,7 +59,7 @@ test("anything else through Cloudflare is refused", async () => {
     "no Cloudflare Access token ": { headers: { host: "localhost:5005", "cf-connecting-ip": "1.2.3.4" } },
   };
   for (const [why, req] of Object.entries(cases)) {
-    assert.match(String(await access.blockReason(req)), new RegExp(why.trim().replace(/[()]/g, "\\$&")), why);
+    assert.ok(String(await access.blockReason(req)).includes(why.trim()), why);
   }
 });
 
