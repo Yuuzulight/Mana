@@ -11,15 +11,15 @@ namespace Mana.NativeLauncher;
 // context window (the OpenAI proxy, Best-of-N).
 internal static class ContextMeterFormatter
 {
-    private static readonly Dictionary<string, string> BlockLabels = new()
+    private static readonly Dictionary<string, string> BlockLabelKeys = new()
     {
-        ["system-prompt"] = "System prompt",
-        ["skills-index"] = "Skills",
-        ["prompt-memory"] = "Conversation & memory",
-        ["related-facts"] = "Related facts",
-        ["tool-schemas"] = "Tool definitions",
-        ["mcp-tool-schemas"] = "MCP tools",
-        ["user-turn"] = "Your message",
+        ["system-prompt"] = "Chat_ContextMeter_Block_SystemPrompt",
+        ["skills-index"] = "Chat_ContextMeter_Block_Skills",
+        ["prompt-memory"] = "Chat_ContextMeter_Block_PromptMemory",
+        ["related-facts"] = "Chat_ContextMeter_Block_RelatedFacts",
+        ["tool-schemas"] = "Chat_ContextMeter_Block_ToolSchemas",
+        ["mcp-tool-schemas"] = "Chat_ContextMeter_Block_McpTools",
+        ["user-turn"] = "Chat_ContextMeter_Block_UserTurn",
     };
 
     public static string FormatMeter(ManaPromptComposition? composition)
@@ -30,7 +30,11 @@ internal static class ContextMeterFormatter
         }
         // Same "used" the backend's percentUsed is computed from.
         var used = composition.PromptTokens ?? composition.TotalTokens ?? 0;
-        return $"Context {Tokens(used)} / {Tokens(contextSize)} ({percent.ToString("0.#", CultureInfo.InvariantCulture)}%)";
+        return UiLocalization.Format(
+            "Chat_ContextMeter_Format",
+            Tokens(used),
+            Tokens(contextSize),
+            percent.ToString("0.#", UiLocalization.CurrentCulture));
     }
 
     // Q33b: amber from 75% full, red from 90% (where Mana also says so once).
@@ -43,24 +47,24 @@ internal static class ContextMeterFormatter
         {
             return "";
         }
-        var text = new StringBuilder("Last reply's prompt, in tokens:");
+        var text = new StringBuilder(UiLocalization.Get("Chat_ContextMeter_BreakdownHeader"));
         foreach (var block in composition!.Blocks)
         {
-            var label = BlockLabels.TryGetValue(block.Name, out var known) ? known : block.Name;
+            var label = BlockLabelKeys.TryGetValue(block.Name, out var key) ? UiLocalization.Get(key) : block.Name;
             text.AppendLine().Append($"{label}: {Tokens(block.Tokens)}");
         }
         // What the blocks don't cover (see prompt-composition-report.js);
         // can be negative when the template renders tool schemas compactly.
         if (composition.UnattributedTokens is long other)
         {
-            text.AppendLine().Append($"Chat template & tool results: {Tokens(other)}");
+            text.AppendLine().Append(UiLocalization.Format("Chat_ContextMeter_UnattributedFormat", Tokens(other)));
         }
         if (composition.CountedWith != "tokenizer")
         {
-            text.AppendLine().Append("Estimated -- the model's tokenizer wasn't available.");
+            text.AppendLine().Append(UiLocalization.Get("Chat_ContextMeter_Estimated"));
         }
         return text.ToString();
     }
 
-    private static string Tokens(long count) => count.ToString("N0", CultureInfo.InvariantCulture);
+    private static string Tokens(long count) => UiLocalization.FormatNumber(count, "N0");
 }

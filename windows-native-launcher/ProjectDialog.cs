@@ -6,9 +6,9 @@ internal sealed class ProjectDialog : Form
 {
     private readonly ManaBackendClient client;
     private ManaProject? project;
-    private readonly TextBox nameBox = new() { Dock = DockStyle.Fill, MaxLength = 120, AccessibleName = "Project name" };
-    private readonly TextBox instructionsBox = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, MaxLength = 8000, AccessibleName = "Standing instructions" };
-    private readonly ListBox references = new() { Dock = DockStyle.Fill, HorizontalScrollbar = true, AccessibleName = "Live references" };
+    private readonly TextBox nameBox = new() { Dock = DockStyle.Fill, MaxLength = 120, AccessibleName = UiLocalization.Get("Dialog_Project_NameAccessible") };
+    private readonly TextBox instructionsBox = new() { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, MaxLength = 8000, AccessibleName = UiLocalization.Get("Dialog_Project_Instructions") };
+    private readonly ListBox references = new() { Dock = DockStyle.Fill, HorizontalScrollbar = true, AccessibleName = UiLocalization.Get("Dialog_Project_References") };
     private readonly FlowLayoutPanel actions = new() { Dock = DockStyle.Fill, AutoSize = true };
     internal string? SavedProjectId => project?.Id;
 
@@ -16,7 +16,7 @@ internal sealed class ProjectDialog : Form
     {
         this.client = client;
         this.project = project;
-        Text = project is null ? "New project" : "Edit project";
+        Text = project is null ? UiLocalization.Get("Dialog_Project_NewTitle") : UiLocalization.Get("Dialog_Project_EditTitle");
         ClientSize = new System.Drawing.Size(600, 520);
         MinimumSize = new System.Drawing.Size(480, 440);
         StartPosition = FormStartPosition.CenterParent;
@@ -34,17 +34,17 @@ internal sealed class ProjectDialog : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-        layout.Controls.Add(Label("Name"), 0, 0);
+        layout.Controls.Add(Label(UiLocalization.Get("Dialog_Project_Name")), 0, 0);
         layout.Controls.Add(nameBox, 0, 1);
-        layout.Controls.Add(Label("Standing instructions"), 0, 2);
+        layout.Controls.Add(Label(UiLocalization.Get("Dialog_Project_Instructions")), 0, 2);
         layout.Controls.Add(instructionsBox, 0, 3);
-        layout.Controls.Add(Label("Live references"), 0, 4);
+        layout.Controls.Add(Label(UiLocalization.Get("Dialog_Project_References")), 0, 4);
         layout.Controls.Add(references, 0, 5);
         layout.Controls.Add(actions, 0, 6);
-        AddAction("Link files...", LinkFilesAsync);
-        AddAction("Link folder...", LinkFolderAsync);
-        AddAction("Remove link", RemoveLinkAsync);
-        AddAction("Save", async () => { await SaveAsync(); DialogResult = DialogResult.OK; Close(); });
+        AddAction(UiLocalization.Get("Dialog_Project_LinkFiles"), LinkFilesAsync);
+        AddAction(UiLocalization.Get("Dialog_Project_LinkFolder"), LinkFolderAsync);
+        AddAction(UiLocalization.Get("Dialog_Project_RemoveLink"), RemoveLinkAsync);
+        AddAction(UiLocalization.Get("Common_Save"), async () => { await SaveAsync(); DialogResult = DialogResult.OK; Close(); });
         Controls.Add(layout);
         ShowReferences();
         AccessibilityHelpers.ApplyFormAccessibility(this);
@@ -61,7 +61,7 @@ internal sealed class ProjectDialog : Form
             actions.Enabled = false;
             nameBox.Enabled = instructionsBox.Enabled = references.Enabled = false;
             try { await action(); }
-            catch (Exception ex) { if (!IsDisposed) { ShowReferences(); MessageBox.Show(this, ex.Message, "Projects", MessageBoxButtons.OK, MessageBoxIcon.Error); } }
+            catch (Exception ex) { if (!IsDisposed) { ShowReferences(); MessageBox.Show(this, ex.Message, UiLocalization.Get("Dialog_Project_ErrorTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error); } }
             finally { if (!IsDisposed) { actions.Enabled = true; nameBox.Enabled = instructionsBox.Enabled = references.Enabled = true; } }
         };
         actions.Controls.Add(button);
@@ -69,9 +69,9 @@ internal sealed class ProjectDialog : Form
 
     private async Task SaveAsync()
     {
-        if (string.IsNullOrWhiteSpace(nameBox.Text)) throw new InvalidOperationException("Project name is required.");
+        if (string.IsNullOrWhiteSpace(nameBox.Text)) throw new InvalidOperationException(UiLocalization.Get("Dialog_Project_NameRequired"));
         project = await client.SaveProjectAsync(project?.Id, nameBox.Text.Trim(), instructionsBox.Text);
-        if (!IsDisposed) { Text = "Edit project"; ShowReferences(); }
+        if (!IsDisposed) { Text = UiLocalization.Get("Dialog_Project_EditTitle"); ShowReferences(); }
     }
 
     private void ShowReferences()
@@ -82,7 +82,7 @@ internal sealed class ProjectDialog : Form
 
     private async Task LinkFilesAsync()
     {
-        using var picker = new OpenFileDialog { Multiselect = true, Title = "Link live project files" };
+        using var picker = new OpenFileDialog { Multiselect = true, Title = UiLocalization.Get("Dialog_Project_LinkFilesTitle") };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         await SaveAsync();
         foreach (var file in picker.FileNames) project = await client.LinkProjectReferenceAsync(project!.Id, file);
@@ -91,7 +91,7 @@ internal sealed class ProjectDialog : Form
 
     private async Task LinkFolderAsync()
     {
-        using var picker = new FolderBrowserDialog { Description = "Link a live project folder", UseDescriptionForTitle = true };
+        using var picker = new FolderBrowserDialog { Description = UiLocalization.Get("Dialog_Project_LinkFolderDesc"), UseDescriptionForTitle = true };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
         await SaveAsync();
         project = await client.LinkProjectReferenceAsync(project!.Id, picker.SelectedPath);

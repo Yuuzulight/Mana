@@ -28,7 +28,11 @@ internal static class SessionListFormatter
             return "";
         }
 
-        return parsed.ToLocalTime().ToString("MMM d, h:mm tt", CultureInfo.InvariantCulture);
+        var local = parsed.ToLocalTime();
+        var culture = UiLocalization.CurrentCulture;
+        return UiLocalization.CurrentUICulture.TwoLetterISOLanguageName == "en"
+            ? local.ToString("MMM d, h:mm tt", culture)
+            : UiLocalization.FormatDateTime(local, culture);
     }
 
     // The sidebar's time under each chat, as in the #652 mockup: "just now",
@@ -43,31 +47,45 @@ internal static class SessionListFormatter
         var age = now - parsed;
         var day = parsed.ToLocalTime().Date;
         var today = now.ToLocalTime().Date;
+        var culture = UiLocalization.CurrentCulture;
         if (age < TimeSpan.FromMinutes(1))
         {
-            return "just now"; // also a clock a little ahead of this one
+            return UiLocalization.Get("Common_JustNow"); // also a clock a little ahead of this one
         }
         if (age < TimeSpan.FromHours(1))
         {
-            return $"{(int)age.TotalMinutes} min ago";
+            return UiLocalization.Format("Common_MinutesAgoFormat", (int)age.TotalMinutes);
         }
         if (day == today)
         {
-            return $"{(int)age.TotalHours} h ago";
+            return UiLocalization.Format("Common_HoursAgoFormat", (int)age.TotalHours);
         }
         if (day == today.AddDays(-1))
         {
-            return "yesterday";
+            return UiLocalization.Get("Common_YesterdayLower");
         }
         if (day > today.AddDays(-7))
         {
-            return day.ToString("ddd", CultureInfo.InvariantCulture);
+            return day.ToString("ddd", culture);
         }
-        return day.ToString(day.Year == today.Year ? "MMM d" : "MMM d, yyyy", CultureInfo.InvariantCulture);
+        if (UiLocalization.CurrentUICulture.TwoLetterISOLanguageName == "en")
+        {
+            return day.ToString(day.Year == today.Year ? "MMM d" : "MMM d, yyyy", culture);
+        }
+        return day.ToString(day.Year == today.Year ? "M" : "d", culture);
     }
 
     // The mockups' sidebar headings: pinned chats first, then by the day they were last used.
     public static readonly string[] Sections = ["Pinned", "Today", "Yesterday", "Earlier"];
+
+    public static string SectionLabel(string sectionKey) => sectionKey switch
+    {
+        "Pinned" => UiLocalization.Get("Chat_Section_Pinned"),
+        "Today" => UiLocalization.Get("Chat_Section_Today"),
+        "Yesterday" => UiLocalization.Get("Chat_Section_Yesterday"),
+        "Earlier" => UiLocalization.Get("Chat_Section_Earlier"),
+        _ => sectionKey,
+    };
 
     public static string Section(ManaSession session, bool pinned, DateTimeOffset now)
     {

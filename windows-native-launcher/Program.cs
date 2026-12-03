@@ -50,6 +50,9 @@ internal static class Program
         // and every child process, sees it.
         DotEnvFile.Load(ManaPaths.EnvFilePath(root));
 
+        // #1335: apply saved UI language before any forms or localized strings are built.
+        UiLocalization.ApplyLanguage(ManaSettingsStore.Load().UiLanguage);
+
         // #576: must run before anything else touches DarkTheme -- the
         // class's own static fields (and the SolidBrush instances built
         // from them) are only ever assigned their real value once, the

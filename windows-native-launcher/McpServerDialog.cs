@@ -13,13 +13,13 @@ namespace Mana.NativeLauncher;
 // irrelevant one being set.
 internal sealed class McpServerDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 260, AccessibleName = "Name" };
-    private readonly ComboBox kindBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = "Transport" };
-    private readonly TextBox commandBox = new() { Width = 260, AccessibleName = "Command" };
-    private readonly TextBox argsBox = new() { Width = 260, AccessibleName = "Args, comma-separated" };
-    private readonly TextBox envAllowlistBox = new() { Width = 260, AccessibleName = "Env vars to pass through" };
-    private readonly TextBox urlBox = new() { Width = 260, AccessibleName = "URL" };
-    private readonly TextBox allowedToolsBox = new() { Width = 260, AccessibleName = "Allowed tools, comma-separated" };
+    private readonly TextBox nameBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_Name") };
+    private readonly ComboBox kindBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_Transport") };
+    private readonly TextBox commandBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_Command") };
+    private readonly TextBox argsBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_Args") };
+    private readonly TextBox envAllowlistBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_EnvAllowlistAccessible") };
+    private readonly TextBox urlBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_Url") };
+    private readonly TextBox allowedToolsBox = new() { Width = 260, AccessibleName = UiLocalization.Get("Dialog_McpServer_AllowedTools") };
     private readonly Label commandLabel;
     private readonly Label argsLabel;
     private readonly Label envAllowlistLabel;
@@ -35,7 +35,7 @@ internal sealed class McpServerDialog : Form
 
     public McpServerDialog()
     {
-        Text = "Register MCP Server";
+        Text = UiLocalization.Get("Dialog_McpServer_Title");
         Width = 420;
         Height = 400;
         StartPosition = FormStartPosition.CenterParent;
@@ -54,8 +54,8 @@ internal sealed class McpServerDialog : Form
         kindBox.Items.AddRange(new object[] { "stdio", "http" });
         kindBox.SelectedIndexChanged += (_, _) => UpdateFieldVisibility();
 
-        var okButton = new Button { Text = "Register", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Register"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
@@ -63,7 +63,7 @@ internal sealed class McpServerDialog : Form
             var error = GetValidationError();
             if (error is not null)
             {
-                MessageBox.Show(this, error, "Register MCP Server", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, error, UiLocalization.Get("Dialog_McpServer_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -78,17 +78,17 @@ internal sealed class McpServerDialog : Form
             layout.Controls.Add(label);
             layout.Controls.Add(control);
         }
-        AddRow(new Label { Text = "Name" }, nameBox);
-        AddRow(new Label { Text = "Transport" }, kindBox);
-        commandLabel = new Label { Text = "Command" };
-        argsLabel = new Label { Text = "Args, comma-separated" };
-        envAllowlistLabel = new Label { Text = "Env vars to pass through (optional)" };
-        urlLabel = new Label { Text = "URL" };
+        AddRow(new Label { Text = UiLocalization.Get("Dialog_McpServer_Name") }, nameBox);
+        AddRow(new Label { Text = UiLocalization.Get("Dialog_McpServer_Transport") }, kindBox);
+        commandLabel = new Label { Text = UiLocalization.Get("Dialog_McpServer_Command") };
+        argsLabel = new Label { Text = UiLocalization.Get("Dialog_McpServer_Args") };
+        envAllowlistLabel = new Label { Text = UiLocalization.Get("Dialog_McpServer_EnvAllowlist") };
+        urlLabel = new Label { Text = UiLocalization.Get("Dialog_McpServer_Url") };
         AddRow(commandLabel, commandBox);
         AddRow(argsLabel, argsBox);
         AddRow(envAllowlistLabel, envAllowlistBox);
         AddRow(urlLabel, urlBox);
-        AddRow(new Label { Text = "Allowed tools, comma-separated" }, allowedToolsBox);
+        AddRow(new Label { Text = UiLocalization.Get("Dialog_McpServer_AllowedTools") }, allowedToolsBox);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);
@@ -116,19 +116,19 @@ internal sealed class McpServerDialog : Form
     {
         if (string.IsNullOrWhiteSpace(ServerName))
         {
-            return "Name is required.";
+            return UiLocalization.Get("Dialog_McpServer_ErrName");
         }
         if (TransportKind == "stdio" && string.IsNullOrWhiteSpace(Command))
         {
-            return "Command is required for a stdio server.";
+            return UiLocalization.Get("Dialog_McpServer_ErrCommand");
         }
         if (TransportKind == "http" && string.IsNullOrWhiteSpace(Url))
         {
-            return "URL is required for an http server.";
+            return UiLocalization.Get("Dialog_McpServer_ErrUrl");
         }
         if (AllowedTools.Count == 0)
         {
-            return "At least one allowed tool is required.";
+            return UiLocalization.Get("Dialog_McpServer_ErrAllowedTools");
         }
         return null;
     }

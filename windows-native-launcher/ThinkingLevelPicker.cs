@@ -17,7 +17,15 @@ internal sealed class ThinkingLevelPicker : Control
 
     internal const string Recommended = "medium";
 
-    internal static string LabelOf(string id) => Array.Find(Levels, l => l.Id == id).Label ?? "Medium";
+    internal static string LabelOf(string id) => id switch
+    {
+        "off" => UiLocalization.Get("Chat_Thinking_Off"),
+        "low" => UiLocalization.Get("Chat_Thinking_Low"),
+        "medium" => UiLocalization.Get("Chat_Thinking_Medium"),
+        "high" => UiLocalization.Get("Chat_Thinking_High"),
+        "max" => UiLocalization.Get("Chat_Thinking_Max"),
+        _ => UiLocalization.Get("Chat_Thinking_Medium"),
+    };
 
     internal static int IndexOf(string id) => Math.Max(0, Array.FindIndex(Levels, l => l.Id == id));
 

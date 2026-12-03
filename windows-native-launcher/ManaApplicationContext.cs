@@ -125,7 +125,18 @@ internal sealed class ManaApplicationContext : ApplicationContext
             "qwen3-tts" => manager.UsesQwen3Tts,
             "cosyvoice3" => manager.UsesCosyVoice3,
             _ => true,
-        }).ToArray();
+        }).Select(row => (row.Key, row.Key switch
+        {
+            "backend" => UiLocalization.Get("App_Service_Backend"),
+            "fish-speech" => UiLocalization.Get("App_Service_FishSpeech"),
+            "embedder" => UiLocalization.Get("App_Service_Embedder"),
+            "websearch" => UiLocalization.Get("App_Service_WebSearch"),
+            "retriever" => UiLocalization.Get("App_Service_Retriever"),
+            "gpt-sovits" => UiLocalization.Get("App_Service_GptSovits"),
+            "qwen3-tts" => UiLocalization.Get("App_Service_Qwen3Tts"),
+            "cosyvoice3" => UiLocalization.Get("App_Service_CosyVoice3"),
+            _ => row.Label,
+        })).ToArray();
 
     // Guards against "Exit Mana" clicked twice while ShutdownAsync's own
     // overlay/graceful-stop is still running -- without it, a second click
@@ -466,44 +477,63 @@ internal sealed class ManaApplicationContext : ApplicationContext
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add(moodItem); // #700
-        menu.Items.Add("Open Mana", null, (_, _) => ShowSessionList());
-        menu.Items.Add("Settings…", null, (_, _) => sessionListForm.OpenSettings()); // #1426: its own window
-        menu.Items.Add("Look at my screen now", null, (_, _) => _ = voiceLoop.SubmitVisionHotkeyAsync());
+        var openItem = new ToolStripMenuItem(UiLocalization.Get("Tray_OpenMana"), null, (_, _) => ShowSessionList());
+        var settingsItem = new ToolStripMenuItem(UiLocalization.Get("Tray_Settings"), null, (_, _) => sessionListForm.OpenSettings()); // #1426: its own window
+        var lookItem = new ToolStripMenuItem(UiLocalization.Get("Tray_LookAtScreen"), null, (_, _) => _ = voiceLoop.SubmitVisionHotkeyAsync());
+        menu.Items.Add(openItem);
+        menu.Items.Add(settingsItem);
+        menu.Items.Add(lookItem);
         // #681: Stop listening turns the mic off and puts Mana back to
         // sleep; Start listening needs the wake word again.
         var listeningItem = new ToolStripMenuItem();
         listeningItem.Click += (_, _) => voiceLoop.ToggleListening();
-        menu.Opening += (_, _) => listeningItem.Text = voiceLoop.IsListening ? "Stop listening" : "Start listening";
         menu.Items.Add(listeningItem);
-        menu.Items.Add(BuildShowAvatarItem());
-        menu.Items.Add("Minimize to overlay", null, (_, _) => sessionListForm.Hide());
+        var showAvatarItem = BuildShowAvatarItem();
+        menu.Items.Add(showAvatarItem);
+        var minimizeItem = new ToolStripMenuItem(UiLocalization.Get("Tray_MinimizeToOverlay"), null, (_, _) => sessionListForm.Hide());
+        menu.Items.Add(minimizeItem);
         menu.Items.Add(new ToolStripSeparator());
         // #914: who's talking, listed from node-bot each time it opens (its
         // data/characters.json can change). Picking one switches and she
         // says her handoff line; her model follows via onCharacter.
-        var characterMenu = new ToolStripMenuItem("Character");
-        characterMenu.DropDownItems.Add(new ToolStripMenuItem("Mana") { Enabled = false }); // shows the arrow
+        var characterMenu = new ToolStripMenuItem(UiLocalization.Get("Tray_Character"));
+        characterMenu.DropDownItems.Add(new ToolStripMenuItem(UiLocalization.Get("App_Name")) { Enabled = false }); // shows the arrow
         characterMenu.DropDownOpening += async (_, _) => await FillCharacterMenuAsync(characterMenu);
         menu.Items.Add(characterMenu);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(BuildMaintenanceMenu(menu));
+        var maintenanceMenu = BuildMaintenanceMenu(menu);
+        menu.Items.Add(maintenanceMenu);
         // #1010: only while a PR runs as the live Mana.
-        var backToMainItem = new ToolStripMenuItem("Back to main", null, (_, _) => _ = RunLauncherScriptAsync("try-pr.ps1", ["-Main"], "Going back to main", "Mana's switch back to main failed", "try-pr.log"));
+        var backToMainItem = new ToolStripMenuItem(UiLocalization.Get("Tray_BackToMain"), null, (_, _) => _ = RunLauncherScriptAsync("try-pr.ps1", ["-Main"], "Going back to main", "Mana's switch back to main failed", "try-pr.log"));
         menu.Items.Add(backToMainItem);
+        var exitItem = new ToolStripMenuItem(UiLocalization.Get("Tray_ExitMana"), null, (_, _) => _ = ShutdownAsync());
+        menu.Items.Add(exitItem);
         menu.Opening += (_, _) =>
         {
+            openItem.Text = UiLocalization.Get("Tray_OpenMana");
+            settingsItem.Text = UiLocalization.Get("Tray_Settings");
+            lookItem.Text = UiLocalization.Get("Tray_LookAtScreen");
+            listeningItem.Text = voiceLoop.IsListening ? UiLocalization.Get("Tray_StopListening") : UiLocalization.Get("Tray_StartListening");
+            showAvatarItem.Text = UiLocalization.Get("Tray_ShowAvatar");
+            minimizeItem.Text = UiLocalization.Get("Tray_MinimizeToOverlay");
+            characterMenu.Text = UiLocalization.Get("Tray_Character");
+            maintenanceMenu.Text = UiLocalization.Get("Tray_Maintenance");
+            exitItem.Text = UiLocalization.Get("Tray_ExitMana");
+            if (moodSummary is { } summary)
+            {
+                moodItem.Text = UiLocalization.Format("Tray_MoodFormat", summary);
+            }
             var running = RunningOffMain(Path.Combine(processManager.RootDirectory, "windows-native-launcher"));
             backToMainItem.Visible = running is not null;
-            backToMainItem.Text = $"Back to main (running {running})";
+            backToMainItem.Text = UiLocalization.Format("Tray_BackToMainRunningFormat", running ?? "");
         };
-        menu.Items.Add("Exit Mana", null, (_, _) => _ = ShutdownAsync());
         return menu;
     }
 
     // Hiding her for a moment is something you do, so it stays in the tray.
     private ToolStripMenuItem BuildShowAvatarItem()
     {
-        var showAvatarItem = new ToolStripMenuItem("Show avatar") { CheckOnClick = true, Checked = showAvatar };
+        var showAvatarItem = new ToolStripMenuItem(UiLocalization.Get("Tray_ShowAvatar")) { CheckOnClick = true, Checked = showAvatar };
         showAvatarItem.Click += (_, _) =>
         {
             showAvatar = showAvatarItem.Checked;
@@ -534,76 +564,99 @@ internal sealed class ManaApplicationContext : ApplicationContext
 
     private ToolStripMenuItem BuildMaintenanceMenu(ContextMenuStrip menu)
     {
-        var upkeep = new ToolStripMenuItem("Maintenance");
-        upkeep.DropDownItems.Add("Show status", null, (_, _) => ShowStatus());
-        upkeep.DropDownItems.Add("Doctor", null, (_, _) => ShowDoctorPanel());
-        upkeep.DropDownItems.Add("Setup wizard...", null, (_, _) => ShowSetupWizard());
+        var upkeep = new ToolStripMenuItem(UiLocalization.Get("Tray_Maintenance"));
+        var statusItem = new ToolStripMenuItem(UiLocalization.Get("Tray_ShowStatus"), null, (_, _) => ShowStatus());
+        var doctorItem = new ToolStripMenuItem(UiLocalization.Get("Tray_Doctor"), null, (_, _) => ShowDoctorPanel());
+        var wizardItem = new ToolStripMenuItem(UiLocalization.Get("Tray_SetupWizard"), null, (_, _) => ShowSetupWizard());
+        upkeep.DropDownItems.Add(statusItem);
+        upkeep.DropDownItems.Add(doctorItem);
+        upkeep.DropDownItems.Add(wizardItem);
+        ToolStripMenuItem? restartBackendItem = null;
         if (processManager.IsBackendLocal)
         {
             upkeep.DropDownItems.Add(new ToolStripSeparator());
-            upkeep.DropDownItems.Add("Restart backend", null, (_, _) =>
+            restartBackendItem = new ToolStripMenuItem(UiLocalization.Get("Tray_RestartBackend"), null, (_, _) =>
             {
                 backendCrashes.Clear(); // asked for: try again even after giving up
                 _ = RestartBackendAsync(); // #991
             });
+            upkeep.DropDownItems.Add(restartBackendItem);
         }
+        ToolStripMenuItem? restartFishItem = null;
         if (processManager.IsBackendLocal && processManager.UsesFishSpeech)
         {
             // A remote backend's Fish Speech isn't this launcher's to restart,
             // and another selected TTS provider means Fish isn't in use --
             // #1076: which, with TTS_PROVIDER unset, is only known once the
             // backend has picked.
-            var restartFishItem = new ToolStripMenuItem("Restart Fish Speech", null, (_, _) => RestartFishSpeech());
+            restartFishItem = new ToolStripMenuItem(UiLocalization.Get("Tray_RestartFishSpeech"), null, (_, _) => RestartFishSpeech());
             menu.Opening += (_, _) => restartFishItem.Visible = processManager.UsesFishSpeech;
             upkeep.DropDownItems.Add(restartFishItem);
         }
         upkeep.DropDownItems.Add(new ToolStripSeparator());
+        ToolStripMenuItem? checkUpdatesItem = null;
+        ToolStripMenuItem? updateNowItem = null;
+        ToolStripMenuItem? tryPrItem = null;
         if (velopackUpdates.IsInstalled)
         {
-            upkeep.DropDownItems.Add("Check for updates...", null, (_, _) => _ = RunVelopackUpdateAsync());
+            checkUpdatesItem = new ToolStripMenuItem(UiLocalization.Get("Tray_CheckForUpdates"), null, (_, _) => _ = RunVelopackUpdateAsync());
+            upkeep.DropDownItems.Add(checkUpdatesItem);
         }
         else
         {
-            upkeep.DropDownItems.Add("Update now", null, (_, _) => _ = RunUpdateScriptAsync()); // #995
-            upkeep.DropDownItems.Add("Try a PR...", null, (_, _) => PromptTryPr()); // #1010
+            updateNowItem = new ToolStripMenuItem(UiLocalization.Get("Tray_UpdateNow"), null, (_, _) => _ = RunUpdateScriptAsync()); // #995
+            tryPrItem = new ToolStripMenuItem(UiLocalization.Get("Tray_TryPr"), null, (_, _) => PromptTryPr()); // #1010
+            upkeep.DropDownItems.Add(updateNowItem);
+            upkeep.DropDownItems.Add(tryPrItem);
         }
+        upkeep.DropDownOpening += (_, _) =>
+        {
+            statusItem.Text = UiLocalization.Get("Tray_ShowStatus");
+            doctorItem.Text = UiLocalization.Get("Tray_Doctor");
+            wizardItem.Text = UiLocalization.Get("Tray_SetupWizard");
+            if (restartBackendItem is not null) restartBackendItem.Text = UiLocalization.Get("Tray_RestartBackend");
+            if (restartFishItem is not null) restartFishItem.Text = UiLocalization.Get("Tray_RestartFishSpeech");
+            if (checkUpdatesItem is not null) checkUpdatesItem.Text = UiLocalization.Get("Tray_CheckForUpdates");
+            if (updateNowItem is not null) updateNowItem.Text = UiLocalization.Get("Tray_UpdateNow");
+            if (tryPrItem is not null) tryPrItem.Text = UiLocalization.Get("Tray_TryPr");
+        };
         return upkeep;
     }
 
     private async Task StartServicesAsync()
     {
-        var overlay = new StartupOverlayForm("Starting Mana", "Starting...", ServiceRowsFor(processManager));
+        var overlay = new StartupOverlayForm(UiLocalization.Get("App_StartingTitle"), UiLocalization.Get("App_StartingSubtitle"), ServiceRowsFor(processManager));
         overlay.Show();
         try
         {
             await processManager.StartAsync((key, available) =>
-                overlay.SetRowStatus(key, available ? "Ready" : "Unavailable", available ? RowState.Ready : RowState.Warn));
+                overlay.SetRowStatus(key, available ? UiLocalization.Get("Common_Ready") : UiLocalization.Get("Common_Unavailable"), available ? RowState.Ready : RowState.Warn));
             if (!processManager.UsesFishSpeech)
             {
                 // #1076: the backend picked another voice (Kokoro without a
                 // CUDA GPU with room for Fish); a no-op without the row.
-                overlay.SetRowStatus("fish-speech", "Not needed", RowState.Ready);
+                overlay.SetRowStatus("fish-speech", UiLocalization.Get("Common_NotNeeded"), RowState.Ready);
             }
             // Launched isn't ready: Fish Speech can compile for minutes. Hold
             // the screen (and listening) until her voice actually answers,
             // so the avatar never appears before she can talk.
             if (processManager.IsBackendLocal && processManager.IsFishSpeechAvailable)
             {
-                overlay.SetRowStatus("fish-speech", "Warming up...", RowState.Starting);
+                overlay.SetRowStatus("fish-speech", UiLocalization.Get("Common_WarmingUp"), RowState.Starting);
                 var fishReady = await processManager.WaitForFishSpeechReadyAsync(TimeSpan.FromMinutes(6));
-                overlay.SetRowStatus("fish-speech", fishReady ? "Ready" : "Not ready yet", fishReady ? RowState.Ready : RowState.Warn);
+                overlay.SetRowStatus("fish-speech", fishReady ? UiLocalization.Get("Common_Ready") : UiLocalization.Get("Common_NotReadyYet"), fishReady ? RowState.Ready : RowState.Warn);
             }
             if (processManager.IsBackendLocal && processManager.IsQwen3TtsAvailable)
             {
-                overlay.SetRowStatus("qwen3-tts", "Warming up...", RowState.Starting);
+                overlay.SetRowStatus("qwen3-tts", UiLocalization.Get("Common_WarmingUp"), RowState.Starting);
                 var qwenReady = await processManager.WaitForQwen3TtsReadyAsync(TimeSpan.FromMinutes(2));
-                overlay.SetRowStatus("qwen3-tts", qwenReady ? "Ready" : "Not ready yet", qwenReady ? RowState.Ready : RowState.Warn);
+                overlay.SetRowStatus("qwen3-tts", qwenReady ? UiLocalization.Get("Common_Ready") : UiLocalization.Get("Common_NotReadyYet"), qwenReady ? RowState.Ready : RowState.Warn);
             }
             if (processManager.IsBackendLocal && processManager.IsCosyVoice3Available)
             {
-                overlay.SetRowStatus("cosyvoice3", "Warming up...", RowState.Starting);
+                overlay.SetRowStatus("cosyvoice3", UiLocalization.Get("Common_WarmingUp"), RowState.Starting);
                 var cosyReady = await processManager.WaitForCosyVoice3ReadyAsync(TimeSpan.FromMinutes(4));
-                overlay.SetRowStatus("cosyvoice3", cosyReady ? "Ready" : "Not ready yet", cosyReady ? RowState.Ready : RowState.Warn);
+                overlay.SetRowStatus("cosyvoice3", cosyReady ? UiLocalization.Get("Common_Ready") : UiLocalization.Get("Common_NotReadyYet"), cosyReady ? RowState.Ready : RowState.Warn);
             }
             await RefreshTrayStatusAsync();
             await sessionListForm.ReopenLastSessionAsync(); // #687
@@ -619,7 +672,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
             // The thrown messages are already specific and user-facing
             // ("Failed to start Mana backend."), so surfacing ex.Message as-is is
             // enough -- no need to re-derive which service failed here.
-            MessageBox.Show(ex.Message, "Mana failed to start", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(ex.Message, UiLocalization.Get("App_FailedToStartTitle"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         finally
         {
@@ -713,12 +766,12 @@ internal sealed class ManaApplicationContext : ApplicationContext
         }
         isShuttingDown = true;
 
-        var overlay = new StartupOverlayForm("Closing Mana", "Shutting down...", ServiceRowsFor(processManager));
+        var overlay = new StartupOverlayForm(UiLocalization.Get("App_ClosingTitle"), UiLocalization.Get("App_ClosingSubtitle"), ServiceRowsFor(processManager));
         overlay.Show();
         try
         {
             await processManager.StopAllAsync((key, stopped) =>
-                overlay.SetRowStatus(key, stopped ? "Stopped" : "Force-stopping", stopped ? RowState.Ready : RowState.Warn));
+                overlay.SetRowStatus(key, stopped ? UiLocalization.Get("Common_Stopped") : UiLocalization.Get("Common_ForceStopping"), stopped ? RowState.Ready : RowState.Warn));
             // Brief pause so the final "all stopped" frame is actually
             // visible before the overlay (and everything else) vanishes --
             // same reasoning as windows-launcher's own post-shutdown grace
@@ -772,7 +825,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
             // than wiring a change event from Settings.
             gamingModeEnabled = ManaSettingsStore.Load().GamingModeDetection;
             gamingModeActive = gamingModeEnabled && status.GamingAppRunning;
-            SetTrayStatus(gamingModeActive ? "Mana - game mode" : "Mana");
+            SetTrayStatus(gamingModeActive ? UiLocalization.Get("App_TrayStatus_GameMode") : UiLocalization.Get("App_TrayStatus_Normal"));
             avatarOverlay.GameRunning = gamingModeActive; // Q3: click-through while gaming
             if (partnerOverlay is not null)
             {
@@ -782,7 +835,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         }
         catch
         {
-            SetTrayStatus("Mana - backend starting");
+            SetTrayStatus(UiLocalization.Get("App_TrayStatus_BackendStarting"));
         }
     }
 
@@ -828,7 +881,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         if (notice is not null && Form.ActiveForm is null)
         {
             balloonClicked = null;
-            trayIcon.ShowBalloonTip(8000, "Mana is waiting for you", notice, ToolTipIcon.Info);
+            trayIcon.ShowBalloonTip(8000, UiLocalization.Get("Tray_ManaWaitingTitle"), notice, ToolTipIcon.Info);
         }
     }
 
@@ -852,14 +905,14 @@ internal sealed class ManaApplicationContext : ApplicationContext
             {
                 throw new InvalidOperationException(WebcamCapture.OffMessage);
             }
-            ShowCameraBalloon("Mana is looking through your camera", "One snapshot, not saved.", ToolTipIcon.Info);
+            ShowCameraBalloon(UiLocalization.Get("Tray_CameraLookingTitle"), UiLocalization.Get("Tray_CameraLookingBody"), ToolTipIcon.Info);
             var snapshot = await WebcamCapture.CaptureAsync();
             lastCameraSnapshot = snapshot.Jpeg;
             return snapshot.VisionDataUrl;
         }
         catch (Exception ex)
         {
-            ShowCameraBalloon("Mana couldn't use the camera", ex.Message, ToolTipIcon.Warning);
+            ShowCameraBalloon(UiLocalization.Get("Tray_CameraErrorTitle"), ex.Message, ToolTipIcon.Warning);
             throw;
         }
     }
@@ -873,7 +926,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
     private Task<string> SaveCameraSnapshotAsync() => Task.Run(() =>
     {
         var path = WebcamCapture.SaveSnapshot(lastCameraSnapshot, ManaSettingsStore.Load().CameraSnapshotFolder, DateTime.Now);
-        ShowCameraBalloon("Saved the camera snapshot", path, ToolTipIcon.Info);
+        ShowCameraBalloon(UiLocalization.Get("Tray_CameraSavedTitle"), path, ToolTipIcon.Info);
         return path;
     });
 
@@ -898,15 +951,15 @@ internal sealed class ManaApplicationContext : ApplicationContext
         balloonClicked = ShowAvatarModelProblem;
         trayIcon.ShowBalloonTip(
             10000,
-            "Avatar model couldn't load",
-            (firstLine.Length > 200 ? firstLine[..200] + "…" : firstLine) + "\nClick for details.",
+            UiLocalization.Get("Tray_AvatarLoadProblemTitle"),
+            (firstLine.Length > 200 ? firstLine[..200] + "…" : firstLine) + "\n" + UiLocalization.Get("Tray_AvatarLoadProblemClickDetails"),
             ToolTipIcon.Warning);
     }
 
     private void ShowAvatarModelProblem() =>
         MessageBox.Show(
-            avatarOverlay.ModelLoadProblem + "\n\nMana is using the built-in static avatar for now.",
-            "Avatar model couldn't load",
+            avatarOverlay.ModelLoadProblem + "\n\n" + UiLocalization.Get("Tray_AvatarLoadProblemStaticNote"),
+            UiLocalization.Get("Tray_AvatarLoadProblemTitle"),
             MessageBoxButtons.OK,
             MessageBoxIcon.Warning);
 
@@ -932,16 +985,24 @@ internal sealed class ManaApplicationContext : ApplicationContext
         {
             var status = await backendClient.GetPerformanceStatusAsync();
             MessageBox.Show(
-                $"Backend: running\nGame detected: {status.GamingAppRunning}\nChat model: {status.ChatModel ?? "not loaded"}\nMemory: {status.TotalMemoryMb} MB\nTTS: {status.TtsProvider}{FallbackNoteFor(status.TtsProvider)}\nVoice detector: {voiceLoop.VadInUse}{AvatarStatusLine()}",
-                "Mana Status",
+                UiLocalization.Format(
+                    "Tray_StatusSummaryFormat",
+                    status.GamingAppRunning,
+                    status.ChatModel ?? UiLocalization.Get("Tray_StatusNotLoaded"),
+                    UiLocalization.FormatNumber(status.TotalMemoryMb, "N0"),
+                    status.TtsProvider ?? "",
+                    FallbackNoteFor(status.TtsProvider),
+                    voiceLoop.VadInUse,
+                    AvatarStatusLine()),
+                UiLocalization.Get("Tray_StatusTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
         catch (Exception error)
         {
             MessageBox.Show(
-                $"Mana backend is not ready yet.\n\n{error.Message}\nVoice detector: {voiceLoop.VadInUse}{AvatarStatusLine()}",
-                "Mana Status",
+                UiLocalization.Format("Tray_StatusBackendNotReadyFormat", error.Message, voiceLoop.VadInUse, AvatarStatusLine()),
+                UiLocalization.Get("Tray_StatusTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
@@ -1003,7 +1064,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         {
-            items = [new ToolStripMenuItem("Mana isn't reachable") { Enabled = false }];
+            items = [new ToolStripMenuItem(UiLocalization.Get("Tray_CharacterUnreachable")) { Enabled = false }];
         }
         characterMenu.DropDownItems.Clear();
         characterMenu.DropDownItems.AddRange(items.ToArray());
@@ -1081,7 +1142,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         {
             var mood = await backendClient.GetMoodAsync();
             moodSummary = mood.Summary;
-            moodItem.Text = $"Feeling {mood.Summary}";
+            moodItem.Text = UiLocalization.Format("Tray_MoodFormat", mood.Summary);
             moodItem.Visible = true;
             avatarOverlay.IdleEmotion = mood.Emotion; // the active character's mood
             SetTrayStatus(trayStatus);
@@ -1095,7 +1156,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
     // NotifyIcon.Text throws past 127 characters.
     internal static string TrayTooltip(string status, string? doctorAlert, string? mood = null)
     {
-        var text = mood is null ? status : $"{status} - feeling {mood}";
+        var text = mood is null ? status : UiLocalization.Format("App_TrayStatus_FeelingFormat", status, mood);
         text = doctorAlert is null ? text : $"{text} - {doctorAlert}";
         return text.Length <= 127 ? text : text[..126] + "…";
     }
@@ -1185,7 +1246,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
         var isFishConfigured = string.Equals(configuredProvider, "fish", StringComparison.OrdinalIgnoreCase);
         // A remote backend uses its own machine's TTS, which this launcher
         // neither starts nor can see -- no local fallback to report.
-        return isFishConfigured && processManager.IsBackendLocal && !processManager.IsFishSpeechAvailable ? " (Fish Speech unavailable)" : "";
+        return isFishConfigured && processManager.IsBackendLocal && !processManager.IsFishSpeechAvailable ? UiLocalization.Get("Tray_FishSpeechUnavailableSuffix") : "";
     }
 
     // #479 review: a manual escape hatch for the fallback case FallbackNoteFor
@@ -1197,14 +1258,14 @@ internal sealed class ManaApplicationContext : ApplicationContext
         try { await processManager.RestartFishSpeech(); }
         catch (Exception error)
         {
-            MessageBox.Show(error.Message, "Mana Status", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(error.Message, UiLocalization.Get("Tray_StatusTitle"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         MessageBox.Show(
             processManager.IsFishSpeechAvailable
-                ? "Fish Speech restarted."
-                : "Fish Speech failed to start again -- no Fish Speech voice until it's fixed. See tools/fish-speech/launcher.log for details.",
-            "Mana Status",
+                ? UiLocalization.Get("Tray_FishSpeechRestarted")
+                : UiLocalization.Get("Tray_FishSpeechRestartFailed"),
+            UiLocalization.Get("Tray_StatusTitle"),
             MessageBoxButtons.OK,
             processManager.IsFishSpeechAvailable ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
@@ -1461,7 +1522,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
     // revert PR, then the running build rolls back to the previous one.
     private async void PromptRevertPr()
     {
-        using var dialog = new TextPromptDialog("Revert a merged PR", "Merged PR number to revert:", "");
+        using var dialog = new TextPromptDialog(UiLocalization.Get("Tray_PromptRevertPrTitle"), UiLocalization.Get("Tray_PromptRevertPrLabel"), "");
         if (dialog.ShowDialog() != DialogResult.OK || !int.TryParse(dialog.Value.Trim().TrimStart('#'), out var pr) || pr <= 0)
         {
             return;
@@ -1486,7 +1547,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
 
     private void PromptTryPr()
     {
-        using var dialog = new TextPromptDialog("Try a PR", "PR number to run as the live Mana:", "");
+        using var dialog = new TextPromptDialog(UiLocalization.Get("Tray_PromptTryPrTitle"), UiLocalization.Get("Tray_PromptTryPrLabel"), "");
         if (dialog.ShowDialog() == DialogResult.OK && int.TryParse(dialog.Value.Trim().TrimStart('#'), out var pr) && pr > 0)
         {
             _ = RunLauncherScriptAsync("try-pr.ps1", ["-Pr", pr.ToString()], $"Trying PR #{pr}", "Mana couldn't switch to the PR", "try-pr.log");

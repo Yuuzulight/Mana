@@ -70,7 +70,7 @@ internal sealed class StartupOverlayForm : Form
 
             var statusLabel = new Label
             {
-                Text = "Waiting...",
+                Text = UiLocalization.Get("Common_WaitingEllipsis"),
                 Font = new Font("Segoe UI", 9F),
                 ForeColor = DarkTheme.Muted,
                 TextAlign = ContentAlignment.MiddleRight,

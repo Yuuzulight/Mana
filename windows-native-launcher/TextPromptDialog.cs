@@ -50,8 +50,8 @@ internal sealed class TextPromptDialog : Form
             Padding = new Padding(12),
             BackColor = DarkTheme.Background,
         };
-        var okButton = new Button { Text = "OK", DialogResult = DialogResult.OK, Width = 80 };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 80 };
+        var okButton = new Button { Text = UiLocalization.Get("Common_OK"), DialogResult = DialogResult.OK, Width = 80 };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel, Width = 80 };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         buttonRow.Controls.Add(okButton);

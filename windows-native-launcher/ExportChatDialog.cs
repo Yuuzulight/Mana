@@ -7,9 +7,9 @@ namespace Mana.NativeLauncher;
 // and JSONL, with checkboxes to include tool calls and hidden reasoning.
 internal sealed class ExportChatDialog : Form
 {
-    private readonly ComboBox formatPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = "Export format" };
-    private readonly CheckBox toolsCheckBox = new() { Text = "Include tool calls", AutoSize = true };
-    private readonly CheckBox thoughtsCheckBox = new() { Text = "Include reasoning / thought process", AutoSize = true };
+    private readonly ComboBox formatPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = UiLocalization.Get("Dialog_ExportChat_FormatAccessible") };
+    private readonly CheckBox toolsCheckBox = new() { Text = UiLocalization.Get("Dialog_ExportChat_IncludeTools"), AutoSize = true };
+    private readonly CheckBox thoughtsCheckBox = new() { Text = UiLocalization.Get("Dialog_ExportChat_IncludeThoughts"), AutoSize = true };
 
     public string SelectedFormat => formatPicker.SelectedIndex switch
     {
@@ -23,7 +23,7 @@ internal sealed class ExportChatDialog : Form
 
     public ExportChatDialog()
     {
-        Text = "Export Chat";
+        Text = UiLocalization.Get("Dialog_ExportChat_Title");
         Width = 400;
         Height = 250;
         StartPosition = FormStartPosition.CenterParent;
@@ -32,7 +32,12 @@ internal sealed class ExportChatDialog : Form
         MaximizeBox = false;
         DarkTheme.ApplyForm(this);
 
-        formatPicker.Items.AddRange(new object[] { "Markdown (.md)", "HTML page (.html)", "JSON Lines (.jsonl)" });
+        formatPicker.Items.AddRange(new object[]
+        {
+            UiLocalization.Get("Dialog_ExportChat_Markdown"),
+            UiLocalization.Get("Dialog_ExportChat_Html"),
+            UiLocalization.Get("Dialog_ExportChat_Jsonl"),
+        });
         formatPicker.SelectedIndex = 0;
         formatPicker.BackColor = DarkTheme.Panel2;
         formatPicker.ForeColor = DarkTheme.Text;
@@ -53,7 +58,7 @@ internal sealed class ExportChatDialog : Form
 
         var formatLabel = new Label
         {
-            Text = "Format:",
+            Text = UiLocalization.Get("Dialog_ExportChat_Format"),
             AutoSize = true,
             ForeColor = DarkTheme.Text,
             Anchor = AnchorStyles.Left,
@@ -75,8 +80,8 @@ internal sealed class ExportChatDialog : Form
         layout.SetColumnSpan(optionsPanel, 2);
         layout.Controls.Add(optionsPanel, 0, 1);
 
-        var okButton = new Button { Text = "Export...", DialogResult = DialogResult.OK, Width = 90 };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Width = 80 };
+        var okButton = new Button { Text = UiLocalization.Get("Dialog_ExportChat_ExportButton"), DialogResult = DialogResult.OK, Width = 90 };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel, Width = 80 };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
 

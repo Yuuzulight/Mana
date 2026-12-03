@@ -8,10 +8,10 @@ namespace Mana.NativeLauncher;
 // silently discarding a typed change.
 internal sealed class SkillEditorDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = "Name" };
-    private readonly TextBox descriptionBox = new() { Width = 320, AccessibleName = "Description" };
-    private readonly TextBox bodyBox = new() { Width = 320, Height = 220, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new System.Drawing.Font(System.Drawing.FontFamily.GenericMonospace, 9), AccessibleName = "Body" };
-    private readonly TextBox categoryBox = new() { Width = 320, AccessibleName = "Category" };
+    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = UiLocalization.Get("Dialog_SkillEditor_Name") };
+    private readonly TextBox descriptionBox = new() { Width = 320, AccessibleName = UiLocalization.Get("Dialog_SkillEditor_Description") };
+    private readonly TextBox bodyBox = new() { Width = 320, Height = 220, Multiline = true, ScrollBars = ScrollBars.Vertical, Font = new System.Drawing.Font(System.Drawing.FontFamily.GenericMonospace, 9), AccessibleName = UiLocalization.Get("Dialog_SkillEditor_Body") };
+    private readonly TextBox categoryBox = new() { Width = 320, AccessibleName = UiLocalization.Get("Dialog_SkillEditor_Category") };
 
     public string SkillName => nameBox.Text.Trim();
     public string Description => descriptionBox.Text.Trim();
@@ -40,15 +40,15 @@ internal sealed class SkillEditorDialog : Form
             box.ForeColor = DarkTheme.Text;
         }
 
-        var okButton = new Button { Text = "Save", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Save"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(SkillName) || string.IsNullOrWhiteSpace(Description) || string.IsNullOrWhiteSpace(Body))
             {
-                MessageBox.Show(this, "Name, description, and body are all required.", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, UiLocalization.Get("Dialog_SkillEditor_Required"), title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -59,10 +59,10 @@ internal sealed class SkillEditorDialog : Form
             layout.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Text, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 8, 3, 3) });
             layout.Controls.Add(control);
         }
-        AddRow("Name", nameBox);
-        AddRow("Description", descriptionBox);
-        AddRow("Body", bodyBox);
-        AddRow("Category (optional)", categoryBox);
+        AddRow(UiLocalization.Get("Dialog_SkillEditor_Name"), nameBox);
+        AddRow(UiLocalization.Get("Dialog_SkillEditor_Description"), descriptionBox);
+        AddRow(UiLocalization.Get("Dialog_SkillEditor_Body"), bodyBox);
+        AddRow(UiLocalization.Get("Dialog_SkillEditor_CategoryOpt"), categoryBox);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);

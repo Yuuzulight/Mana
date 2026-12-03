@@ -38,12 +38,24 @@ internal sealed class QuickEntryForm : Form
         input.BackColor = BackColor;
         input.ForeColor = DarkTheme.Text;
         input.Font = new Font("Segoe UI", 12F);
-        input.PlaceholderText = "Ask Mana...";
-        input.AccessibleName = "Ask Mana";
         input.KeyDown += OnInputKeyDown;
         Controls.Add(input);
-        Text = "Quick Entry";
+        ApplyLocalization();
+        UiLocalization.Changed += ApplyLocalization;
+        Disposed += (_, _) => UiLocalization.Changed -= ApplyLocalization;
         AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
+    }
+
+    private void ApplyLocalization()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        input.PlaceholderText = UiLocalization.Get("Dialog_QuickEntry_Placeholder");
+        input.AccessibleName = UiLocalization.Get("Dialog_QuickEntry_Accessible");
+        Text = UiLocalization.Get("Dialog_QuickEntry_Title");
+        AccessibleName = Text;
     }
 
     public void ToggleVisible()

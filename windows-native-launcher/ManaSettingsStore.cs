@@ -200,6 +200,9 @@ internal sealed class ManaSettingsStore
     // #692: First-Run Setup Wizard auto-prompt suppression.
     public bool FirstRunWizardDismissed { get; set; }
 
+    // #1335: UI display language (null/"" = system default, "en" = English, "ja" = Japanese).
+    public string? UiLanguage { get; set; }
+
     // filePath: null (every real call site) uses the real per-user
     // settings file. Tests pass a temp file path to exercise
     // load/save/corruption handling without touching LocalApplicationData.

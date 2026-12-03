@@ -1,0 +1,959 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Common buttons and labels -->
+  <data name="Common_OK" xml:space="preserve"><value>OK</value></data>
+  <data name="Common_Cancel" xml:space="preserve"><value>キャンセル</value></data>
+  <data name="Common_Save" xml:space="preserve"><value>保存</value></data>
+  <data name="Common_Delete" xml:space="preserve"><value>削除</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>閉じる</value></data>
+  <data name="Common_Install" xml:space="preserve"><value>インストール</value></data>
+  <data name="Common_Refresh" xml:space="preserve"><value>更新</value></data>
+  <data name="Common_Retry" xml:space="preserve"><value>再試行</value></data>
+  <data name="Common_Edit" xml:space="preserve"><value>編集</value></data>
+  <data name="Common_Remove" xml:space="preserve"><value>削除</value></data>
+  <data name="Common_Add" xml:space="preserve"><value>追加</value></data>
+  <data name="Common_Open" xml:space="preserve"><value>開く</value></data>
+  <data name="Common_OpenEllipsis" xml:space="preserve"><value>開く…</value></data>
+  <data name="Common_BrowseEllipsis" xml:space="preserve"><value>参照…</value></data>
+  <data name="Common_Default" xml:space="preserve"><value>既定値</value></data>
+  <data name="Common_On" xml:space="preserve"><value>オン</value></data>
+  <data name="Common_Off" xml:space="preserve"><value>オフ</value></data>
+  <data name="Common_OffPeriod" xml:space="preserve"><value>オフ。</value></data>
+  <data name="Common_Yes" xml:space="preserve"><value>はい</value></data>
+  <data name="Common_No" xml:space="preserve"><value>いいえ</value></data>
+  <data name="Common_Done" xml:space="preserve"><value>完了</value></data>
+  <data name="Common_Change" xml:space="preserve"><value>変更</value></data>
+  <data name="Common_Create" xml:space="preserve"><value>作成</value></data>
+  <data name="Common_Register" xml:space="preserve"><value>登録</value></data>
+  <data name="Common_Switch" xml:space="preserve"><value>切り替え</value></data>
+  <data name="Common_Automatic" xml:space="preserve"><value>自動</value></data>
+  <data name="Common_None" xml:space="preserve"><value>なし</value></data>
+  <data name="Common_Unknown" xml:space="preserve"><value>不明</value></data>
+  <data name="Common_Ready" xml:space="preserve"><value>準備完了</value></data>
+  <data name="Common_Unavailable" xml:space="preserve"><value>利用不可</value></data>
+  <data name="Common_NotNeeded" xml:space="preserve"><value>不要</value></data>
+  <data name="Common_WarmingUp" xml:space="preserve"><value>ウォームアップ中...</value></data>
+  <data name="Common_NotReadyYet" xml:space="preserve"><value>準備中です</value></data>
+  <data name="Common_Stopped" xml:space="preserve"><value>停止しました</value></data>
+  <data name="Common_ForceStopping" xml:space="preserve"><value>強制停止中</value></data>
+  <data name="Common_WaitingEllipsis" xml:space="preserve"><value>待機中...</value></data>
+  <data name="Common_Today" xml:space="preserve"><value>今日</value></data>
+  <data name="Common_Yesterday" xml:space="preserve"><value>昨日</value></data>
+  <data name="Common_YesterdayLower" xml:space="preserve"><value>昨日</value></data>
+  <data name="Common_JustNow" xml:space="preserve"><value>たった今</value></data>
+  <data name="Common_MinutesAgoFormat" xml:space="preserve"><value>{0}分前</value></data>
+  <data name="Common_HoursAgoFormat" xml:space="preserve"><value>{0}時間前</value></data>
+  <data name="Common_DaysAgoFormat" xml:space="preserve"><value>{0}日前</value></data>
+  <data name="Common_SecondsAgoFormat" xml:space="preserve"><value>{0}秒前</value></data>
+  <data name="Common_NothingMatches" xml:space="preserve"><value>一致する項目はありません</value></data>
+  <data name="Common_NothingHere" xml:space="preserve"><value>項目がありません</value></data>
+  <data name="Common_CouldnLoadFormat" xml:space="preserve"><value>読み込めませんでした: {0}</value></data>
+  <data name="Common_FailedToLoadFormat" xml:space="preserve"><value>読み込みに失敗しました: {0}</value></data>
+
+  <!-- Language names -->
+  <data name="Language_System" xml:space="preserve"><value>システム既定</value></data>
+  <data name="Language_English" xml:space="preserve"><value>English</value></data>
+  <data name="Language_Japanese" xml:space="preserve"><value>日本語</value></data>
+
+  <!-- App, Tray, Startup/Shutdown -->
+  <data name="App_Name" xml:space="preserve"><value>Mana</value></data>
+  <data name="App_TrayStatus_Normal" xml:space="preserve"><value>Mana</value></data>
+  <data name="App_TrayStatus_GameMode" xml:space="preserve"><value>Mana - ゲームモード</value></data>
+  <data name="App_TrayStatus_BackendStarting" xml:space="preserve"><value>Mana - バックエンド起動中</value></data>
+  <data name="App_TrayStatus_RestartingBackend" xml:space="preserve"><value>Mana - バックエンド再起動中</value></data>
+  <data name="App_TrayStatus_FeelingFormat" xml:space="preserve"><value>{0} - 気分: {1}</value></data>
+  <data name="App_StartingTitle" xml:space="preserve"><value>Mana を起動中</value></data>
+  <data name="App_StartingSubtitle" xml:space="preserve"><value>起動しています...</value></data>
+  <data name="App_ClosingTitle" xml:space="preserve"><value>Mana を終了中</value></data>
+  <data name="App_ClosingSubtitle" xml:space="preserve"><value>シャットダウンしています...</value></data>
+  <data name="App_FailedToStartTitle" xml:space="preserve"><value>Mana の起動に失敗しました</value></data>
+  <data name="App_Service_Backend" xml:space="preserve"><value>バックエンド</value></data>
+  <data name="App_Service_FishSpeech" xml:space="preserve"><value>Fish Speech TTS</value></data>
+  <data name="App_Service_Embedder" xml:space="preserve"><value>メモリ検索</value></data>
+  <data name="App_Service_WebSearch" xml:space="preserve"><value>Web検索</value></data>
+  <data name="App_Service_Retriever" xml:space="preserve"><value>リトリーバー</value></data>
+  <data name="App_Service_GptSovits" xml:space="preserve"><value>GPT-SoVITS TTS</value></data>
+  <data name="App_Service_Qwen3Tts" xml:space="preserve"><value>Qwen3-TTS</value></data>
+  <data name="App_Service_CosyVoice3" xml:space="preserve"><value>CosyVoice3</value></data>
+  <data name="Tray_MoodFormat" xml:space="preserve"><value>気分: {0}</value></data>
+  <data name="Tray_OpenMana" xml:space="preserve"><value>Mana を開く</value></data>
+  <data name="Tray_Settings" xml:space="preserve"><value>設定…</value></data>
+  <data name="Tray_LookAtScreen" xml:space="preserve"><value>今すぐ画面を見る</value></data>
+  <data name="Tray_StartListening" xml:space="preserve"><value>聞き取りを開始</value></data>
+  <data name="Tray_StopListening" xml:space="preserve"><value>聞き取りを停止</value></data>
+  <data name="Tray_ShowAvatar" xml:space="preserve"><value>アバターを表示</value></data>
+  <data name="Tray_MinimizeToOverlay" xml:space="preserve"><value>オーバーレイに最小化</value></data>
+  <data name="Tray_Character" xml:space="preserve"><value>キャラクター</value></data>
+  <data name="Tray_CharacterUnreachable" xml:space="preserve"><value>Mana に接続できません</value></data>
+  <data name="Tray_Maintenance" xml:space="preserve"><value>メンテナンス</value></data>
+  <data name="Tray_ShowStatus" xml:space="preserve"><value>ステータスを表示</value></data>
+  <data name="Tray_Doctor" xml:space="preserve"><value>診断 (Doctor)</value></data>
+  <data name="Tray_SetupWizard" xml:space="preserve"><value>セットアップウィザード...</value></data>
+  <data name="Tray_RestartBackend" xml:space="preserve"><value>バックエンドを再起動</value></data>
+  <data name="Tray_RestartFishSpeech" xml:space="preserve"><value>Fish Speech を再起動</value></data>
+  <data name="Tray_CheckForUpdates" xml:space="preserve"><value>アップデートを確認...</value></data>
+  <data name="Tray_UpdateNow" xml:space="preserve"><value>今すぐアップデート</value></data>
+  <data name="Tray_TryPr" xml:space="preserve"><value>PR を試す...</value></data>
+  <data name="Tray_BackToMain" xml:space="preserve"><value>main に戻る</value></data>
+  <data name="Tray_BackToMainRunningFormat" xml:space="preserve"><value>main に戻る ({0} 実行中)</value></data>
+  <data name="Tray_ExitMana" xml:space="preserve"><value>Mana を終了</value></data>
+  <data name="Tray_ManaWaitingTitle" xml:space="preserve"><value>Mana があなたの確認を待っています</value></data>
+  <data name="Tray_StatusTitle" xml:space="preserve"><value>Mana ステータス</value></data>
+  <data name="Tray_AvatarLoadProblemTitle" xml:space="preserve"><value>アバターモデルを読み込めませんでした</value></data>
+  <data name="Tray_AvatarLoadProblemStaticNote" xml:space="preserve"><value>現在、Mana は内蔵の静的アバターを使用しています。</value></data>
+  <data name="Tray_AvatarLoadProblemClickDetails" xml:space="preserve"><value>クリックして詳細を表示。</value></data>
+  <data name="Tray_StatusSummaryFormat" xml:space="preserve"><value>バックエンド: 稼働中
+ゲーム検出: {0}
+チャットモデル: {1}
+メモリ: {2} MB
+TTS: {3}{4}
+音声検出: {5}{6}</value></data>
+  <data name="Tray_StatusNotLoaded" xml:space="preserve"><value>未読み込み</value></data>
+  <data name="Tray_StatusBackendNotReadyFormat" xml:space="preserve"><value>Mana バックエンドの準備がまだできていません。
+
+{0}
+音声検出: {1}{2}</value></data>
+  <data name="Tray_FishSpeechUnavailableSuffix" xml:space="preserve"><value> (Fish Speech 利用不可)</value></data>
+  <data name="Tray_FishSpeechRestarted" xml:space="preserve"><value>Fish Speech を再起動しました。</value></data>
+  <data name="Tray_FishSpeechRestartFailed" xml:space="preserve"><value>Fish Speech の再起動に失敗しました。修正されるまで Fish Speech 音声は使えません。詳細は tools/fish-speech/launcher.log を確認してください。</value></data>
+  <data name="Tray_CameraLookingTitle" xml:space="preserve"><value>Mana がカメラを確認しています</value></data>
+  <data name="Tray_CameraLookingBody" xml:space="preserve"><value>スナップショットを1枚取得（保存されません）。</value></data>
+  <data name="Tray_CameraErrorTitle" xml:space="preserve"><value>Mana がカメラを使用できませんでした</value></data>
+  <data name="Tray_CameraSavedTitle" xml:space="preserve"><value>カメラスナップショットを保存しました</value></data>
+  <data name="Tray_UpdateCheckFailedTitle" xml:space="preserve"><value>Mana の更新確認に失敗しました</value></data>
+  <data name="Tray_UpToDateTitle" xml:space="preserve"><value>Mana は最新です</value></data>
+  <data name="Tray_UpToDateBodyFormat" xml:space="preserve"><value>すでに最新の Mana {0} を使用しています。</value></data>
+  <data name="Tray_UpdateAvailableTitle" xml:space="preserve"><value>Mana のアップデートがあります</value></data>
+  <data name="Tray_UpdateAvailablePromptFormat" xml:space="preserve"><value>Mana {0} が利用可能です（現在: {1}）。
+
+今すぐダウンロードして Mana を再起動し、更新をインストールしますか？</value></data>
+  <data name="Tray_DownloadingUpdateTitle" xml:space="preserve"><value>Mana のアップデートをダウンロード中</value></data>
+  <data name="Tray_DownloadingUpdateBodyFormat" xml:space="preserve"><value>バックグラウンドで Mana {0} をダウンロードしています...</value></data>
+  <data name="Tray_UpdateFailedTitle" xml:space="preserve"><value>Mana のアップデートに失敗しました</value></data>
+  <data name="Tray_PromptRevertPrTitle" xml:space="preserve"><value>マージ済み PR をリバート</value></data>
+  <data name="Tray_PromptRevertPrLabel" xml:space="preserve"><value>リバートするマージ済み PR 番号:</value></data>
+  <data name="Tray_PromptTryPrTitle" xml:space="preserve"><value>PR を試す</value></data>
+  <data name="Tray_PromptTryPrLabel" xml:space="preserve"><value>ライブ Mana として実行する PR 番号:</value></data>
+
+  <!-- Chat window, composer, rail, welcome -->
+  <data name="Chat_WindowTitle" xml:space="preserve"><value>Mana</value></data>
+  <data name="Chat_NewChat" xml:space="preserve"><value>新しいチャット</value></data>
+  <data name="Chat_SearchChats" xml:space="preserve"><value>チャットを検索</value></data>
+  <data name="Chat_SearchUngroupedChats" xml:space="preserve"><value>未分類のチャットを検索</value></data>
+  <data name="Chat_SearchProjectFormat" xml:space="preserve"><value>{0} を検索</value></data>
+  <data name="Chat_NoChatsMatch" xml:space="preserve"><value>一致するチャットがありません</value></data>
+  <data name="Chat_ContextMenu_MoveToProject" xml:space="preserve"><value>プロジェクトへ移動</value></data>
+  <data name="Chat_ContextMenu_SwitchToSession" xml:space="preserve"><value>セッションに切り替え</value></data>
+  <data name="Chat_ContextMenu_Pin" xml:space="preserve"><value>固定</value></data>
+  <data name="Chat_ContextMenu_Unpin" xml:space="preserve"><value>固定解除</value></data>
+  <data name="Chat_ContextMenu_Rename" xml:space="preserve"><value>名前を変更</value></data>
+  <data name="Chat_ContextMenu_SetGoal" xml:space="preserve"><value>目標を設定...</value></data>
+  <data name="Chat_ContextMenu_Delete" xml:space="preserve"><value>削除...</value></data>
+  <data name="Chat_ContextMenu_Export" xml:space="preserve"><value>エクスポート...</value></data>
+  <data name="Chat_ContextMenu_CopyMarkdown" xml:space="preserve"><value>Markdown としてコピー</value></data>
+  <data name="Chat_ContextMenu_OpenMemory" xml:space="preserve"><value>メモリを開く...</value></data>
+  <data name="Chat_Project_All" xml:space="preserve"><value>すべてのプロジェクト</value></data>
+  <data name="Chat_Project_Ungrouped" xml:space="preserve"><value>未分類</value></data>
+  <data name="Chat_Project_FilterTitle" xml:space="preserve"><value>プロジェクトフィルター</value></data>
+  <data name="Chat_Project_FilterAccessibleFormat" xml:space="preserve"><value>プロジェクトフィルター: {0}</value></data>
+  <data name="Chat_Project_FilterTooltipFormat" xml:space="preserve"><value>表示中: {0}（クリックしてプロジェクトを選択）</value></data>
+  <data name="Chat_Project_AllLower" xml:space="preserve"><value>すべてのプロジェクト</value></data>
+  <data name="Chat_Project_New" xml:space="preserve"><value>新規プロジェクト…</value></data>
+  <data name="Chat_Project_Edit" xml:space="preserve"><value>プロジェクトを編集…</value></data>
+  <data name="Chat_Project_Delete" xml:space="preserve"><value>プロジェクトを削除…</value></data>
+  <data name="Chat_Project_DeleteConfirmTitle" xml:space="preserve"><value>プロジェクトを削除</value></data>
+  <data name="Chat_Project_DeleteConfirmBodyFormat" xml:space="preserve"><value>プロジェクト '{0}' を削除しますか？チャットと元の参照ファイルは保持されます。</value></data>
+  <data name="Chat_Section_Pinned" xml:space="preserve"><value>固定済み</value></data>
+  <data name="Chat_Section_Today" xml:space="preserve"><value>今日</value></data>
+  <data name="Chat_Section_Yesterday" xml:space="preserve"><value>昨日</value></data>
+  <data name="Chat_Section_Earlier" xml:space="preserve"><value>それ以前</value></data>
+  <data name="Chat_Avatar_ZoomAccessible" xml:space="preserve"><value>アバターの表示範囲</value></data>
+  <data name="Chat_Avatar_BringToFront" xml:space="preserve"><value>アバターオーバーレイを最前面に表示</value></data>
+  <data name="Chat_Avatar_StatusAccessibleFormat" xml:space="preserve"><value>Mana の状態: {0}</value></data>
+  <data name="Chat_Avatar_HearingFormat" xml:space="preserve"><value>聞き取り中: 「{0}」</value></data>
+  <data name="Chat_Avatar_Status_Listening" xml:space="preserve"><value>聞き取り中</value></data>
+  <data name="Chat_Avatar_Status_Dreaming" xml:space="preserve"><value>夢の中</value></data>
+  <data name="Chat_Avatar_Status_Working" xml:space="preserve"><value>作業中</value></data>
+  <data name="Chat_Avatar_Status_Waiting" xml:space="preserve"><value>待機中</value></data>
+  <data name="Chat_Avatar_Status_Done" xml:space="preserve"><value>完了</value></data>
+  <data name="Chat_Rail_FocusMode" xml:space="preserve"><value>集中モード: Mana ナイトテーマ、チャット一覧を非表示</value></data>
+  <data name="Chat_Rail_ToggleSidebar" xml:space="preserve"><value>サイドバーを切り替え</value></data>
+  <data name="Chat_Rail_Settings" xml:space="preserve"><value>設定</value></data>
+  <data name="Chat_Rail_Docs" xml:space="preserve"><value>ドキュメント</value></data>
+  <data name="Chat_Rail_Artifacts" xml:space="preserve"><value>アーティファクト</value></data>
+  <data name="Chat_Rail_BackgroundTasks" xml:space="preserve"><value>バックグラウンドタスク</value></data>
+  <data name="Chat_Rail_Terminal" xml:space="preserve"><value>ターミナル</value></data>
+  <data name="Chat_Rail_Browser" xml:space="preserve"><value>ブラウザ</value></data>
+  <data name="Chat_Rail_WaitingForYou" xml:space="preserve"><value>確認待ち</value></data>
+  <data name="Chat_Rail_WaitingForYouCountFormat" xml:space="preserve"><value>確認待ち ({0})</value></data>
+  <data name="Chat_Composer_Placeholder" xml:space="preserve"><value>Mana にメッセージ…</value></data>
+  <data name="Chat_Composer_Hint" xml:space="preserve"><value>Enter で送信、Shift+Enter で改行</value></data>
+  <data name="Chat_Composer_AccessibleName" xml:space="preserve"><value>Mana へのメッセージ</value></data>
+  <data name="Chat_Composer_Send" xml:space="preserve"><value>送信</value></data>
+  <data name="Chat_Composer_Stop" xml:space="preserve"><value>停止</value></data>
+  <data name="Chat_Composer_SendAccessible" xml:space="preserve"><value>メッセージを送信</value></data>
+  <data name="Chat_Composer_StopAccessible" xml:space="preserve"><value>Mana の返信を停止</value></data>
+  <data name="Chat_Composer_AttachFiles" xml:space="preserve"><value>ファイルを添付</value></data>
+  <data name="Chat_Composer_AttachFilesTitle" xml:space="preserve"><value>ファイルを添付</value></data>
+  <data name="Chat_Composer_AttachFilesTooltip" xml:space="preserve"><value>ドキュメントや画像を添付 (PDF, Word, Excel, PowerPoint, CSV, テキスト, 画像)</value></data>
+  <data name="Chat_Composer_MicStart" xml:space="preserve"><value>聞き取りを開始</value></data>
+  <data name="Chat_Composer_MicStop" xml:space="preserve"><value>聞き取りを停止</value></data>
+  <data name="Chat_Composer_MicTalkNow" xml:space="preserve"><value>今すぐ Mana に話しかける</value></data>
+  <data name="Chat_Composer_MicTooltipIdle" xml:space="preserve"><value>Mana に話す: 聞き取りを開始し、次の発話を Mana に送ります</value></data>
+  <data name="Chat_Composer_ThinkingLevel" xml:space="preserve"><value>思考レベル</value></data>
+  <data name="Chat_Composer_ThinkingAccessibleFormat" xml:space="preserve"><value>思考: {0}</value></data>
+  <data name="Chat_Composer_ThinkingTooltipDefault" xml:space="preserve"><value>思考: 回答前にどれだけ深く考えるか</value></data>
+  <data name="Chat_Composer_ThinkingTooltipDeep" xml:space="preserve"><value>思考: Mana が深い思考をオンにしました。終了するには低いレベルを選んでください</value></data>
+  <data name="Chat_Composer_DeepResearch" xml:space="preserve"><value>ディープリサーチ</value></data>
+  <data name="Chat_Composer_DeepResearchTooltip" xml:space="preserve"><value>ディープリサーチ: 次のメッセージが調査ジョブになり、Web を調べて出典付きレポートを作成します</value></data>
+  <data name="Chat_Composer_StartingResearch" xml:space="preserve"><value>リサーチを開始しています…</value></data>
+  <data name="Chat_Composer_Researching" xml:space="preserve"><value>リサーチ中…</value></data>
+  <data name="Chat_Composer_StoppingResearch" xml:space="preserve"><value>停止中…</value></data>
+  <data name="Chat_Composer_ResearchStopped" xml:space="preserve"><value>リサーチを停止しました。</value></data>
+  <data name="Chat_Composer_ResearchFailedFormat" xml:space="preserve"><value>リサーチに失敗しました: {0}</value></data>
+  <data name="Chat_Composer_SomethingWentWrong" xml:space="preserve"><value>エラーが発生しました</value></data>
+  <data name="Chat_Model_ChipDefault" xml:space="preserve"><value>モデル</value></data>
+  <data name="Chat_Model_ChipAccessible" xml:space="preserve"><value>チャットモデル</value></data>
+  <data name="Chat_Model_CouldnLoad" xml:space="preserve"><value>モデルを読み込めませんでした</value></data>
+  <data name="Chat_ContextMeter_Accessible" xml:space="preserve"><value>コンテキストウィンドウ使用率</value></data>
+  <data name="Chat_ContextMeter_Format" xml:space="preserve"><value>コンテキスト {0} / {1} ({2}%)</value></data>
+  <data name="Chat_ContextMeter_BreakdownHeader" xml:space="preserve"><value>前回の応答プロンプト（トークン数）:</value></data>
+  <data name="Chat_ContextMeter_Block_SystemPrompt" xml:space="preserve"><value>システムプロンプト</value></data>
+  <data name="Chat_ContextMeter_Block_Skills" xml:space="preserve"><value>スキル</value></data>
+  <data name="Chat_ContextMeter_Block_PromptMemory" xml:space="preserve"><value>会話とメモリ</value></data>
+  <data name="Chat_ContextMeter_Block_RelatedFacts" xml:space="preserve"><value>関連ファクト</value></data>
+  <data name="Chat_ContextMeter_Block_ToolSchemas" xml:space="preserve"><value>ツール定義</value></data>
+  <data name="Chat_ContextMeter_Block_McpTools" xml:space="preserve"><value>MCP ツール</value></data>
+  <data name="Chat_ContextMeter_Block_UserTurn" xml:space="preserve"><value>あなたのメッセージ</value></data>
+  <data name="Chat_ContextMeter_UnattributedFormat" xml:space="preserve"><value>チャットテンプレートとツール結果: {0}</value></data>
+  <data name="Chat_ContextMeter_Estimated" xml:space="preserve"><value>推定値 -- モデルのトークナイザーが利用できませんでした。</value></data>
+  <data name="Chat_Welcome_Morning" xml:space="preserve"><value>おはよう〜</value></data>
+  <data name="Chat_Welcome_MorningNameFormat" xml:space="preserve"><value>おはよう、{0}〜</value></data>
+  <data name="Chat_Welcome_Afternoon" xml:space="preserve"><value>こんにちは〜</value></data>
+  <data name="Chat_Welcome_AfternoonNameFormat" xml:space="preserve"><value>こんにちは、{0}〜</value></data>
+  <data name="Chat_Welcome_Evening" xml:space="preserve"><value>こんばんは〜</value></data>
+  <data name="Chat_Welcome_EveningNameFormat" xml:space="preserve"><value>こんばんは、{0}〜</value></data>
+  <data name="Chat_Welcome_Night" xml:space="preserve"><value>夜更かしさん、こんにちは〜</value></data>
+  <data name="Chat_Welcome_NightNameFormat" xml:space="preserve"><value>{0}、まだ起きてるの？</value></data>
+  <data name="Chat_Welcome_AskMorning" xml:space="preserve"><value>何から始めようか？</value></data>
+  <data name="Chat_Welcome_AskAfternoon" xml:space="preserve"><value>何に取り組む？</value></data>
+  <data name="Chat_Welcome_AskEvening" xml:space="preserve"><value>今夜は何をする？</value></data>
+  <data name="Chat_Welcome_PickUpFormat" xml:space="preserve"><value>「{0}」を再開</value></data>
+  <data name="Chat_Welcome_WhatDidIMiss" xml:space="preserve"><value>今日の見逃しはある？</value></data>
+  <data name="Chat_Speaker_You" xml:space="preserve"><value>あなた</value></data>
+  <data name="Chat_Speaker_FallbackSuffix" xml:space="preserve"><value> (フォールバック)</value></data>
+  <data name="Chat_Thinking_Off" xml:space="preserve"><value>オフ</value></data>
+  <data name="Chat_Thinking_Low" xml:space="preserve"><value>低</value></data>
+  <data name="Chat_Thinking_Medium" xml:space="preserve"><value>中</value></data>
+  <data name="Chat_Thinking_High" xml:space="preserve"><value>高</value></data>
+  <data name="Chat_Thinking_Max" xml:space="preserve"><value>最大</value></data>
+  <data name="Chat_DeleteSession_Title" xml:space="preserve"><value>セッションを削除</value></data>
+  <data name="Chat_DeleteSession_Confirm" xml:space="preserve"><value>このセッションを削除しますか？保存されたメモリは復元できません。</value></data>
+  <data name="Chat_SetGoal_Title" xml:space="preserve"><value>セッション目標を設定</value></data>
+  <data name="Chat_SetGoal_Label" xml:space="preserve"><value>目標（空欄でクリア）:</value></data>
+  <data name="Chat_Error_Rename" xml:space="preserve"><value>チャットの名前を変更できませんでした。</value></data>
+  <data name="Chat_Error_Delete" xml:space="preserve"><value>チャットを削除できませんでした。</value></data>
+  <data name="Chat_Error_Load" xml:space="preserve"><value>チャットを読み込めませんでした。</value></data>
+  <data name="Chat_Error_SearchContent" xml:space="preserve"><value>チャット内容を検索できませんでした。</value></data>
+  <data name="Chat_Export_Title" xml:space="preserve"><value>チャットをエクスポート</value></data>
+  <data name="Chat_Export_FailedFormat" xml:space="preserve"><value>エクスポートに失敗しました: {0}</value></data>
+  <data name="Chat_Approval_Approve" xml:space="preserve"><value>承認</value></data>
+  <data name="Chat_Approval_ApproveAllFormat" xml:space="preserve"><value>すべて承認 ({0})</value></data>
+  <data name="Chat_Approval_Review" xml:space="preserve"><value>確認</value></data>
+  <data name="Chat_Approval_ReviewEdits" xml:space="preserve"><value>編集を確認</value></data>
+  <data name="Chat_Approval_Allow" xml:space="preserve"><value>許可</value></data>
+  <data name="Chat_Approval_Deny" xml:space="preserve"><value>拒否</value></data>
+  <data name="Chat_Approval_NoLongerWaiting" xml:space="preserve"><value>待機は終了しました</value></data>
+  <data name="Chat_Approval_NeedsYourOkFormat" xml:space="preserve"><value>**確認が必要です** · {0}</value></data>
+
+  <!-- Settings Window, Sidebar, Undo -->
+  <data name="Settings_WindowTitle" xml:space="preserve"><value>設定</value></data>
+  <data name="Settings_SearchPlaceholder" xml:space="preserve"><value>設定を検索</value></data>
+  <data name="Settings_SearchResults" xml:space="preserve"><value>検索結果</value></data>
+  <data name="Settings_SearchCol_Setting" xml:space="preserve"><value>設定項目</value></data>
+  <data name="Settings_SearchCol_Where" xml:space="preserve"><value>場所</value></data>
+  <data name="Settings_SearchHeader_Title" xml:space="preserve"><value>検索</value></data>
+  <data name="Settings_SearchHeader_Description" xml:space="preserve"><value>一致した設定項目</value></data>
+  <data name="Settings_SearchNoMatchFormat" xml:space="preserve"><value>「{0}」に一致する項目はありません。短い語句でお試しください。</value></data>
+  <data name="Settings_NavGroup_Settings" xml:space="preserve"><value>設定</value></data>
+  <data name="Settings_NavGroup_More" xml:space="preserve"><value>その他</value></data>
+  <data name="Settings_GroupsAccessible" xml:space="preserve"><value>設定グループ</value></data>
+  <data name="Settings_PagesAccessible" xml:space="preserve"><value>ページ</value></data>
+  <data name="Settings_Undo" xml:space="preserve"><value>元に戻す</value></data>
+  <data name="Settings_UndoHint" xml:space="preserve"><value>または Ctrl+Z</value></data>
+  <data name="Settings_UndoAccessible" xml:space="preserve"><value>最後の変更を元に戻す</value></data>
+  <data name="Settings_SavedPrefixFormat" xml:space="preserve"><value>保存しました · {0}</value></data>
+  <data name="Settings_UndoneFormat" xml:space="preserve"><value>元に戻しました: {0}</value></data>
+  <data name="Settings_UndoneLastFormat" xml:space="preserve"><value>元に戻しました: {0}。これ以上元に戻せる項目はありません。</value></data>
+  <data name="Settings_SwitchOnFormat" xml:space="preserve"><value>{0} オン</value></data>
+  <data name="Settings_SwitchOffFormat" xml:space="preserve"><value>{0} オフ</value></data>
+
+  <!-- Settings Groups -->
+  <data name="Settings_Group_General" xml:space="preserve"><value>一般</value></data>
+  <data name="Settings_Group_General_Desc" xml:space="preserve"><value>Mana の起動と外観</value></data>
+  <data name="Settings_Group_Voice" xml:space="preserve"><value>音声</value></data>
+  <data name="Settings_Group_Voice_Desc" xml:space="preserve"><value>聞き取りと返答の設定</value></data>
+  <data name="Settings_Group_CheckIns" xml:space="preserve"><value>チェックイン</value></data>
+  <data name="Settings_Group_CheckIns_Desc" xml:space="preserve"><value>自発的な声かけの設定</value></data>
+  <data name="Settings_Group_Memory" xml:space="preserve"><value>メモリ</value></data>
+  <data name="Settings_Group_Memory_Desc" xml:space="preserve"><value>記憶と返答スタイル</value></data>
+  <data name="Settings_Group_Models" xml:space="preserve"><value>モデル</value></data>
+  <data name="Settings_Group_Models_Desc" xml:space="preserve"><value>使用モデルとコスト管理</value></data>
+  <data name="Settings_Group_Permissions" xml:space="preserve"><value>権限</value></data>
+  <data name="Settings_Group_Permissions_Desc" xml:space="preserve"><value>確認なしで許可する操作</value></data>
+  <data name="Settings_Group_Privacy" xml:space="preserve"><value>プライバシー</value></data>
+  <data name="Settings_Group_Privacy_Desc" xml:space="preserve"><value>データの取り扱い</value></data>
+  <data name="Settings_Group_Connections" xml:space="preserve"><value>接続</value></data>
+  <data name="Settings_Group_Connections_Desc" xml:space="preserve"><value>アカウント・端末・サービス</value></data>
+  <data name="Settings_Group_Advanced" xml:space="preserve"><value>詳細設定</value></data>
+  <data name="Settings_Group_Advanced_Desc" xml:space="preserve"><value>バックエンドと診断</value></data>
+
+  <!-- Settings > General -->
+  <data name="Settings_General_Section_You" xml:space="preserve"><value>あなた</value></data>
+  <data name="Settings_General_Section_Startup" xml:space="preserve"><value>起動</value></data>
+  <data name="Settings_General_Section_Appearance" xml:space="preserve"><value>外観</value></data>
+  <data name="Settings_General_Section_Avatar" xml:space="preserve"><value>アバター</value></data>
+  <data name="Settings_General_Section_Games" xml:space="preserve"><value>ゲーム</value></data>
+  <data name="Settings_General_Section_Hotkeys" xml:space="preserve"><value>ホットキー</value></data>
+  <data name="Settings_General_YourName" xml:space="preserve"><value>あなたの名前</value></data>
+  <data name="Settings_General_YourName_Desc" xml:space="preserve"><value>挨拶のときに呼ぶ名前</value></data>
+  <data name="Settings_General_StartWithWindows" xml:space="preserve"><value>Windows と同時に起動</value></data>
+  <data name="Settings_General_StartWithWindows_Desc" xml:space="preserve"><value>サインイン時に Mana をトレイで起動します</value></data>
+  <data name="Settings_General_StartWithWindows_ErrFormat" xml:space="preserve"><value>変更できませんでした: {0}</value></data>
+  <data name="Settings_General_Language" xml:space="preserve"><value>言語</value></data>
+  <data name="Settings_General_Language_Desc" xml:space="preserve"><value>Mana のインターフェース表示言語</value></data>
+  <data name="Settings_General_Theme" xml:space="preserve"><value>テーマ</value></data>
+  <data name="Settings_General_Theme_Desc" xml:space="preserve"><value>すべての Mana ウィンドウの配色</value></data>
+  <data name="Settings_General_AccentColour" xml:space="preserve"><value>アクセントカラー</value></data>
+  <data name="Settings_General_AccentColour_Desc" xml:space="preserve"><value>テーマの代わりに使う独自のハイライト色</value></data>
+  <data name="Settings_General_AccentColour_ThemesOwn" xml:space="preserve"><value>テーマ固有</value></data>
+  <data name="Settings_General_AccentColour_Pick" xml:space="preserve"><value>選択…</value></data>
+  <data name="Settings_General_AccentColour_ResetUndo" xml:space="preserve"><value>アクセントカラーをテーマ既定に戻す</value></data>
+  <data name="Settings_General_AccentColour_SetUndoFormat" xml:space="preserve"><value>アクセントカラー {0}</value></data>
+  <data name="Settings_General_WallpaperGlass" xml:space="preserve"><value>壁紙グラス効果</value></data>
+  <data name="Settings_General_WallpaperGlass_Desc" xml:space="preserve"><value>Windows 11 の Mica のように、背景の壁紙を透かして表示します</value></data>
+  <data name="Settings_General_HideWithChat" xml:space="preserve"><value>チャットウィンドウ表示中は隠す</value></data>
+  <data name="Settings_General_HideWithChat_Desc" xml:space="preserve"><value>チャットウィンドウが開いている間、デスクトップアバターを非表示にします</value></data>
+  <data name="Settings_General_ClickThrough" xml:space="preserve"><value>クリックスルー</value></data>
+  <data name="Settings_General_ClickThrough_Desc" xml:space="preserve"><value>マウスクリックがアバターを透過します</value></data>
+  <data name="Settings_General_Framing" xml:space="preserve"><value>表示範囲</value></data>
+  <data name="Settings_General_Framing_Desc" xml:space="preserve"><value>アバターをどこまで表示するか</value></data>
+  <data name="Settings_General_Framing_Full" xml:space="preserve"><value>全身</value></data>
+  <data name="Settings_General_Framing_UpperHalf" xml:space="preserve"><value>上半身</value></data>
+  <data name="Settings_General_Framing_Bust" xml:space="preserve"><value>バストアップ</value></data>
+  <data name="Settings_General_Size" xml:space="preserve"><value>サイズ</value></data>
+  <data name="Settings_General_Size_Desc" xml:space="preserve"><value>デスクトップ上での大きさ</value></data>
+  <data name="Settings_General_Captions" xml:space="preserve"><value>字幕</value></data>
+  <data name="Settings_General_Captions_Desc" xml:space="preserve"><value>話した内容をアバターの下に表示します</value></data>
+  <data name="Settings_General_ChatBubbles" xml:space="preserve"><value>吹き出し</value></data>
+  <data name="Settings_General_ChatBubbles_Desc" xml:space="preserve"><value>返答をアバターの横に吹き出しで表示します</value></data>
+  <data name="Settings_General_VTubeStudio" xml:space="preserve"><value>VTube Studio</value></data>
+  <data name="Settings_General_VTubeStudio_Desc" xml:space="preserve"><value>VTube Studio でモデルを動かします</value></data>
+  <data name="Settings_General_GamingMode" xml:space="preserve"><value>ゲームモード</value></data>
+  <data name="Settings_General_GamingMode_Desc" xml:space="preserve"><value>ゲームの実行中は静かに待機し、メモリを解放します</value></data>
+  <data name="Settings_General_GamingMode_ActiveFormat" xml:space="preserve"><value>有効: {0}</value></data>
+  <data name="Settings_General_GamingMode_None" xml:space="preserve"><value>監視対象のゲームは実行されていません</value></data>
+  <data name="Settings_General_Hotkeys_Note" xml:space="preserve"><value>入力欄をクリックして新しいキー（Ctrl または Alt + キー）を押してください。Backspace で無効化します。</value></data>
+  <data name="Settings_General_Hotkey_AccessibleFormat" xml:space="preserve"><value>{0} ホットキー</value></data>
+  <data name="Settings_General_Hotkey_ConflictFormat" xml:space="preserve"><value>"{0}" で既に使用されています</value></data>
+  <data name="Settings_General_Hotkey_NextLaunch" xml:space="preserve"><value>次回起動時に適用</value></data>
+  <data name="Settings_General_Hotkey_Hint" xml:space="preserve"><value>Ctrl または Alt + キーを使用してください</value></data>
+
+  <!-- Settings > Voice -->
+  <data name="Settings_Voice_Note" xml:space="preserve"><value>ここでの変更は次回の聞き取り開始時から適用されます。</value></data>
+  <data name="Settings_Voice_Section_Microphone" xml:space="preserve"><value>マイク</value></data>
+  <data name="Settings_Voice_Section_Listening" xml:space="preserve"><value>聞き取り</value></data>
+  <data name="Settings_Voice_Section_Answering" xml:space="preserve"><value>返答</value></data>
+  <data name="Settings_Voice_Section_YourVoice" xml:space="preserve"><value>あなたの声</value></data>
+  <data name="Settings_Voice_Section_Vocabulary" xml:space="preserve"><value>語彙</value></data>
+  <data name="Settings_Voice_Section_Troubleshooting" xml:space="preserve"><value>トラブルシューティング</value></data>
+  <data name="Settings_Voice_EchoCancellation" xml:space="preserve"><value>エコーキャンセル</value></data>
+  <data name="Settings_Voice_EchoCancellation_Desc" xml:space="preserve"><value>スピーカーからの自分の声を聞き取るのを防ぎます</value></data>
+  <data name="Settings_Voice_WakeWord" xml:space="preserve"><value>ウェイクワード</value></data>
+  <data name="Settings_Voice_WakeWord_Desc" xml:space="preserve"><value>オン: 名前を呼んだときだけ応答。オフ: 聞き取り中はすべての発話に応答</value></data>
+  <data name="Settings_Voice_WakeFilter" xml:space="preserve"><value>ウェイクワードフィルター</value></data>
+  <data name="Settings_Voice_WakeFilter_Desc" xml:space="preserve"><value>名前に聞こえない発話を無視します。次回起動時に適用</value></data>
+  <data name="Settings_Voice_WakeFilter_Loose" xml:space="preserve"><value>ゆるめ</value></data>
+  <data name="Settings_Voice_WakeFilter_Normal" xml:space="preserve"><value>標準</value></data>
+  <data name="Settings_Voice_SpeechDetection" xml:space="preserve"><value>音声検出</value></data>
+  <data name="Settings_Voice_SpeechDetection_Desc" xml:space="preserve"><value>発話とみなすしきい値</value></data>
+  <data name="Settings_Voice_SpeechDetection_Low" xml:space="preserve"><value>ささやき声も拾う</value></data>
+  <data name="Settings_Voice_SpeechDetection_High" xml:space="preserve"><value>雑音を無視</value></data>
+  <data name="Settings_Voice_DictateAnywhere" xml:space="preserve"><value>どこでも音声入力</value></data>
+  <data name="Settings_Voice_DictateAnywhere_Desc" xml:space="preserve"><value>右 Ctrl を押しながら話すと、任意のアプリに入力できます</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering" xml:space="preserve"><value>返答までの待機時間</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_Desc" xml:space="preserve"><value>話し終わってから返答するまでの待ち時間</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_Low" xml:space="preserve"><value>すぐ返答</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_High" xml:space="preserve"><value>待ってから返答</value></data>
+  <data name="Settings_Voice_TalkingOverMana" xml:space="preserve"><value>発話の割り込み</value></data>
+  <data name="Settings_Voice_TalkingOverMana_Desc" xml:space="preserve"><value>あなたが話し始めたときに Mana が話すのを止めるか</value></data>
+  <data name="Settings_Voice_TalkingOverMana_TwoWords" xml:space="preserve"><value>2語話したら停止</value></data>
+  <data name="Settings_Voice_TalkingOverMana_StraightAway" xml:space="preserve"><value>すぐに停止</value></data>
+  <data name="Settings_Voice_TalkingOverMana_Never" xml:space="preserve"><value>止めない（最後まで話す）</value></data>
+  <data name="Settings_Voice_VoiceEngine" xml:space="preserve"><value>音声エンジン</value></data>
+  <data name="Settings_Voice_VoiceEngine_Desc" xml:space="preserve"><value>読み上げに使う音声エンジン</value></data>
+  <data name="Settings_Voice_VoiceEngine_Cli" xml:space="preserve"><value>コマンドライン</value></data>
+  <data name="Settings_Voice_FishApiKey" xml:space="preserve"><value>Fish Audio API キー</value></data>
+  <data name="Settings_Voice_FishApiKey_Desc" xml:space="preserve"><value>ホスト版 Fish Audio の音声生成で使用します</value></data>
+  <data name="Settings_Voice_OnlyYourVoice" xml:space="preserve"><value>あなたの声のみ許可</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Desc" xml:space="preserve"><value>これらの操作では他の人の声を無視します</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt0" xml:space="preserve"><value>制限なし（誰でも可）</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt1" xml:space="preserve"><value>ウェイクのみ</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt2" xml:space="preserve"><value>ウェイクと割り込み</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt3" xml:space="preserve"><value>ウェイク、割り込み、コマンド</value></data>
+  <data name="Settings_Voice_YourVoice" xml:space="preserve"><value>あなたの声</value></data>
+  <data name="Settings_Voice_TeachHer" xml:space="preserve"><value>声を覚えさせる</value></data>
+  <data name="Settings_Voice_VoiceMatch" xml:space="preserve"><value>声紋一致度</value></data>
+  <data name="Settings_Voice_VoiceMatch_Desc" xml:space="preserve"><value>あなたの声にどれだけ近い必要があるか</value></data>
+  <data name="Settings_Voice_VoiceMatch_Low" xml:space="preserve"><value>似ている声も許可</value></data>
+  <data name="Settings_Voice_VoiceMatch_High" xml:space="preserve"><value>本人のみ</value></data>
+  <data name="Settings_Voice_SpeechLanguage" xml:space="preserve"><value>音声認識言語</value></data>
+  <data name="Settings_Voice_SpeechLanguage_Desc" xml:space="preserve"><value>聞き取る言語</value></data>
+  <data name="Settings_Voice_SpeechLanguage_EnOnly" xml:space="preserve"><value>英語のみ</value></data>
+  <data name="Settings_Voice_SpeechLanguage_Detect" xml:space="preserve"><value>自動検出</value></data>
+  <data name="Settings_Voice_WordsSheShouldKnow" xml:space="preserve"><value>覚えておいてほしい単語</value></data>
+  <data name="Settings_Voice_WordsSheShouldKnow_Desc" xml:space="preserve"><value>聞き間違いやすい名前や用語。選択して削除できます</value></data>
+  <data name="Settings_Voice_MishearingFixes" xml:space="preserve"><value>聞き間違い修正</value></data>
+  <data name="Settings_Voice_MishearingFixes_Desc" xml:space="preserve"><value>誤認識された語と本来の語。選択して削除できます</value></data>
+  <data name="Settings_Voice_SpeechLog" xml:space="preserve"><value>音声ログ</value></data>
+  <data name="Settings_Voice_SpeechLog_Desc" xml:space="preserve"><value>聞き取りと判定の記録（不具合調査用）</value></data>
+
+  <!-- Settings > Check-ins -->
+  <data name="Settings_CheckIns_Section_DailyBriefing" xml:space="preserve"><value>デイリーブリーフィング</value></data>
+  <data name="Settings_CheckIns_Section_SpeakingUp" xml:space="preserve"><value>自発的な声かけ</value></data>
+  <data name="Settings_CheckIns_Section_BackgroundChecks" xml:space="preserve"><value>バックグラウンドチェック</value></data>
+  <data name="Settings_CheckIns_CheckInDown" xml:space="preserve"><value>落ち込んでいるときに声をかける</value></data>
+  <data name="Settings_CheckIns_CheckInDown_Desc" xml:space="preserve"><value>1日最大1回。次回 Mana 起動時から適用</value></data>
+  <data name="Settings_CheckIns_DailyBriefing" xml:space="preserve"><value>デイリーブリーフィング</value></data>
+  <data name="Settings_CheckIns_DailyBriefing_Desc" xml:space="preserve"><value>設定時刻以降に PC にいるとき通知と音声でお知らせします。「ブリーフィングして」でいつでも再生できます</value></data>
+  <data name="Settings_CheckIns_After" xml:space="preserve"><value>時刻</value></data>
+  <data name="Settings_CheckIns_NewsTopics" xml:space="preserve"><value>ニューストピック</value></data>
+  <data name="Settings_CheckIns_NewsTopics_Desc" xml:space="preserve"><value>ニュースで取り上げる話題</value></data>
+  <data name="Settings_CheckIns_Games" xml:space="preserve"><value>ゲーム</value></data>
+  <data name="Settings_CheckIns_Games_Desc" xml:space="preserve"><value>パッチやメンテナンス情報を含めるゲーム</value></data>
+
+  <!-- Settings > Memory -->
+  <data name="Settings_Memory_Section_WhatSheKnows" xml:space="preserve"><value>記憶していること</value></data>
+  <data name="Settings_Memory_Section_Characters" xml:space="preserve"><value>キャラクター</value></data>
+  <data name="Settings_Memory_Section_Skills" xml:space="preserve"><value>スキル</value></data>
+  <data name="Settings_Memory_Section_Presets" xml:space="preserve"><value>プリセット</value></data>
+  <data name="Settings_Memory_Section_Tools" xml:space="preserve"><value>ツール</value></data>
+  <data name="Settings_Memory_FactsAboutYou" xml:space="preserve"><value>あなたについての記憶</value></data>
+  <data name="Settings_Memory_FactsAboutYou_Desc" xml:space="preserve"><value>すべてのキャラクターで共有されます。固定した項目は毎回の返答に参照されます</value></data>
+  <data name="Settings_Memory_SearchFacts" xml:space="preserve"><value>記憶を検索</value></data>
+  <data name="Settings_Memory_SearchMemory" xml:space="preserve"><value>メモリを検索</value></data>
+  <data name="Settings_Memory_Filter_Active" xml:space="preserve"><value>有効</value></data>
+  <data name="Settings_Memory_Filter_Waiting" xml:space="preserve"><value>確認待ち</value></data>
+  <data name="Settings_Memory_Filter_Archived" xml:space="preserve"><value>アーカイブ</value></data>
+  <data name="Settings_Memory_Cat_AboutYou" xml:space="preserve"><value>あなたについて</value></data>
+  <data name="Settings_Memory_Cat_Projects" xml:space="preserve"><value>プロジェクト</value></data>
+  <data name="Settings_Memory_Cat_Hobbies" xml:space="preserve"><value>ゲーム・趣味</value></data>
+  <data name="Settings_Memory_Cat_People" xml:space="preserve"><value>人物</value></data>
+  <data name="Settings_Memory_Cat_Other" xml:space="preserve"><value>その他</value></data>
+  <data name="Settings_Memory_AddButton" xml:space="preserve"><value>+ 追加</value></data>
+  <data name="Settings_Memory_OpenVault" xml:space="preserve"><value>保管庫を開く</value></data>
+  <data name="Settings_Memory_SyncNow" xml:space="preserve"><value>今すぐ同期</value></data>
+  <data name="Settings_Memory_AskPlaceholder" xml:space="preserve"><value>Mana に覚えてほしいことや変更内容を伝える</value></data>
+  <data name="Settings_Memory_SaveAnswer" xml:space="preserve"><value>保存する</value></data>
+  <data name="Settings_Memory_NotThat" xml:space="preserve"><value>やめる</value></data>
+  <data name="Settings_Memory_Okay" xml:space="preserve"><value>OK</value></data>
+  <data name="Settings_Memory_Thinking" xml:space="preserve"><value>考え中…</value></data>
+  <data name="Settings_Memory_Action_MoveTo" xml:space="preserve"><value>移動…</value></data>
+  <data name="Settings_Memory_Action_Confirm" xml:space="preserve"><value>確定</value></data>
+  <data name="Settings_Memory_Action_NotTrue" xml:space="preserve"><value>間違い</value></data>
+  <data name="Settings_Memory_Action_Restore" xml:space="preserve"><value>復元</value></data>
+  <data name="Settings_Memory_Action_Pin" xml:space="preserve"><value>固定</value></data>
+  <data name="Settings_Memory_Action_Unpin" xml:space="preserve"><value>固定解除</value></data>
+  <data name="Settings_Memory_Action_Archive" xml:space="preserve"><value>アーカイブ</value></data>
+  <data name="Settings_Memory_Change_Remember" xml:space="preserve"><value>記憶</value></data>
+  <data name="Settings_Memory_Change_Change" xml:space="preserve"><value>変更</value></data>
+  <data name="Settings_Memory_Change_Archive" xml:space="preserve"><value>アーカイブ</value></data>
+  <data name="Settings_Memory_Change_Forget" xml:space="preserve"><value>削除</value></data>
+  <data name="Settings_Memory_GroupMode" xml:space="preserve"><value>グループモード</value></data>
+  <data name="Settings_Memory_GroupMode_Desc" xml:space="preserve"><value>雑談時に2人目のキャラクターが自分の声で短い返答を加えます。ゲーム実行中は一時停止します</value></data>
+  <data name="Settings_Memory_GroupMode_NoPartner" xml:space="preserve"><value>グループモードを使うには、キャラクターで別のキャラを追加してください。</value></data>
+  <data name="Settings_Memory_GroupMode_PausedFormat" xml:space="preserve"><value>ゲーム実行中は一時停止中。終了後に {0} が戻ります。</value></data>
+  <data name="Settings_Memory_GroupMode_OnFormat" xml:space="preserve"><value>オン: {0} も返答します。</value></data>
+  <data name="Settings_Memory_Partner" xml:space="preserve"><value>パートナー</value></data>
+  <data name="Settings_Memory_Partner_Desc" xml:space="preserve"><value>一緒に返答するキャラクター</value></data>
+  <data name="Settings_Memory_HerSkills" xml:space="preserve"><value>Mana のスキル</value></data>
+  <data name="Settings_Memory_HerSkills_Desc" xml:space="preserve"><value>全キャラクターで共有するノウハウ。自分で作成したスキルは危険でない限り即時承認されます</value></data>
+  <data name="Settings_Memory_NewEllipsis" xml:space="preserve"><value>新規…</value></data>
+  <data name="Settings_Memory_ImportFolder" xml:space="preserve"><value>フォルダから取り込む…</value></data>
+  <data name="Settings_Memory_ImportZip" xml:space="preserve"><value>ZIP から取り込む…</value></data>
+  <data name="Settings_Memory_ImportLink" xml:space="preserve"><value>リンクから取り込む…</value></data>
+  <data name="Settings_Memory_ImportedSkills" xml:space="preserve"><value>取り込んだスキル</value></data>
+  <data name="Settings_Memory_ImportedSkills_Desc" xml:space="preserve"><value>取り込んだスキルをどのように使用できるか</value></data>
+  <data name="Settings_Memory_ImportedSkills_Free" xml:space="preserve"><value>自由に使用</value></data>
+  <data name="Settings_Memory_ImportedSkills_Each" xml:space="preserve"><value>毎回確認</value></data>
+  <data name="Settings_Memory_ImportedSkills_First" xml:space="preserve"><value>初回のみ確認</value></data>
+  <data name="Settings_Memory_ActivePreset" xml:space="preserve"><value>有効なプリセット</value></data>
+  <data name="Settings_Memory_ActivePreset_Desc" xml:space="preserve"><value>すべての返答に追加される指示</value></data>
+  <data name="Settings_Memory_YourPresets" xml:space="preserve"><value>プリセット一覧</value></data>
+  <data name="Settings_Memory_YourPresets_Desc" xml:space="preserve"><value>切り替え可能な指示セット</value></data>
+  <data name="Settings_Memory_MemoryGraph" xml:space="preserve"><value>メモリグラフ</value></data>
+  <data name="Settings_Memory_MemoryGraph_Desc" xml:space="preserve"><value>記憶どうしのつながりを表示</value></data>
+  <data name="Settings_Memory_EditSnapshots" xml:space="preserve"><value>編集スナップショット</value></data>
+  <data name="Settings_Memory_EditSnapshots_Desc" xml:space="preserve"><value>ロールバック用に保存された Mana の編集履歴</value></data>
+
+  <!-- Settings > Models -->
+  <data name="Settings_Models_Section_Providers" xml:space="preserve"><value>プロバイダー</value></data>
+  <data name="Settings_Models_Section_Uses" xml:space="preserve"><value>用途</value></data>
+  <data name="Settings_Models_Section_ThisPcModel" xml:space="preserve"><value>この PC のモデル</value></data>
+  <data name="Settings_Models_Section_Spending" xml:space="preserve"><value>利用料金</value></data>
+  <data name="Settings_Models_Section_Engine" xml:space="preserve"><value>エンジン</value></data>
+  <data name="Settings_Models_Section_Tools" xml:space="preserve"><value>ツール</value></data>
+  <data name="Settings_Models_MainModel" xml:space="preserve"><value>メインモデル</value></data>
+  <data name="Settings_Models_MainModel_Desc" xml:space="preserve"><value>チャットに応答するモデル。切り替えるとモデルが再起動します</value></data>
+  <data name="Settings_Models_ThisPcModel" xml:space="preserve"><value>この PC のモデル</value></data>
+  <data name="Settings_Models_CloudFallback" xml:space="preserve"><value>クラウドフォールバック</value></data>
+  <data name="Settings_Models_CloudFallback_Desc" xml:space="preserve"><value>ローカルモデルが時間内に応答できないときに使います。プロバイダー料金が発生する場合があります</value></data>
+  <data name="Settings_Models_FallBack" xml:space="preserve"><value>フォールバック条件</value></data>
+  <data name="Settings_Models_FallBack_Desc" xml:space="preserve"><value>ローカルモデルを待機する最大時間</value></data>
+  <data name="Settings_Models_FallBack_10s" xml:space="preserve"><value>10秒後</value></data>
+  <data name="Settings_Models_FallBack_30s" xml:space="preserve"><value>30秒後</value></data>
+  <data name="Settings_Models_FallBack_60s" xml:space="preserve"><value>60秒後</value></data>
+  <data name="Settings_Models_FallBack_OnlyFail" xml:space="preserve"><value>失敗時のみ</value></data>
+  <data name="Settings_Models_Escalation" xml:space="preserve"><value>自律作業エスカレーション</value></data>
+  <data name="Settings_Models_Escalation_Desc" xml:space="preserve"><value>自身の試行が失敗したときに使用（1日5回まで）。DeepSeek は割安時間帯を待ちます</value></data>
+  <data name="Settings_Models_FirstTier" xml:space="preserve"><value>第1段階モデル</value></data>
+  <data name="Settings_Models_FirstTier_Desc" xml:space="preserve"><value>エスカレーションで最初に呼び出すモデル</value></data>
+  <data name="Settings_Models_SecondTier" xml:space="preserve"><value>第2段階モデル</value></data>
+  <data name="Settings_Models_SecondTier_Desc" xml:space="preserve"><value>第1段階が失敗した場合に呼び出す上位モデル</value></data>
+  <data name="Settings_Models_PickAModel" xml:space="preserve"><value>モデルを選択</value></data>
+  <data name="Settings_Models_NothingStopThere" xml:space="preserve"><value>なし（ここで終了）</value></data>
+  <data name="Settings_Models_NotRunYet" xml:space="preserve"><value>未実行</value></data>
+  <data name="Settings_Models_EscalationFixedFormat" xml:space="preserve"><value>{1} 件中 {0} 件修正</value></data>
+  <data name="Settings_Models_IssueSingular" xml:space="preserve"><value>件</value></data>
+  <data name="Settings_Models_IssuePlural" xml:space="preserve"><value>件</value></data>
+  <data name="Settings_Models_EscalationCostFormat" xml:space="preserve"><value>{0} · 1回あたり約 ${1}</value></data>
+  <data name="Settings_Models_EscalationCostUnknownFormat" xml:space="preserve"><value>{0} · コスト不明</value></data>
+  <data name="Settings_Models_ModelFile" xml:space="preserve"><value>モデルファイル</value></data>
+  <data name="Settings_Models_ModelFile_Desc" xml:space="preserve"><value>この PC のモデルが読み込むファイル</value></data>
+  <data name="Settings_Models_FindOnPc" xml:space="preserve"><value>PC 内を検索</value></data>
+  <data name="Settings_Models_FoundOnOwn" xml:space="preserve"><value>自動検出</value></data>
+  <data name="Settings_Models_LoadVram" xml:space="preserve"><value>VRAM に直接読み込む</value></data>
+  <data name="Settings_Models_LoadVram_Desc" xml:space="preserve"><value>RAM を約 4 GB 節約します。次回のモデル読み込みから適用</value></data>
+  <data name="Settings_Models_VisionModel" xml:space="preserve"><value>ビジョンモデル</value></data>
+  <data name="Settings_Models_VisionModel_Desc" xml:space="preserve"><value>画面認識に使用するモデル</value></data>
+  <data name="Settings_Models_VisionProjector" xml:space="preserve"><value>ビジョンプロジェクター</value></data>
+  <data name="Settings_Models_VisionProjector_Desc" xml:space="preserve"><value>ビジョンモデルの mmproj ファイル</value></data>
+  <data name="Settings_Models_ApiSpending" xml:space="preserve"><value>API 利用額</value></data>
+  <data name="Settings_Models_ApiSpending_Desc" xml:space="preserve"><value>API 利用にかかったコスト</value></data>
+  <data name="Settings_Models_SetPrices" xml:space="preserve"><value>単価設定</value></data>
+  <data name="Settings_Models_SetPrices_Desc" xml:space="preserve"><value>100万トークンあたりのドル単価。今後の利用から集計されます</value></data>
+  <data name="Settings_Models_CodingMode" xml:space="preserve"><value>コーディングモード</value></data>
+  <data name="Settings_Models_CodingMode_Desc" xml:space="preserve"><value>開発作業用に大型の 14B エンジニアリングモデルを読み込み、オフにすると解放します</value></data>
+  <data name="Settings_Models_CodingMode_On" xml:space="preserve"><value>オン: 14B エンジンを読み込み済み。</value></data>
+  <data name="Settings_Models_CodingMode_LockedFormat" xml:space="preserve"><value>{0} の実行中はロックされています。</value></data>
+  <data name="Settings_Models_CodingMode_AGame" xml:space="preserve"><value>ゲーム</value></data>
+  <data name="Settings_Models_LlamaCpp" xml:space="preserve"><value>llama.cpp</value></data>
+  <data name="Settings_Models_LlamaCpp_Desc" xml:space="preserve"><value>ローカルモデルを動かす推論エンジン</value></data>
+  <data name="Settings_Models_CheckUpdate" xml:space="preserve"><value>更新を確認</value></data>
+  <data name="Settings_Models_Update" xml:space="preserve"><value>更新</value></data>
+  <data name="Settings_Models_RollBack" xml:space="preserve"><value>ロールバック</value></data>
+  <data name="Settings_Models_CompareModels" xml:space="preserve"><value>モデル比較</value></data>
+  <data name="Settings_Models_CompareModels_Desc" xml:space="preserve"><value>同じプロンプトで2つのモデルを並べて比較</value></data>
+  <data name="Settings_Models_ModelWebPage" xml:space="preserve"><value>モデル Web ページ</value></data>
+  <data name="Settings_Models_ModelWebPage_Desc" xml:space="preserve"><value>この PC のモデル用 llama.cpp ページ</value></data>
+
+  <!-- Settings > Permissions -->
+  <data name="Settings_Permissions_Section_Tools" xml:space="preserve"><value>ツール</value></data>
+  <data name="Settings_Permissions_Section_Git" xml:space="preserve"><value>Git と GitHub</value></data>
+  <data name="Settings_Permissions_Section_Remembered" xml:space="preserve"><value>記憶した回答</value></data>
+  <data name="Settings_Permissions_Section_FilesCamera" xml:space="preserve"><value>ファイルとカメラ</value></data>
+  <data name="Settings_Permissions_AskTools" xml:space="preserve"><value>ツール実行前の確認</value></data>
+  <data name="Settings_Permissions_AskTools_Desc" xml:space="preserve"><value>破壊的な操作（rm -rf、レジストリ編集、ダウンロード実行など）はこの設定に関わらず常に確認します</value></data>
+  <data name="Settings_Permissions_AskTools_Smart" xml:space="preserve"><value>スマート: 読み取り専用や小さな操作以外は確認</value></data>
+  <data name="Settings_Permissions_AskTools_Every" xml:space="preserve"><value>すべてのツール呼び出しで確認</value></data>
+  <data name="Settings_Permissions_AskTools_Destructive" xml:space="preserve"><value>破壊的な操作のみ確認</value></data>
+  <data name="Settings_Permissions_GitLocal" xml:space="preserve"><value>ローカル変更</value></data>
+  <data name="Settings_Permissions_GitLocal_Desc" xml:space="preserve"><value>ブランチ作成、コミット、main のマージ</value></data>
+  <data name="Settings_Permissions_GitHub" xml:space="preserve"><value>GitHub 書き込み</value></data>
+  <data name="Settings_Permissions_GitHub_Desc" xml:space="preserve"><value>ブランチのプッシュ、PR・Issue・コメントの作成</value></data>
+  <data name="Settings_Permissions_GitDanger" xml:space="preserve"><value>マージと強制プッシュ</value></data>
+  <data name="Settings_Permissions_GitDanger_Desc" xml:space="preserve"><value>PR のマージ、main へのプッシュ、強制プッシュ、ブランチ削除、履歴書き換え</value></data>
+  <data name="Settings_Permissions_GitOpt_Ask" xml:space="preserve"><value>毎回確認する</value></data>
+  <data name="Settings_Permissions_GitOpt_Once" xml:space="preserve"><value>初回のみ確認して許可</value></data>
+  <data name="Settings_Permissions_GitOpt_Off" xml:space="preserve"><value>確認せずに許可</value></data>
+  <data name="Settings_Permissions_KeepFolio" xml:space="preserve"><value>Folio を最新に保つ</value></data>
+  <data name="Settings_Permissions_KeepFolio_Desc" xml:space="preserve"><value>Folio の main が更新されたら PR を作成し、チェック通過後にマージします</value></data>
+  <data name="Settings_Permissions_CheckNow" xml:space="preserve"><value>今すぐ確認</value></data>
+  <data name="Settings_Permissions_CheckFolioAccessible" xml:space="preserve"><value>Folio を今すぐ確認</value></data>
+  <data name="Settings_Permissions_AlwaysNever" xml:space="preserve"><value>常時許可・常時拒否</value></data>
+  <data name="Settings_Permissions_AlwaysNever_Desc" xml:space="preserve"><value>記憶するように指示した回答。忘れると再び確認します</value></data>
+  <data name="Settings_Permissions_CameraSnapshots" xml:space="preserve"><value>カメラスナップショット</value></data>
+  <data name="Settings_Permissions_CameraSnapshots_Desc" xml:space="preserve"><value>見せてと頼んだときに写真を撮影できるようにします</value></data>
+  <data name="Settings_Permissions_SnapshotFolder" xml:space="preserve"><value>スナップショット保存先</value></data>
+  <data name="Settings_Permissions_SnapshotFolder_Desc" xml:space="preserve"><value>保存を頼んだ写真の保存先フォルダ</value></data>
+
+  <!-- Settings > Privacy -->
+  <data name="Settings_Privacy_Section_YourData" xml:space="preserve"><value>あなたのデータ</value></data>
+  <data name="Settings_Privacy_Section_Delete" xml:space="preserve"><value>削除</value></data>
+  <data name="Settings_Privacy_LocalOnly" xml:space="preserve"><value>ローカル限定モード</value></data>
+  <data name="Settings_Privacy_LocalOnly_Desc" xml:space="preserve"><value>この PC とローカルネットワーク外へデータを送信しません。次回 Mana 起動時から適用</value></data>
+  <data name="Settings_Privacy_KeepVoiceClips" xml:space="preserve"><value>音声クリップを保存</value></data>
+  <data name="Settings_Privacy_KeepVoiceClips_Desc" xml:space="preserve"><value>聞き取り精度の学習用に発話を保存します</value></data>
+  <data name="Settings_Privacy_YourVoiceClips" xml:space="preserve"><value>保存された音声クリップ</value></data>
+  <data name="Settings_Privacy_YourVoiceClips_Desc" xml:space="preserve"><value>この PC 内にのみ保存され、アップロードされません</value></data>
+  <data name="Settings_Privacy_ClipsSummaryFormat" xml:space="preserve"><value>{0} 件、{1} 分</value></data>
+  <data name="Settings_Privacy_RecordLines" xml:space="preserve"><value>録音する…</value></data>
+  <data name="Settings_Privacy_DeleteEllipsis" xml:space="preserve"><value>削除…</value></data>
+  <data name="Settings_Privacy_ExportEverything" xml:space="preserve"><value>すべてエクスポート</value></data>
+  <data name="Settings_Privacy_ExportEverything_Desc" xml:space="preserve"><value>チャット・記憶・音声サンプル・アーティファクト・設定をキーを除いて 1 つの ZIP に書き出します</value></data>
+  <data name="Settings_Privacy_ExportButton" xml:space="preserve"><value>エクスポート…</value></data>
+  <data name="Settings_Privacy_ExportDialogTitle" xml:space="preserve"><value>Mana の全データをエクスポート</value></data>
+  <data name="Settings_Privacy_Exporting" xml:space="preserve"><value>エクスポート中…</value></data>
+  <data name="Settings_Privacy_ExportSavedFormat" xml:space="preserve"><value>保存しました ({0} KB)</value></data>
+  <data name="Settings_Privacy_ExportFailedFormat" xml:space="preserve"><value>エクスポートできませんでした: {0}</value></data>
+  <data name="Settings_Privacy_Cat_Voice" xml:space="preserve"><value>音声データ</value></data>
+  <data name="Settings_Privacy_Cat_Voice_Desc" xml:space="preserve"><value>音声サンプル、声紋、学習用クリップ</value></data>
+  <data name="Settings_Privacy_Cat_Chats" xml:space="preserve"><value>チャット履歴</value></data>
+  <data name="Settings_Privacy_Cat_Chats_Desc" xml:space="preserve"><value>すべての会話と書き起こし</value></data>
+  <data name="Settings_Privacy_Cat_Memory" xml:space="preserve"><value>メモリ項目</value></data>
+  <data name="Settings_Privacy_Cat_Memory_Desc" xml:space="preserve"><value>あなたについて学んだことと気分の記録</value></data>
+  <data name="Settings_Privacy_Cat_Vault" xml:space="preserve"><value>Vault 同期</value></data>
+  <data name="Settings_Privacy_Cat_Vault_Desc" xml:space="preserve"><value>Obsidian 同期の履歴（あなたのノート自体は残ります）</value></data>
+  <data name="Settings_Privacy_Cat_Cache" xml:space="preserve"><value>キャッシュとログ</value></data>
+  <data name="Settings_Privacy_Cat_Cache_Desc" xml:space="preserve"><value>ツールログ、デバッグファイル、アップロードキャッシュ</value></data>
+  <data name="Settings_Privacy_Cat_Everything" xml:space="preserve"><value>すべて</value></data>
+  <data name="Settings_Privacy_Cat_Everything_Desc" xml:space="preserve"><value>初期状態に戻します（チャット、記憶、音声、キャッシュ、ログ）。元に戻せません</value></data>
+  <data name="Settings_Privacy_DeleteEverything" xml:space="preserve"><value>すべて削除</value></data>
+  <data name="Settings_Privacy_DeleteEverythingEllipsis" xml:space="preserve"><value>すべて削除…</value></data>
+  <data name="Settings_Privacy_DeleteCategoryAccessibleFormat" xml:space="preserve"><value>{0}を削除</value></data>
+
+  <!-- Settings > Connections -->
+  <data name="Settings_Connections_Section_CalendarEmail" xml:space="preserve"><value>カレンダーとメール</value></data>
+  <data name="Settings_Connections_Section_DevicesAccounts" xml:space="preserve"><value>端末とアカウント</value></data>
+  <data name="Settings_Connections_Section_Plugins" xml:space="preserve"><value>プラグイン</value></data>
+  <data name="Settings_Connections_Section_Mcp" xml:space="preserve"><value>MCP サーバー</value></data>
+  <data name="Settings_Connections_Email" xml:space="preserve"><value>メール</value></data>
+  <data name="Settings_Connections_Email_Desc" xml:space="preserve"><value>頼んだときだけメールを読み取ります</value></data>
+  <data name="Settings_Connections_Calendar" xml:space="preserve"><value>カレンダー</value></data>
+  <data name="Settings_Connections_Calendar_Desc" xml:space="preserve"><value>頼んだときに読み取り、予定追加は承認後のみ行います。iCal フィードは読み取り専用です（ユーザー名は空欄）</value></data>
+  <data name="Settings_Connections_SetupSteps" xml:space="preserve"><value>設定手順</value></data>
+  <data name="Settings_Connections_SetupSteps_Desc" xml:space="preserve"><value>プロバイダー別のアプリパスワードやカレンダー URL の取得方法</value></data>
+  <data name="Settings_Connections_Phones" xml:space="preserve"><value>スマートフォン</value></data>
+  <data name="Settings_Connections_Phones_Desc" xml:space="preserve"><value>スマートフォン版 Mana アプリ。コードでペアリングし、トークンの再発行や取り消しができます</value></data>
+  <data name="Settings_Connections_PairPhone" xml:space="preserve"><value>スマホをペアリング…</value></data>
+  <data name="Settings_Connections_Accounts" xml:space="preserve"><value>アカウント</value></data>
+  <data name="Settings_Connections_Accounts_Desc" xml:space="preserve"><value>他のユーザーやアプリが Mana に接続するための API キー</value></data>
+  <data name="Settings_Connections_CreateEllipsis" xml:space="preserve"><value>作成…</value></data>
+  <data name="Settings_Connections_PluginsAddons" xml:space="preserve"><value>プラグインとアドオン</value></data>
+  <data name="Settings_Connections_PluginsAddons_Desc" xml:space="preserve"><value>チャット以外の拡張機能。アドオンはあなたが追加したもので、初回実行前に確認します</value></data>
+  <data name="Settings_Connections_SearchPlugins" xml:space="preserve"><value>プラグインを検索</value></data>
+  <data name="Settings_Connections_InstallEllipsis" xml:space="preserve"><value>インストール…</value></data>
+  <data name="Settings_Connections_HowToAdd" xml:space="preserve"><value>追加方法</value></data>
+  <data name="Settings_Connections_NoPlugins" xml:space="preserve"><value>プラグインがありません</value></data>
+  <data name="Settings_Connections_AddonTag" xml:space="preserve"><value>アドオン</value></data>
+  <data name="Settings_Connections_TurnOn" xml:space="preserve"><value>有効にする</value></data>
+  <data name="Settings_Connections_TurnOff" xml:space="preserve"><value>無効にする</value></data>
+  <data name="Settings_Connections_McpServers" xml:space="preserve"><value>サーバー</value></data>
+  <data name="Settings_Connections_McpServers_Desc" xml:space="preserve"><value>Mana が使える外部ツール。新規追加時は先に確認を求めます</value></data>
+  <data name="Settings_Connections_RegisterEllipsis" xml:space="preserve"><value>登録…</value></data>
+  <data name="Settings_Connections_SaveAndTest" xml:space="preserve"><value>保存してテスト</value></data>
+
+  <!-- Settings > Advanced -->
+  <data name="Settings_Advanced_Warning" xml:space="preserve"><value>トラブルシューティングと Mana 本体の開発向け設定です。誤った変更を行うと動作しなくなる場合があります。</value></data>
+  <data name="Settings_Advanced_Section_Backend" xml:space="preserve"><value>バックエンド</value></data>
+  <data name="Settings_Advanced_Section_Hooks" xml:space="preserve"><value>フック</value></data>
+  <data name="Settings_Advanced_Section_Logs" xml:space="preserve"><value>ログ</value></data>
+  <data name="Settings_Advanced_Section_Timings" xml:space="preserve"><value>処理時間</value></data>
+  <data name="Settings_Advanced_Section_Developer" xml:space="preserve"><value>開発者</value></data>
+  <data name="Settings_Advanced_BackendAddress" xml:space="preserve"><value>バックエンドアドレス</value></data>
+  <data name="Settings_Advanced_BackendAddress_Desc" xml:space="preserve"><value>ランチャーが接続するバックエンドの場所</value></data>
+  <data name="Settings_Advanced_AdminToken" xml:space="preserve"><value>管理者トークン</value></data>
+  <data name="Settings_Advanced_AdminToken_Desc" xml:space="preserve"><value>別 PC でバックエンドを動かす場合のみ必要です（node-bot/.env の ADMIN_TOKEN）</value></data>
+  <data name="Settings_Advanced_AdminToken_Placeholder" xml:space="preserve"><value>この PC では不要です</value></data>
+  <data name="Settings_Advanced_Rules" xml:space="preserve"><value>ルール</value></data>
+  <data name="Settings_Advanced_Rules_Desc" xml:space="preserve"><value>ツール実行の前後に動かす処理。選択してオン/オフや削除ができます</value></data>
+  <data name="Settings_Advanced_AddEllipsis" xml:space="preserve"><value>追加…</value></data>
+  <data name="Settings_Advanced_BackendLog" xml:space="preserve"><value>バックエンドログ</value></data>
+  <data name="Settings_Advanced_BackendLog_Desc" xml:space="preserve"><value>バックエンドの出力（最新が下）</value></data>
+  <data name="Settings_Advanced_Timings" xml:space="preserve"><value>所要時間</value></data>
+  <data name="Settings_Advanced_Timings_Desc" xml:space="preserve"><value>稼働時間・メモリ使用量と各処理の所要時間</value></data>
+  <data name="Settings_Advanced_ProjectFolder" xml:space="preserve"><value>プロジェクトフォルダ</value></data>
+  <data name="Settings_Advanced_ProjectFolder_Desc" xml:space="preserve"><value>Mana 本体のソースコード</value></data>
+  <data name="Settings_Advanced_RevertPr" xml:space="preserve"><value>マージ済み PR をリバート</value></data>
+  <data name="Settings_Advanced_RevertPr_Desc" xml:space="preserve"><value>コードにマージ済みの変更を取り消します</value></data>
+  <data name="Settings_Advanced_RevertButton" xml:space="preserve"><value>リバート…</value></data>
+
+  <!-- Dialogs -->
+  <data name="Dialog_CreateAccount_Title" xml:space="preserve"><value>アカウント作成</value></data>
+  <data name="Dialog_CreateAccount_Email" xml:space="preserve"><value>メールアドレス</value></data>
+  <data name="Dialog_CreateAccount_Role" xml:space="preserve"><value>権限</value></data>
+  <data name="Dialog_CreateAccount_EmailRequired" xml:space="preserve"><value>メールアドレスは必須です。</value></data>
+
+  <data name="Dialog_InstallPlugin_Title" xml:space="preserve"><value>プラグインをインストール</value></data>
+  <data name="Dialog_InstallPlugin_Source" xml:space="preserve"><value>取得元</value></data>
+  <data name="Dialog_InstallPlugin_SourceAccessible" xml:space="preserve"><value>プラグイン取得元タイプ</value></data>
+  <data name="Dialog_InstallPlugin_UrlOrPath" xml:space="preserve"><value>URL またはパス</value></data>
+  <data name="Dialog_InstallPlugin_UrlOrPathAccessible" xml:space="preserve"><value>プラグイン URL またはローカルパス</value></data>
+  <data name="Dialog_InstallPlugin_Browse" xml:space="preserve"><value>参照</value></data>
+  <data name="Dialog_InstallPlugin_FolderButton" xml:space="preserve"><value>フォルダ…</value></data>
+  <data name="Dialog_InstallPlugin_FolderAccessible" xml:space="preserve"><value>ローカルプラグインフォルダを参照</value></data>
+  <data name="Dialog_InstallPlugin_ZipButton" xml:space="preserve"><value>.zip…</value></data>
+  <data name="Dialog_InstallPlugin_ZipAccessible" xml:space="preserve"><value>プラグイン ZIP またはマニフェストを参照</value></data>
+  <data name="Dialog_InstallPlugin_SourceGitHub" xml:space="preserve"><value>GitHub URL</value></data>
+  <data name="Dialog_InstallPlugin_SourceLocal" xml:space="preserve"><value>ローカルフォルダまたは .zip</value></data>
+  <data name="Dialog_InstallPlugin_LocalPlaceholder" xml:space="preserve"><value>C:\Users\you\my-plugin または .zip</value></data>
+  <data name="Dialog_InstallPlugin_GitHubPlaceholder" xml:space="preserve"><value>https://github.com/owner/plugin-repo</value></data>
+  <data name="Dialog_InstallPlugin_FolderDesc" xml:space="preserve"><value>manifest.json を含むローカルプラグインフォルダを選択</value></data>
+  <data name="Dialog_InstallPlugin_ZipTitle" xml:space="preserve"><value>プラグインの .zip または manifest.json を選択</value></data>
+  <data name="Dialog_InstallPlugin_ZipFilter" xml:space="preserve"><value>プラグインアーカイブまたはマニフェスト (*.zip;manifest.json)|*.zip;manifest.json|すべてのファイル (*.*)|*.*</value></data>
+  <data name="Dialog_InstallPlugin_ErrInvalidSource" xml:space="preserve"><value>「GitHub URL」または「ローカルフォルダまたは .zip」を選択してください。</value></data>
+  <data name="Dialog_InstallPlugin_ErrMissingGitHub" xml:space="preserve"><value>GitHub プラグインの URL を入力してください。</value></data>
+  <data name="Dialog_InstallPlugin_ErrMissingLocal" xml:space="preserve"><value>ローカルプラグインのフォルダ、.zip アーカイブ、または manifest.json を入力・参照してください。</value></data>
+  <data name="Dialog_InstallPlugin_ErrHttps" xml:space="preserve"><value>GitHub プラグイン URL は https:// で始まる必要があります（例: https://github.com/owner/repo）。</value></data>
+
+  <data name="Dialog_ExportChat_Title" xml:space="preserve"><value>チャットをエクスポート</value></data>
+  <data name="Dialog_ExportChat_Format" xml:space="preserve"><value>形式:</value></data>
+  <data name="Dialog_ExportChat_FormatAccessible" xml:space="preserve"><value>エクスポート形式</value></data>
+  <data name="Dialog_ExportChat_Markdown" xml:space="preserve"><value>Markdown (.md)</value></data>
+  <data name="Dialog_ExportChat_Html" xml:space="preserve"><value>HTML ページ (.html)</value></data>
+  <data name="Dialog_ExportChat_Jsonl" xml:space="preserve"><value>JSON Lines (.jsonl)</value></data>
+  <data name="Dialog_ExportChat_IncludeTools" xml:space="preserve"><value>ツール呼び出しを含める</value></data>
+  <data name="Dialog_ExportChat_IncludeThoughts" xml:space="preserve"><value>推論 / 思考プロセスを含める</value></data>
+  <data name="Dialog_ExportChat_ExportButton" xml:space="preserve"><value>エクスポート...</value></data>
+
+  <data name="Dialog_McpServer_Title" xml:space="preserve"><value>MCP サーバーを登録</value></data>
+  <data name="Dialog_McpServer_Name" xml:space="preserve"><value>名前</value></data>
+  <data name="Dialog_McpServer_Transport" xml:space="preserve"><value>トランスポート</value></data>
+  <data name="Dialog_McpServer_Command" xml:space="preserve"><value>コマンド</value></data>
+  <data name="Dialog_McpServer_Args" xml:space="preserve"><value>引数（カンマ区切り）</value></data>
+  <data name="Dialog_McpServer_EnvAllowlistAccessible" xml:space="preserve"><value>引き継ぐ環境変数</value></data>
+  <data name="Dialog_McpServer_EnvAllowlist" xml:space="preserve"><value>引き継ぐ環境変数（任意）</value></data>
+  <data name="Dialog_McpServer_Url" xml:space="preserve"><value>URL</value></data>
+  <data name="Dialog_McpServer_AllowedTools" xml:space="preserve"><value>許可するツール（カンマ区切り）</value></data>
+  <data name="Dialog_McpServer_ErrName" xml:space="preserve"><value>名前は必須です。</value></data>
+  <data name="Dialog_McpServer_ErrCommand" xml:space="preserve"><value>stdio サーバーにはコマンドが必須です。</value></data>
+  <data name="Dialog_McpServer_ErrUrl" xml:space="preserve"><value>http サーバーには URL が必須です。</value></data>
+  <data name="Dialog_McpServer_ErrAllowedTools" xml:space="preserve"><value>許可するツールを1つ以上指定してください。</value></data>
+
+  <data name="Dialog_Wizard_Title" xml:space="preserve"><value>Mana セットアップウィザード</value></data>
+  <data name="Dialog_Wizard_Heading" xml:space="preserve"><value>Mana へようこそ — セットアップチェックリスト</value></data>
+  <data name="Dialog_Wizard_Subtitle" xml:space="preserve"><value>以下の項目はすべて PC 内にローカル保存されます。Live2D アバターの .zip や Cubism SDK の .zip/.dll をこのウィンドウにドラッグ＆ドロップすることもできます。</value></data>
+  <data name="Dialog_Wizard_Dismiss" xml:space="preserve"><value>起動時に自動で表示しない</value></data>
+  <data name="Dialog_Wizard_Finish" xml:space="preserve"><value>完了</value></data>
+  <data name="Dialog_Wizard_Recheck" xml:space="preserve"><value>再確認</value></data>
+  <data name="Dialog_Wizard_Card1" xml:space="preserve"><value>1. ローカル AI &amp; 音声</value></data>
+  <data name="Dialog_Wizard_ScanGguf" xml:space="preserve"><value>PC 内の GGUF モデルを検索</value></data>
+  <data name="Dialog_Wizard_ChooseGguf" xml:space="preserve"><value>GGUF ファイルを選択...</value></data>
+  <data name="Dialog_Wizard_OpenModelsFolder" xml:space="preserve"><value>モデルフォルダを開く</value></data>
+  <data name="Dialog_Wizard_LlmChecking" xml:space="preserve"><value>ローカル LLM: 確認中...</value></data>
+  <data name="Dialog_Wizard_VoiceChecking" xml:space="preserve"><value>音声 (Whisper / TTS): 確認中...</value></data>
+  <data name="Dialog_Wizard_Card2" xml:space="preserve"><value>2. Live2D ランタイム (Cubism Core Native)</value></data>
+  <data name="Dialog_Wizard_OpenLive2d" xml:space="preserve"><value>Live2D SDK ページを開く</value></data>
+  <data name="Dialog_Wizard_ImportCubism" xml:space="preserve"><value>Cubism SDK ZIP / DLL を取り込む...</value></data>
+  <data name="Dialog_Wizard_CubismNote" xml:space="preserve"><value>Live2D Cubism Core はプロプライエタリです（Live2D の利用規約に同意してダウンロードします）。未導入の場合、Mana は PNG アバターで動作します。</value></data>
+  <data name="Dialog_Wizard_Card3" xml:space="preserve"><value>3. デスクトップアバター (DeepSeek-chan ガイド取り込み)</value></data>
+  <data name="Dialog_Wizard_OpenCreator" xml:space="preserve"><value>作者ページを開く (神宫凉子)</value></data>
+  <data name="Dialog_Wizard_ImportAvatar" xml:space="preserve"><value>Live2D アバター ZIP を取り込む...</value></data>
+  <data name="Dialog_Wizard_AvatarAttribution" xml:space="preserve"><value>DeepSeek-chan (大肥鱼) — イラスト: 神宫凉子、Live2D リグ: 霓虹猫_NeonNeko。公式配布ページから無料 ZIP をダウンロードし、下から取り込んでください。</value></data>
+  <data name="Dialog_Wizard_LlmReadyFormat" xml:space="preserve"><value>ローカル LLM: 準備完了 ({0})</value></data>
+  <data name="Dialog_Wizard_AiBrainReadyFormat" xml:space="preserve"><value>AI ブレイン: 準備完了 ({0})</value></data>
+  <data name="Dialog_Wizard_LlmNoGgufFormat" xml:space="preserve"><value>ローカル LLM: GGUF が未設定です（推奨ティア: {0}）</value></data>
+  <data name="Dialog_Wizard_LlmOffline" xml:space="preserve"><value>ローカル LLM: バックエンド停止中 — バックエンドを起動して再確認を押してください</value></data>
+  <data name="Dialog_Wizard_VoiceStatusFormat" xml:space="preserve"><value>音声: Whisper = {0}, TTS = {1}</value></data>
+  <data name="Dialog_Wizard_VoiceUnavailable" xml:space="preserve"><value>音声: バックエンド応答待ち</value></data>
+  <data name="Dialog_Wizard_CubismReady" xml:space="preserve"><value>Cubism Core Native: インストール済み・利用可能</value></data>
+  <data name="Dialog_Wizard_CubismMissing" xml:space="preserve"><value>Cubism Core Native: 未インストール（PNG フォールバックを使用中）</value></data>
+  <data name="Dialog_Wizard_AvatarFoundFormat" xml:space="preserve"><value>Live2D モデル: 検出 ({0} / {1})</value></data>
+  <data name="Dialog_Wizard_AvatarNone" xml:space="preserve"><value>Live2D モデル: 未取り込み（内蔵 PNG アバターを使用中）</value></data>
+  <data name="Dialog_Wizard_ScanningGguf" xml:space="preserve"><value>PC 内の .gguf モデルファイルを検索しています...</value></data>
+  <data name="Dialog_Wizard_NoGgufFound" xml:space="preserve"><value>.gguf ファイルが自動検出されませんでした。「GGUF ファイルを選択...」を使うか、モデルフォルダに配置してください。</value></data>
+  <data name="Dialog_Wizard_SelectedModelFormat" xml:space="preserve"><value>選択されたモデル: {0}</value></data>
+  <data name="Dialog_Wizard_ScanFailedFormat" xml:space="preserve"><value>モデル検索に失敗しました: {0}</value></data>
+  <data name="Dialog_Wizard_SelectGgufTitle" xml:space="preserve"><value>ローカル GGUF モデルを選択</value></data>
+  <data name="Dialog_Wizard_ModelSetFormat" xml:space="preserve"><value>モデルを {0} に設定しました。</value></data>
+  <data name="Dialog_Wizard_CouldNotSetModelFormat" xml:space="preserve"><value>モデルパスを設定できませんでした: {0}</value></data>
+  <data name="Dialog_Wizard_SelectCubismTitle" xml:space="preserve"><value>Live2D Cubism SDK ZIP または Live2DCubismCore.dll を選択</value></data>
+  <data name="Dialog_Wizard_SelectAvatarTitle" xml:space="preserve"><value>Live2D アバター ZIP（例: DeepSeek-chan）を選択</value></data>
+  <data name="Dialog_Wizard_ImportedCubismFormat" xml:space="preserve"><value>Live2DCubismCore.dll を {0} に取り込みました</value></data>
+  <data name="Dialog_Wizard_CubismFailedFormat" xml:space="preserve"><value>Cubism の取り込みに失敗しました: {0}</value></data>
+  <data name="Dialog_Wizard_AvatarFailedFormat" xml:space="preserve"><value>アバターの取り込みに失敗しました: {0}</value></data>
+  <data name="Dialog_Wizard_ImportedAvatarPresetFormat" xml:space="preserve"><value>'{0}' を Mana 表情プリセット付きで取り込みました！</value></data>
+  <data name="Dialog_Wizard_ImportedAvatarFormat" xml:space="preserve"><value>Live2D アバター '{0}' を取り込みました。</value></data>
+
+  <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana 診断</value></data>
+  <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>状態</value></data>
+  <data name="Dialog_Doctor_ColCheck" xml:space="preserve"><value>チェック項目</value></data>
+  <data name="Dialog_Doctor_ColMessage" xml:space="preserve"><value>メッセージ</value></data>
+  <data name="Dialog_Doctor_HealthChecksAccessible" xml:space="preserve"><value>ヘルスチェック</value></data>
+  <data name="Dialog_Doctor_StatusAccessible" xml:space="preserve"><value>診断状態</value></data>
+  <data name="Dialog_Doctor_SummaryAccessible" xml:space="preserve"><value>診断サマリー</value></data>
+  <data name="Dialog_Doctor_Unavailable" xml:space="preserve"><value>診断: 利用不可</value></data>
+  <data name="Dialog_Doctor_BackendUnreachableFormat" xml:space="preserve"><value>バックエンドに接続できませんでした: {0}</value></data>
+  <data name="Dialog_Doctor_Ready" xml:space="preserve"><value>診断: 正常</value></data>
+  <data name="Dialog_Doctor_Attention" xml:space="preserve"><value>診断: 要確認</value></data>
+  <data name="Dialog_Doctor_SummaryFormat" xml:space="preserve"><value>成功 {0}、警告 {1}、失敗 {2}</value></data>
+  <data name="Dialog_Doctor_CheckFallback" xml:space="preserve"><value>チェック</value></data>
+
+  <data name="Dialog_QuickEntry_Title" xml:space="preserve"><value>クイック入力</value></data>
+  <data name="Dialog_QuickEntry_Placeholder" xml:space="preserve"><value>Mana に聞く...</value></data>
+  <data name="Dialog_QuickEntry_Accessible" xml:space="preserve"><value>Mana に聞く</value></data>
+
+  <data name="Dialog_Project_NewTitle" xml:space="preserve"><value>新規プロジェクト</value></data>
+  <data name="Dialog_Project_EditTitle" xml:space="preserve"><value>プロジェクトを編集</value></data>
+  <data name="Dialog_Project_Name" xml:space="preserve"><value>名前</value></data>
+  <data name="Dialog_Project_NameAccessible" xml:space="preserve"><value>プロジェクト名</value></data>
+  <data name="Dialog_Project_Instructions" xml:space="preserve"><value>常設の指示</value></data>
+  <data name="Dialog_Project_References" xml:space="preserve"><value>ライブ参照</value></data>
+  <data name="Dialog_Project_LinkFiles" xml:space="preserve"><value>ファイルをリンク...</value></data>
+  <data name="Dialog_Project_LinkFolder" xml:space="preserve"><value>フォルダをリンク...</value></data>
+  <data name="Dialog_Project_RemoveLink" xml:space="preserve"><value>リンクを解除</value></data>
+  <data name="Dialog_Project_ErrorTitle" xml:space="preserve"><value>プロジェクト</value></data>
+  <data name="Dialog_Project_NameRequired" xml:space="preserve"><value>プロジェクト名は必須です。</value></data>
+  <data name="Dialog_Project_LinkFilesTitle" xml:space="preserve"><value>ライブプロジェクトファイルをリンク</value></data>
+  <data name="Dialog_Project_LinkFolderDesc" xml:space="preserve"><value>ライブプロジェクトフォルダをリンク</value></data>
+
+  <data name="Dialog_Preset_Name" xml:space="preserve"><value>名前</value></data>
+  <data name="Dialog_Preset_Instructions" xml:space="preserve"><value>指示内容</value></data>
+  <data name="Dialog_Preset_Required" xml:space="preserve"><value>名前と指示内容の両方が必須です。</value></data>
+
+  <data name="Dialog_HookRule_Title" xml:space="preserve"><value>フックルールを追加</value></data>
+  <data name="Dialog_HookRule_Phase" xml:space="preserve"><value>フェーズ</value></data>
+  <data name="Dialog_HookRule_Action" xml:space="preserve"><value>アクション</value></data>
+  <data name="Dialog_HookRule_ToolName" xml:space="preserve"><value>ツール名</value></data>
+  <data name="Dialog_HookRule_PathContains" xml:space="preserve"><value>パスに含まれる文字列</value></data>
+  <data name="Dialog_HookRule_PathContainsOpt" xml:space="preserve"><value>パスに含まれる文字列（任意）</value></data>
+  <data name="Dialog_HookRule_Command" xml:space="preserve"><value>コマンド</value></data>
+  <data name="Dialog_HookRule_CommandOpt" xml:space="preserve"><value>コマンド（任意）</value></data>
+  <data name="Dialog_HookRule_Args" xml:space="preserve"><value>引数（カンマ区切り）</value></data>
+  <data name="Dialog_HookRule_ArgsOpt" xml:space="preserve"><value>引数（カンマ区切り・任意）</value></data>
+  <data name="Dialog_HookRule_Reason" xml:space="preserve"><value>理由</value></data>
+  <data name="Dialog_HookRule_ReasonOpt" xml:space="preserve"><value>理由（任意）</value></data>
+  <data name="Dialog_HookRule_ToolRequired" xml:space="preserve"><value>ツール名は必須です。</value></data>
+
+  <data name="Dialog_SkillEditor_Name" xml:space="preserve"><value>名前</value></data>
+  <data name="Dialog_SkillEditor_Description" xml:space="preserve"><value>説明</value></data>
+  <data name="Dialog_SkillEditor_Body" xml:space="preserve"><value>本文</value></data>
+  <data name="Dialog_SkillEditor_Category" xml:space="preserve"><value>カテゴリ</value></data>
+  <data name="Dialog_SkillEditor_CategoryOpt" xml:space="preserve"><value>カテゴリ（任意）</value></data>
+  <data name="Dialog_SkillEditor_Required" xml:space="preserve"><value>名前・説明・本文はすべて必須です。</value></data>
+
+  <!-- Additional SettingsPanel strings -->
+  <data name="Settings_CouldNotSwitchFormat" xml:space="preserve"><value>切り替えられませんでした: {0}</value></data>
+  <data name="Settings_CouldNotSaveFormat" xml:space="preserve"><value>保存できませんでした: {0}</value></data>
+  <data name="Settings_CouldNotSaveItFormat" xml:space="preserve"><value>保存できませんでした: {0}</value></data>
+  <data name="Settings_EnvironmentWins" xml:space="preserve"><value>Mana の環境変数で指定されており、こちらが優先されます</value></data>
+  <data name="Settings_Memory_GroupMode_FallbackPartner" xml:space="preserve"><value>パートナー</value></data>
+  <data name="Settings_Memory_Vault_Off" xml:space="preserve"><value>Obsidian 同期はオフです</value></data>
+  <data name="Settings_Memory_Vault_SyncFailed" xml:space="preserve"><value>Obsidian · 同期失敗</value></data>
+  <data name="Settings_Memory_Vault_SyncFailedDetailFormat" xml:space="preserve"><value>Obsidian · 同期失敗: {0}</value></data>
+  <data name="Settings_Memory_Vault_CheckFailed" xml:space="preserve"><value>Obsidian · 同期状態を確認できませんでした</value></data>
+  <data name="Settings_Memory_Vault_SyncedFormat" xml:space="preserve"><value>Obsidian · 同期済み ({0})</value></data>
+  <data name="Settings_Memory_Vault_NotSyncedYet" xml:space="preserve"><value>Obsidian · 未同期</value></data>
+  <data name="Settings_Memory_Vault_OpenErrFormat" xml:space="preserve"><value>Obsidian を開けませんでした: {0}</value></data>
+  <data name="Settings_Memory_Action_PauseReminder" xml:space="preserve"><value>リマインダーを一時停止</value></data>
+  <data name="Settings_Memory_Action_ResumeReminder" xml:space="preserve"><value>リマインダーを再開</value></data>
+  <data name="Settings_Memory_CouldNotMoveFormat" xml:space="preserve"><value>"{0}" を移動できませんでした: {1}</value></data>
+  <data name="Settings_Memory_CouldNotRestoreFormat" xml:space="preserve"><value>"{0}" を復元できませんでした: {1}</value></data>
+  <data name="Settings_Memory_PausedSuffix" xml:space="preserve"><value> (一時停止中)</value></data>
+  <data name="Settings_Permissions_ForgetAction" xml:space="preserve"><value>忘れる: 次回もう一度確認する</value></data>
+  <data name="Settings_Permissions_Checking" xml:space="preserve"><value>確認中…</value></data>
+  <data name="Settings_Permissions_CouldNotCheckFormat" xml:space="preserve"><value>確認できませんでした: {0}</value></data>
+  <data name="Settings_Permissions_SnapshotPlaceholder" xml:space="preserve"><value>Pictures\Mana</value></data>
+  <data name="Settings_Permissions_SnapshotAccessible" xml:space="preserve"><value>スナップショットの保存先フォルダ</value></data>
+  <data name="Settings_Permissions_SnapshotBrowseDesc" xml:space="preserve"><value>残すよう頼んだスナップショットを Mana が保存する場所</value></data>
+  <data name="Settings_Voice_FishKeyPlaceholder" xml:space="preserve"><value>新しいキーを入力</value></data>
+  <data name="Settings_Voice_FishKeyNone" xml:space="preserve"><value>キー未設定</value></data>
+  <data name="Settings_Voice_FishKeySet" xml:space="preserve"><value>キー設定済み</value></data>
+  <data name="Settings_Voice_FishKeyInvalid" xml:space="preserve"><value>有効な Fish Audio API キーを入力してください</value></data>
+  <data name="Settings_Voice_FishKeySaved" xml:space="preserve"><value>キーを保存しました。Mana を再起動すると適用されます。</value></data>
+  <data name="Settings_Voice_FishKeySaveErr" xml:space="preserve"><value>Mana のローカル設定にキーを保存できませんでした</value></data>
+  <data name="Settings_Voice_SpeechLogEmpty" xml:space="preserve"><value>音声ログはまだありません。音声デバッグが有効な間のみ記録されます。</value></data>
+  <data name="Settings_Voice_SpeechLogOpenErrFormat" xml:space="preserve"><value>開けませんでした: {0}</value></data>
+  <data name="Settings_Voice_SpeechWordsAccessible" xml:space="preserve"><value>登録単語</value></data>
+  <data name="Settings_Voice_WordOrName" xml:space="preserve"><value>単語や名前</value></data>
+  <data name="Settings_Voice_SheHeard" xml:space="preserve"><value>認識結果</value></data>
+  <data name="Settings_Voice_YouSaid" xml:space="preserve"><value>正しい言葉</value></data>
+  <data name="Settings_Voice_NoneYet" xml:space="preserve"><value>まだありません</value></data>
+  <data name="Settings_Voice_RecentScoresFormat" xml:space="preserve"><value>最近: {0}</value></data>
+  <data name="Settings_Voice_VoiceprintNotTaught" xml:space="preserve"><value>まだ登録されていないため、「自分の声だけ許可」は機能しません</value></data>
+  <data name="Settings_Voice_VoiceprintSaved" xml:space="preserve"><value>この PC に保存済み</value></data>
+  <data name="Settings_Voice_VoiceprintDeleted" xml:space="preserve"><value>削除しました</value></data>
+  <data name="Settings_Voice_VoiceprintModelMissing" xml:space="preserve"><value>話者モデルがインストールされていません</value></data>
+  <data name="Settings_CheckIns_BriefingTimeAccessible" xml:space="preserve"><value>ブリーフィング時刻</value></data>
+  <data name="Settings_CheckIns_CommaSeparated" xml:space="preserve"><value>カンマ区切り</value></data>
+  <data name="Settings_CheckIns_Sec_Reminders" xml:space="preserve"><value>リマインダー</value></data>
+  <data name="Settings_CheckIns_Sec_Reminders_Desc" xml:space="preserve"><value>今日の予定や期限</value></data>
+  <data name="Settings_CheckIns_Sec_Memory" xml:space="preserve"><value>今後の予定メモ</value></data>
+  <data name="Settings_CheckIns_Sec_Memory_Desc" xml:space="preserve"><value>記憶している直近の出来事</value></data>
+  <data name="Settings_CheckIns_Sec_News" xml:space="preserve"><value>ニュース</value></data>
+  <data name="Settings_CheckIns_Sec_News_Desc" xml:space="preserve"><value>下のニューストピックに関する情報</value></data>
+  <data name="Settings_CheckIns_Sec_Games" xml:space="preserve"><value>ゲーム情報</value></data>
+  <data name="Settings_CheckIns_Sec_Games_Desc" xml:space="preserve"><value>下のゲームのパッチやメンテナンス情報</value></data>
+  <data name="Settings_CheckIns_Sec_Calendar" xml:space="preserve"><value>カレンダーとメール</value></data>
+  <data name="Settings_CheckIns_Sec_Calendar_Desc" xml:space="preserve"><value>連携済みの内容</value></data>
+  <data name="Settings_Connections_Field_Server" xml:space="preserve"><value>サーバー</value></data>
+  <data name="Settings_Connections_Field_Port" xml:space="preserve"><value>ポート</value></data>
+  <data name="Settings_Connections_Field_Username" xml:space="preserve"><value>ユーザー名</value></data>
+  <data name="Settings_Connections_Field_AppPassword" xml:space="preserve"><value>アプリパスワード</value></data>
+  <data name="Settings_Connections_Field_Mailbox" xml:space="preserve"><value>メールボックス</value></data>
+  <data name="Settings_Connections_Field_Address" xml:space="preserve"><value>アドレス</value></data>
+  <data name="Settings_Connections_Revoke" xml:space="preserve"><value>失効</value></data>
+  <data name="Settings_Connections_SavedTesting" xml:space="preserve"><value>保存しました。テスト中...</value></data>
+  <data name="Settings_Connections_SavedConnected" xml:space="preserve"><value>保存して接続しました。</value></data>
+  <data name="Settings_Connections_SavedTestFailedFormat" xml:space="preserve"><value>保存しましたがテストに失敗しました: {0}</value></data>
+  <data name="Settings_Connections_FailedFormat" xml:space="preserve"><value>失敗: {0}</value></data>
+  <data name="Settings_Connections_NotSetUp" xml:space="preserve"><value>未設定</value></data>
+  <data name="Settings_Connections_SavedBlankKeeps" xml:space="preserve"><value>保存済み (空欄のまま維持)</value></data>
+  <data name="Settings_Connections_IcalPlaceholder" xml:space="preserve"><value>iCal フィードの場合は空欄</value></data>
+  <data name="Settings_Connections_Unreadable" xml:space="preserve"><value>別の Windows アカウントで保存されています: 再入力してください</value></data>
+  <data name="Settings_Connections_SetUpAccountFormat" xml:space="preserve"><value>設定済み: {0} ({1})</value></data>
+  <data name="Settings_Connections_SetUpIcalFormat" xml:space="preserve"><value>設定済み: {0} の iCal フィード (読み取り専用)</value></data>
+  <data name="Settings_Connections_NoMcpServers" xml:space="preserve"><value>MCP サーバーはまだありません</value></data>
+  <data name="Settings_Connections_AddonConfirmTitle" xml:space="preserve"><value>アドオン</value></data>
+  <data name="Settings_Connections_AddonConfirmFormat" xml:space="preserve"><value>{0} を有効にしますか？ インストールしたアドオンのため、独自のコードが Mana とともに実行されます。</value></data>
+  <data name="Settings_Models_CloudFallbackModel" xml:space="preserve"><value>クラウドフォールバックのモデル</value></data>
+  <data name="Settings_Models_ItsModelName" xml:space="preserve"><value>モデル名</value></data>
+  <data name="Settings_Models_EscalationFirstAccessible" xml:space="preserve"><value>エスカレーション第1段階</value></data>
+  <data name="Settings_Models_EscalationSecondAccessible" xml:space="preserve"><value>エスカレーション第2段階</value></data>
+  <data name="Settings_Models_ModelToPrice" xml:space="preserve"><value>料金を設定するモデル</value></data>
+  <data name="Settings_Models_PriceInAccessible" xml:space="preserve"><value>入力単価 (100万トークンあたりのドル)</value></data>
+  <data name="Settings_Models_PriceOutAccessible" xml:space="preserve"><value>出力単価 (100万トークンあたりのドル)</value></data>
+  <data name="Settings_Models_UnitIn" xml:space="preserve"><value>入力</value></data>
+  <data name="Settings_Models_UnitOut" xml:space="preserve"><value>出力</value></data>
+  <data name="Settings_Models_FoundOnPc" xml:space="preserve"><value>この PC で見つかったモデル</value></data>
+  <data name="Settings_Models_FoundOnPc_Desc" xml:space="preserve"><value>使用するモデルを選択してください</value></data>
+  <data name="Settings_Models_UseThisOne" xml:space="preserve"><value>これを使う</value></data>
+  <data name="Settings_Models_LoadVramAccessible" xml:space="preserve"><value>VRAM に読み込む</value></data>
+  <data name="Settings_Models_TypeModelNameFirst" xml:space="preserve"><value>先にモデル名を入力してください</value></data>
+  <data name="Settings_Models_TypeModelToUse" xml:space="preserve"><value>使用するモデルを入力してください</value></data>
+  <data name="Settings_Models_Switched" xml:space="preserve"><value>切り替えました</value></data>
+  <data name="Settings_Models_SuggestedFormat" xml:space="preserve"><value>推奨: {0}</value></data>
+  <data name="Settings_Models_OffLocalOnly" xml:space="preserve"><value>ローカル専用モードのためオフ</value></data>
+  <data name="Settings_Models_CantReachNow" xml:space="preserve"><value>現在接続できません</value></data>
+  <data name="Settings_Models_AddProviderAbove" xml:space="preserve"><value>使用するには上でプロバイダーを追加してください</value></data>
+  <data name="Settings_Models_PickFirstTier" xml:space="preserve"><value>有効にするには第1段階を選択してください</value></data>
+  <data name="Settings_Models_FallbackConfirmFormat" xml:space="preserve"><value>この PC のモデルが時間内に応答できないとき、{0} にチャットを送信しますか？プロバイダーの料金が発生する場合があります。</value></data>
+  <data name="Settings_Models_EscalationConfirmFormat" xml:space="preserve"><value>失敗した自己作業の課題（課題、失敗内容、関連コード）を {0} に送信しますか？料金が発生し、利用額は下に表示されます。</value></data>
+  <data name="Settings_Models_UnpricedFormat" xml:space="preserve"><value>{0} には単価が未設定のためトークン数のみ表示されます</value></data>
+  <data name="Settings_Models_EnterBothPrices" xml:space="preserve"><value>100万トークンあたりのドル単価を両方入力してください（例: 0.25）</value></data>
+  <data name="Settings_Models_SavedPricesFormat" xml:space="preserve"><value>{0} の料金を保存しました</value></data>
+  <data name="Settings_Advanced_UrlErr" xml:space="preserve"><value>アドレスは http:// または https:// で始まる必要があります</value></data>
+  <data name="Settings_Advanced_SavedNextStart" xml:space="preserve"><value>保存しました。次回 Mana 起動時に適用されます</value></data>
+  <data name="Settings_Advanced_NoHooks" xml:space="preserve"><value>フックなし</value></data>
+  <data name="Settings_Advanced_NoLogsCaptured" xml:space="preserve"><value>(バックエンドのログ出力がありません -- Mana の起動前からバックエンドが実行されていた可能性があります)</value></data>
+  <data name="Settings_Advanced_HookRunOkSuffix" xml:space="preserve"><value> · 前回成功</value></data>
+  <data name="Settings_Advanced_HookRunFailSuffix" xml:space="preserve"><value> · 前回失敗</value></data>
+  <data name="Settings_Privacy_DeleteConfirmTitleFormat" xml:space="preserve"><value>{0} を削除</value></data>
+  <data name="Settings_Privacy_DeletePromptFormat" xml:space="preserve"><value>{1} を完全に削除するには '{0}' と入力してください:</value></data>
+  <data name="Settings_Privacy_DeleteEverythingTarget" xml:space="preserve"><value>Mana のすべてのデータを削除して最初からやり直す</value></data>
+  <data name="Settings_Privacy_DeleteMismatch" xml:space="preserve"><value>削除しませんでした: 入力が一致しません</value></data>
+  <data name="Settings_Privacy_Deleting" xml:space="preserve"><value>削除中…</value></data>
+</root>
