@@ -60,9 +60,12 @@ pub struct Live2DStatus {
 #[serde(rename_all = "camelCase")]
 pub struct InstalledAvatarInfo {
     pub slug: String,
+    pub format: String,
     pub model3_relative_path: String,
     pub model3_url: String,
     pub preview_image_url: Option<String>,
+    pub poster_url: Option<String>,
+    pub preview_webp_url: Option<String>,
     pub has_preset: bool,
 }
 
@@ -119,6 +122,19 @@ fn find_preview_image_url(model3_path: &Path, avatars_root: &Path) -> Option<Str
     Some(avatar_protocol_url(&format!("avatars/{rel_slash}")))
 }
 
+fn find_named_asset_url(parent: &Path, avatars_root: &Path, names: &[&str]) -> Option<String> {
+    for name in names {
+        let candidate = parent.join(name);
+        if candidate.is_file() {
+            if let Ok(rel) = candidate.strip_prefix(avatars_root) {
+                let rel_slash = rel.to_string_lossy().replace('\\', "/");
+                return Some(avatar_protocol_url(&format!("avatars/{rel_slash}")));
+            }
+        }
+    }
+    None
+}
+
 pub fn get_live2d_status(
     avatars_root: &Path,
     cubism_core_dir: &Path,
@@ -141,18 +157,36 @@ pub fn get_live2d_status(
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default();
-            if let Some(model3) = find_first_model3_json(&dir) {
-                if let Ok(rel) = model3.strip_prefix(avatars_root) {
+            let mana_puppet = dir.join("mana-puppet.json");
+            let found = if let Some(model3) = find_first_model3_json(&dir) {
+                Some(("live2d", model3))
+            } else if mana_puppet.is_file() {
+                Some(("mana2d", mana_puppet))
+            } else {
+                None
+            };
+            if let Some((format, model_path)) = found {
+                if let Ok(rel) = model_path.strip_prefix(avatars_root) {
                     let rel_slash = rel.to_string_lossy().replace('\\', "/");
-                    let has_preset = model3
-                        .parent()
-                        .map(|p| p.join("mana-avatar.json").is_file())
-                        .unwrap_or(false);
+                    let parent = model_path.parent().unwrap_or(&dir);
+                    let has_preset = parent.join("mana-avatar.json").is_file();
+                    let preview_image_url = find_preview_image_url(&model_path, avatars_root);
+                    let poster_url = find_named_asset_url(
+                        parent,
+                        avatars_root,
+                        &["poster.jpg", "poster.webp", "cover.webp"],
+                    )
+                    .or_else(|| preview_image_url.clone());
+                    let preview_webp_url =
+                        find_named_asset_url(parent, avatars_root, &["preview.webp"]);
                     avatars.push(InstalledAvatarInfo {
                         slug,
+                        format: format.to_string(),
                         model3_relative_path: rel_slash.clone(),
                         model3_url: avatar_protocol_url(&format!("avatars/{rel_slash}")),
-                        preview_image_url: find_preview_image_url(&model3, avatars_root),
+                        preview_image_url,
+                        poster_url,
+                        preview_webp_url,
                         has_preset,
                     });
                 }

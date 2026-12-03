@@ -1,55 +1,50 @@
 import { useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getLive2DStatus, getSettings, saveSettings } from "../api/tauriBridge";
+import {
+  createAvatarBackend,
+  defaultManaPuppetDef,
+  type ManaAvatarBackend,
+  type TouchReactionEvent,
+} from "../avatar";
+import { AvatarStateArbiter } from "./avatarState";
 import type { AvatarStateName, Live2DStatus, ManaSettings } from "../types/mana";
 
-declare global {
-  interface Window {
-    Live2DCubismCore?: unknown;
-  }
-}
-
-function loadScriptOnce(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.Live2DCubismCore) {
-      resolve();
-      return;
-    }
-    const existing = document.querySelector(`script[data-mana-cubism="1"]`);
-    if (existing) {
-      resolve();
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = src;
-    s.dataset.manaCubism = "1";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Failed to load live2dcubismcore.min.js"));
-    document.head.appendChild(s);
-  });
+function mapReactionToAvatarState(ev: TouchReactionEvent): AvatarStateName {
+  if (ev.kind === "many") return "angry";
+  if (ev.kind === "poke" || ev.expression === "surprised") return "excited";
+  return "excited";
 }
 
 export default function CompanionApp() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const backendRef = useRef<ManaAvatarBackend | null>(null);
+  const heldPointerRef = useRef<number | null>(null);
+  const arbiterRef = useRef(new AvatarStateArbiter());
+
   const [live2dStatus, setLive2dStatus] = useState<Live2DStatus | null>(null);
   const [avatarState, setAvatarState] = useState<AvatarStateName>("idle");
   const [mouthOpen, setMouthOpen] = useState(0);
   const [usingWebGl, setUsingWebGl] = useState(false);
   const [settings, setSettings] = useState<ManaSettings | null>(null);
 
-  const mouthRef = useRef({ open: 0, form: 0 });
-
   useEffect(() => {
     void getSettings().then(setSettings).catch(() => {});
     void getLive2DStatus().then(setLive2dStatus).catch(() => {});
 
     const u1 = listen<{ state?: AvatarStateName }>("companion-state", (ev) => {
-      if (ev.payload?.state) setAvatarState(ev.payload.state);
+      if (ev.payload?.state) {
+        arbiterRef.current.setSpeech(ev.payload.state);
+        setAvatarState(arbiterRef.current.resolve());
+      }
     });
     const u2 = listen<{ open: number; form: number }>("lip-sync", (ev) => {
-      mouthRef.current = { open: ev.payload.open, form: ev.payload.form };
       setMouthOpen(ev.payload.open);
+      backendRef.current?.setParams({
+        mouthOpen: ev.payload.open,
+        vowel: ev.payload.form,
+      });
     });
     const u3 = listen("live2d-updated", () => {
       void getLive2DStatus().then(setLive2dStatus).catch(() => {});
@@ -64,75 +59,102 @@ export default function CompanionApp() {
 
   useEffect(() => {
     let cancelled = false;
-    let destroyPixi: (() => void) | null = null;
+    let activeBackend: ManaAvatarBackend | null = null;
+    let unsubTouch: (() => void) | null = null;
 
-    async function mountLive2D() {
-      if (!live2dStatus?.webCoreInstalled || !live2dStatus.webCoreUrl) {
-        setUsingWebGl(false);
-        return;
-      }
+    async function mountBackend() {
+      const host = canvasHostRef.current;
+      if (!host) return;
+
       const active =
-        live2dStatus.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
-        live2dStatus.avatars[0];
-      if (!active || !canvasHostRef.current) {
-        setUsingWebGl(false);
-        return;
-      }
+        live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
+        live2dStatus?.avatars[0] ??
+        null;
+
+      const wantLive2d =
+        !!active &&
+        (active.format ?? "live2d") === "live2d" &&
+        !!live2dStatus?.webCoreInstalled &&
+        !!live2dStatus?.webCoreUrl;
+
+      const wantPng = !!active && active.format === "png";
 
       try {
-        await loadScriptOnce(live2dStatus.webCoreUrl);
-        const PIXI = await import("pixi.js");
-        const { Live2DModel } = await import("pixi-live2d-display");
-        (Live2DModel as unknown as { registerTicker: (t: unknown) => void }).registerTicker(PIXI.Ticker);
+        if (wantLive2d && active) {
+          activeBackend = createAvatarBackend("live2d", { webCoreUrl: live2dStatus?.webCoreUrl });
+          activeBackend.mount(host);
+          await activeBackend.load(active.model3Url);
+        } else if (wantPng && active) {
+          activeBackend = createAvatarBackend("png");
+          activeBackend.mount(host);
+          await activeBackend.load(active.posterUrl ?? active.previewImageUrl ?? active.model3Url);
+        } else {
+          // Default zero-dependency WebGL2 Mana 2.5D layered-mesh puppet
+          activeBackend = createAvatarBackend("mana2d");
+          activeBackend.mount(host);
+          const source =
+            active && active.format === "mana2d" ? active.model3Url : defaultManaPuppetDef();
+          await activeBackend.load(source);
+        }
 
-        if (cancelled || !canvasHostRef.current) return;
-        const app = new PIXI.Application({
-          width: 310,
-          height: 420,
-          transparent: true,
-          backgroundAlpha: 0,
-          antialias: true,
-          autoDensity: true,
-          resolution: window.devicePixelRatio || 1,
-        });
-        canvasHostRef.current.innerHTML = "";
-        canvasHostRef.current.appendChild(app.view as HTMLCanvasElement);
-
-        const model = await Live2DModel.from(active.model3Url, { autoInteract: true });
         if (cancelled) {
-          app.destroy(true);
+          activeBackend.dispose();
           return;
         }
-        const scale = Math.min(300 / model.width, 400 / model.height);
-        model.scale.set(scale);
-        model.x = (310 - model.width) / 2;
-        model.y = 420 - model.height;
-        app.stage.addChild(model);
-
-        app.ticker.add(() => {
-          const core = (model.internalModel as { coreModel?: { setParameterValueById?: (id: string, v: number) => void } })?.coreModel;
-          if (core?.setParameterValueById) {
-            core.setParameterValueById("ParamMouthOpenY", mouthRef.current.open);
-            core.setParameterValueById("ParamMouthForm", mouthRef.current.form);
-          }
-        });
-
+        backendRef.current = activeBackend;
+        unsubTouch =
+          activeBackend.onTouchReaction?.((ev) => {
+            arbiterRef.current.pulseTouchReaction(mapReactionToAvatarState(ev));
+            setAvatarState(arbiterRef.current.resolve());
+            void emit("companion-touch-reaction", ev).catch(() => {});
+          }) ?? null;
         setUsingWebGl(true);
-        destroyPixi = () => app.destroy(true);
       } catch {
+        activeBackend?.dispose();
+        backendRef.current = null;
         setUsingWebGl(false);
       }
     }
 
-    void mountLive2D();
+    void mountBackend();
     return () => {
       cancelled = true;
-      destroyPixi?.();
+      unsubTouch?.();
+      activeBackend?.dispose();
+      if (backendRef.current === activeBackend) backendRef.current = null;
     };
   }, [live2dStatus]);
 
-  const handleMouseDown = async (e: React.MouseEvent) => {
+  const toModelPoint = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cssX = e.clientX - rect.left;
+    const cssY = e.clientY - rect.top;
+    return backendRef.current ? backendRef.current.canvasToModel(cssX, cssY) : [cssX, cssY];
+  };
+
+  const handlePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    const backend = backendRef.current;
+    if (backend) {
+      const [mx, my] = toModelPoint(e);
+      if (heldPointerRef.current !== null) {
+        backend.touch("cancel", mx, my);
+        heldPointerRef.current = null;
+        return;
+      }
+      if (backend.touch("down", mx, my)) {
+        heldPointerRef.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // synthetic test pointer
+        }
+        e.preventDefault();
+        return;
+      }
+      backend.poke(mx, my, 1);
+    }
+
     try {
       const win = getCurrentWindow();
       await win.startDragging();
@@ -145,6 +167,22 @@ export default function CompanionApp() {
     }
   };
 
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (heldPointerRef.current !== e.pointerId || !backendRef.current) return;
+    const [mx, my] = toModelPoint(e);
+    backendRef.current.touch("move", mx, my);
+  };
+
+  const handlePointerEnd = (
+    e: React.PointerEvent<HTMLDivElement>,
+    phase: "up" | "cancel"
+  ) => {
+    if (heldPointerRef.current !== e.pointerId || !backendRef.current) return;
+    const [mx, my] = toModelPoint(e);
+    backendRef.current.touch(phase, mx, my);
+    heldPointerRef.current = null;
+  };
+
   const activeAvatar =
     live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
     live2dStatus?.avatars[0] ??
@@ -152,7 +190,10 @@ export default function CompanionApp() {
 
   return (
     <div
-      onMouseDown={(e) => void handleMouseDown(e)}
+      onPointerDown={(e) => void handlePointerDown(e)}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => handlePointerEnd(e, "up")}
+      onPointerCancel={(e) => handlePointerEnd(e, "cancel")}
       className="w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
     >
       <div ref={canvasHostRef} className={usingWebGl ? "w-full h-full" : "hidden"} />

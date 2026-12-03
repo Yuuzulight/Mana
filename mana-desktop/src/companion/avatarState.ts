@@ -9,6 +9,8 @@ export class AvatarStateArbiter {
   private readonly activeFlags = new Set<AvatarStateName>();
   private speechState: AvatarStateName = "idle";
   private doneUntilMs = 0;
+  private touchState: AvatarStateName | null = null;
+  private touchUntilMs = 0;
 
   setSpeech(state: AvatarStateName) {
     this.speechState = state;
@@ -26,9 +28,17 @@ export class AvatarStateArbiter {
     this.doneUntilMs = nowMs + durationMs;
   }
 
+  pulseTouchReaction(state: AvatarStateName, durationMs = 1400, nowMs = Date.now()) {
+    this.touchState = state;
+    this.touchUntilMs = nowMs + durationMs;
+  }
+
   resolve(nowMs = Date.now()): AvatarStateName {
     if (this.speechState !== "idle") {
       return this.speechState;
+    }
+    if (this.touchState && nowMs < this.touchUntilMs) {
+      return this.touchState;
     }
     if (nowMs < this.doneUntilMs) {
       return "done";
