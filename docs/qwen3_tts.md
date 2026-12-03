@@ -48,15 +48,10 @@ Without them it's roughly double.
 Limits:
 - **Malay** isn't a Qwen3-TTS language. Malay text is sent with `auto` and
   comes out read as best the model can.
-- **Emotion tags** (#909) only change her pace. The 0.6B Base model has no
-  emotion control on a cloned voice: I measured faster-qwen3-tts's `instruct`
-  ("speak sadly", "speak excitedly", ...) and got no change in pace or pitch
-  beyond take-to-take noise. So the service resamples each sentence by its
-  tag instead: excited 7% faster (and ~1.1 semitones higher), happy 4%,
-  sad 7% slower (~1.2 semitones lower), and so on (`EMOTION_RATES`), at
-  ~5 ms per sentence. `QWEN3_TTS_EMOTION=off` turns it off. Real emotional
-  delivery would need emotion-specific reference clips of her voice or a
-  model with instruct on cloned voices (e.g. Fun-CosyVoice3).
+- **Emotion tags** (#909) support two tiers across the canonical vocabulary (`neutral`, `happy`, `excited`, `surprised`, `sad`, `disappointed`, `angry`, `disgusted`, `embarrassed`, `thinking`, `questioning`, `wink`, plus aliases from `node-bot/utils/emotion-tags.js`):
+  1. **Per-emotion reference clips** (when `<emotion>.wav` + `<emotion>.txt` exist in `QWEN3_TTS_EMOTION_REFS_DIR` or `<dirname(ref_audio)>/emotions/`): clones that expressive clip in ICL mode (`xvec_only=False`, unless `QWEN3_TTS_EMOTION_ICL=0`) without artificial `change_rate` warping.
+  2. **Rate/pitch fallback** (when no clip exists for that emotion): the 0.6B Base model ignores `instruct` on a cloned voice, so the service uses `xvec_only=True` and resamples each sentence by its tag (`EMOTION_RATES`, e.g., excited 7% faster, happy 4%, sad 7% slower).
+  `QWEN3_TTS_EMOTION=off` turns off both per-emotion clips and resampling. `GET /health` reports `emotion_mode` and `emotion_refs`.
 
 ## Setup
 
@@ -98,6 +93,13 @@ service clones the same clip. Optional settings (defaults shown in
 
 - `QWEN3_TTS_REF_AUDIO` / `QWEN3_TTS_REF_TEXT`: a different reference clip and
   its exact transcript.
+- `QWEN3_TTS_EMOTION_REFS_DIR`: optional directory containing `<emotion>.wav`
+  + `<emotion>.txt` per-emotion reference clips (otherwise `<dirname(ref_audio)>/emotions/`
+  is checked automatically when present).
+- `QWEN3_TTS_EMOTION_ICL`: defaults to `1` (`xvec_only=False` for per-emotion
+  clips); set `0` to keep `xvec_only=True`.
+- `QWEN3_TTS_EMOTION`: set `off` to disable both per-emotion clips and
+  `EMOTION_RATES` resampling.
 - `QWEN3_TTS_URL` (default `http://127.0.0.1:5012`): node-bot calls it, the
   launcher health-checks it, and the service listens on its port (always
   bound to 127.0.0.1).

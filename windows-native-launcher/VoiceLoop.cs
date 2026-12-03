@@ -453,7 +453,10 @@ internal sealed class VoiceLoop : IDisposable
         {
             vad.Threshold = SileroVadRunner.ResolveThreshold(Environment.GetEnvironmentVariable("MANA_VAD_THRESHOLD"), voiceSettings.VadThreshold);
         }
-        smartTurnThreshold = SmartTurnRunner.ResolveThreshold(Environment.GetEnvironmentVariable("MANA_SMART_TURN"));
+        smartTurnThreshold = SmartTurnRunner.ResolveThreshold(
+            Environment.GetEnvironmentVariable("MANA_SMART_TURN"),
+            voiceSettings.SmartTurnEnabled,
+            voiceSettings.SmartTurnThreshold);
         if (smartTurnThreshold is not null)
         {
             smartTurn ??= SmartTurnRunner.TryLoad(ManaApplicationContext.FindRootDirectory());

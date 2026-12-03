@@ -385,17 +385,18 @@ internal sealed class SettingsSlider : Control
             g.FillPath(rail, shape);
         }
         var thumb = Thumb;
+        var fillColor = Enabled ? DarkTheme.Accent : DarkTheme.Muted;
         using (var done = SettingsRows.Rounded(new RectangleF(8, cy - 2, Math.Max(4, thumb - 8), 4), 2))
-        using (var accent = new SolidBrush(DarkTheme.Accent))
+        using (var accent = new SolidBrush(fillColor))
         {
             g.FillPath(accent, done);
         }
         var knob = new RectangleF(thumb - 7, cy - 7, 14, 14);
-        using (var white = new SolidBrush(DarkTheme.IsLight ? Color.White : DarkTheme.Text))
+        using (var white = new SolidBrush(Enabled ? (DarkTheme.IsLight ? Color.White : DarkTheme.Text) : DarkTheme.Border))
         {
             g.FillEllipse(white, knob);
         }
-        using (var ring = new Pen(DarkTheme.Accent, 2f))
+        using (var ring = new Pen(fillColor, 2f))
         {
             g.DrawEllipse(ring, knob);
         }

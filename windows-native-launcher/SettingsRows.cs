@@ -326,12 +326,12 @@ internal sealed class SettingsSwitch : CheckBox
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var track = new RectangleF(1, (Height - 18) / 2f, 32, 18);
         using (var path = SettingsRows.Rounded(track, 9))
-        using (var fill = new SolidBrush(Checked ? DarkTheme.Accent : DarkTheme.Border))
+        using (var fill = new SolidBrush(Enabled && Checked ? DarkTheme.Accent : DarkTheme.Border))
         {
             g.FillPath(fill, path);
         }
         var knob = new RectangleF(Checked ? track.Right - 16 : track.Left + 2, track.Top + 2, 14, 14);
-        using (var white = new SolidBrush(Checked ? DarkTheme.OnAccent : DarkTheme.Text))
+        using (var white = new SolidBrush(!Enabled ? DarkTheme.Muted : Checked ? DarkTheme.OnAccent : DarkTheme.Text))
         {
             g.FillEllipse(white, knob);
         }
