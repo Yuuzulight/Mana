@@ -1,76 +1,47 @@
-# #1454: the flow's estimator (CosyVoice2's causal U-Net decoder, CosyVoice3's DiT) as CUDA graphs. Its solver calls
-# it once a step, 10 steps a chunk, with the same shapes every time, and the first chunk's shapes are the same every
-# request (same prompt, same chunk size), so one graph a shape replays nearly every call. A shape that won't capture
-# runs as before. Captured thread-local: the LM thread keeps syncing its own stream while the flow captures.
-import contextlib
-from collections import OrderedDict
-import threading
+# #1454 / #1474: the flow's estimator (CosyVoice2's causal U-Net decoder, CosyVoice3's DiT) as CUDA graphs via
+# graph_cache.CudaGraphCache. Its solver calls it once a step, 10 steps a chunk, with the same shapes every time, and
+# the first chunk's shapes are the same every request (same prompt, same chunk size), so one graph a shape replays
+# nearly every call. A shape that won't capture runs as before.
+from __future__ import annotations
+
 import torch
 
-# Held while a graph is captured: a device-wide call (torch.cuda.synchronize) from another thread during a capture is an
-# error, so code that makes one takes this first.
-capture_lock = threading.Lock()
+from .graph_cache import CudaGraphCache, autocast_uncached, capture_lock
 
-
-def autocast_uncached():
-    """The caller's autocast, with its weight-cast cache off: a cast cached during a capture is freed after it, and the
-    graph would then read freed memory on replay (the TTS runs the flow under fp16 autocast)."""
-    if not torch.is_autocast_enabled():
-        return contextlib.nullcontext()
-    return torch.autocast("cuda", dtype=torch.get_autocast_gpu_dtype(), cache_enabled=False)
+__all__ = ["capture_lock", "autocast_uncached", "GraphedEstimator", "chunk_mask_without_sync", "enable"]
 
 
 class GraphedEstimator:
     def __init__(self, estimator, max_graphs=8):
         self.estimator = estimator
         self.max_graphs = max_graphs
-        self.graphs = OrderedDict()       # (shapes, dtype, streaming) -> (graph, static inputs, static output)
-        self.eager = set()                # shapes that wouldn't capture
+        self._cache = CudaGraphCache(
+            self._invoke,
+            max_graphs=max_graphs,
+            warmup_runs=2,
+            capture_error_mode="thread_local",
+            clone_output=True,
+            key_fn=self._key,
+        )
+
+    @property
+    def graphs(self):
+        return self._cache.graphs
+
+    @property
+    def eager(self):
+        return self._cache.eager
+
+    @staticmethod
+    def _key(x, mask, mu, t, spks, cond, streaming=False):
+        args = (x, mask, mu, t, spks, cond)
+        return (tuple(tuple(a.shape) for a in args), x.dtype, streaming)
+
+    def _invoke(self, x, mask, mu, t, spks, cond, streaming=False):
+        return self.estimator(x, mask, mu, t, spks, cond, streaming=streaming)
 
     def __call__(self, x, mask, mu, t, spks, cond, streaming=False):
-        args = (x, mask, mu, t, spks, cond)
-        if not x.is_cuda:
-            return self.estimator(*args, streaming=streaming)
-        key = (tuple(tuple(a.shape) for a in args), x.dtype, streaming)
-        if key in self.eager:
-            return self.estimator(*args, streaming=streaming)
-        entry = self.graphs.get(key)
-        if entry is None:
-            entry = self._capture(key, args, streaming)
-            if entry is None:
-                return self.estimator(*args, streaming=streaming)
-        else:
-            self.graphs.move_to_end(key)
-        graph, static, out = entry
-        for s, a in zip(static, args):
-            s.copy_(a)
-        graph.replay()
-        return out.clone()
-
-    @torch.inference_mode()
-    def _capture(self, key, args, streaming):
-        try:
-            with capture_lock, autocast_uncached():
-                static = [a.clone() for a in args]
-                side = torch.cuda.Stream()
-                side.wait_stream(torch.cuda.current_stream())
-                with torch.cuda.stream(side):
-                    for _ in range(2):
-                        self.estimator(*static, streaming=streaming)
-                torch.cuda.current_stream().wait_stream(side)
-                graph = torch.cuda.CUDAGraph()
-                with torch.cuda.graph(graph, capture_error_mode="thread_local"):
-                    out = self.estimator(*static, streaming=streaming)
-        except Exception as e:
-            import sys, traceback
-            print(f"flow graph capture failed for {key[0]}: {e!r}", file=sys.stderr, flush=True)
-            traceback.print_exc()
-            self.eager.add(key)
-            return None
-        if len(self.graphs) >= self.max_graphs:
-            self.graphs.popitem(last=False)
-        self.graphs[key] = entry = (graph, static, out)
-        return entry
+        return self._cache(x, mask, mu, t, spks, cond, streaming=streaming)
 
 
 def chunk_mask_without_sync(xs, masks, use_dynamic_chunk, use_dynamic_left_chunk, decoding_chunk_size, static_chunk_size,

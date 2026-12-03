@@ -23,7 +23,12 @@ import sys
 # gets this *script's* directory, not the process's cwd -- so without this,
 # it can't find the fish-speech submodule's own "tools" package when this
 # wrapper lives outside it (as it must, to survive a fresh clone).
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
 sys.path.insert(0, os.getcwd())
+
+from fast_tts.registry import resolve_backend
 
 import torch._inductor.config as inductor_config
 
@@ -89,16 +94,24 @@ def _park_aware_to(model):
 
 
 def _init_llama_on_device(checkpoint_path, device, precision, compile=False):
+    backend = resolve_backend("fish")
+    use_compile = bool(compile and backend == "compile")
     with torch.device(device):
-        model, decode_one_token = _init_llama(checkpoint_path, device, precision, compile=compile)
-    torch.cuda.empty_cache()
+        model, decode_one_token = _init_llama(checkpoint_path, device, precision, compile=use_compile)
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    if backend == "fast_tts":
+        from fast_tts.fish import wrap_decode_one_token
+
+        decode_one_token = wrap_decode_one_token(decode_one_token, device=device)
     return _park_aware_to(model), decode_one_token
 
 
 def _load_codec_on_device(config_name, checkpoint_path, device="cuda"):
     with torch.device(device):
         model = _load_codec(config_name, checkpoint_path, device)
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return _park_aware_to(model)
 
 
@@ -106,7 +119,8 @@ t2s_inference.init_model = _init_llama_on_device
 dac_inference.load_model = _load_codec_on_device
 
 if __name__ == "__main__":
-    sys.argv = ["api_server.py", "--compile"]
+    backend = resolve_backend("fish")
+    sys.argv = ["api_server.py", "--compile"] if backend == "compile" else ["api_server.py"]
 
     import runpy
 
