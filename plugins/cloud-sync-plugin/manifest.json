@@ -1,0 +1,6 @@
+{
+  "name": "@mana/cloud-sync",
+  "version": "1.0.0",
+  "description": "Virtual drive integration for Google Drive, Dropbox, and OneDrive",
+  "main": "src/index.js"
+}
