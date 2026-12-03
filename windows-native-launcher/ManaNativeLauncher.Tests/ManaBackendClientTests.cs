@@ -3770,4 +3770,74 @@ public class ManaBackendClientTests
         Assert.Contains("delete-voice", body);
         Assert.True(ok);
     }
+
+    [Fact]
+    public async Task InstallPluginAsync_PostsSourceTypeAndUrlOrPath_AndParsesResult()
+    {
+        string? path = null;
+        string? method = null;
+        string? body = null;
+        var handler = new FakeHttpMessageHandler(request =>
+        {
+            path = request.RequestUri!.AbsolutePath;
+            method = request.Method.Method;
+            body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    """{"success":true,"name":"cool-plugin","version":"1.2.0","description":"Handy add-on","path":"/plugins/cool-plugin"}""",
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+        });
+        var client = new ManaBackendClient(handler);
+
+        var result = await client.InstallPluginAsync("github", "https://github.com/owner/cool-plugin");
+
+        Assert.Equal("/plugins/store/install", path);
+        Assert.Equal("POST", method);
+        Assert.Contains("\"sourceType\":\"github\"", body);
+        Assert.Contains("https://github.com/owner/cool-plugin", body);
+        Assert.True(result.Success);
+        Assert.Equal("cool-plugin", result.Name);
+        Assert.Equal("1.2.0", result.Version);
+        Assert.Equal("Handy add-on", result.Description);
+    }
+
+    [Fact]
+    public async Task InstallPluginAsync_ThrowsServerErrorMessage_OnFailure()
+    {
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("{\"error\":\"Install failed: invalid manifest\"}", Encoding.UTF8, "application/json"),
+        });
+        var client = new ManaBackendClient(handler);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => client.InstallPluginAsync("local", @"C:\Users\me\bad-plugin"));
+
+        Assert.Contains("invalid manifest", ex.Message);
+    }
+
+    [Fact]
+    public async Task UninstallPluginAsync_PostsPluginName()
+    {
+        string? path = null;
+        string? body = null;
+        var handler = new FakeHttpMessageHandler(request =>
+        {
+            path = request.RequestUri!.AbsolutePath;
+            body = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"success\":true,\"name\":\"cool-plugin\"}", Encoding.UTF8, "application/json"),
+            };
+        });
+        var client = new ManaBackendClient(handler);
+
+        await client.UninstallPluginAsync("cool-plugin");
+
+        Assert.Equal("/plugins/store/uninstall", path);
+        Assert.Contains("cool-plugin", body);
+    }
 }

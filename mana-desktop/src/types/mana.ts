@@ -434,3 +434,34 @@ export interface EmbedderStatus {
   activeDevice: "cpu" | "gpu" | null;
   estimate: { ramMb?: number; vramMb?: number } | null;
 }
+
+export interface PluginStoreEntry {
+  name: string;
+  url?: string;
+  version?: string;
+  author?: string;
+  description?: string;
+  category?: string;
+  installed?: boolean;
+  enabled?: boolean;
+  tier?: string;
+}
+
+export interface PluginStoreResponse {
+  installed: PluginStoreEntry[];
+  available: PluginStoreEntry[];
+  all: PluginStoreEntry[];
+  plugins: PluginStoreEntry[];
+  addons: PluginStoreEntry[];
+}
+
+export interface PluginInstallResult {
+  success: boolean;
+  name?: string;
+  version?: string;
+  description?: string;
+  author?: string;
+  path?: string;
+  url?: string;
+  error?: string;
+}

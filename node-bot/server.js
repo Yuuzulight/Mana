@@ -3068,10 +3068,30 @@ function registerRoutes(app, upload, deps = {}) {
   app.get("/browser-automation/activity/stream", (req, res) => {
     res.status(200).set({ "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
     res.flushHeaders?.();
-    const send = (activity) => res.write(`data: ${JSON.stringify({ ...activity, takeOver: browserAutomationPlugin.takeOverStatus() })}\n\n`);
-    send(activeBrowserAutomationToolSource.activityLog.getActivity());
-    const unsubscribe = activeBrowserAutomationToolSource.activityLog.subscribe(send);
-    req.on("close", () => unsubscribe());
+    const log = activeBrowserAutomationToolSource.activityLog;
+    let blocked = false;
+    let pending = null;
+    function send(activity) {
+      if (blocked) {
+        pending = activity;
+        return;
+      }
+      blocked = !res.write(`data: ${JSON.stringify({ ...activity, takeOver: browserAutomationPlugin.takeOverStatus() })}\n\n`);
+    }
+    function drain() {
+      blocked = false;
+      const activity = pending;
+      pending = null;
+      if (activity) send(activity);
+    }
+    const unsubscribe = log.subscribe(send);
+    res.on("drain", drain);
+    res.once("close", () => {
+      unsubscribe();
+      res.off("drain", drain);
+      pending = null;
+    });
+    send(log.getActivity());
   });
 
   // #1161: the latest "Test this site" report, in /web/read's shape so the
@@ -3900,6 +3920,7 @@ function registerRoutes(app, upload, deps = {}) {
     get capabilities() { return capabilities; },
     get capabilityContext() { return capabilityContext; },
     get mcpClientRegistry() { return activeMcpClientRegistry; },
+    get pluginStore() { return deps.pluginStore || pluginStore; },
   });
 
 
@@ -4461,6 +4482,10 @@ function registerRoutes(app, upload, deps = {}) {
     pluginStore: deps.pluginStore,
     fetchAvailablePlugins: deps.fetchAvailablePlugins,
   });
+
+  // Expose admin static UI pages (including /admin/plugins/install) on
+  // createApp() so startServer() and tests both mount them.
+  registerAdminStaticRoutes(app);
 }
 
 async function waitForPythonService(
@@ -4600,11 +4625,6 @@ async function startServer() {
   } catch (e) {
     console.warn("Failed to register vision-capture server:", e?.message || e);
   }
-
-  // Issue #500: 5 near-identical static-file routes (admin UI pages, the
-  // plugin store UI, and the plugin install UI), collapsed into
-  // server-routes.js's registerAdminStaticRoutes.
-  registerAdminStaticRoutes(app);
 
   return listenOnBindHost(server, port);
 }

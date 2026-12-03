@@ -287,3 +287,46 @@ test("POST /plugins/store/uninstall removes an installed plugin via pluginStore.
     assert.deepEqual(uninstalled, ["my-plugin", "missing"]);
   });
 });
+
+test("GET /admin/plugins/install serves the plugin install HTML page (#561)", async () => {
+  const app = createApp({ pluginStore: fakePluginStore(), pluginSettingsStore: fakePluginSettingsStore() });
+
+  await withServer(app, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/admin/plugins/install`);
+    const html = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") || "", /text\/html/);
+    assert.match(html, /\/plugins\/store\/install/);
+    assert.match(html, /\/plugins\/store/);
+  });
+});
+
+test("GET /plugins exposes user-installed plugins and POST /plugins/:key/enabled toggles them (#561)", async () => {
+  const pluginStore = fakePluginStore({
+    list: () => [{ name: "custom-addon", version: "0.2.0", description: "Custom plugin" }],
+    get: (name) => (name === "custom-addon" ? { name: "custom-addon", version: "0.2.0" } : null),
+  });
+  const pluginSettingsStore = fakePluginSettingsStore();
+  const app = createApp({ pluginStore, pluginSettingsStore });
+
+  await withServer(app, async (baseUrl) => {
+    const initial = await (await fetch(`${baseUrl}/plugins`)).json();
+    const userInstalled = initial.plugins["User Installed"] || [];
+    assert.equal(userInstalled.length, 1);
+    assert.deepEqual(
+      { key: userInstalled[0].key, enabled: userInstalled[0].enabled, version: userInstalled[0].version },
+      { key: "custom-addon", enabled: false, version: "0.2.0" },
+    );
+
+    const toggled = await fetch(`${baseUrl}/plugins/custom-addon/enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    assert.equal(toggled.status, 200);
+    assert.deepEqual(await toggled.json(), { ok: true, key: "custom-addon", enabled: true });
+
+    const after = await (await fetch(`${baseUrl}/plugins`)).json();
+    assert.equal(after.plugins["User Installed"][0].enabled, true);
+  });
+});

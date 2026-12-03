@@ -11,6 +11,8 @@ import type {
   McpServerAuthStatus,
   McpServerStatus,
   McpServerTransport,
+  PluginInstallResult,
+  PluginStoreResponse,
   ReplyStreamEvent,
   TaskChecklistStep,
 } from "../types/mana";
@@ -466,6 +468,40 @@ export class ManaBackendClient {
   async disconnectMcpOAuth(id: string): Promise<{ ok: boolean; server: McpServerStatus }> {
     return this.requestJson(`/mcp-clients/servers/${encodeURIComponent(id)}/oauth/disconnect`, {
       method: "POST",
+    });
+  }
+
+  async getPluginStore(): Promise<PluginStoreResponse> {
+    return this.requestJson("/plugins/store");
+  }
+
+  async installPlugin(
+    sourceType: "github" | "local",
+    urlOrPath: string,
+  ): Promise<PluginInstallResult> {
+    return this.requestJson("/plugins/store/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceType, urlOrPath }),
+    });
+  }
+
+  async uninstallPlugin(name: string): Promise<{ success: boolean; name: string }> {
+    return this.requestJson("/plugins/store/uninstall", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  async toggleStorePlugin(
+    name: string,
+    enabled: boolean,
+  ): Promise<{ success: boolean; name: string; enabled: boolean }> {
+    return this.requestJson("/plugins/store/toggle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, enabled }),
     });
   }
 }
