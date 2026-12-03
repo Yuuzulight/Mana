@@ -17,12 +17,26 @@ function createAgentActivity({ now = Date.now } = {}) {
   let nextId = 1;
   const iso = (ms) => new Date(ms).toISOString();
 
-  function start({ model = null } = {}) {
+  function start({
+    model = null,
+    teamId = null,
+    pieceId = null,
+    title = null,
+    agentId = null,
+    status = null,
+    onStop = null,
+  } = {}) {
     const run = {
       id: String(nextId++),
       startedAt: now(),
       endedAt: null,
       model,
+      teamId,
+      pieceId,
+      title,
+      agentId,
+      status,
+      onStop: typeof onStop === "function" ? onStop : null,
       tokens: null,
       tool: null,
       toolStartedAt: null,
@@ -39,6 +53,18 @@ function createAgentActivity({ now = Date.now } = {}) {
     };
     runs.set(run.id, run);
     latest = run;
+    return run;
+  }
+
+  function update(runOrId, patch = {}) {
+    const run = runOrId && typeof runOrId === "object" ? runOrId : runs.get(runOrId);
+    if (!run || !patch || typeof patch !== "object") return null;
+    if (patch.title !== undefined) run.title = patch.title;
+    if (patch.agentId !== undefined) run.agentId = patch.agentId;
+    if (patch.status !== undefined) run.status = patch.status;
+    if (patch.teamId !== undefined) run.teamId = patch.teamId;
+    if (patch.pieceId !== undefined) run.pieceId = patch.pieceId;
+    if (patch.stopping !== undefined) run.stopRequested = Boolean(patch.stopping);
     return run;
   }
 
@@ -112,6 +138,13 @@ function createAgentActivity({ now = Date.now } = {}) {
     const run = runs.get(id);
     if (!run) return false;
     run.stopRequested = true;
+    if (typeof run.onStop === "function") {
+      try {
+        run.onStop(run);
+      } catch {
+        // Best-effort callback
+      }
+    }
     return true;
   }
 
@@ -132,6 +165,11 @@ function createAgentActivity({ now = Date.now } = {}) {
       model: run.model,
       tokens: run.tokens,
       stopping: run.stopRequested,
+      teamId: run.teamId || null,
+      pieceId: run.pieceId || null,
+      title: run.title || null,
+      agentId: run.agentId || null,
+      status: run.status || null,
     };
   }
 
@@ -187,6 +225,7 @@ function createAgentActivity({ now = Date.now } = {}) {
 
   return {
     start,
+    update,
     finish,
     toolStarted,
     toolWaiting,

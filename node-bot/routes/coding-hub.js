@@ -1,6 +1,7 @@
 const rateLimit = require("express-rate-limit");
 const { assertSafeProjectPath } = require("../coding-hub/preferences-store");
 const { validateSafeRunId } = require("../coding-hub/worktree-manager");
+const { createTeamCoordinator } = require("../coding-hub/team-coordinator");
 
 const codingHubRateLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -20,13 +21,28 @@ function sendRunIdError(res, error) {
   return res.status(400).json({ ok: false, error: message });
 }
 
-function registerCodingHubRoutes(app, { codingHub, checkAdminAuth }) {
+function sendTeamError(res, error) {
+  const message = error?.message || String(error);
+  if (Number.isInteger(error?.statusCode) && error.statusCode >= 400 && error.statusCode < 600) {
+    return res.status(error.statusCode).json({ ok: false, error: message });
+  }
+  if (/not found/i.test(message)) {
+    return res.status(404).json({ ok: false, error: message });
+  }
+  if (/not awaiting|cannot be updated|already finished|not running/i.test(message)) {
+    return res.status(409).json({ ok: false, error: message });
+  }
+  return res.status(400).json({ ok: false, error: message });
+}
+
+function registerCodingHubRoutes(app, { codingHub, teamCoordinator, checkAdminAuth }) {
   if (!codingHub) {
     throw new Error("codingHub is required");
   }
   if (typeof checkAdminAuth !== "function") {
     throw new Error("checkAdminAuth is required");
   }
+  const teams = teamCoordinator || createTeamCoordinator({ codingHub });
 
   app.get("/coding-hub/agents", codingHubRateLimiter, async (req, res) => {
     if (!checkAdminAuth(req, res)) return;
@@ -152,6 +168,118 @@ function registerCodingHubRoutes(app, { codingHub, checkAdminAuth }) {
       return res.json({ ok: true, run });
     } catch (error) {
       return sendRunIdError(res, error);
+    }
+  });
+
+  app.post("/coding-hub/teams", codingHubRateLimiter, async (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const body = req.body || {};
+      if (body.projectPath !== undefined && body.projectPath !== null) {
+        assertSafeProjectPath(body.projectPath);
+      }
+      const team = await teams.proposePlan({
+        goal: body.goal,
+        projectPath: body.projectPath,
+        pieces: body.pieces,
+        baseRef: body.baseRef,
+        autoSerializeConflicts: body.autoSerializeConflicts,
+      });
+      return res.status(201).json({ ok: true, team });
+    } catch (error) {
+      return sendTeamError(res, error);
+    }
+  });
+
+  app.get("/coding-hub/teams", codingHubRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    return res.json({ ok: true, teams: teams.listTeams() });
+  });
+
+  app.get("/coding-hub/teams/:id", codingHubRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const id = validateSafeRunId(req.params.id);
+      const team = teams.getTeam(id);
+      if (!team) {
+        return res.status(404).json({ ok: false, error: "coding hub team not found" });
+      }
+      return res.json({ ok: true, team });
+    } catch (error) {
+      return sendTeamError(res, error);
+    }
+  });
+
+  app.patch("/coding-hub/teams/:id/plan", codingHubRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const id = validateSafeRunId(req.params.id);
+      const body = req.body || {};
+      const team = teams.updatePlan(id, {
+        pieces: body.pieces,
+        autoSerializeConflicts: body.autoSerializeConflicts,
+      });
+      return res.json({ ok: true, team });
+    } catch (error) {
+      return sendTeamError(res, error);
+    }
+  });
+
+  app.post("/coding-hub/teams/:id/approve", codingHubRateLimiter, async (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const id = validateSafeRunId(req.params.id);
+      const body = req.body || {};
+      const background = body.background === true;
+      const team = await teams.approvePlan(id, {
+        approvedCloudAgents: body.approvedCloudAgents,
+        approvedCloud: body.approvedCloud === true,
+        background,
+      });
+      const status =
+        background || team.status === "awaiting_cloud_approval" ? 202 : 200;
+      return res.status(status).json({ ok: true, team });
+    } catch (error) {
+      return sendTeamError(res, error);
+    }
+  });
+
+  app.post("/coding-hub/teams/:id/pieces/:pieceId/stop", codingHubRateLimiter, async (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const id = validateSafeRunId(req.params.id);
+      const pieceId = validateSafeRunId(req.params.pieceId);
+      const result = await teams.stopPiece(id, pieceId);
+      return res.json({ ok: true, team: result.team, piece: result.piece });
+    } catch (error) {
+      return sendTeamError(res, error);
+    }
+  });
+
+  app.post(
+    "/coding-hub/teams/:id/pieces/:pieceId/redirect",
+    codingHubRateLimiter,
+    async (req, res) => {
+      if (!checkAdminAuth(req, res)) return;
+      try {
+        const id = validateSafeRunId(req.params.id);
+        const pieceId = validateSafeRunId(req.params.pieceId);
+        const result = await teams.redirectPiece(id, pieceId, req.body?.guidance);
+        return res.json({ ok: true, team: result.team, piece: result.piece, mode: result.mode });
+      } catch (error) {
+        return sendTeamError(res, error);
+      }
+    },
+  );
+
+  app.post("/coding-hub/teams/:id/cancel", codingHubRateLimiter, async (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    try {
+      const id = validateSafeRunId(req.params.id);
+      const team = await teams.cancelTeam(id);
+      return res.json({ ok: true, team });
+    } catch (error) {
+      return sendTeamError(res, error);
     }
   });
 }
