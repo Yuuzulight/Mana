@@ -2889,6 +2889,7 @@ function registerRoutes(app, upload, deps = {}) {
     // #1283: glance text checked against standing intents.
     checkScreenIntents: deps.checkScreenIntents || checkScreenIntents,
     pluginSettingsStore: activePluginSettingsStore,
+    cloudSyncPlugin: deps.cloudSyncPlugin || null,
     scheduledExportPlugin: deps.scheduledExportPlugin || null,
     skillsStore: activeSkillsStore,
     env: deps.env || process.env,
