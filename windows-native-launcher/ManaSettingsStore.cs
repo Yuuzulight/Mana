@@ -40,6 +40,27 @@ internal sealed class ManaSettingsStore
 
     private static readonly byte[] AdminTokenEntropy = Encoding.UTF8.GetBytes("Mana.NativeLauncher.AdminToken");
 
+    // #707: paired satellite device token (DPAPI-encrypted like AdminToken)
+    // and non-secret metadata identifying this machine to the main desktop.
+    [JsonIgnore]
+    public string? SatelliteDeviceToken { get; set; }
+
+    [JsonPropertyName("SatelliteDeviceToken")]
+    public string? PlainSatelliteDeviceToken { get; set; }
+
+    public string? SatelliteDeviceTokenProtected { get; set; }
+
+    public string? SatelliteDeviceId { get; set; }
+    public string? SatelliteDeviceName { get; set; }
+    public string? SatelliteHomeUrl { get; set; }
+    public string? SatelliteAwayUrl { get; set; }
+
+    [JsonIgnore]
+    public bool IsSatelliteConfigured =>
+        !string.IsNullOrWhiteSpace(SatelliteDeviceToken) && SatelliteUrlPolicy.IsRemoteUrl(BackendBaseUrl);
+
+    private static readonly byte[] SatelliteDeviceTokenEntropy = Encoding.UTF8.GetBytes("Mana.NativeLauncher.SatelliteDeviceToken");
+
     // #342/#682: acoustic wake-word pre-filter -- "off" (null, default),
     // "loose" or "normal", chosen in Settings > Voice; see
     // WakeWordClassifier.ResolveThreshold. Replaces the old
@@ -227,10 +248,14 @@ internal sealed class ManaSettingsStore
         settings.AdminToken = Unprotect(settings.AdminTokenProtected, AdminTokenEntropy, "admin token") is { } token
             ? Encoding.UTF8.GetString(token)
             : settings.PlainAdminToken;
+        settings.SatelliteDeviceToken = Unprotect(settings.SatelliteDeviceTokenProtected, SatelliteDeviceTokenEntropy, "satellite device token") is { } satToken
+            ? Encoding.UTF8.GetString(satToken)
+            : settings.PlainSatelliteDeviceToken;
         settings.Voiceprint = Unprotect(settings.VoiceprintProtected, VoiceprintEntropy, "voiceprint") is { } voiceprint
             ? MemoryMarshal.Cast<byte, float>(voiceprint).ToArray()
             : settings.PlainVoiceprint;
         if ((settings.AdminTokenProtected is null && settings.PlainAdminToken is not null)
+            || (settings.SatelliteDeviceTokenProtected is null && settings.PlainSatelliteDeviceToken is not null)
             || (settings.VoiceprintProtected is null && settings.PlainVoiceprint is not null))
         {
             // First run after the upgrade: move the plain values into DPAPI.
@@ -251,6 +276,8 @@ internal sealed class ManaSettingsStore
         // Fallback: better a plain value than none (the pre-#645/#922 format).
         AdminTokenProtected = AdminToken is null ? null : Protect(Encoding.UTF8.GetBytes(AdminToken), AdminTokenEntropy, "admin token");
         PlainAdminToken = AdminTokenProtected is null ? AdminToken : null;
+        SatelliteDeviceTokenProtected = SatelliteDeviceToken is null ? null : Protect(Encoding.UTF8.GetBytes(SatelliteDeviceToken), SatelliteDeviceTokenEntropy, "satellite device token");
+        PlainSatelliteDeviceToken = SatelliteDeviceTokenProtected is null ? SatelliteDeviceToken : null;
         VoiceprintProtected = Voiceprint is null ? null : Protect(MemoryMarshal.AsBytes(Voiceprint.AsSpan()).ToArray(), VoiceprintEntropy, "voiceprint");
         PlainVoiceprint = VoiceprintProtected is null ? Voiceprint : null;
         var path = filePath ?? FilePath;

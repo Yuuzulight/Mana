@@ -2438,6 +2438,10 @@ internal sealed class SettingsPanel : UserControl
     internal RowList PluginsList => pluginsList; // tests
     internal RowList DevicesList => mobileDevicesList; // tests
     private readonly Label pairingLabel = SettingsRows.Status();
+    private readonly Label satelliteStatusLabel = SettingsRows.Status();
+    private Button? satelliteTestButton;
+    private Button? satelliteClaimButton;
+    private Button? satelliteDisconnectButton;
 
     // The plugins she counts as add-ons: installed by you, so they ask
     // first, the first time they're switched on.
@@ -2476,6 +2480,13 @@ internal sealed class SettingsPanel : UserControl
         });
 
         var pairButton = ActionButton("Settings_Connections_PairPhone", () => _ = GeneratePairingCodeAsync());
+        satelliteStatusLabel.MaximumSize = new Size(380, 0);
+        var pairSatelliteButton = ActionButton("Settings_Connections_Satellite_Pair", () => _ = PairSatelliteAsync());
+        satelliteTestButton = ActionButton("Settings_Connections_Satellite_Test", () => _ = TestSatelliteConnectionAsync());
+        satelliteClaimButton = ActionButton("Settings_Connections_Satellite_ClaimVoice", () => _ = ClaimSatelliteVoiceAsync());
+        satelliteDisconnectButton = ActionButton("Settings_Connections_Satellite_Disconnect", DisconnectSatellite);
+        RefreshSatelliteStatus();
+        onLanguageChanged.Add(RefreshSatelliteStatus);
         return LocalizedPage("Settings_Group_Connections",
             SectionLabel("Settings_Connections_Section_CalendarEmail"),
             BuildAccountRow("Settings_Connections_Email", "Settings_Connections_Email_Desc", "imap mail email inbox", "email",
@@ -2489,8 +2500,11 @@ internal sealed class SettingsPanel : UserControl
             LocalizedRow("Settings_Connections_SetupSteps", "Settings_Connections_SetupSteps_Desc", "help guide gmail outlook",
                 ActionButton("Common_Open", () => OpenRepoDoc("docs", "mail_calendar_setup.md"))), // #1127
             SectionLabel("Settings_Connections_Section_DevicesAccounts"),
-            LocalizedRowBelow("Settings_Connections_Phones", "Settings_Connections_Phones_Desc", "mobile phone device pair token",
+            LocalizedRowBelow("Settings_Connections_Phones", "Settings_Connections_Phones_Desc", "mobile phone device pair token satellite",
                 SettingsRows.RoundPanel(mobileDevicesList), SettingsRows.Line(pairButton, pairingLabel)),
+            LocalizedRowBelow("Settings_Connections_Satellite", "Settings_Connections_Satellite_Desc", "satellite remote laptop tailscale cloudflare tunnel pair voice",
+                satelliteStatusLabel,
+                SettingsRows.Line(pairSatelliteButton, satelliteTestButton, satelliteClaimButton, satelliteDisconnectButton)),
             LocalizedRowBelow("Settings_Connections_Accounts", "Settings_Connections_Accounts_Desc", "accounts api keys users",
                 SettingsRows.RoundPanel(accountsList), SettingsRows.Line(ActionButton("Settings_Connections_CreateEllipsis", () => _ = CreateAccountAsync()))),
             SectionLabel("Settings_Connections_Section_Plugins"),
@@ -5293,10 +5307,146 @@ internal sealed class SettingsPanel : UserControl
         }
 
         var now = DateTimeOffset.Now;
-        mobileDevicesList.ShowEntries(devices.Select(d => new RowList.Entry(d, d.Name,
+        var satelliteTag = UiLocalization.Get("Settings_Connections_Satellite_DeviceTag");
+        mobileDevicesList.ShowEntries(devices.Select(d => new RowList.Entry(
+                d,
+                d.Name,
                 d.LastSeenAt is { } seen ? $"Last seen {UpdatedText(seen, now)}" : "Not seen yet",
-                d.Revoked ? "Revoked" : "Active")),
+                d.Revoked ? "Revoked" : "Active",
+                Tag: string.Equals(d.DeviceType, "satellite", StringComparison.OrdinalIgnoreCase) ? satelliteTag : null)),
             null, "No phones paired yet");
+    }
+
+    internal void RefreshSatelliteStatus()
+    {
+        var settings = ManaSettingsStore.Load();
+        var paired = settings.IsSatelliteConfigured;
+        satelliteStatusLabel.ForeColor = paired ? DarkTheme.Text : DarkTheme.Muted;
+        satelliteStatusLabel.Text = paired
+            ? UiLocalization.Format(
+                "Settings_Connections_Satellite_PairedFormat",
+                settings.BackendBaseUrl,
+                settings.SatelliteDeviceName ?? settings.SatelliteDeviceId ?? Environment.MachineName)
+            : UiLocalization.Get("Settings_Connections_Satellite_NotPaired");
+        if (satelliteTestButton is not null) satelliteTestButton.Enabled = paired;
+        if (satelliteClaimButton is not null) satelliteClaimButton.Enabled = paired;
+        if (satelliteDisconnectButton is not null) satelliteDisconnectButton.Enabled = paired;
+    }
+
+    private async Task PairSatelliteAsync()
+    {
+        var current = ManaSettingsStore.Load();
+        var initialUrl = SatelliteUrlPolicy.IsRemoteUrl(current.BackendBaseUrl) ? current.BackendBaseUrl : current.SatelliteHomeUrl;
+        using var dialog = new PairSatelliteDialog(initialUrl, current.SatelliteDeviceName);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.PairingResult is not { } paired)
+        {
+            return;
+        }
+        var latest = ManaSettingsStore.Load();
+        latest.BackendBaseUrl = dialog.ServerUrl;
+        latest.SatelliteDeviceToken = paired.Token;
+        latest.SatelliteDeviceId = paired.DeviceId;
+        latest.SatelliteDeviceName = paired.DeviceName;
+        var check = SatelliteUrlPolicy.Validate(dialog.ServerUrl);
+        if (check.IsHomeNetwork || check.IsTailscale)
+        {
+            latest.SatelliteHomeUrl = dialog.ServerUrl;
+        }
+        else if (check.IsHttps)
+        {
+            latest.SatelliteAwayUrl = dialog.ServerUrl;
+        }
+        latest.Save();
+        if (!IsDisposed)
+        {
+            RefreshSatelliteStatus();
+        }
+    }
+
+    private async Task TestSatelliteConnectionAsync()
+    {
+        var settings = ManaSettingsStore.Load();
+        var check = SatelliteUrlPolicy.Validate(settings.BackendBaseUrl);
+        if (!check.IsValid || check.NormalizedUrl is null)
+        {
+            satelliteStatusLabel.ForeColor = Color.IndianRed;
+            satelliteStatusLabel.Text = check.ErrorKey is not null ? UiLocalization.Get(check.ErrorKey) : check.ErrorMessage;
+            return;
+        }
+        satelliteStatusLabel.ForeColor = DarkTheme.Muted;
+        satelliteStatusLabel.Text = UiLocalization.Get("Settings_Connections_Satellite_Testing");
+        try
+        {
+            var probeClient = new ManaBackendClient(baseUrl: check.NormalizedUrl, deviceToken: settings.SatelliteDeviceToken);
+            var pinged = await probeClient.PingDeviceAsync();
+            if (!IsDisposed)
+            {
+                satelliteStatusLabel.ForeColor = DarkTheme.Green;
+                satelliteStatusLabel.Text = UiLocalization.Format(
+                    "Settings_Connections_Satellite_ConnectedFormat",
+                    pinged?.Name ?? settings.SatelliteDeviceName ?? settings.BackendBaseUrl);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+            {
+                satelliteStatusLabel.ForeColor = Color.IndianRed;
+                satelliteStatusLabel.Text = UiLocalization.Format("Settings_Connections_FailedFormat", BackendError.Describe(ex));
+            }
+        }
+    }
+
+    private async Task ClaimSatelliteVoiceAsync()
+    {
+        var settings = ManaSettingsStore.Load();
+        try
+        {
+            var client = settings.IsSatelliteConfigured
+                ? new ManaBackendClient(baseUrl: settings.BackendBaseUrl, deviceToken: settings.SatelliteDeviceToken)
+                : backendClient;
+            var active = await client.ClaimActiveVoiceAsync(
+                settings.SatelliteDeviceId,
+                settings.SatelliteDeviceName ?? Environment.MachineName,
+                "manual");
+            if (!IsDisposed)
+            {
+                satelliteStatusLabel.ForeColor = DarkTheme.Green;
+                satelliteStatusLabel.Text = UiLocalization.Format(
+                    "Settings_Connections_Satellite_VoiceClaimedFormat",
+                    active?.DeviceName ?? settings.SatelliteDeviceName ?? Environment.MachineName);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed)
+            {
+                satelliteStatusLabel.ForeColor = Color.IndianRed;
+                satelliteStatusLabel.Text = UiLocalization.Format("Settings_Connections_FailedFormat", BackendError.Describe(ex));
+            }
+        }
+    }
+
+    private void DisconnectSatellite()
+    {
+        var confirmed = MessageBox.Show(
+            this,
+            UiLocalization.Get("Settings_Connections_Satellite_DisconnectConfirm"),
+            UiLocalization.Get("Settings_Connections_Satellite"),
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question) == DialogResult.Yes;
+        if (!confirmed)
+        {
+            return;
+        }
+        var latest = ManaSettingsStore.Load();
+        latest.SatelliteDeviceToken = null;
+        latest.SatelliteDeviceId = null;
+        latest.SatelliteDeviceName = null;
+        latest.BackendBaseUrl = "http://127.0.0.1:5005";
+        latest.Save();
+        RefreshSatelliteStatus();
+        satelliteStatusLabel.Text = UiLocalization.Get("Settings_Connections_Satellite_Disconnected");
     }
 
     // #568: requires an admin-role API key entered as the Connection

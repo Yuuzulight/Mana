@@ -2,9 +2,12 @@ const WebSocket = require('ws');
 
 let wss = null;
 let clients = new Set();
+let clientDeviceIds = new WeakMap();
+let captionOptions = {};
 
 function registerCaptionServer(httpServer, options = {}) {
   const path = options.path || '/ws/captions';
+  captionOptions = options || {};
   if (wss) return;
   // noServer + a manual path check before handing off to handleUpgrade --
   // see tray-server.js's identical fix (issue #325) for why: the
@@ -16,6 +19,8 @@ function registerCaptionServer(httpServer, options = {}) {
   wss.on('connection', (socket, req) => {
     try {
       clients.add(socket);
+      const deviceId = req?.pairedDevice?.id || null;
+      if (deviceId) clientDeviceIds.set(socket, deviceId);
       socket.on('close', () => clients.delete(socket));
       socket.on('error', () => clients.delete(socket));
     } catch (e) {}
@@ -31,9 +36,17 @@ function registerCaptionServer(httpServer, options = {}) {
 }
 
 function broadcastCaption(captionObj) {
-  // captionObj: { text, words: [{word,startMs,endMs}], sessionId?, source? }
+  // captionObj: { text, words: [{word,startMs,endMs}], sessionId?, source?, targetDeviceId? }
   if (!wss) return;
-  const payload = JSON.stringify({ type: 'caption', ts: Date.now(), payload: captionObj });
+  const activeVoiceId = captionOptions.getTargetDeviceId?.() || null;
+  const enriched = captionObj && typeof captionObj === 'object' && activeVoiceId
+    ? {
+        activeVoiceDeviceId: activeVoiceId,
+        targetDeviceId: captionObj.targetDeviceId ?? activeVoiceId,
+        ...captionObj,
+      }
+    : captionObj;
+  const payload = JSON.stringify({ type: 'caption', ts: Date.now(), payload: enriched });
   for (const c of Array.from(clients)) {
     try {
       if (c.readyState === WebSocket.OPEN) c.send(payload);
@@ -41,4 +54,21 @@ function broadcastCaption(captionObj) {
   }
 }
 
-module.exports = { registerCaptionServer, broadcastCaption };
+function disconnectDevice(deviceId) {
+  if (!deviceId) return 0;
+  let closed = 0;
+  for (const c of Array.from(clients)) {
+    if (clientDeviceIds.get(c) === deviceId) {
+      closed += 1;
+      clients.delete(c);
+      try {
+        c.close(4001, 'device_revoked');
+      } catch (e) {
+        try { c.terminate(); } catch (_) {}
+      }
+    }
+  }
+  return closed;
+}
+
+module.exports = { registerCaptionServer, broadcastCaption, disconnectDevice };

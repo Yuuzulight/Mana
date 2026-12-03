@@ -70,12 +70,16 @@ class MobileDeviceStore {
     return crypto.randomBytes(6).toString('hex');
   }
 
-  addDevice({ name, token, allowMemorySync = false }) {
+  addDevice({ name, token, allowMemorySync = false, deviceType = 'mobile', platform = null }) {
     const id = this._makeId();
     const tokenHash = sha256Hex(token);
+    const normalizedType = String(deviceType || '').trim().toLowerCase() === 'satellite' ? 'satellite' : 'mobile';
+    const normalizedPlatform = typeof platform === 'string' && platform.trim() ? platform.trim().slice(0, 64) : null;
     const d = {
       id,
       name: String(name || '').slice(0, 128),
+      deviceType: normalizedType,
+      platform: normalizedPlatform,
       tokenHash,
       createdAt: new Date().toISOString(),
       lastSeenAt: null,
@@ -92,6 +96,7 @@ class MobileDeviceStore {
   }
 
   findDeviceByToken(token) {
+    if (typeof token !== 'string' || !token) return null;
     const h = sha256Hex(token);
     return this.devices.find(d => !d.revoked && d.tokenHash === h) || null;
   }
@@ -100,12 +105,20 @@ class MobileDeviceStore {
     return this.devices.find(d => d.id === id) || null;
   }
 
-  updateLastSeen(id) {
+  touchLastSeen(id, minIntervalMs = 0) {
     const d = this.findDeviceById(id);
     if (!d) return false;
-    d.lastSeenAt = new Date().toISOString();
-    this._persist();
+    const nowMs = this._nowMs();
+    const prevMs = d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0;
+    d.lastSeenAt = new Date(nowMs).toISOString();
+    if (!minIntervalMs || !Number.isFinite(prevMs) || nowMs - prevMs >= minIntervalMs) {
+      this._persist();
+    }
     return true;
+  }
+
+  updateLastSeen(id) {
+    return this.touchLastSeen(id, 0);
   }
 
   revokeDevice(id) {

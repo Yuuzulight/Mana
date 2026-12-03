@@ -370,6 +370,8 @@ internal sealed class VoiceLoop : IDisposable
         }
     }
 
+    public event Action<string>? VoiceActivityStarted;
+
     // #662: clicking Mana on the overlay counts as the wake word -- listening
     // comes on if it was off, and the next thing said is a command. Set
     // after Start(), which resets awake.
@@ -384,6 +386,10 @@ internal sealed class VoiceLoop : IDisposable
             awake = IsListening;
             lastTurnAtMs = Environment.TickCount64; // #678
             listenPausedUntilMs = 0; // #859: she was just called on purpose
+        }
+        if (IsListening)
+        {
+            VoiceActivityStarted?.Invoke("wake");
         }
     }
 
@@ -1928,6 +1934,10 @@ internal sealed class VoiceLoop : IDisposable
     // #1325: documents are forwarded to streamingReplyPlayer.
     private async Task<bool> SpeakReplyAsync(string commandText, string screenText = "", string? image = null, IReadOnlyList<string>? images = null, string? source = null, IReadOnlyList<string>? documents = null)
     {
+        if (source == "voice")
+        {
+            VoiceActivityStarted?.Invoke("voice");
+        }
         using var cancellation = new CancellationTokenSource();
         lock (stateLock) { replyCancellation = cancellation; }
         lastError = null; // #687: a new reply clears the status line's error

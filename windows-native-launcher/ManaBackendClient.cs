@@ -12,26 +12,13 @@ namespace Mana.NativeLauncher;
 internal sealed class ManaBackendClient
 {
     private readonly HttpClient http;
+    private readonly string? deviceToken;
 
-    // handler: null (the default, and every existing call site's
-    // behavior) constructs a real HttpClient against the live backend.
-    // Tests pass a fake HttpMessageHandler to exercise the request/parse
-    // logic without a live server.
-    // #565: baseUrl/adminToken default to null so every existing call
-    // site (real and test) keeps working unchanged -- null baseUrl means
-    // the same hardcoded local address this always used, and a null/empty
-    // adminToken means no Authorization header (with no MANA_ADMIN_SECRET,
-    // the per-run launcherKey below is what admin routes check, #842). Setting the
-    // header once here via DefaultRequestHeaders (rather than adding it to
-    // every individual request below) covers every current and future
-    // method in this file for free.
-    // #670: launcherKey is ManaProcessManager.LauncherKey, sent as
-    // x-admin-token -- node-bot's admin routes (restart, accounts, mobile
-    // devices, llama.cpp builds, skill import) need it or ADMIN_TOKEN now.
-    public ManaBackendClient(HttpMessageHandler? handler = null, string? baseUrl = null, string? adminToken = null, string? launcherKey = null)
+    public ManaBackendClient(HttpMessageHandler? handler = null, string? baseUrl = null, string? adminToken = null, string? launcherKey = null, string? deviceToken = null)
     {
         // #1426: an error response's {"error": "..."} becomes its reason
         // phrase, so a failure says what the backend said.
+        this.deviceToken = string.IsNullOrWhiteSpace(deviceToken) ? null : deviceToken.Trim();
         http = new HttpClient(new BackendErrorHandler { InnerHandler = handler ?? new HttpClientHandler() });
         http.BaseAddress = new System.Uri(baseUrl ?? "http://127.0.0.1:5005");
         if (!string.IsNullOrEmpty(adminToken))
@@ -42,7 +29,13 @@ internal sealed class ManaBackendClient
         {
             http.DefaultRequestHeaders.Add("X-Admin-Token", launcherKey);
         }
+        if (!string.IsNullOrEmpty(this.deviceToken))
+        {
+            http.DefaultRequestHeaders.Add("X-Device-Token", this.deviceToken);
+        }
     }
+
+    internal string? DeviceToken => deviceToken;
 
     // Every backend route and WebSocket needs the key now (default deny), so
     // the tray and vision-capture sockets send the same headers as http.
@@ -2307,6 +2300,8 @@ internal sealed class ManaBackendClient
                 {
                     Id = entry.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "",
                     Name = entry.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "",
+                    DeviceType = entry.TryGetProperty("deviceType", out var typeEl) ? typeEl.GetString() : null,
+                    Platform = entry.TryGetProperty("platform", out var platEl) ? platEl.GetString() : null,
                     CreatedAt = entry.TryGetProperty("createdAt", out var createdEl) ? createdEl.GetString() : null,
                     LastSeenAt = entry.TryGetProperty("lastSeenAt", out var lastSeenEl) ? lastSeenEl.GetString() : null,
                     Revoked = entry.TryGetProperty("revoked", out var revokedEl) && revokedEl.GetBoolean(),
@@ -2341,6 +2336,126 @@ internal sealed class ManaBackendClient
         await using var stream = await response.Content.ReadAsStreamAsync();
         using var document = await JsonDocument.ParseAsync(stream);
         return document.RootElement.GetProperty("token").GetString();
+    }
+
+    // #707: completes pairing on the remote desktop backend using the
+    // one-time 6-digit code from /mobile/pair/request.
+    public static async Task<ManaSatellitePairingResult> PairWithServerAsync(
+        string serverUrl,
+        string pairingCode,
+        string deviceName,
+        string? totpCode = null,
+        HttpMessageHandler? handler = null,
+        CancellationToken cancellationToken = default)
+    {
+        var check = SatelliteUrlPolicy.Validate(serverUrl);
+        if (!check.IsValid || check.NormalizedUrl is null)
+        {
+            throw new ArgumentException(check.ErrorMessage, nameof(serverUrl));
+        }
+        var tempClient = new ManaBackendClient(handler: handler, baseUrl: check.NormalizedUrl);
+        return await tempClient.PairSatelliteAsync(pairingCode, deviceName, totpCode, cancellationToken);
+    }
+
+    public async Task<ManaSatellitePairingResult> PairSatelliteAsync(
+        string pairingCode,
+        string deviceName,
+        string? totpCode = null,
+        CancellationToken cancellationToken = default)
+    {
+        var fields = new Dictionary<string, object?>
+        {
+            ["code"] = pairingCode.Trim(),
+            ["deviceName"] = deviceName.Trim(),
+            ["deviceType"] = "satellite",
+            ["platform"] = "windows",
+        };
+        if (!string.IsNullOrWhiteSpace(totpCode))
+        {
+            fields["totpCode"] = totpCode.Trim();
+        }
+        using var content = new StringContent(JsonSerializer.Serialize(fields), Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/mobile/pair/complete", content, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var root = document.RootElement;
+        var token = root.GetProperty("token").GetString() ?? "";
+        var device = root.GetProperty("device");
+        var id = device.GetProperty("id").GetString() ?? "";
+        var name = device.GetProperty("name").GetString() ?? deviceName.Trim();
+        return new ManaSatellitePairingResult(token, id, name);
+    }
+
+    public async Task<ManaMobileDevice?> PingDeviceAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await http.GetAsync("/mobile/ping", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        var root = document.RootElement;
+        if (!root.TryGetProperty("device", out var devEl) || devEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        return new ManaMobileDevice
+        {
+            Id = devEl.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "",
+            Name = devEl.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "",
+            DeviceType = devEl.TryGetProperty("deviceType", out var typeEl) ? typeEl.GetString() : null,
+            Platform = devEl.TryGetProperty("platform", out var platEl) ? platEl.GetString() : null,
+        };
+    }
+
+    public async Task<ManaActiveVoiceState?> GetActiveVoiceAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await http.GetAsync("/satellite/active-voice", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        return ParseActiveVoice(document.RootElement);
+    }
+
+    public async Task<ManaActiveVoiceState?> ClaimActiveVoiceAsync(
+        string? deviceId = null,
+        string? deviceName = null,
+        string? source = "voice",
+        CancellationToken cancellationToken = default)
+    {
+        var fields = new Dictionary<string, object?> { ["source"] = source ?? "voice" };
+        if (!string.IsNullOrWhiteSpace(deviceId)) fields["deviceId"] = deviceId.Trim();
+        if (!string.IsNullOrWhiteSpace(deviceName)) fields["deviceName"] = deviceName.Trim();
+        using var content = new StringContent(JsonSerializer.Serialize(fields), Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/satellite/active-voice", content, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        return ParseActiveVoice(document.RootElement);
+    }
+
+    public async Task<bool> ReleaseActiveVoiceAsync(string? deviceId = null, CancellationToken cancellationToken = default)
+    {
+        var payload = string.IsNullOrWhiteSpace(deviceId) ? "{}" : JsonSerializer.Serialize(new { deviceId = deviceId.Trim() });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/satellite/active-voice/release", content, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        return document.RootElement.TryGetProperty("released", out var rel) && rel.ValueKind == JsonValueKind.True;
+    }
+
+    private static ManaActiveVoiceState? ParseActiveVoice(JsonElement root)
+    {
+        if (!root.TryGetProperty("active", out var activeEl) || activeEl.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        return new ManaActiveVoiceState(
+            activeEl.TryGetProperty("deviceId", out var idEl) ? idEl.GetString() ?? "" : "",
+            activeEl.TryGetProperty("deviceName", out var nameEl) ? nameEl.GetString() ?? "" : "",
+            activeEl.TryGetProperty("deviceType", out var typeEl) ? typeEl.GetString() ?? "satellite" : "satellite",
+            activeEl.TryGetProperty("source", out var srcEl) ? srcEl.GetString() : null,
+            activeEl.TryGetProperty("claimedAt", out var claimedEl) ? claimedEl.GetString() : null);
     }
 
     // #568: GET /admin/accounts responds with a bare JSON array (unlike
@@ -4149,6 +4264,8 @@ internal sealed class ManaMobileDevice
 {
     public string Id { get; init; } = "";
     public string Name { get; init; } = "";
+    public string? DeviceType { get; init; }
+    public string? Platform { get; init; }
     public string? CreatedAt { get; init; }
     public string? LastSeenAt { get; init; }
     public bool Revoked { get; init; }
@@ -4788,3 +4905,7 @@ internal static class BackendError
 
 // #914: group mode -- on, with whom (her id), and paused by a game.
 internal sealed record ManaGroupState(bool On, string? Partner, bool Paused);
+
+// #707: satellite pairing & active-voice ownership records.
+internal sealed record ManaSatellitePairingResult(string Token, string DeviceId, string DeviceName);
+internal sealed record ManaActiveVoiceState(string DeviceId, string DeviceName, string DeviceType, string? Source, string? ClaimedAt);

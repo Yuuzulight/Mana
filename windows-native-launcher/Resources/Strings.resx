@@ -938,6 +938,36 @@ Download and restart Mana to install the update now?</value></data>
   <data name="Settings_Connections_NoMcpServers" xml:space="preserve"><value>No MCP servers yet</value></data>
   <data name="Settings_Connections_AddonConfirmTitle" xml:space="preserve"><value>Add-on</value></data>
   <data name="Settings_Connections_AddonConfirmFormat" xml:space="preserve"><value>Turn on {0}? It's an add-on you installed, so it runs its own code with her.</value></data>
+  <data name="Settings_Connections_Satellite" xml:space="preserve"><value>Satellite mode</value></data>
+  <data name="Settings_Connections_Satellite_Desc" xml:space="preserve"><value>Connect this PC as a thin remote client to your main Mana desktop (home LAN/Tailscale or away HTTPS tunnel)</value></data>
+  <data name="Settings_Connections_Satellite_Pair" xml:space="preserve"><value>Pair with desktop…</value></data>
+  <data name="Settings_Connections_Satellite_Test" xml:space="preserve"><value>Test connection</value></data>
+  <data name="Settings_Connections_Satellite_ClaimVoice" xml:space="preserve"><value>Speak here</value></data>
+  <data name="Settings_Connections_Satellite_Disconnect" xml:space="preserve"><value>Disconnect</value></data>
+  <data name="Settings_Connections_Satellite_NotPaired" xml:space="preserve"><value>Not paired (using local backend)</value></data>
+  <data name="Settings_Connections_Satellite_PairedFormat" xml:space="preserve"><value>Paired to {0} as "{1}". Applies on next start.</value></data>
+  <data name="Settings_Connections_Satellite_Testing" xml:space="preserve"><value>Testing connection…</value></data>
+  <data name="Settings_Connections_Satellite_ConnectedFormat" xml:space="preserve"><value>Connected as {0}.</value></data>
+  <data name="Settings_Connections_Satellite_VoiceClaimedFormat" xml:space="preserve"><value>Active voice set to {0}.</value></data>
+  <data name="Settings_Connections_Satellite_Disconnected" xml:space="preserve"><value>Disconnected. Local mode applies on next start.</value></data>
+  <data name="Settings_Connections_Satellite_DisconnectConfirm" xml:space="preserve"><value>Disconnect from the remote Mana desktop and switch back to local mode on next start?</value></data>
+  <data name="Settings_Connections_Satellite_DeviceTag" xml:space="preserve"><value>Satellite</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrInvalid" xml:space="preserve"><value>Enter a valid http:// or https:// URL.</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrScheme" xml:space="preserve"><value>URL must start with http:// or https://.</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrPlaintextPublic" xml:space="preserve"><value>Away-from-home URLs must use https:// (such as a Cloudflare Tunnel) or Tailscale / home LAN.</value></data>
+  <data name="Dialog_PairSatellite_Title" xml:space="preserve"><value>Pair Satellite PC</value></data>
+  <data name="Dialog_PairSatellite_ServerUrl" xml:space="preserve"><value>Desktop URL</value></data>
+  <data name="Dialog_PairSatellite_ServerUrlPlaceholder" xml:space="preserve"><value>https://mana.example.com or http://100.64.0.5:5005</value></data>
+  <data name="Dialog_PairSatellite_DeviceName" xml:space="preserve"><value>This PC's name</value></data>
+  <data name="Dialog_PairSatellite_Code" xml:space="preserve"><value>Pairing code</value></data>
+  <data name="Dialog_PairSatellite_CodePlaceholder" xml:space="preserve"><value>6-digit code</value></data>
+  <data name="Dialog_PairSatellite_Totp" xml:space="preserve"><value>2FA code (if set)</value></data>
+  <data name="Dialog_PairSatellite_TotpPlaceholder" xml:space="preserve"><value>Optional</value></data>
+  <data name="Dialog_PairSatellite_PairButton" xml:space="preserve"><value>Pair</value></data>
+  <data name="Dialog_PairSatellite_Pairing" xml:space="preserve"><value>Pairing…</value></data>
+  <data name="Dialog_PairSatellite_ErrDeviceName" xml:space="preserve"><value>Enter a name for this PC.</value></data>
+  <data name="Dialog_PairSatellite_ErrCode" xml:space="preserve"><value>Enter the 6-digit pairing code from your desktop.</value></data>
+  <data name="Dialog_PairSatellite_ErrFailedFormat" xml:space="preserve"><value>Pairing failed: {0}</value></data>
   <data name="Settings_Models_CloudFallbackModel" xml:space="preserve"><value>Cloud fallback's model</value></data>
   <data name="Settings_Models_ItsModelName" xml:space="preserve"><value>Its model name</value></data>
   <data name="Settings_Models_EscalationFirstAccessible" xml:space="preserve"><value>Escalation's first tier</value></data>

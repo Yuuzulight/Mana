@@ -938,6 +938,36 @@ TTS: {3}{4}
   <data name="Settings_Connections_NoMcpServers" xml:space="preserve"><value>MCP サーバーはまだありません</value></data>
   <data name="Settings_Connections_AddonConfirmTitle" xml:space="preserve"><value>アドオン</value></data>
   <data name="Settings_Connections_AddonConfirmFormat" xml:space="preserve"><value>{0} を有効にしますか？ インストールしたアドオンのため、独自のコードが Mana とともに実行されます。</value></data>
+  <data name="Settings_Connections_Satellite" xml:space="preserve"><value>サテライトモード</value></data>
+  <data name="Settings_Connections_Satellite_Desc" xml:space="preserve"><value>この PC をメインの Mana デスクトップに接続する軽量リモートクライアントとして使用します（LAN / Tailscale または HTTPS トンネル）</value></data>
+  <data name="Settings_Connections_Satellite_Pair" xml:space="preserve"><value>デスクトップとペアリング…</value></data>
+  <data name="Settings_Connections_Satellite_Test" xml:space="preserve"><value>接続テスト</value></data>
+  <data name="Settings_Connections_Satellite_ClaimVoice" xml:space="preserve"><value>ここで話す</value></data>
+  <data name="Settings_Connections_Satellite_Disconnect" xml:space="preserve"><value>切断</value></data>
+  <data name="Settings_Connections_Satellite_NotPaired" xml:space="preserve"><value>未ペアリング（ローカルバックエンドを使用）</value></data>
+  <data name="Settings_Connections_Satellite_PairedFormat" xml:space="preserve"><value>{0} に "{1}" としてペアリング済み。次回起動時に適用されます。</value></data>
+  <data name="Settings_Connections_Satellite_Testing" xml:space="preserve"><value>接続をテスト中…</value></data>
+  <data name="Settings_Connections_Satellite_ConnectedFormat" xml:space="preserve"><value>{0} として接続しました。</value></data>
+  <data name="Settings_Connections_Satellite_VoiceClaimedFormat" xml:space="preserve"><value>音声出力先を {0} に設定しました。</value></data>
+  <data name="Settings_Connections_Satellite_Disconnected" xml:space="preserve"><value>切断しました。次回起動時にローカルモードに戻ります。</value></data>
+  <data name="Settings_Connections_Satellite_DisconnectConfirm" xml:space="preserve"><value>リモートの Mana デスクトップから切断し、次回起動時にローカルモードへ戻しますか？</value></data>
+  <data name="Settings_Connections_Satellite_DeviceTag" xml:space="preserve"><value>サテライト</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrInvalid" xml:space="preserve"><value>有効な http:// または https:// の URL を入力してください。</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrScheme" xml:space="preserve"><value>URL は http:// または https:// で始まる必要があります。</value></data>
+  <data name="Settings_Connections_SatelliteUrlErrPlaintextPublic" xml:space="preserve"><value>外出先からの URL は https://（Cloudflare Tunnel など）または Tailscale / 自宅 LAN を使用する必要があります。</value></data>
+  <data name="Dialog_PairSatellite_Title" xml:space="preserve"><value>サテライト PC をペアリング</value></data>
+  <data name="Dialog_PairSatellite_ServerUrl" xml:space="preserve"><value>デスクトップ URL</value></data>
+  <data name="Dialog_PairSatellite_ServerUrlPlaceholder" xml:space="preserve"><value>https://mana.example.com または http://100.64.0.5:5005</value></data>
+  <data name="Dialog_PairSatellite_DeviceName" xml:space="preserve"><value>この PC の名前</value></data>
+  <data name="Dialog_PairSatellite_Code" xml:space="preserve"><value>ペアリングコード</value></data>
+  <data name="Dialog_PairSatellite_CodePlaceholder" xml:space="preserve"><value>6桁のコード</value></data>
+  <data name="Dialog_PairSatellite_Totp" xml:space="preserve"><value>2段階認証コード（設定時）</value></data>
+  <data name="Dialog_PairSatellite_TotpPlaceholder" xml:space="preserve"><value>任意</value></data>
+  <data name="Dialog_PairSatellite_PairButton" xml:space="preserve"><value>ペアリング</value></data>
+  <data name="Dialog_PairSatellite_Pairing" xml:space="preserve"><value>ペアリング中…</value></data>
+  <data name="Dialog_PairSatellite_ErrDeviceName" xml:space="preserve"><value>この PC の名前を入力してください。</value></data>
+  <data name="Dialog_PairSatellite_ErrCode" xml:space="preserve"><value>デスクトップに表示された 6桁のペアリングコードを入力してください。</value></data>
+  <data name="Dialog_PairSatellite_ErrFailedFormat" xml:space="preserve"><value>ペアリングに失敗しました: {0}</value></data>
   <data name="Settings_Models_CloudFallbackModel" xml:space="preserve"><value>クラウドフォールバックのモデル</value></data>
   <data name="Settings_Models_ItsModelName" xml:space="preserve"><value>モデル名</value></data>
   <data name="Settings_Models_EscalationFirstAccessible" xml:space="preserve"><value>エスカレーション第1段階</value></data>

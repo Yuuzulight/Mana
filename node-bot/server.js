@@ -185,6 +185,7 @@ const { plainTextSecretKeys } = require("./load-env");
 	  getMostRecentComposition,
 	} = require("./prompt-composition-report");
 	const { MobileDeviceStore } = require("./mobile-device-store");
+	const { createActiveVoiceDevice } = require("./active-voice-device");
 	// NOTE: mobile-auth and mobile-memory-store may exist; we add device store integration here
 	const stockMarketPlugin = require("../plugins/stock-market");
 	const { createMarketDataClient } = stockMarketPlugin;
@@ -375,14 +376,35 @@ const {
 function createApp(deps = {}) {
   const app = express();
   const appEnv = deps.env || process.env;
+  const deviceStore = deps.deviceStore || new MobileDeviceStore();
+  const activeVoiceDevice =
+    deps.activeVoiceDevice ||
+    createActiveVoiceDevice({
+      onSwitch: ({ previous, current }) => {
+        const broadcast = app.locals.broadcastTrayNotification;
+        if (typeof broadcast === "function") {
+          broadcast({
+            type: "voice_interrupt",
+            title: "Voice switched",
+            text: `Active voice switched to ${current.deviceName || current.deviceId}`,
+            targetDeviceId: previous.deviceId,
+            activeVoiceDeviceId: current.deviceId,
+            previousDeviceId: previous.deviceId,
+          });
+        }
+      },
+    });
+  app.locals.deviceStore = deviceStore;
+  app.locals.activeVoiceDevice = activeVoiceDevice;
   // Issue #670: Host (DNS rebinding) + Origin (CSRF) guard, and CORS only
   // for the origins it allows -- see request-guard.js.
-  const requestGuard = createRequestGuard(appEnv);
+  const requestGuard = createRequestGuard(appEnv, { deviceStore });
+  app.locals.requestGuard = requestGuard;
   app.use(requestGuard.middleware);
   app.use(cors(requestGuard.corsOptions));
   // Default deny: every route below needs an admin key unless admin-key.js
   // lists it as public. After cors() so browsers' preflights still work.
-  app.use(requireAdminKeyByDefault(appEnv));
+  app.use(requireAdminKeyByDefault(appEnv, { deviceStore }));
   app.use(express.json({ limit: "15mb" }));
 
   // App-wide rate limit so every route (server.js, mobile-routes.js,
@@ -408,6 +430,18 @@ function createApp(deps = {}) {
   // fact recall falling back past its budget. Never waits.
   app.use(["/transcribe", "/transcribe-only", "/transcribe-partial", "/reply"], (req, res, next) => {
     if (req.method === "POST") warmMemoryModels();
+    if (
+      req.method === "POST" &&
+      req.pairedDevice &&
+      (req.path === "/transcribe" || req.path === "/transcribe-only")
+    ) {
+      activeVoiceDevice.claim({
+        deviceId: req.pairedDevice.id,
+        deviceName: req.pairedDevice.name,
+        deviceType: req.pairedDevice.deviceType || "satellite",
+        source: "transcribe",
+      });
+    }
     next();
   });
   // Voice uploads are recordings of me: each one, and whatever ffmpeg and
@@ -425,17 +459,11 @@ function createApp(deps = {}) {
   });
   	const upload = multer({ storage: multer.diskStorage({ destination: uploadDestination }) });
 
-  	  // wire mobile device store (allow override via deps for tests)
-  	  const deviceStore = deps.deviceStore || new MobileDeviceStore();
-
-  	  // register existing routes with deviceStore available in deps
-  	  registerRoutes(app, upload, { ...deps, env: appEnv, deviceStore });
+  	  // register existing routes with deviceStore and activeVoiceDevice available in deps
+  	  registerRoutes(app, upload, { ...deps, env: appEnv, deviceStore, activeVoiceDevice });
 
 	  // serve small admin UI
 	  app.use('/admin/mobile-devices', express.static(path.join(__dirname, 'admin')));
-
-	  // register mobile routes on the app
-	  registerMobileRoutes(app, { deviceStore });
 
 	  return app;
 }
@@ -4350,7 +4378,11 @@ function registerRoutes(app, upload, deps = {}) {
         ),
       }),
     mobileMemoryStore,
-    deviceStore: deps.deviceStore,
+    deviceStore: deps.deviceStore || app.locals.deviceStore,
+    activeVoiceDevice: deps.activeVoiceDevice || app.locals.activeVoiceDevice,
+    trayServer: deps.trayServer,
+    captionServer: deps.captionServer,
+    onDeviceInvalidated: deps.onDeviceInvalidated,
     buildAssistantReply: deps.buildAssistantReply || buildAssistantReply,
     synthesizeReply: deps.synthesizeReply || synthesizeReply,
     runWhisper: deps.runWhisper || runWhisper,
@@ -4584,13 +4616,15 @@ async function startServer() {
   const http = require("http");
   const server = http.createServer(app);
   // Issue #670: WebSocket upgrades skip express, so each ws server checks
-  // Host/Origin itself.
-  const requestGuard = createRequestGuard();
+  // Host/Origin itself. Reuse app's requestGuard so paired devices work on WS too.
+  const requestGuard = app.locals.requestGuard || createRequestGuard(process.env, { deviceStore: app.locals.deviceStore });
+  const getTargetDeviceId = () => app.locals.activeVoiceDevice?.getTargetDeviceId() || null;
 
   // attach caption websocket server
   try {
     const captionServer = require("./caption-server");
-    captionServer.registerCaptionServer(server, { path: "/ws/captions", requestGuard });
+    captionServer.registerCaptionServer(server, { path: "/ws/captions", requestGuard, getTargetDeviceId });
+    app.locals.captionServer = captionServer;
   } catch (e) {
     console.warn("Failed to register caption server:", e?.message || e);
   }
@@ -4601,8 +4635,10 @@ async function startServer() {
     trayServer.registerTrayServer(server, {
       path: "/ws/tray",
       requestGuard,
+      getTargetDeviceId,
       greeting: () => characterEvent(characterStore.active()),
     });
+    app.locals.trayServer = trayServer;
     // make broadcast available via app locals for other modules
     app.locals.broadcastTrayNotification = trayServer.broadcastTrayNotification;
     try {
