@@ -19,6 +19,8 @@ back, the same shape as [Qwen3-TTS](qwen3_tts.md).
 | Start (load + warm-up) | ~60 s | ~100 s |
 | VRAM | ~+4.0 GB resident, ~5.1 GB at load | |
 
+For cross-provider `fast_tts` architecture, shared modules, and unified head-to-head benchmarking (CosyVoice3 vs Qwen3-TTS vs Fish Speech S1-mini), see [fast_tts.md](fast_tts.md).
+
 Qwen3-TTS is faster (0.7-0.9 s for a short sentence, ~2.7 GB), so keep it as the
 other choice.
 

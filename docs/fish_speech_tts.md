@@ -56,6 +56,16 @@ Important notes
   batch-style, not a live conversational voice, and keep Kokoro as the
   default fast provider for actual voice interaction -- but a short reply
   after warmup is now closer to a second than minutes.
+  - **Universal `fast_tts` opt-in (`FISH_TTS_FAST_BACKEND=fast_tts`)**: skips
+    `--compile` and wraps `decode_one_token_ar` via `tools/fast_tts/fish.py`
+    (`StaticStepGraph`, see [fast_tts.md](fast_tts.md)). `--compile` remains
+    the default (`auto`/`compile`); head-to-head RTX 5080 metrics are:
+
+  | Metric (RTX 5080) | Fish S1-mini (`--compile`, measured) | Fish S1-mini (`fast_tts` opt-in) |
+  |---|---|---|
+  | Steady-state RTF | ~0.22–0.42 | *pending idle-GPU `bench_fast_tts.py` run* |
+  | Cold / warm compile or graph capture | 150–255 s cold / ~12 s warm cache | *pending idle-GPU `bench_fast_tts.py` run* |
+  | VRAM resident | ~+4.9–5.1 GB | *pending idle-GPU `bench_fast_tts.py` run* |
 - **VRAM headroom is thin.** With the model loaded and idle, an 8GB card
   has only a few hundred MB free. This has been reliable for the verified
   Mitsuki reference clip below, but see the known issue further down.

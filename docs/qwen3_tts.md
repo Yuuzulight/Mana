@@ -10,14 +10,16 @@ and plays the WAV that comes back. See #891.
 
 ## Numbers (RTX 5080, measured 2026-09-30)
 
-| | Qwen3-TTS 0.6B | Fish S1-mini |
-|---|---|---|
-| Start (load + CUDA graphs) | ~12 s | ~58 s |
-| VRAM resident | ~+2.7 GB | +5.1 GB |
-| VRAM peak while speaking | 3.3–3.9 GB | |
-| Host RAM (working set) once ready | ~0.12 GB (~2.5 GB while starting) | |
-| Short sentence | 0.7–0.9 s | |
-| Streaming first audio (not used yet) | 0.2–0.3 s | |
+| | Qwen3-TTS 0.6B (`faster_qwen3_tts`) | Qwen3-TTS (`fast_tts` opt-in) | Fish S1-mini (`--compile`) |
+|---|---|---|---:|
+| Start (load + CUDA graphs) | ~12 s | *pending idle-GPU `bench_fast_tts.py` run* | ~58 s |
+| VRAM resident | ~+2.7 GB | *pending idle-GPU `bench_fast_tts.py` run* | +5.1 GB |
+| VRAM peak while speaking | 3.3–3.9 GB | *pending idle-GPU `bench_fast_tts.py` run* | |
+| Host RAM (working set) once ready | ~0.12 GB (~2.5 GB while starting) | *pending idle-GPU `bench_fast_tts.py` run* | |
+| Short sentence | 0.7–0.9 s | *pending idle-GPU `bench_fast_tts.py` run* | |
+| Streaming first audio (not used yet) | 0.2–0.3 s | *pending idle-GPU `bench_fast_tts.py` run* | |
+
+See [fast_tts.md](fast_tts.md) for the universal `fast_tts` adapter (`QWEN3_TTS_FAST_BACKEND=fast_tts`, default `faster_qwen3_tts` reported in `GET /health`'s `fast_backend`) and the unified `tools/benchmarks/bench_fast_tts.py` harness.
 
 Host RAM, measured on 2026-09-30 with FFXIV running (#904): the process
 reaches a ~2.5 GB working set while loading. Most of that is CUDA/cuDNN DLL

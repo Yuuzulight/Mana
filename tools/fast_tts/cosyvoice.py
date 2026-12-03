@@ -1,5 +1,5 @@
-# #1454: CosyVoice2 / Fun-CosyVoice3 on the fast runtime. After AutoModel(...): enable(model). CosyVoice's own files
-# stay as they are (tools/cosyvoice/CosyVoice).
+# #1454 / #1474: CosyVoice2 / Fun-CosyVoice3 on the fast runtime. After AutoModel(...): enable(model). CosyVoice's own
+# files stay as they are (tools/cosyvoice/CosyVoice).
 #
 # - Speech tokens: its Qwen2 LM through GraphDecoder (bf16, fixed-size cache, a CUDA graph a step) and CpuSampler
 #   with its own sampling settings (ras_sampling's top_p, top_k, win_size, tau_r).
@@ -8,10 +8,15 @@
 # - First chunk: it waited for the reference clip's speech tokens to be padded up to a whole chunk (Mana's 9 s clip:
 #   22 tokens, about 0.4 s) before any audio. The flow's prompt is trimmed from its start to whole chunks instead.
 # - Flow: its estimator runs as CUDA graphs, one a shape (flow_graph.py); flow_graphs=False keeps it eager.
-import functools, time, types
+import functools
+import time
+import types
+
 import torch
+
 from .decoder import GraphDecoder, generate
 from .sampling import CpuSampler
+from .streaming import align_chunk_prefix, bounded_sleep
 
 
 def align_prompt(kwargs, hop):
@@ -20,11 +25,10 @@ def align_prompt(kwargs, hop):
     tok, feat = kwargs.get("flow_prompt_speech_token"), kwargs.get("prompt_speech_feat")
     if tok is None or feat is None:
         return kwargs
-    n = tok.shape[1]
-    cut = n % hop
-    if not cut or n - cut < hop or feat.shape[1] != 2 * n:
+    aligned_tok, aligned_feat = align_chunk_prefix(tok, feat, hop, feature_ratio=2)
+    if aligned_tok is tok and aligned_feat is feat:
         return kwargs
-    return dict(kwargs, flow_prompt_speech_token=tok[:, cut:], prompt_speech_feat=feat[:, 2 * cut:])
+    return dict(kwargs, flow_prompt_speech_token=aligned_tok, prompt_speech_feat=aligned_feat)
 
 
 def enable(model, max_cache_len=4096, dtype=torch.bfloat16, seed=None, flow_graphs=True):
@@ -49,7 +53,7 @@ def enable(model, max_cache_len=4096, dtype=torch.bfloat16, seed=None, flow_grap
     if flow_graphs:
         from . import flow_graph
         flow_graph.enable(model.model.flow)
-    cosy_model.time = types.SimpleNamespace(sleep=lambda s: time.sleep(min(s, 0.005)), time=time.time)
+    cosy_model.time = types.SimpleNamespace(sleep=lambda s: bounded_sleep(s, max_sleep=0.005), time=time.time)
     inner = model.model
     hop = getattr(inner, "token_hop_len", None)
     if hop is not None:
