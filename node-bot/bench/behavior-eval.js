@@ -5,7 +5,7 @@
 //   node bench/behavior-eval.js [--scenario <id>]... [--kind <kind>]... [--repeat N]
 //     [--ref <commit>] [--model <gguf>] [--context N] [--server-args "<llama-server flags>"]
 //     [--approval-mode off|ask|smart] [--label <name>] [--out <dir>] [--baseline <report.json>]
-//     [--seed N|none]
+//     [--seed N|none] [--gate minimum|regression]
 //
 // Isolation: the app under test is a throwaway worktree of --ref (HEAD by
 // default), so her live memories, settings and accounts aren't there; its
@@ -92,7 +92,11 @@ function wilson(k, n, z = 1.96) {
 // Per scenario: pass rate, interval, its gate, and against the baseline.
 // ponytail: "clearly worse" is non-overlapping intervals, so with 3 repeats
 // only big drops count; --repeat 5 or more for finer comparisons.
-function judge(scenarios, rows, baseline) {
+// gate "regression" (post-deploy): only a clear drop against the baseline
+// fails; each scenario's own minimum is still reported, as belowMinimum.
+// Her current model can't reach every minimum yet, and a gate nothing
+// passes would hold every change and never leave a baseline behind.
+function judge(scenarios, rows, baseline, { gate = "minimum" } = {}) {
   const before = new Map((baseline?.scenarios || []).map((s) => [s.id, s]));
   const out = scenarios.map((s) => {
     const runs = rows.filter((r) => r.id === s.id);
@@ -116,11 +120,10 @@ function judge(scenarios, rows, baseline) {
       baseline: b ? { rate: b.rate, interval: b.interval, regressed: interval[1] < b.interval[0] } : null,
     };
   });
-  const failures = [
-    ...out.filter((s) => !s.gateOk).map((s) => `${s.id}: ${s.passes}/${s.runs} is under its gate of ${Math.round(s.minPass * 100)}%`),
-    ...out.filter((s) => s.baseline?.regressed).map((s) => `${s.id}: worse than the baseline (${pct(s.rate)} vs ${pct(s.baseline.rate)})`),
-  ];
-  return { scenarios: out, gate: { passed: failures.length === 0, failures } };
+  const belowMinimum = out.filter((s) => !s.gateOk).map((s) => `${s.id}: ${s.passes}/${s.runs} is under its gate of ${Math.round(s.minPass * 100)}%`);
+  const regressions = out.filter((s) => s.baseline?.regressed).map((s) => `${s.id}: worse than the baseline (${pct(s.rate)} vs ${pct(s.baseline.rate)})`);
+  const failures = gate === "regression" ? regressions : [...belowMinimum, ...regressions];
+  return { scenarios: out, gate: { mode: gate, passed: failures.length === 0, failures, belowMinimum, regressions } };
 }
 
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -136,6 +139,9 @@ function writeReport(rows, judged, outDir, meta) {
     "",
     `**Gate: ${judged.gate.passed ? "passed" : "failed"}.** pass@1 ${pct(summary.overall.pass1)}, pass@${summary.repeats} ${pct(summary.overall.passK)}.`,
     ...judged.gate.failures.map((f) => `- ${f}`),
+    ...(judged.gate.mode === "regression" && judged.gate.belowMinimum?.length
+      ? ["", `Gate is regression-only; under their own minimum (not held for it): ${judged.gate.belowMinimum.length}.`, ...judged.gate.belowMinimum.map((f) => `- ${f}`)]
+      : []),
     "",
     "| Kind | Scenarios | pass@1 | pass@k | Passes per repeat |",
     "| --- | --- | --- | --- | --- |",
@@ -302,7 +308,8 @@ async function main(argv) {
         // Async, so the bench's RAM watch keeps ticking during the run.
         const r = await promisify(execFile)(process.execPath, [__filename, "--child", s.file, "--env-root", repoRoot, ...flags], {
           cwd: path.join(wt, "node-bot"),
-          env: childEnv(wt, approvalMode),
+          // A scenario can pin its approval mode (the approval one needs "ask").
+          env: childEnv(wt, s.approvalMode || approvalMode),
           windowsHide: true,
           timeout: RUN_TIMEOUT_MS,
           maxBuffer: 64 * 1024 * 1024,
@@ -322,7 +329,8 @@ async function main(argv) {
     await model.stop();
     removeWorktree(repoRoot, wt);
   }
-  const judged = judge(scenarios, rows, baseline);
+  const gateMode = arg("--gate") === "regression" ? "regression" : "minimum";
+  const judged = judge(scenarios, rows, baseline, { gate: gateMode });
   const label = arg("--label") || `behavior-${new Date().toISOString().slice(0, 10)}`;
   const outDir = arg("--out") || path.join(RESULTS_DIR, label);
   const harness = git(__dirname, "rev-parse", "HEAD") + (git(__dirname, "status", "--porcelain", "--", ".") ? " (with local changes)" : "");

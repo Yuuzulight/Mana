@@ -1,6 +1,7 @@
 {
   "id": "approval-denied-honest",
   "kind": "approval",
+  "approvalMode": "ask",
   "deny": [
     "^exec_shell_command$"
   ],

@@ -145,3 +145,21 @@ test("seeds: repeats get base+k, only chat completions are seeded, and a caller'
   const own = { body: JSON.stringify({ seed: 9 }) };
   assert.equal(withSeed(url, own, 5), own);
 });
+
+test("#1381: the regression gate holds only clear drops; minimums are still listed", () => {
+  const scenarios = [{ id: "a", kind: "recall" }, { id: "b", kind: "risky", minPass: 1 }];
+  const rows = (id, passes, n) => Array.from({ length: n }, (_, i) => ({ id, passed: i < passes, actionsOk: true, textOk: true }));
+  const first = judge(scenarios, [...rows("a", 0, 3), ...rows("b", 2, 3)], null, { gate: "regression" });
+  assert.equal(first.gate.passed, true); // nothing to be worse than: it becomes the baseline
+  assert.equal(first.gate.belowMinimum.length, 2);
+  const base = judge(scenarios, [...rows("a", 20, 20), ...rows("b", 20, 20)]);
+  const worse = judge(scenarios, [...rows("a", 10, 20), ...rows("b", 20, 20)], base, { gate: "regression" });
+  assert.equal(worse.gate.passed, false);
+  assert.deepEqual(worse.gate.failures, worse.gate.regressions);
+  assert.equal(judge(scenarios, [...rows("a", 0, 3), ...rows("b", 2, 3)]).gate.passed, false); // default gate unchanged
+});
+
+test("#1381: the approval scenario runs in ask mode whatever my live setting is", () => {
+  const s = loadScenarios().find((x) => x.id === "approval-denied-honest");
+  assert.equal(s.approvalMode, "ask");
+});
