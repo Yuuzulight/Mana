@@ -39,7 +39,7 @@ internal sealed class FirstRunWizardForm : Form
         this.onAvatarImported = onAvatarImported;
         this.settingsPath = settingsPath;
 
-        Text = "Mana Setup Wizard";
+        Text = UiLocalization.Get("Dialog_Wizard_Title");
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(680, 560);
         Size = new Size(760, 650);
@@ -65,7 +65,7 @@ internal sealed class FirstRunWizardForm : Form
         };
         var title = new Label
         {
-            Text = "Welcome to Mana — Setup Checklist",
+            Text = UiLocalization.Get("Dialog_Wizard_Heading"),
             Font = new Font("Segoe UI Semibold", 13.5F),
             ForeColor = DarkTheme.Text,
             AutoSize = true,
@@ -73,7 +73,7 @@ internal sealed class FirstRunWizardForm : Form
         };
         var subtitle = new Label
         {
-            Text = "Everything below stays local on your PC. You can also drag and drop a Live2D avatar .zip or Cubism SDK .zip/.dll anywhere onto this window.",
+            Text = UiLocalization.Get("Dialog_Wizard_Subtitle"),
             Font = new Font("Segoe UI", 9.25F),
             ForeColor = DarkTheme.Muted,
             AutoSize = true,
@@ -112,21 +112,21 @@ internal sealed class FirstRunWizardForm : Form
             BackColor = DarkTheme.Background,
         };
 
-        dismissCheckBox.Text = "Don't show automatically on startup";
+        dismissCheckBox.Text = UiLocalization.Get("Dialog_Wizard_Dismiss");
         dismissCheckBox.ForeColor = DarkTheme.Muted;
         dismissCheckBox.AutoSize = true;
         dismissCheckBox.Checked = ManaSettingsStore.Load(settingsPath).FirstRunWizardDismissed;
         dismissCheckBox.Dock = DockStyle.Left;
         dismissCheckBox.CheckedChanged += (_, _) => PersistDismissPreference();
 
-        finishButton.Text = "Finish";
+        finishButton.Text = UiLocalization.Get("Dialog_Wizard_Finish");
         finishButton.Width = 104;
         finishButton.Height = 32;
         finishButton.Dock = DockStyle.Right;
         DarkTheme.ApplyButton(finishButton);
         finishButton.Click += (_, _) => Close();
 
-        recheckButton.Text = "Recheck";
+        recheckButton.Text = UiLocalization.Get("Dialog_Wizard_Recheck");
         recheckButton.Width = 104;
         recheckButton.Height = 32;
         recheckButton.Dock = DockStyle.Right;
@@ -153,64 +153,64 @@ internal sealed class FirstRunWizardForm : Form
 
     private Panel BuildAiAndVoiceCard()
     {
-        var scanButton = CreateActionButton("Scan PC for GGUF Models");
+        var scanButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_ScanGguf"));
         scanButton.Click += async (_, _) => await ScanForGgufAsync(scanButton);
 
-        var pickModelButton = CreateActionButton("Choose GGUF File...");
+        var pickModelButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_ChooseGguf"));
         pickModelButton.Click += async (_, _) => await ChooseGgufFileAsync();
 
-        var openModelsDirButton = CreateActionButton("Open Models Folder");
+        var openModelsDirButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_OpenModelsFolder"));
         openModelsDirButton.Click += (_, _) => OpenFolder(ManaPaths.UserModelsDirectory(rootDirectory));
 
-        modelStatusLabel.Text = "Local LLM: Checking...";
-        voiceStatusLabel.Text = "Voice (Whisper / TTS): Checking...";
+        modelStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_LlmChecking");
+        voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceChecking");
 
         return BuildCard(
-            "1. Local AI & Voice",
+            UiLocalization.Get("Dialog_Wizard_Card1"),
             [modelStatusLabel, voiceStatusLabel],
             [scanButton, pickModelButton, openModelsDirButton]);
     }
 
     private Panel BuildCubismCoreCard()
     {
-        var openLive2dButton = CreateActionButton("Open Live2D SDK Page");
+        var openLive2dButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_OpenLive2d"));
         openLive2dButton.Click += (_, _) => OpenUrl(Live2DZipImporter.Live2DCubismNativeUrl);
 
-        var importCoreButton = CreateActionButton("Import Cubism SDK ZIP / DLL...");
+        var importCoreButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_ImportCubism"));
         importCoreButton.Click += (_, _) => PromptImportCubismCore();
 
         var note = new Label
         {
-            Text = "Live2D Cubism Core is proprietary (downloaded after accepting Live2D's terms). Without it, Mana uses her PNG avatar fallback.",
+            Text = UiLocalization.Get("Dialog_Wizard_CubismNote"),
             ForeColor = DarkTheme.Muted,
             AutoSize = true,
             MaximumSize = new Size(650, 0),
         };
 
         return BuildCard(
-            "2. Live2D Runtime (Cubism Core Native)",
+            UiLocalization.Get("Dialog_Wizard_Card2"),
             [cubismStatusLabel, note],
             [openLive2dButton, importCoreButton]);
     }
 
     private Panel BuildAvatarImportCard()
     {
-        var openCreatorButton = CreateActionButton("Open Creator Page (神宫凉子)");
+        var openCreatorButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_OpenCreator"));
         openCreatorButton.Click += (_, _) => OpenUrl(Live2DZipImporter.DeepSeekChanPageUrl);
 
-        var importAvatarButton = CreateActionButton("Import Live2D Avatar ZIP...");
+        var importAvatarButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_ImportAvatar"));
         importAvatarButton.Click += (_, _) => PromptImportAvatarZip();
 
         var attribution = new Label
         {
-            Text = "DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download the free ZIP from the creator's official page, then import it below.",
+            Text = UiLocalization.Get("Dialog_Wizard_AvatarAttribution"),
             ForeColor = DarkTheme.Muted,
             AutoSize = true,
             MaximumSize = new Size(650, 0),
         };
 
         return BuildCard(
-            "3. Desktop Avatar (Guided DeepSeek-chan Import)",
+            UiLocalization.Get("Dialog_Wizard_Card3"),
             [avatarStatusLabel, attribution],
             [openCreatorButton, importAvatarButton]);
     }
@@ -302,29 +302,29 @@ internal sealed class FirstRunWizardForm : Form
                     : models.Profiles.Values.FirstOrDefault(x => x.Available);
                 if (!string.IsNullOrWhiteSpace(models.SelectedModelPath) && File.Exists(models.SelectedModelPath))
                 {
-                    modelStatusLabel.Text = $"Local LLM: Ready ({Path.GetFileName(models.SelectedModelPath)})";
+                    modelStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_LlmReadyFormat", Path.GetFileName(models.SelectedModelPath));
                     modelStatusLabel.ForeColor = DarkTheme.Green;
                 }
                 else if (activeProfile?.Available == true)
                 {
-                    modelStatusLabel.Text = $"Local LLM: Ready ({activeProfile.Label ?? activeProfile.Key})";
+                    modelStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_LlmReadyFormat", activeProfile.Label ?? activeProfile.Key);
                     modelStatusLabel.ForeColor = DarkTheme.Green;
                 }
                 else if (models.BrainType != "local" && !string.IsNullOrWhiteSpace(models.BrainModel))
                 {
-                    modelStatusLabel.Text = $"AI Brain: Ready ({models.BrainModel})";
+                    modelStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_AiBrainReadyFormat", models.BrainModel);
                     modelStatusLabel.ForeColor = DarkTheme.Green;
                 }
                 else
                 {
                     var rec = string.IsNullOrWhiteSpace(models.RecommendedProfile) ? "standard" : models.RecommendedProfile;
-                    modelStatusLabel.Text = $"Local LLM: No GGUF configured yet (recommended tier: {rec})";
+                    modelStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_LlmNoGgufFormat", rec);
                     modelStatusLabel.ForeColor = DarkTheme.Warn;
                 }
             }
             catch
             {
-                modelStatusLabel.Text = "Local LLM: Backend offline — start Mana backend or click Recheck";
+                modelStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_LlmOffline");
                 modelStatusLabel.ForeColor = DarkTheme.Warn;
             }
 
@@ -335,14 +335,14 @@ internal sealed class FirstRunWizardForm : Form
                 var tts = doctor.Checks.FirstOrDefault(c => c.Id.Contains("tts", StringComparison.OrdinalIgnoreCase)
                     || c.Id.Contains("qwen3", StringComparison.OrdinalIgnoreCase)
                     || c.Id.Contains("kokoro", StringComparison.OrdinalIgnoreCase));
-                var whisperState = whisper is null ? "Unknown" : whisper.Status;
-                var ttsState = tts is null ? "Unknown" : tts.Status;
-                voiceStatusLabel.Text = $"Voice: Whisper = {whisperState}, TTS = {ttsState}";
+                var whisperState = whisper is null ? UiLocalization.Get("Common_Unknown") : whisper.Status;
+                var ttsState = tts is null ? UiLocalization.Get("Common_Unknown") : tts.Status;
+                voiceStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_VoiceStatusFormat", whisperState, ttsState);
                 voiceStatusLabel.ForeColor = whisper?.Status == "pass" ? DarkTheme.Green : DarkTheme.Warn;
             }
             catch
             {
-                voiceStatusLabel.Text = "Voice: Unavailable until backend answers";
+                voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceUnavailable");
                 voiceStatusLabel.ForeColor = DarkTheme.Muted;
             }
         }
@@ -356,20 +356,20 @@ internal sealed class FirstRunWizardForm : Form
     {
         bool coreAvailable = CubismCoreLibrary.IsAvailable(rootDirectory);
         cubismStatusLabel.Text = coreAvailable
-            ? "Cubism Core Native: Installed and ready"
-            : "Cubism Core Native: Not installed yet (using PNG fallback)";
+            ? UiLocalization.Get("Dialog_Wizard_CubismReady")
+            : UiLocalization.Get("Dialog_Wizard_CubismMissing");
         cubismStatusLabel.ForeColor = coreAvailable ? DarkTheme.Green : DarkTheme.Warn;
 
         var model3 = CubismModelLocator.FindForApp(rootDirectory, Environment.GetEnvironmentVariable(CubismModelLocator.EnvVar));
         if (model3 is not null)
         {
             var folder = Path.GetFileName(Path.GetDirectoryName(model3) ?? "");
-            avatarStatusLabel.Text = $"Live2D Model: Found ({folder} / {Path.GetFileName(model3)})";
+            avatarStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_AvatarFoundFormat", folder, Path.GetFileName(model3));
             avatarStatusLabel.ForeColor = coreAvailable ? DarkTheme.Green : DarkTheme.Warn;
         }
         else
         {
-            avatarStatusLabel.Text = "Live2D Model: None imported yet (using built-in PNG avatar fallback)";
+            avatarStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_AvatarNone");
             avatarStatusLabel.ForeColor = DarkTheme.Muted;
         }
     }
@@ -377,23 +377,23 @@ internal sealed class FirstRunWizardForm : Form
     private async Task ScanForGgufAsync(Button button)
     {
         button.Enabled = false;
-        dropFeedbackLabel.Text = "Scanning PC for .gguf model files...";
+        dropFeedbackLabel.Text = UiLocalization.Get("Dialog_Wizard_ScanningGguf");
         try
         {
             var scan = await backendClient.ScanForModelsAsync();
             var best = scan.Files.FirstOrDefault(f => f.Fit == "fits") ?? scan.Files.FirstOrDefault();
             if (best is null)
             {
-                dropFeedbackLabel.Text = "No .gguf files found automatically. Use 'Choose GGUF File...' or drop one into the Models folder.";
+                dropFeedbackLabel.Text = UiLocalization.Get("Dialog_Wizard_NoGgufFound");
                 return;
             }
             await backendClient.SetModelPathAsync(best.Path);
-            dropFeedbackLabel.Text = $"Selected model: {best.Name}";
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_SelectedModelFormat", best.Name);
             await RefreshStatusAsync();
         }
         catch (Exception ex)
         {
-            dropFeedbackLabel.Text = $"Model scan failed: {ex.Message}";
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_ScanFailedFormat", ex.Message);
         }
         finally
         {
@@ -405,7 +405,7 @@ internal sealed class FirstRunWizardForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Select a local GGUF model",
+            Title = UiLocalization.Get("Dialog_Wizard_SelectGgufTitle"),
             Filter = "GGUF Models (*.gguf)|*.gguf|All Files (*.*)|*.*",
         };
         if (dialog.ShowDialog(this) != DialogResult.OK)
@@ -415,12 +415,12 @@ internal sealed class FirstRunWizardForm : Form
         try
         {
             await backendClient.SetModelPathAsync(dialog.FileName);
-            dropFeedbackLabel.Text = $"Model set to {Path.GetFileName(dialog.FileName)}.";
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_ModelSetFormat", Path.GetFileName(dialog.FileName));
             await RefreshStatusAsync();
         }
         catch (Exception ex)
         {
-            dropFeedbackLabel.Text = $"Could not set model path: {ex.Message}";
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_CouldNotSetModelFormat", ex.Message);
         }
     }
 
@@ -428,7 +428,7 @@ internal sealed class FirstRunWizardForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Select Live2D Cubism SDK ZIP or Live2DCubismCore.dll",
+            Title = UiLocalization.Get("Dialog_Wizard_SelectCubismTitle"),
             Filter = "Cubism SDK ZIP or DLL (*.zip;*.dll)|*.zip;*.dll|All Files (*.*)|*.*",
         };
         if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -441,7 +441,7 @@ internal sealed class FirstRunWizardForm : Form
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Select a Live2D Avatar ZIP (e.g. DeepSeek-chan)",
+            Title = UiLocalization.Get("Dialog_Wizard_SelectAvatarTitle"),
             Filter = "ZIP Archives (*.zip)|*.zip|All Files (*.*)|*.*",
         };
         if (dialog.ShowDialog(this) == DialogResult.OK)
@@ -454,8 +454,8 @@ internal sealed class FirstRunWizardForm : Form
     {
         var result = Live2DZipImporter.ImportCubismCore(path, ManaPaths.UserCubismCorePath());
         dropFeedbackLabel.Text = result.Success
-            ? $"Imported Live2DCubismCore.dll to {result.DllPath}"
-            : $"Cubism import failed: {result.Error}";
+            ? UiLocalization.Format("Dialog_Wizard_ImportedCubismFormat", result.DllPath!)
+            : UiLocalization.Format("Dialog_Wizard_CubismFailedFormat", result.Error ?? "");
         RefreshLocalAssetLabels();
         if (result.Success && CubismModelLocator.FindForApp(rootDirectory, null) is { } model)
         {
@@ -468,12 +468,12 @@ internal sealed class FirstRunWizardForm : Form
         var result = Live2DZipImporter.ImportAvatarZip(path, ManaPaths.UserAvatarsDirectory());
         if (!result.Success || result.Model3JsonPath is null)
         {
-            dropFeedbackLabel.Text = $"Avatar import failed: {result.Error}";
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_AvatarFailedFormat", result.Error ?? "");
             return;
         }
         dropFeedbackLabel.Text = result.PresetWritten
-            ? $"Imported '{result.AvatarName}' with Mana expressions preset!"
-            : $"Imported Live2D avatar '{result.AvatarName}'.";
+            ? UiLocalization.Format("Dialog_Wizard_ImportedAvatarPresetFormat", result.AvatarName!)
+            : UiLocalization.Format("Dialog_Wizard_ImportedAvatarFormat", result.AvatarName!);
         RefreshLocalAssetLabels();
         onAvatarImported?.Invoke(result.Model3JsonPath);
     }
@@ -506,8 +506,8 @@ internal sealed class FirstRunWizardForm : Form
                 if (avatarResult.Success && avatarResult.Model3JsonPath is not null)
                 {
                     dropFeedbackLabel.Text = avatarResult.PresetWritten
-                        ? $"Imported '{avatarResult.AvatarName}' with Mana expressions preset!"
-                        : $"Imported Live2D avatar '{avatarResult.AvatarName}'.";
+                        ? UiLocalization.Format("Dialog_Wizard_ImportedAvatarPresetFormat", avatarResult.AvatarName!)
+                        : UiLocalization.Format("Dialog_Wizard_ImportedAvatarFormat", avatarResult.AvatarName!);
                     RefreshLocalAssetLabels();
                     onAvatarImported?.Invoke(avatarResult.Model3JsonPath);
                 }

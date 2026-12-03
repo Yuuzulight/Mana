@@ -109,11 +109,12 @@ internal sealed partial class SessionListForm : Form
     // renamed or deleted (with Retry), or "No chats match" for a search.
     private readonly Panel listStatus = new() { Dock = DockStyle.Top, Height = 26, Visible = false, BackColor = Color.Transparent };
     private readonly Label listStatusLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = DarkTheme.Muted, AutoEllipsis = true };
-    private readonly Button listRetryButton = new() { Text = "Retry", Dock = DockStyle.Right, Width = 56 };
+    private readonly Button listRetryButton = new() { Text = UiLocalization.Get("Common_Retry"), Dock = DockStyle.Right, Width = 56 };
     private string? listError;
     private Func<Task>? listRetry;
     private int? pendingEditTurnIndex;
     private TextBox? messageInputBox;
+    private readonly List<Action> onLanguageChanged = new();
 
     public SessionListForm(ManaBackendClient backendClient, VoiceLoop voiceLoop, ChatView chatLog, AvatarOverlayForm avatarOverlay, BackendLogBuffer backendLog, ArtifactViewerForm artifacts)
     {
@@ -178,7 +179,7 @@ internal sealed partial class SessionListForm : Form
         };
         messageBoxFont = new Font("Segoe UI", 10.5F);
 
-        Text = "Mana";
+        Text = UiLocalization.Get("Chat_WindowTitle");
         AutoScaleMode = AutoScaleMode.Dpi;
         Width = 900;
         Height = 600;
@@ -186,8 +187,8 @@ internal sealed partial class SessionListForm : Form
         DarkTheme.ApplyForm(this);
 
         // The mockups' New chat: an accent pill, a plus and the words centred.
-        newChatButton.Text = "New chat";
-        newChatButton.AccessibleName = "New chat";
+        newChatButton.Text = UiLocalization.Get("Chat_NewChat");
+        newChatButton.AccessibleName = UiLocalization.Get("Chat_NewChat");
         newChatButton.Dock = DockStyle.Top;
         newChatButton.Height = 34;
         newChatButton.Click += async (_, _) => await StartNewChatAsync();
@@ -198,8 +199,8 @@ internal sealed partial class SessionListForm : Form
         newChatButton.Paint += (_, e) => PaintPillButton(e.Graphics, newChatButton);
 
         searchBox.Dock = DockStyle.Top;
-        searchBox.PlaceholderText = "Search chats";
-        searchBox.AccessibleName = "Search chats";
+        searchBox.PlaceholderText = UiLocalization.Get("Chat_SearchChats");
+        searchBox.AccessibleName = UiLocalization.Get("Chat_SearchChats");
         searchBox.BackColor = DarkTheme.IsLight ? Color.White : DarkTheme.Panel2;
         searchBox.ForeColor = DarkTheme.Text;
         searchBox.TextChanged += async (_, _) =>
@@ -240,21 +241,34 @@ internal sealed partial class SessionListForm : Form
 
         var contextMenu = new ContextMenuStrip();
         AddMoveToProjectMenu(contextMenu);
-        contextMenu.Items.Add("Switch to session", null, (_, _) => SwitchToSelected());
-        var pinItem = contextMenu.Items.Add("Pin", null, (_, _) => TogglePinSelected());
-        contextMenu.Opening += (_, _) => pinItem.Text = list.SelectedItems.Count > 0 && pinnedChats.Contains((string)list.SelectedItems[0].Tag!) ? "Unpin" : "Pin";
-        contextMenu.Items.Add("Rename", null, (_, _) =>
+        var switchItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_SwitchToSession"), null, (_, _) => SwitchToSelected());
+        var pinItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_Pin"), null, (_, _) => TogglePinSelected());
+        var renameItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_Rename"), null, (_, _) =>
         {
             if (list.SelectedItems.Count > 0)
             {
                 list.SelectedItems[0].BeginEdit();
             }
         });
-        contextMenu.Items.Add("Set goal...", null, async (_, _) => await SetGoalForSelectedAsync());
-        contextMenu.Items.Add("Delete...", null, async (_, _) => await DeleteSelectedAsync());
-        contextMenu.Items.Add("Export...", null, async (_, _) => await ExportSelectedAsync());
-        contextMenu.Items.Add("Copy as Markdown", null, async (_, _) => await CopySelectedAsMarkdownAsync());
-        contextMenu.Items.Add("Open memory...", null, async (_, _) => await OpenMemoryForSelectedAsync());
+        var setGoalItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_SetGoal"), null, async (_, _) => await SetGoalForSelectedAsync());
+        var deleteItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_Delete"), null, async (_, _) => await DeleteSelectedAsync());
+        var exportItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_Export"), null, async (_, _) => await ExportSelectedAsync());
+        var copyMdItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_CopyMarkdown"), null, async (_, _) => await CopySelectedAsMarkdownAsync());
+        var openMemoryItem = contextMenu.Items.Add(UiLocalization.Get("Chat_ContextMenu_OpenMemory"), null, async (_, _) => await OpenMemoryForSelectedAsync());
+        contextMenu.Opening += (_, _) =>
+        {
+            if (contextMenu.Items.Count > 0) contextMenu.Items[0].Text = UiLocalization.Get("Chat_ContextMenu_MoveToProject");
+            switchItem.Text = UiLocalization.Get("Chat_ContextMenu_SwitchToSession");
+            pinItem.Text = list.SelectedItems.Count > 0 && pinnedChats.Contains((string)list.SelectedItems[0].Tag!)
+                ? UiLocalization.Get("Chat_ContextMenu_Unpin")
+                : UiLocalization.Get("Chat_ContextMenu_Pin");
+            renameItem.Text = UiLocalization.Get("Chat_ContextMenu_Rename");
+            setGoalItem.Text = UiLocalization.Get("Chat_ContextMenu_SetGoal");
+            deleteItem.Text = UiLocalization.Get("Chat_ContextMenu_Delete");
+            exportItem.Text = UiLocalization.Get("Chat_ContextMenu_Export");
+            copyMdItem.Text = UiLocalization.Get("Chat_ContextMenu_CopyMarkdown");
+            openMemoryItem.Text = UiLocalization.Get("Chat_ContextMenu_OpenMemory");
+        };
         list.ContextMenuStrip = contextMenu;
         DarkTheme.ApplyListView(list);
         // On the sidebar itself, not a boxed panel (the glass look puts it
@@ -491,7 +505,13 @@ internal sealed partial class SessionListForm : Form
         // The saved theme isn't touched; leaving puts the window back as it was.
         string? focusReturnPreset = null;
         var sidebarBeforeFocus = true;
-        var focusButton = MakeRailButton("focus", "Focus mode: Mana night, chat list put away", active: () => focusReturnPreset is not null);
+        var focusButton = MakeRailButton("focus", UiLocalization.Get("Chat_Rail_FocusMode"), active: () => focusReturnPreset is not null);
+        onLanguageChanged.Add(() =>
+        {
+            var tip = UiLocalization.Get("Chat_Rail_FocusMode");
+            railToolTip.SetToolTip(focusButton, tip);
+            focusButton.AccessibleName = tip;
+        });
         focusButton.Dock = DockStyle.Bottom;
         focusButton.Click += (_, _) =>
         {
@@ -513,7 +533,13 @@ internal sealed partial class SessionListForm : Form
         };
         toolRail.Controls.Add(focusButton);
         // The mockups keep the sidebar toggle on the rail, just above Settings (not inside the sidebar it hides).
-        var sidebarToggleButton = MakeRailButton("sidebar", "Toggle sidebar");
+        var sidebarToggleButton = MakeRailButton("sidebar", UiLocalization.Get("Chat_Rail_ToggleSidebar"));
+        onLanguageChanged.Add(() =>
+        {
+            var tip = UiLocalization.Get("Chat_Rail_ToggleSidebar");
+            railToolTip.SetToolTip(sidebarToggleButton, tip);
+            sidebarToggleButton.AccessibleName = tip;
+        });
         sidebarToggleButton.Dock = DockStyle.Bottom;
         sidebarToggleButton.Click += (_, _) =>
         {
@@ -521,15 +547,21 @@ internal sealed partial class SessionListForm : Form
             sidebarSplitter.Visible = sidebar.Visible; // otherwise the splitter bar is left stranded when the sidebar is hidden
         };
         toolRail.Controls.Add(sidebarToggleButton);
-        var settingsButton = MakeRailButton("settings", "Settings");
+        var settingsButton = MakeRailButton("settings", UiLocalization.Get("Chat_Rail_Settings"));
+        onLanguageChanged.Add(() =>
+        {
+            var tip = UiLocalization.Get("Chat_Rail_Settings");
+            railToolTip.SetToolTip(settingsButton, tip);
+            settingsButton.AccessibleName = tip;
+        });
         settingsButton.Dock = DockStyle.Bottom;
         settingsButton.Click += (_, _) => OpenSettings();
         toolRail.Controls.Add(settingsButton);
         // #1127: Mana's docs, opened from Settings (OpenDoc); no rail icon.
-        toolPanel.Add("docs", "Docs", null, () => docsPanel = new DocsPanel(ManaApplicationContext.FindRootDirectory()));
+        toolPanel.Add("docs", UiLocalization.Get("Chat_Rail_Docs"), null, () => docsPanel = new DocsPanel(ManaApplicationContext.FindRootDirectory()));
         // #1120: the Artifacts panel. A new artifact in the chat selects
         // itself there when it's open, else puts a dot on the icon.
-        RegisterRailTool("artifacts", "artifacts", "Artifacts", () =>
+        RegisterRailTool("artifacts", "artifacts", UiLocalization.Get("Chat_Rail_Artifacts"), () =>
         {
             artifactsPanel = new ArtifactsPanel(artifacts, () => voiceLoop.CurrentSessionId);
             _ = ReadArtifactHistoryAsync();
@@ -538,7 +570,7 @@ internal sealed partial class SessionListForm : Form
         artifacts.Added += OnArtifactAdded;
         // #1125: its Self-work section opens the "What I'm working on" window (#1016).
         // The mockups' count on its icon: how many are running (polled every 15 s while the window shows).
-        var tasksButton = RegisterRailTool("background-tasks", "tasks", "Background tasks", () => new BackgroundTasksPanel(backendClient), badge: () => runningTasks);
+        var tasksButton = RegisterRailTool("background-tasks", "tasks", UiLocalization.Get("Chat_Rail_BackgroundTasks"), () => new BackgroundTasksPanel(backendClient), badge: () => runningTasks);
         runningTasksTimer.Tick += async (_, _) =>
         {
             if (!Visible || WindowState == FormWindowState.Minimized) return;
@@ -558,13 +590,13 @@ internal sealed partial class SessionListForm : Form
         };
         runningTasksTimer.Start();
         // #1121: the commands Mana runs, and my own shells in the repo folder.
-        RegisterRailTool("terminal", "terminal", "Terminal",
+        RegisterRailTool("terminal", "terminal", UiLocalization.Get("Chat_Rail_Terminal"),
             () => new TerminalTool(backendClient, ManaApplicationContext.FindRootDirectory(), text => _ = SendToManaAsync(text)));
         // #1122: her browser automation, docked.
-        RegisterRailTool("browser", "browser", "Browser", () => new BrowserTool(backendClient, () => voiceLoop.CurrentSessionId));
+        RegisterRailTool("browser", "browser", UiLocalization.Get("Chat_Rail_Browser"), () => new BrowserTool(backendClient, () => voiceLoop.CurrentSessionId));
         // #1426 stage 3: everything waiting on my OK, just above Settings,
         // with how many on its icon.
-        waitingButton = RegisterRailTool("waiting", "waiting", "Waiting for you", () =>
+        waitingButton = RegisterRailTool("waiting", "waiting", UiLocalization.Get("Chat_Rail_WaitingForYou"), () =>
         {
             waitingPanel = new WaitingPanel(AnswerAsync, edit => new ProposalsForm(backendClient, edit.Id).Show(this), () => OpenSettings("permissions"));
             waitingPanel.Show(waiting, voiceLoop.CurrentSessionId);
@@ -615,7 +647,7 @@ internal sealed partial class SessionListForm : Form
         contextMeterLabel.TextAlign = ContentAlignment.MiddleRight;
         contextMeterLabel.Padding = new Padding(8, 0, 8, 0);
         contextMeterLabel.ForeColor = DarkTheme.Muted;
-        contextMeterLabel.AccessibleName = "Context window usage";
+        contextMeterLabel.AccessibleName = UiLocalization.Get("Chat_ContextMeter_Accessible");
         railToolTip.AutoPopDelay = 30000;
         chatLog.ReplyEnded += () => _ = RefreshContextMeterAsync();
 
@@ -628,7 +660,7 @@ internal sealed partial class SessionListForm : Form
         chatTitleLabel.Font = chatTitleFont;
         chatTitleLabel.ForeColor = DarkTheme.Text;
         chatTitleLabel.BackColor = DarkTheme.Background;
-        chatTitleLabel.Text = "New chat";
+        chatTitleLabel.Text = UiLocalization.Get("Chat_NewChat");
         var chatHeader = new Panel { Dock = DockStyle.Top, Height = 48, BackColor = DarkTheme.Background, Padding = new Padding(8, 9, 12, 9) };
         chatHeader.Paint += (_, e) =>
         {
@@ -640,14 +672,19 @@ internal sealed partial class SessionListForm : Form
         };
         // The mockups' model chip: the chat's model in a soft accent pill, opening the models to pick from. The combo
         // stays as the state, hidden.
-        var modelChip = new Button { Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, BackColor = DarkTheme.Background, Cursor = Cursors.Hand, AccessibleName = "Chat model", UseMnemonic = false };
+        var modelChip = new Button { Dock = DockStyle.Right, FlatStyle = FlatStyle.Flat, BackColor = DarkTheme.Background, Cursor = Cursors.Hand, AccessibleName = UiLocalization.Get("Chat_Model_ChipAccessible"), UseMnemonic = false };
         modelChip.FlatAppearance.BorderSize = 0;
         void FitModelChip()
         {
-            modelChip.Text = chatModelPicker.SelectedItem is ManaChatModel picked ? picked.Label : "Model";
+            modelChip.Text = chatModelPicker.SelectedItem is ManaChatModel picked ? picked.Label : UiLocalization.Get("Chat_Model_ChipDefault");
             modelChip.Width = TextRenderer.MeasureText(modelChip.Text, ChipFont).Width + 22;
             modelChip.Invalidate();
         }
+        onLanguageChanged.Add(() =>
+        {
+            modelChip.AccessibleName = UiLocalization.Get("Chat_Model_ChipAccessible");
+            FitModelChip();
+        });
         modelChip.Paint += (_, e) => PaintModelChip(e.Graphics, modelChip);
         var modelMenu = new ContextMenuStrip();
         modelChip.Disposed += (_, _) => modelMenu.Dispose();
@@ -667,7 +704,7 @@ internal sealed partial class SessionListForm : Form
             }
             if (modelMenu.Items.Count == 0)
             {
-                modelMenu.Items.Add(new ToolStripMenuItem("Couldn't load the models") { Enabled = false });
+                modelMenu.Items.Add(new ToolStripMenuItem(UiLocalization.Get("Chat_Model_CouldnLoad")) { Enabled = false });
             }
             modelMenu.Show(modelChip, new Point(modelChip.Width - modelMenu.PreferredSize.Width, modelChip.Height + 2));
         };
@@ -729,7 +766,39 @@ internal sealed partial class SessionListForm : Form
         GlassSurface.Shimmer(list, 2200, () => list.Items.Cast<ListViewItem>().FirstOrDefault(i => (string?)i.Tag == activeSessionId)?.Bounds ?? Rectangle.Empty);
         GlassSurface.Shimmer(avatarCard, 4500);
         GlassSurface.Shimmer(toolRail, 5600);
+        UiLocalization.Changed += OnUiLanguageChanged;
         AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
+    }
+
+    private void OnUiLanguageChanged()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        Text = UiLocalization.Get("Chat_WindowTitle");
+        AccessibleName = Text;
+        newChatButton.Text = UiLocalization.Get("Chat_NewChat");
+        newChatButton.AccessibleName = newChatButton.Text;
+        newChatButton.Invalidate();
+        searchBox.AccessibleName = UiLocalization.Get("Chat_SearchChats");
+        if (projectPicker.SelectedIndex == 0)
+        {
+            searchBox.PlaceholderText = UiLocalization.Get("Chat_SearchChats");
+        }
+        else if (projectPicker.SelectedIndex == 1)
+        {
+            searchBox.PlaceholderText = UiLocalization.Get("Chat_SearchUngroupedChats");
+        }
+        listRetryButton.Text = UiLocalization.Get("Common_Retry");
+        contextMeterLabel.AccessibleName = UiLocalization.Get("Chat_ContextMeter_Accessible");
+        foreach (var update in onLanguageChanged)
+        {
+            update();
+        }
+        ShowSessions();
+        RefreshAvatarCard(avatarOverlay.CurrentState);
+        chatView.Invalidate();
     }
 
     // #652 part 5: a typed-message box under the chat, sending through the
@@ -752,33 +821,33 @@ internal sealed partial class SessionListForm : Form
             BackColor = DarkTheme.IsLight ? Color.White : DarkTheme.Panel2,
             ForeColor = DarkTheme.Text,
             Font = messageBoxFont,
-            PlaceholderText = MessageBoxPlaceholder,
-            AccessibleName = "Message Mana",
-            AccessibleDescription = MessageBoxHint,
+            PlaceholderText = UiLocalization.Get("Chat_Composer_Placeholder"),
+            AccessibleName = UiLocalization.Get("Chat_Composer_AccessibleName"),
+            AccessibleDescription = UiLocalization.Get("Chat_Composer_Hint"),
             ScrollBars = ScrollBars.None,
         };
         messageInputBox = box;
-        railToolTip.SetToolTip(box, MessageBoxHint);
+        railToolTip.SetToolTip(box, UiLocalization.Get("Chat_Composer_Hint"));
         var send = new Button
         {
-            Text = "Send",
+            Text = UiLocalization.Get("Chat_Composer_Send"),
             Size = new Size(34, 34),
             FlatStyle = FlatStyle.Flat,
             BackColor = box.BackColor,
             ForeColor = DarkTheme.OnAccent,
-            AccessibleName = "Send message",
+            AccessibleName = UiLocalization.Get("Chat_Composer_SendAccessible"),
             Cursor = Cursors.Hand,
         };
         send.FlatAppearance.BorderSize = 0;
         send.FlatAppearance.MouseOverBackColor = box.BackColor;
         send.FlatAppearance.MouseDownBackColor = box.BackColor;
         send.Paint += (_, e) => DrawSendButton(e.Graphics, send, box.BackColor);
-        railToolTip.SetToolTip(send, MessageBoxHint);
+        railToolTip.SetToolTip(send, UiLocalization.Get("Chat_Composer_Hint"));
 
         // The mockups' one mic (the header's listening toggle folded in, #681): while she isn't listening it's struck
         // through and a click turns listening on with the next thing you say for her, like saying her name; while she
         // listens it's in the accent and a click stops listening. Its menu has both, whatever the state.
-        var mic = ToolbarIconButton("Start listening");
+        var mic = ToolbarIconButton(UiLocalization.Get("Chat_Composer_MicStart"));
         mic.Paint += (_, e) =>
         {
             ShrinkToolbarIcon(e.Graphics, mic);
@@ -793,7 +862,7 @@ internal sealed partial class SessionListForm : Form
         };
         void RefreshMic()
         {
-            var text = voiceLoop.IsListening ? "Stop listening" : "Talk to Mana: start listening, the next thing you say is for her";
+            var text = voiceLoop.IsListening ? UiLocalization.Get("Chat_Composer_MicStop") : UiLocalization.Get("Chat_Composer_MicTooltipIdle");
             if (mic.AccessibleName != text)
             {
                 mic.AccessibleName = text;
@@ -808,22 +877,26 @@ internal sealed partial class SessionListForm : Form
             RefreshMic();
         };
         var micMenu = new ContextMenuStrip();
-        micMenu.Items.Add("Talk to Mana now", null, (_, _) => { voiceLoop.Wake(); RefreshMic(); });
-        var listenItem = micMenu.Items.Add("Stop listening", null, (_, _) => { voiceLoop.ToggleListening(); RefreshMic(); });
-        micMenu.Opening += (_, _) => listenItem.Text = voiceLoop.IsListening ? "Stop listening" : "Start listening";
+        var talkNowItem = micMenu.Items.Add(UiLocalization.Get("Chat_Composer_MicTalkNow"), null, (_, _) => { voiceLoop.Wake(); RefreshMic(); });
+        var listenItem = micMenu.Items.Add(UiLocalization.Get("Chat_Composer_MicStop"), null, (_, _) => { voiceLoop.ToggleListening(); RefreshMic(); });
+        micMenu.Opening += (_, _) =>
+        {
+            talkNowItem.Text = UiLocalization.Get("Chat_Composer_MicTalkNow");
+            listenItem.Text = voiceLoop.IsListening ? UiLocalization.Get("Chat_Composer_MicStop") : UiLocalization.Get("Chat_Composer_MicStart");
+        };
         mic.ContextMenuStrip = micMenu;
         mic.Disposed += (_, _) => micMenu.Dispose();
         sendButtonTimer.Tick += (_, _) => RefreshMic(); // the tray, a hotkey or the overlay can flip it too
         RefreshMic();
 
         // #1325: Attach button (paperclip) for documents and images
-        var attach = ToolbarIconButton("Attach files");
+        var attach = ToolbarIconButton(UiLocalization.Get("Chat_Composer_AttachFiles"));
         attach.Paint += (_, e) => { ShrinkToolbarIcon(e.Graphics, attach); DrawPaperclipIcon(e.Graphics, attach.ClientRectangle, attach.ForeColor); };
         attach.Click += (_, _) =>
         {
             using var dialog = new OpenFileDialog
             {
-                Title = "Attach Files",
+                Title = UiLocalization.Get("Chat_Composer_AttachFilesTitle"),
                 Multiselect = true,
                 Filter = "Supported Files (*.pdf;*.docx;*.xlsx;*.pptx;*.csv;*.txt;*.md;*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.pdf;*.docx;*.xlsx;*.pptx;*.csv;*.txt;*.md;*.png;*.jpg;*.jpeg;*.webp;*.bmp|" +
                          "Documents (*.pdf;*.docx;*.xlsx;*.pptx;*.csv;*.txt;*.md)|*.pdf;*.docx;*.xlsx;*.pptx;*.csv;*.txt;*.md|" +
@@ -835,7 +908,7 @@ internal sealed partial class SessionListForm : Form
                 AttachFiles(selected);
             }
         };
-        railToolTip.SetToolTip(attach, "Attach documents or images (PDF, Word, Excel, PowerPoint, CSV, text, images)");
+        railToolTip.SetToolTip(attach, UiLocalization.Get("Chat_Composer_AttachFilesTooltip"));
 
         // #1426: the thinking level, like Claude's effort control: a chip
         // saying the level, opening a card with a Faster <-> Smarter slider
@@ -845,14 +918,14 @@ internal sealed partial class SessionListForm : Form
         // asked) the chip says High; picking a level below that ends hers.
         var thinkingLevel = ThinkingLevelPicker.Recommended;
         var manaThinkingOn = false;
-        var think = ToolbarChip("Thinking level");
+        var think = ToolbarChip(UiLocalization.Get("Chat_Composer_ThinkingLevel"));
         void ShowThinkingChip()
         {
             var shown = manaThinkingOn && ThinkingLevelPicker.IndexOf(thinkingLevel) < ThinkingLevelPicker.IndexOf("high") ? "high" : thinkingLevel;
             think.Text = ThinkingLevelPicker.LabelOf(shown);
-            think.AccessibleName = $"Thinking: {think.Text}";
+            think.AccessibleName = UiLocalization.Format("Chat_Composer_ThinkingAccessibleFormat", think.Text);
             think.Width = TextRenderer.MeasureText(think.Text, think.Font).Width + 34; // the spark, the words, the pill's ends
-            railToolTip.SetToolTip(think, manaThinkingOn ? "Thinking: Mana turned deep thinking on; pick a lower level to end it" : "Thinking: how hard she thinks before answering");
+            railToolTip.SetToolTip(think, manaThinkingOn ? UiLocalization.Get("Chat_Composer_ThinkingTooltipDeep") : UiLocalization.Get("Chat_Composer_ThinkingTooltipDefault"));
         }
         ShowThinkingChip();
         think.Click += (_, _) =>
@@ -900,14 +973,29 @@ internal sealed partial class SessionListForm : Form
         // message starts a research job in this chat instead of a reply;
         // its progress shows beside the toggle, the round button stops it,
         // and the report arrives as her message. Not saved, like Think.
-        var research = ToolbarToggle("Deep research");
-        railToolTip.SetToolTip(research, "Deep research: your next message becomes a research job -- she reads the web and comes back with a cited report");
+        var research = ToolbarToggle(UiLocalization.Get("Chat_Composer_DeepResearch"));
+        railToolTip.SetToolTip(research, UiLocalization.Get("Chat_Composer_DeepResearchTooltip"));
+        onLanguageChanged.Add(() =>
+        {
+            box.PlaceholderText = UiLocalization.Get("Chat_Composer_Placeholder");
+            box.AccessibleName = UiLocalization.Get("Chat_Composer_AccessibleName");
+            box.AccessibleDescription = UiLocalization.Get("Chat_Composer_Hint");
+            railToolTip.SetToolTip(box, UiLocalization.Get("Chat_Composer_Hint"));
+            railToolTip.SetToolTip(send, UiLocalization.Get("Chat_Composer_Hint"));
+            ShowSendOrStop(send, replying: !voiceLoop.IsIdle);
+            RefreshMic();
+            attach.AccessibleName = UiLocalization.Get("Chat_Composer_AttachFiles");
+            railToolTip.SetToolTip(attach, UiLocalization.Get("Chat_Composer_AttachFilesTooltip"));
+            ShowThinkingChip();
+            research.AccessibleName = UiLocalization.Get("Chat_Composer_DeepResearch");
+            railToolTip.SetToolTip(research, UiLocalization.Get("Chat_Composer_DeepResearchTooltip"));
+        });
         var researchStatus = new Label { Dock = DockStyle.Right, AutoSize = true, ForeColor = DarkTheme.Muted, Padding = new Padding(0, 0, 6, 0), TextAlign = ContentAlignment.MiddleRight, Font = ToolbarFont };
         string? researchJobId = null;
         async Task ResearchAsync(string question)
         {
             chatView.AppendUserMessage(question);
-            researchStatus.Text = "Starting research…";
+            researchStatus.Text = UiLocalization.Get("Chat_Composer_StartingResearch");
             try
             {
                 researchJobId = await backendClient.StartResearchAsync(question, voiceLoop.EnsureSessionId());
@@ -925,16 +1013,18 @@ internal sealed partial class SessionListForm : Form
                     }
                     if (job.Status is "cancelled" or "error")
                     {
-                        chatView.AppendManaMessage(job.Status == "cancelled" ? "Research stopped." : $"Research failed: {job.Error ?? "something went wrong"}.");
+                        chatView.AppendManaMessage(job.Status == "cancelled"
+                            ? UiLocalization.Get("Chat_Composer_ResearchStopped")
+                            : UiLocalization.Format("Chat_Composer_ResearchFailedFormat", job.Error ?? UiLocalization.Get("Chat_Composer_SomethingWentWrong")));
                         break;
                     }
-                    researchStatus.Text = string.IsNullOrEmpty(job.ProgressLabel) ? "Researching…" : job.ProgressLabel;
+                    researchStatus.Text = string.IsNullOrEmpty(job.ProgressLabel) ? UiLocalization.Get("Chat_Composer_Researching") : job.ProgressLabel;
                     await Task.Delay(600);
                 }
             }
             catch (Exception ex)
             {
-                chatView.AppendManaMessage($"Research failed: {BackendError.Describe(ex)}");
+                chatView.AppendManaMessage(UiLocalization.Format("Chat_Composer_ResearchFailedFormat", BackendError.Describe(ex)));
             }
             finally
             {
@@ -1424,8 +1514,8 @@ internal sealed partial class SessionListForm : Form
         }
         chat.AttachActions(new[]
         {
-            new ChatView.ChatAction(fresh.Count == 1 ? "Approve" : $"Approve all ({fresh.Count})", true, () => ApproveAllAsync(fresh)),
-            new ChatView.ChatAction(fresh.Count == 1 ? "Review" : "Review edits", false, () =>
+            new ChatView.ChatAction(fresh.Count == 1 ? UiLocalization.Get("Chat_Approval_Approve") : UiLocalization.Format("Chat_Approval_ApproveAllFormat", fresh.Count), true, () => ApproveAllAsync(fresh)),
+            new ChatView.ChatAction(fresh.Count == 1 ? UiLocalization.Get("Chat_Approval_Review") : UiLocalization.Get("Chat_Approval_ReviewEdits"), false, () =>
             {
                 new ProposalsForm(backendClient, fresh[0].Id).Show(this);
                 return Task.FromResult<string?>(null);
@@ -1478,15 +1568,16 @@ internal sealed partial class SessionListForm : Form
     // click always does what the button said.
     internal static void ShowSendOrStop(Button button, bool replying)
     {
-        var text = replying ? "Stop" : "Send";
-        if (button.Text != text)
+        var text = replying ? UiLocalization.Get("Chat_Composer_Stop") : UiLocalization.Get("Chat_Composer_Send");
+        var accessible = replying ? UiLocalization.Get("Chat_Composer_StopAccessible") : UiLocalization.Get("Chat_Composer_SendAccessible");
+        if (button.Text != text || button.AccessibleName != accessible)
         {
             button.Text = text;
-            button.AccessibleName = replying ? "Stop Mana's reply" : "Send message";
+            button.AccessibleName = accessible;
         }
     }
 
-    internal static bool IsStopButton(Button button) => button.Text == "Stop";
+    internal static bool IsStopButton(Button button) => button.Text == UiLocalization.Get("Chat_Composer_Stop") || button.Text == "Stop";
 
     private const string MessageBoxPlaceholder = "Message Mana…";
     private const string MessageBoxHint = "Enter to send, Shift+Enter for a new line";
@@ -1567,7 +1658,9 @@ internal sealed partial class SessionListForm : Form
             return;
         }
         waiting = snapshot;
-        var label = snapshot.Count > 0 ? $"Waiting for you ({snapshot.Count})" : "Waiting for you";
+        var label = snapshot.Count > 0
+            ? UiLocalization.Format("Chat_Rail_WaitingForYouCountFormat", snapshot.Count)
+            : UiLocalization.Get("Chat_Rail_WaitingForYou");
         railToolTip.SetToolTip(waitingButton, label);
         waitingButton.AccessibleName = label;
         waitingButton.Invalidate();
@@ -1582,7 +1675,7 @@ internal sealed partial class SessionListForm : Form
         var open = waiting.Approvals.Select(a => a.Id).ToHashSet();
         foreach (var gone in chatView.OpenApprovalCards.Where(id => !open.Contains(id)))
         {
-            chatView.EndApprovalCard(gone, answered.GetValueOrDefault(gone) ?? "No longer waiting");
+            chatView.EndApprovalCard(gone, answered.GetValueOrDefault(gone) ?? UiLocalization.Get("Chat_Approval_NoLongerWaiting"));
         }
         if (sessionId is null)
         {
@@ -1590,7 +1683,7 @@ internal sealed partial class SessionListForm : Form
         }
         foreach (var approval in waiting.Approvals.Where(a => a.SessionId == sessionId))
         {
-            chatView.ShowApprovalCard(approval.Id, $"**Needs your OK** · {WaitingPanel.Kind(approval.ActionType)}\n\n{approval.Summary}", CardActions(approval));
+            chatView.ShowApprovalCard(approval.Id, $"{UiLocalization.Format("Chat_Approval_NeedsYourOkFormat", WaitingPanel.Kind(approval.ActionType))}\n\n{approval.Summary}", CardActions(approval));
         }
     }
 
@@ -1601,7 +1694,7 @@ internal sealed partial class SessionListForm : Form
             new(label, primary, () => AnswerAsync(approval, decision),
                 Menu: more.Length == 0 ? null : more.Select(d => new ChatView.ChatMenuItem(
                     WaitingPanel.ApprovalChoices.First(c => c.Decision == d).Name, true, () => AnswerAsync(approval, d))).ToList());
-        return [Answer("Allow", true, "allow-once", "allow-session", "always-allow"), Answer("Deny", false, "deny", "never")];
+        return [Answer(UiLocalization.Get("Chat_Approval_Allow"), true, "allow-once", "allow-session", "always-allow"), Answer(UiLocalization.Get("Chat_Approval_Deny"), false, "deny", "never")];
     }
 
     // Answers an approval or the coding agent's write, then fetches what's
@@ -1856,7 +1949,7 @@ internal sealed partial class SessionListForm : Form
             return;
         }
         avatarStatusLabel.Text = status;
-        avatarStatusLabel.AccessibleName = $"Mana status: {status}";
+        avatarStatusLabel.AccessibleName = UiLocalization.Format("Chat_Avatar_StatusAccessibleFormat", status);
         avatarStatusLabel.Invalidate(); // repaints the status dot too -- see OnPaintAvatarStatusDot
         railToolTip.SetToolTip(avatarStatusLabel, status); // an error can be longer than the card
         if (IsHandleCreated)
@@ -1881,18 +1974,38 @@ internal sealed partial class SessionListForm : Form
     {
         if (hearing is not null)
         {
-            return $"Hearing: \"{hearing}\"";
+            return UiLocalization.Format("Chat_Avatar_HearingFormat", hearing);
         }
-        string? doing = state is AvatarState.Dreaming or AvatarState.Working or AvatarState.Waiting or AvatarState.Done
-            ? state.ToString().ToLowerInvariant()
-            : voiceStatus switch { "Not listening" => "mic off", "Waiting for Mana..." => "listening", _ => null };
+        string? doing = state switch
+        {
+            AvatarState.Dreaming => UiLocalization.Get("Chat_Avatar_Status_Dreaming"),
+            AvatarState.Working => UiLocalization.Get("Chat_Avatar_Status_Working"),
+            AvatarState.Waiting => UiLocalization.Get("Chat_Avatar_Status_Waiting"),
+            AvatarState.Done => UiLocalization.Get("Chat_Avatar_Status_Done"),
+            _ => voiceStatus switch
+            {
+                "Not listening" => "mic off",
+                "Waiting for Mana..." => UiLocalization.Get("Chat_Avatar_Status_Listening"),
+                _ => null,
+            },
+        };
         if (doing is null)
         {
             return voiceStatus;
         }
         if (string.IsNullOrWhiteSpace(mood))
         {
-            return doing == "mic off" ? voiceStatus : char.ToUpperInvariant(doing[0]) + doing[1..];
+            if (doing == "mic off")
+            {
+                return voiceStatus;
+            }
+            if (state is AvatarState.Dreaming or AvatarState.Working or AvatarState.Waiting or AvatarState.Done && UiLocalization.CurrentUICulture.TwoLetterISOLanguageName == "en")
+            {
+                return char.ToUpperInvariant(doing[0]) + doing[1..];
+            }
+            return doing.Length > 0 && char.IsLetter(doing[0]) && UiLocalization.CurrentUICulture.TwoLetterISOLanguageName == "en"
+                ? char.ToUpperInvariant(doing[0]) + doing[1..]
+                : doing;
         }
         return $"{mood} · {doing}";
     }
@@ -2348,8 +2461,8 @@ internal sealed partial class SessionListForm : Form
 
         var confirmed = MessageBox.Show(
             this,
-            "Delete this session? Its stored memory cannot be recovered.",
-            "Delete Session",
+            UiLocalization.Get("Chat_DeleteSession_Confirm"),
+            UiLocalization.Get("Chat_DeleteSession_Title"),
             MessageBoxButtons.YesNo,
             MessageBoxIcon.Warning) == DialogResult.Yes;
         if (!confirmed)
@@ -2420,7 +2533,7 @@ internal sealed partial class SessionListForm : Form
             return;
         }
 
-        using var dialog = new TextPromptDialog("Set Session Goal", "Goal (leave blank to clear):", currentGoal);
+        using var dialog = new TextPromptDialog(UiLocalization.Get("Chat_SetGoal_Title"), UiLocalization.Get("Chat_SetGoal_Label"), currentGoal);
         if (dialog.ShowDialog(this) != DialogResult.OK)
         {
             return;
@@ -2599,7 +2712,7 @@ internal sealed partial class SessionListForm : Form
 
     // An error wins; otherwise "No chats match" for a search with no rows.
     internal static string? ListStatus(string? error, int rows, string search) =>
-        error ?? (rows == 0 && search.Trim().Length > 0 ? "No chats match" : null);
+        error ?? (rows == 0 && search.Trim().Length > 0 ? UiLocalization.Get("Chat_NoChatsMatch") : null);
 
     // #687 part 3: content matches for 3+ characters. Debounced, and a reply
     // for an older query is dropped. On failure the list stays title-only.
@@ -2654,7 +2767,7 @@ internal sealed partial class SessionListForm : Form
         foreach (var section in shown.GroupBy(s => SessionListFormatter.Section(s, pinnedChats.Contains(s.SessionId), now))
                      .OrderBy(g => Array.IndexOf(SessionListFormatter.Sections, g.Key)))
         {
-            list.Items.Add(new ListViewItem(section.Key)); // a heading: no Tag
+            list.Items.Add(new ListViewItem(SessionListFormatter.SectionLabel(section.Key))); // a heading: no Tag
             foreach (var session in section)
             {
                 var item = new ListViewItem(SessionListFormatter.FormatDisplayName(session))
@@ -2680,9 +2793,10 @@ internal sealed partial class SessionListForm : Form
             .Where(session => session.SessionId != activeSessionId && !string.IsNullOrWhiteSpace(session.Name))
             .OrderByDescending(session => session.UpdatedAt ?? "", StringComparer.Ordinal)
             .Take(2)
-            .Select(session => ($"Pick up \u201c{SessionListFormatter.FormatDisplayName(session)}\u201d", (Action)(() => SwitchTo(session.SessionId))))
+            .Select(session => (UiLocalization.Format("Chat_Welcome_PickUpFormat", SessionListFormatter.FormatDisplayName(session)), (Action)(() => SwitchTo(session.SessionId))))
             .ToList();
-        suggestions.Add(("What did I miss today?", () => PrefillMessage("What did I miss today?")));
+        var whatMissed = UiLocalization.Get("Chat_Welcome_WhatDidIMiss");
+        suggestions.Add((whatMissed, () => PrefillMessage(whatMissed)));
         chatView.SetWelcomeSuggestions(suggestions);
     }
 
@@ -2722,7 +2836,7 @@ internal sealed partial class SessionListForm : Form
 
     // The open chat's name for the header; a chat not saved yet is "New chat".
     internal static string ChatTitle(System.Collections.Generic.IReadOnlyList<ManaSession> sessions, string? activeSessionId) =>
-        sessions.FirstOrDefault(s => s.SessionId == activeSessionId) is { } open ? SessionListFormatter.FormatDisplayName(open) : "New chat";
+        sessions.FirstOrDefault(s => s.SessionId == activeSessionId) is { } open ? SessionListFormatter.FormatDisplayName(open) : UiLocalization.Get("Chat_NewChat");
 
     private const int SessionRowHeight = 36; // one line, 2px between rows
 
@@ -2912,6 +3026,7 @@ internal sealed partial class SessionListForm : Form
     {
         if (disposing)
         {
+            UiLocalization.Changed -= OnUiLanguageChanged;
             artifacts.Added -= OnArtifactAdded; // the viewer outlives this form
             avatarOverlay.StateChanged -= OnAvatarStateChanged;
             avatarOverlay.Mirror = null; // #685: before avatarVisual is disposed

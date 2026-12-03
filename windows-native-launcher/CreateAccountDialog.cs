@@ -7,15 +7,15 @@ namespace Mana.NativeLauncher;
 // role is "admin"/"user" itself, so this dialog doesn't duplicate that).
 internal sealed class CreateAccountDialog : Form
 {
-    private readonly TextBox emailBox = new() { Width = 240, AccessibleName = "Email" };
-    private readonly ComboBox roleBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = "Role" };
+    private readonly TextBox emailBox = new() { Width = 240, AccessibleName = UiLocalization.Get("Dialog_CreateAccount_Email") };
+    private readonly ComboBox roleBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 240, AccessibleName = UiLocalization.Get("Dialog_CreateAccount_Role") };
 
     public string Email => emailBox.Text.Trim();
     public string Role => (string)roleBox.SelectedItem!;
 
     public CreateAccountDialog()
     {
-        Text = "Create Account";
+        Text = UiLocalization.Get("Dialog_CreateAccount_Title");
         Width = 360;
         Height = 180;
         StartPosition = FormStartPosition.CenterParent;
@@ -30,15 +30,15 @@ internal sealed class CreateAccountDialog : Form
         roleBox.Items.AddRange(new object[] { "user", "admin" });
         roleBox.SelectedIndex = 0;
 
-        var okButton = new Button { Text = "Create", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Create"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(Email))
             {
-                MessageBox.Show(this, "Email is required.", "Create Account", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, UiLocalization.Get("Dialog_CreateAccount_EmailRequired"), UiLocalization.Get("Dialog_CreateAccount_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -49,8 +49,8 @@ internal sealed class CreateAccountDialog : Form
             layout.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Text, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 3, 3) });
             layout.Controls.Add(control);
         }
-        AddRow("Email", emailBox);
-        AddRow("Role", roleBox);
+        AddRow(UiLocalization.Get("Dialog_CreateAccount_Email"), emailBox);
+        AddRow(UiLocalization.Get("Dialog_CreateAccount_Role"), roleBox);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);

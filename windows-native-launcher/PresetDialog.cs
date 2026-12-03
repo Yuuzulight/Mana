@@ -6,8 +6,8 @@ namespace Mana.NativeLauncher;
 // pre-filled for Edit, blank for New (see SettingsPanel's own call sites).
 internal sealed class PresetDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = "Name" };
-    private readonly TextBox instructionsBox = new() { Width = 320, Height = 160, Multiline = true, ScrollBars = ScrollBars.Vertical, AccessibleName = "Instructions" };
+    private readonly TextBox nameBox = new() { Width = 320, AccessibleName = UiLocalization.Get("Dialog_Preset_Name") };
+    private readonly TextBox instructionsBox = new() { Width = 320, Height = 160, Multiline = true, ScrollBars = ScrollBars.Vertical, AccessibleName = UiLocalization.Get("Dialog_Preset_Instructions") };
 
     public string PresetName => nameBox.Text.Trim();
     public string Instructions => instructionsBox.Text.Trim();
@@ -29,15 +29,15 @@ internal sealed class PresetDialog : Form
         instructionsBox.BackColor = DarkTheme.Panel2;
         instructionsBox.ForeColor = DarkTheme.Text;
 
-        var okButton = new Button { Text = "Save", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Save"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(PresetName) || string.IsNullOrWhiteSpace(Instructions))
             {
-                MessageBox.Show(this, "Name and instructions are both required.", title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, UiLocalization.Get("Dialog_Preset_Required"), title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -48,8 +48,8 @@ internal sealed class PresetDialog : Form
             layout.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Text, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 8, 3, 3) });
             layout.Controls.Add(control);
         }
-        AddRow("Name", nameBox);
-        AddRow("Instructions", instructionsBox);
+        AddRow(UiLocalization.Get("Dialog_Preset_Name"), nameBox);
+        AddRow(UiLocalization.Get("Dialog_Preset_Instructions"), instructionsBox);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);

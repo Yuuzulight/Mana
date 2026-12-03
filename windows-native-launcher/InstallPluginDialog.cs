@@ -6,16 +6,16 @@ namespace Mana.NativeLauncher;
 internal sealed class InstallPluginDialog : Form
 {
     private readonly ComboBox sourceBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
-    private readonly TextBox urlOrPathBox = new() { Width = 300, AccessibleName = "Plugin URL or local path" };
-    private readonly Button browseFolderButton = new() { Text = "Folder…", AutoSize = true, AccessibleName = "Browse local plugin folder" };
-    private readonly Button browseZipButton = new() { Text = ".zip…", AutoSize = true, AccessibleName = "Browse plugin zip or manifest" };
+    private readonly TextBox urlOrPathBox = new() { Width = 300, AccessibleName = UiLocalization.Get("Dialog_InstallPlugin_UrlOrPathAccessible") };
+    private readonly Button browseFolderButton = new() { Text = UiLocalization.Get("Dialog_InstallPlugin_FolderButton"), AutoSize = true, AccessibleName = UiLocalization.Get("Dialog_InstallPlugin_FolderAccessible") };
+    private readonly Button browseZipButton = new() { Text = UiLocalization.Get("Dialog_InstallPlugin_ZipButton"), AutoSize = true, AccessibleName = UiLocalization.Get("Dialog_InstallPlugin_ZipAccessible") };
 
     public string SourceType => sourceBox.SelectedIndex == 1 ? "local" : "github";
     public string UrlOrPath => urlOrPathBox.Text.Trim();
 
     public InstallPluginDialog(string initialSourceType = "github")
     {
-        Text = "Install Plugin";
+        Text = UiLocalization.Get("Dialog_InstallPlugin_Title");
         Width = 480;
         Height = 235;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -24,10 +24,10 @@ internal sealed class InstallPluginDialog : Form
         MaximizeBox = false;
         DarkTheme.ApplyForm(this);
 
-        sourceBox.AccessibleName = "Plugin source type";
+        sourceBox.AccessibleName = UiLocalization.Get("Dialog_InstallPlugin_SourceAccessible");
         sourceBox.BackColor = DarkTheme.Panel2;
         sourceBox.ForeColor = DarkTheme.Text;
-        sourceBox.Items.AddRange(new object[] { "GitHub URL", "Local folder or .zip" });
+        sourceBox.Items.AddRange(new object[] { UiLocalization.Get("Dialog_InstallPlugin_SourceGitHub"), UiLocalization.Get("Dialog_InstallPlugin_SourceLocal") });
         sourceBox.SelectedIndex = string.Equals(initialSourceType, "local", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
 
         urlOrPathBox.BackColor = DarkTheme.Panel2;
@@ -40,8 +40,8 @@ internal sealed class InstallPluginDialog : Form
         {
             var isLocal = SourceType == "local";
             urlOrPathBox.PlaceholderText = isLocal
-                ? @"C:\Users\you\my-plugin or .zip"
-                : "https://github.com/owner/plugin-repo";
+                ? UiLocalization.Get("Dialog_InstallPlugin_LocalPlaceholder")
+                : UiLocalization.Get("Dialog_InstallPlugin_GitHubPlaceholder");
             browseFolderButton.Enabled = true;
             browseZipButton.Enabled = true;
         }
@@ -53,7 +53,7 @@ internal sealed class InstallPluginDialog : Form
         {
             using var folderDialog = new FolderBrowserDialog
             {
-                Description = "Select a local plugin folder containing manifest.json",
+                Description = UiLocalization.Get("Dialog_InstallPlugin_FolderDesc"),
                 UseDescriptionForTitle = true,
             };
             if (folderDialog.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(folderDialog.SelectedPath))
@@ -67,8 +67,8 @@ internal sealed class InstallPluginDialog : Form
         {
             using var fileDialog = new OpenFileDialog
             {
-                Title = "Select a plugin .zip archive or manifest.json",
-                Filter = "Plugin archives or manifests (*.zip;manifest.json)|*.zip;manifest.json|All files (*.*)|*.*",
+                Title = UiLocalization.Get("Dialog_InstallPlugin_ZipTitle"),
+                Filter = UiLocalization.Get("Dialog_InstallPlugin_ZipFilter"),
                 CheckFileExists = true,
             };
             if (fileDialog.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(fileDialog.FileName))
@@ -78,8 +78,8 @@ internal sealed class InstallPluginDialog : Form
             }
         };
 
-        var okButton = new Button { Text = "Install", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Install"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
@@ -87,7 +87,7 @@ internal sealed class InstallPluginDialog : Form
             var validationError = ValidateInput(SourceType, UrlOrPath);
             if (validationError is not null)
             {
-                MessageBox.Show(this, validationError, "Install Plugin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, validationError, UiLocalization.Get("Dialog_InstallPlugin_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -98,13 +98,13 @@ internal sealed class InstallPluginDialog : Form
             layout.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Text, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 8, 3) });
             layout.Controls.Add(control);
         }
-        AddRow("Source", sourceBox);
-        AddRow("URL or Path", urlOrPathBox);
+        AddRow(UiLocalization.Get("Dialog_InstallPlugin_Source"), sourceBox);
+        AddRow(UiLocalization.Get("Dialog_InstallPlugin_UrlOrPath"), urlOrPathBox);
 
         var browseRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, BackColor = DarkTheme.Background, Margin = new Padding(0, 2, 0, 0) };
         browseRow.Controls.Add(browseFolderButton);
         browseRow.Controls.Add(browseZipButton);
-        AddRow("Browse", browseRow);
+        AddRow(UiLocalization.Get("Dialog_InstallPlugin_Browse"), browseRow);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 42, Padding = new Padding(12, 4, 12, 4), BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);
@@ -122,14 +122,14 @@ internal sealed class InstallPluginDialog : Form
         if (!string.Equals(sourceType, "github", StringComparison.Ordinal) &&
             !string.Equals(sourceType, "local", StringComparison.Ordinal))
         {
-            return "Choose either GitHub URL or Local folder or .zip.";
+            return UiLocalization.Get("Dialog_InstallPlugin_ErrInvalidSource");
         }
 
         if (string.IsNullOrWhiteSpace(urlOrPath))
         {
             return sourceType == "github"
-                ? "Enter a GitHub plugin URL."
-                : "Enter or browse to a local plugin folder, .zip archive, or manifest.json.";
+                ? UiLocalization.Get("Dialog_InstallPlugin_ErrMissingGitHub")
+                : UiLocalization.Get("Dialog_InstallPlugin_ErrMissingLocal");
         }
 
         if (sourceType == "github")
@@ -137,7 +137,7 @@ internal sealed class InstallPluginDialog : Form
             if (!Uri.TryCreate(urlOrPath.Trim(), UriKind.Absolute, out var uri) ||
                 !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
             {
-                return "GitHub plugin URLs must use https:// (for example, https://github.com/owner/repo).";
+                return UiLocalization.Get("Dialog_InstallPlugin_ErrHttps");
             }
         }
 

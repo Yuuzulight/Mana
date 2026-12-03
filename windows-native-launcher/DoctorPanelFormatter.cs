@@ -20,14 +20,14 @@ internal static class DoctorPanelFormatter
         {
             rows.Add(new DoctorCheckRow(
                 check.Id,
-                string.IsNullOrEmpty(check.Label) ? (string.IsNullOrEmpty(check.Id) ? "Check" : check.Id) : check.Label,
+                string.IsNullOrEmpty(check.Label) ? (string.IsNullOrEmpty(check.Id) ? UiLocalization.Get("Dialog_Doctor_CheckFallback") : check.Id) : check.Label,
                 NormalizeStatus(check.Status),
                 check.Message));
         }
 
         return new DoctorPanelView(
-            Heading: result.Ok ? "Doctor: ready" : "Doctor: attention needed",
-            Summary: $"{result.Pass} pass, {result.Warn} warn, {result.Fail} fail",
+            Heading: result.Ok ? UiLocalization.Get("Dialog_Doctor_Ready") : UiLocalization.Get("Dialog_Doctor_Attention"),
+            Summary: UiLocalization.Format("Dialog_Doctor_SummaryFormat", result.Pass, result.Warn, result.Fail),
             Rows: rows);
     }
 }

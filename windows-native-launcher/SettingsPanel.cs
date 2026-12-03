@@ -86,13 +86,14 @@ internal sealed class SettingsPanel : UserControl
     private bool llamaUpdateAvailable;
     private string? llamaCheckNote;
 
-    public SettingsPanel(ManaBackendClient backendClient, BackendLogBuffer backendLog, Func<string?>? getCurrentSessionId = null, Func<HotkeyAction, Keys?, string?>? bindHotkey = null, ListeningPause? listeningPause = null)
+    public SettingsPanel(ManaBackendClient backendClient, BackendLogBuffer backendLog, Func<string?>? getCurrentSessionId = null, Func<HotkeyAction, Keys?, string?>? bindHotkey = null, ListeningPause? listeningPause = null, string? settingsPath = null)
     {
         this.bindHotkey = bindHotkey;
         this.listeningPause = listeningPause;
         this.backendClient = backendClient;
         this.backendLog = backendLog;
         this.getCurrentSessionId = getCurrentSessionId;
+        SettingsPath = settingsPath;
         Dock = DockStyle.Fill;
         BackColor = DarkTheme.Background;
         ForeColor = DarkTheme.Text;
@@ -101,15 +102,15 @@ internal sealed class SettingsPanel : UserControl
         // be tabs of their own, and a search over every page's words. This is
         // stage 1 of the redesign: the pages are regrouped as they are, and
         // stage 2 redraws each group as one page of rows (every group now).
-        AddGroup("general", "General", BuildGeneralPage());
-        AddGroup("voice", "Voice", BuildVoicePage());
-        AddGroup("checkins", "Check-ins", BuildCheckInsPage());
-        AddGroup("memory", "Memory", BuildMemoryPage());
-        AddGroup("models", "Models", BuildModelsPage());
-        AddGroup("permissions", "Permissions", BuildPermissionsPage());
-        AddGroup("privacy", "Privacy", BuildPrivacyPage()); // #1336
-        AddGroup("connections", "Connections", BuildConnectionsPage());
-        AddGroup("advanced", "Advanced", BuildAdvancedPage());
+        AddGroup("general", "Settings_Group_General", "Settings_Group_General_Desc", BuildGeneralPage());
+        AddGroup("voice", "Settings_Group_Voice", "Settings_Group_Voice_Desc", BuildVoicePage());
+        AddGroup("checkins", "Settings_Group_CheckIns", "Settings_Group_CheckIns_Desc", BuildCheckInsPage());
+        AddGroup("memory", "Settings_Group_Memory", "Settings_Group_Memory_Desc", BuildMemoryPage());
+        AddGroup("models", "Settings_Group_Models", "Settings_Group_Models_Desc", BuildModelsPage());
+        AddGroup("permissions", "Settings_Group_Permissions", "Settings_Group_Permissions_Desc", BuildPermissionsPage());
+        AddGroup("privacy", "Settings_Group_Privacy", "Settings_Group_Privacy_Desc", BuildPrivacyPage()); // #1336
+        AddGroup("connections", "Settings_Group_Connections", "Settings_Group_Connections_Desc", BuildConnectionsPage());
+        AddGroup("advanced", "Settings_Group_Advanced", "Settings_Group_Advanced_Desc", BuildAdvancedPage());
 
         content.Dock = DockStyle.Fill;
         content.BackColor = DarkTheme.Background;
@@ -121,9 +122,9 @@ internal sealed class SettingsPanel : UserControl
         searchResults.View = View.Details;
         searchResults.FullRowSelect = true;
         searchResults.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-        searchResults.Columns.Add("Setting", 300);
-        searchResults.Columns.Add("Where", 220);
-        searchResults.AccessibleName = "Search results";
+        searchResults.Columns.Add(UiLocalization.Get("Settings_SearchCol_Setting"), 300);
+        searchResults.Columns.Add(UiLocalization.Get("Settings_SearchCol_Where"), 220);
+        searchResults.AccessibleName = UiLocalization.Get("Settings_SearchResults");
         searchResults.Visible = false;
         DarkTheme.ApplyListView(searchResults);
         searchResults.ItemActivate += (_, _) => OpenResult(searchResults.FocusedItem);
@@ -155,22 +156,53 @@ internal sealed class SettingsPanel : UserControl
             }
         };
         DarkTheme.Changed += UpdateNav;
+        UiLocalization.Changed += OnUiLanguageChanged;
         Disposed += (_, _) =>
         {
             DarkTheme.Changed -= UpdateNav;
+            UiLocalization.Changed -= OnUiLanguageChanged;
             groupFont.Dispose();
             activeGroupFont.Dispose();
             descriptionFont.Dispose();
             titleFont.Dispose();
         };
         ShowGroup("general");
-        AccessibleName = "Settings";
+        AccessibleName = UiLocalization.Get("Settings_WindowTitle");
         AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
-    internal sealed record SettingsGroup(string Id, string Label, string Description, TabControl Tabs);
+    internal sealed class SettingsGroup
+    {
+        public SettingsGroup(string id, string labelKey, string descriptionKey, TabControl tabs)
+        {
+            Id = id;
+            LabelKey = labelKey;
+            DescriptionKey = descriptionKey;
+            Tabs = tabs;
+            RefreshLocalization();
+        }
+
+        public string Id { get; }
+        public string LabelKey { get; }
+        public string DescriptionKey { get; }
+        public string Label { get; private set; } = "";
+        public string Description { get; private set; } = "";
+        public TabControl Tabs { get; }
+
+        public void RefreshLocalization()
+        {
+            Label = UiLocalization.Get(LabelKey);
+            Description = UiLocalization.Get(DescriptionKey);
+            Tabs.AccessibleName = Label;
+            if (Tabs.TabPages.Count > 0)
+            {
+                Tabs.TabPages[0].Text = Label;
+            }
+        }
+    }
 
     private readonly List<SettingsGroup> groups = new();
+    private readonly List<Action> onLanguageChanged = new();
     private readonly Panel content = new();
     private readonly ListView nav = new();
     private readonly ImageList navRowHeight = new();
@@ -179,6 +211,9 @@ internal sealed class SettingsPanel : UserControl
     private readonly Label titleLabel = new();
     private readonly Label descriptionLabel = new();
     private readonly FlowLayoutPanel pagePills = new();
+    private readonly ComboBox languageCombo = new SettingsCombo() { DropDownStyle = ComboBoxStyle.DropDownList, AccessibleName = UiLocalization.Get("Settings_General_Language") };
+    private ListViewGroup? navMainGroup;
+    private ListViewGroup? navMoreGroup;
     // #1426: the chat window's sidebar fonts, so its rows read the same.
     private readonly Font groupFont = new("Segoe UI", 9.75f);
     private readonly Font activeGroupFont = new("Segoe UI Semibold", 9.75f);
@@ -191,6 +226,8 @@ internal sealed class SettingsPanel : UserControl
     internal ListView SearchResults => searchResults; // tests
     internal ListView Nav => nav; // tests
     internal FlowLayoutPanel PagePills => pagePills; // tests
+    internal ComboBox LanguageCombo => languageCombo; // tests
+    internal string? SettingsPath { get; set; }
     internal string CurrentGroup { get; private set; } = "";
 
     // The group that was showing, each time another one opens.
@@ -201,23 +238,9 @@ internal sealed class SettingsPanel : UserControl
     {
     };
 
-    // What each group is for, under its name in the sidebar and the header.
-    private static readonly Dictionary<string, string> GroupDescriptions = new()
+    private void AddGroup(string id, string labelKey, string descriptionKey, params TabPage[] pages)
     {
-        ["general"] = "How Mana starts and looks",
-        ["voice"] = "How she listens and answers",
-        ["checkins"] = "When she speaks up on her own",
-        ["memory"] = "What she knows and how she replies",
-        ["models"] = "Which brain she uses, and the cost",
-        ["permissions"] = "What she may do without asking",
-        ["privacy"] = "What happens to your data",
-        ["connections"] = "Accounts, devices and services",
-        ["advanced"] = "Backend and diagnostics",
-    };
-
-    private void AddGroup(string id, string label, params TabPage[] pages)
-    {
-        var tabs = new TabControl { Dock = DockStyle.Fill, Visible = false, AccessibleName = label };
+        var tabs = new TabControl { Dock = DockStyle.Fill, Visible = false, AccessibleName = UiLocalization.Get(labelKey) };
         DarkTheme.ApplyTabControl(tabs);
         foreach (var page in pages)
         {
@@ -229,7 +252,172 @@ internal sealed class SettingsPanel : UserControl
         tabs.SizeMode = TabSizeMode.Fixed;
         tabs.ItemSize = new Size(0, 1);
         tabs.SelectedIndexChanged += (_, _) => UpdatePills();
-        groups.Add(new SettingsGroup(id, label, GroupDescriptions.GetValueOrDefault(id, ""), tabs));
+        groups.Add(new SettingsGroup(id, labelKey, descriptionKey, tabs));
+    }
+
+    private TabPage LocalizedPage(string titleKey, params Control[] controls)
+    {
+        var page = SettingsRows.Page(UiLocalization.Get(titleKey), controls);
+        onLanguageChanged.Add(() => page.Text = UiLocalization.Get(titleKey));
+        return page;
+    }
+
+    private Label SectionLabel(string key)
+    {
+        var label = SettingsRows.Section(UiLocalization.Get(key));
+        onLanguageChanged.Add(() => label.Text = UiLocalization.Get(key));
+        return label;
+    }
+
+    private Label NoteLabel(string key)
+    {
+        var label = SettingsRows.Note(UiLocalization.Get(key));
+        onLanguageChanged.Add(() => label.Text = UiLocalization.Get(key));
+        return label;
+    }
+
+    private Button ActionButton(string textKey, Action click, string? accessibleKey = null)
+    {
+        var button = SettingsRows.Action(UiLocalization.Get(textKey), click);
+        if (accessibleKey is not null)
+        {
+            button.AccessibleName = UiLocalization.Get(accessibleKey);
+        }
+        onLanguageChanged.Add(() =>
+        {
+            button.Text = UiLocalization.Get(textKey);
+            if (accessibleKey is not null)
+            {
+                button.AccessibleName = UiLocalization.Get(accessibleKey);
+            }
+        });
+        return button;
+    }
+
+    private SettingsRow LocalizedRow(string nameKey, string? descKey, string keywords, params Control[] controls)
+    {
+        var row = new SettingsRow(UiLocalization.Get(nameKey), descKey is null ? null : UiLocalization.Get(descKey), keywords, controls);
+        onLanguageChanged.Add(() => row.UpdateLocalization(UiLocalization.Get(nameKey), descKey is null ? null : UiLocalization.Get(descKey), keywords));
+        return row;
+    }
+
+    private SettingsRow LocalizedRowBelow(string nameKey, string? descKey, string keywords, params Control[] controls)
+    {
+        var row = new SettingsRow(UiLocalization.Get(nameKey), descKey is null ? null : UiLocalization.Get(descKey), keywords, below: true, controls);
+        onLanguageChanged.Add(() => row.UpdateLocalization(UiLocalization.Get(nameKey), descKey is null ? null : UiLocalization.Get(descKey), keywords));
+        return row;
+    }
+
+    private SettingsRow LocalizedSwitchRow(string nameKey, string descKey, string keywords, bool value, Action<bool> save, Control? status = null, SettingsSwitch? flip = null)
+    {
+        var name = UiLocalization.Get(nameKey);
+        flip ??= new SettingsSwitch { AccessibleName = name };
+        flip.Checked = value;
+        var control = flip;
+        control.CheckedChanged += (_, _) =>
+        {
+            if (loadingRows)
+            {
+                return;
+            }
+            save(control.Checked);
+            var currentName = UiLocalization.Get(nameKey);
+            Changed(UiLocalization.Format(control.Checked ? "Settings_SwitchOnFormat" : "Settings_SwitchOffFormat", currentName), () => control.Checked = !control.Checked);
+        };
+        var row = status is null
+            ? new SettingsRow(name, UiLocalization.Get(descKey), keywords, control)
+            : new SettingsRow(name, UiLocalization.Get(descKey), keywords, status, control);
+        onLanguageChanged.Add(() =>
+        {
+            var currentName = UiLocalization.Get(nameKey);
+            control.AccessibleName = currentName;
+            row.UpdateLocalization(currentName, UiLocalization.Get(descKey), keywords);
+        });
+        return row;
+    }
+
+    private SettingsRow LocalizedChoiceRow(string nameKey, string descKey, string keywords, string[] optionKeys, int index, Action<int> save, ComboBox? combo = null, Control? status = null)
+    {
+        var name = UiLocalization.Get(nameKey);
+        var box = SettingsRows.Choice(name, Array.ConvertAll(optionKeys, UiLocalization.Get), index, combo);
+        var previous = box.SelectedIndex;
+        box.SelectedIndexChanged += (_, _) =>
+        {
+            var before = previous;
+            previous = box.SelectedIndex;
+            if (loadingRows || before == box.SelectedIndex)
+            {
+                return;
+            }
+            save(box.SelectedIndex);
+            Changed($"{UiLocalization.Get(nameKey)} {box.Text}", () => box.SelectedIndex = before);
+        };
+        var row = status is null
+            ? new SettingsRow(name, UiLocalization.Get(descKey), keywords, box)
+            : new SettingsRow(name, UiLocalization.Get(descKey), keywords, status, box);
+        onLanguageChanged.Add(() =>
+        {
+            var currentName = UiLocalization.Get(nameKey);
+            box.AccessibleName = currentName;
+            var selected = box.SelectedIndex;
+            loadingRows = true;
+            try
+            {
+                box.Items.Clear();
+                var labels = Array.ConvertAll(optionKeys, UiLocalization.Get);
+                box.Items.AddRange(labels);
+                box.Width = Math.Max(150, labels.Max(o => TextRenderer.MeasureText(o, box.Font).Width) + 30);
+                if (selected >= 0 && selected < box.Items.Count)
+                {
+                    box.SelectedIndex = selected;
+                }
+            }
+            finally
+            {
+                loadingRows = false;
+            }
+            row.UpdateLocalization(currentName, UiLocalization.Get(descKey), keywords);
+        });
+        return row;
+    }
+
+    private void OnUiLanguageChanged()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        AccessibleName = UiLocalization.Get("Settings_WindowTitle");
+        searchBox.PlaceholderText = UiLocalization.Get("Settings_SearchPlaceholder");
+        searchBox.AccessibleName = searchBox.PlaceholderText;
+        searchResults.Columns[0].Text = UiLocalization.Get("Settings_SearchCol_Setting");
+        searchResults.Columns[1].Text = UiLocalization.Get("Settings_SearchCol_Where");
+        searchResults.AccessibleName = UiLocalization.Get("Settings_SearchResults");
+        nav.AccessibleName = UiLocalization.Get("Settings_GroupsAccessible");
+        pagePills.AccessibleName = UiLocalization.Get("Settings_PagesAccessible");
+        if (navMainGroup is not null) navMainGroup.Header = UiLocalization.Get("Settings_NavGroup_Settings");
+        if (navMoreGroup is not null) navMoreGroup.Header = UiLocalization.Get("Settings_NavGroup_More");
+        undoLink.Text = UiLocalization.Get("Settings_Undo");
+        undoLink.AccessibleName = UiLocalization.Get("Settings_UndoAccessible");
+        undoHint.Text = UiLocalization.Get("Settings_UndoHint");
+        for (var i = 0; i < groups.Count; i++)
+        {
+            groups[i].RefreshLocalization();
+            if (i < nav.Items.Count)
+            {
+                nav.Items[i].Text = groups[i].Label;
+                nav.Items[i].SubItems[1].Text = groups[i].Description;
+            }
+        }
+        foreach (var update in onLanguageChanged)
+        {
+            update();
+        }
+        UpdateNav();
+        if (searchBox.Text.Trim().Length > 0)
+        {
+            Search(searchBox.Text);
+        }
     }
 
     // #1426: the chat window's sidebar: its glass search field, then the
@@ -239,8 +427,8 @@ internal sealed class SettingsPanel : UserControl
     {
         var sidebar = new Panel { Dock = DockStyle.Left, Width = 230, BackColor = DarkTheme.Background, Padding = new Padding(10) };
         searchBox.Dock = DockStyle.Top;
-        searchBox.PlaceholderText = "Search settings";
-        searchBox.AccessibleName = "Search settings";
+        searchBox.PlaceholderText = UiLocalization.Get("Settings_SearchPlaceholder");
+        searchBox.AccessibleName = UiLocalization.Get("Settings_SearchPlaceholder");
         searchBox.BackColor = DarkTheme.IsLight ? Color.White : DarkTheme.Panel2;
         searchBox.ForeColor = DarkTheme.Text;
         searchBox.TextChanged += (_, _) => Search(searchBox.Text);
@@ -270,20 +458,20 @@ internal sealed class SettingsPanel : UserControl
         nav.BorderStyle = BorderStyle.None;
         nav.BackColor = DarkTheme.Background;
         nav.ForeColor = DarkTheme.Text;
-        nav.AccessibleName = "Settings groups";
+        nav.AccessibleName = UiLocalization.Get("Settings_GroupsAccessible");
         nav.Columns.Add("Group", 200);
         nav.OwnerDraw = true;
         nav.DrawItem += OnDrawGroupItem;
         nav.ClientSizeChanged += (_, _) => nav.Columns[0].Width = nav.ClientSize.Width;
         navRowHeight.ImageSize = new Size(1, LogicalToDeviceUnits(48));
         nav.SmallImageList = navRowHeight;
-        var main = new ListViewGroup("main", "Settings");
-        var more = new ListViewGroup("more", "More");
-        nav.Groups.Add(main);
-        nav.Groups.Add(more);
+        navMainGroup = new ListViewGroup("main", UiLocalization.Get("Settings_NavGroup_Settings"));
+        navMoreGroup = new ListViewGroup("more", UiLocalization.Get("Settings_NavGroup_More"));
+        nav.Groups.Add(navMainGroup);
+        nav.Groups.Add(navMoreGroup);
         foreach (var group in groups)
         {
-            nav.Items.Add(new ListViewItem(new[] { group.Label, group.Description }, group.Id == "advanced" ? more : main) { Tag = group.Id });
+            nav.Items.Add(new ListViewItem(new[] { group.Label, group.Description }, group.Id == "advanced" ? navMoreGroup : navMainGroup) { Tag = group.Id });
         }
         nav.SelectedIndexChanged += (_, _) =>
         {
@@ -367,7 +555,7 @@ internal sealed class SettingsPanel : UserControl
         pagePills.WrapContents = true;
         pagePills.Padding = new Padding(10, 8, 10, 2);
         pagePills.BackColor = DarkTheme.Background;
-        pagePills.AccessibleName = "Pages";
+        pagePills.AccessibleName = UiLocalization.Get("Settings_PagesAccessible");
         return header;
     }
 
@@ -437,8 +625,8 @@ internal sealed class SettingsPanel : UserControl
     private void UpdateNav()
     {
         var group = groups.Find(g => g.Id == CurrentGroup);
-        titleLabel.Text = searchResults.Visible ? "Search" : group?.Label ?? "";
-        descriptionLabel.Text = searchResults.Visible ? "Settings whose words match" : group?.Description ?? "";
+        titleLabel.Text = searchResults.Visible ? UiLocalization.Get("Settings_SearchHeader_Title") : group?.Label ?? "";
+        descriptionLabel.Text = searchResults.Visible ? UiLocalization.Get("Settings_SearchHeader_Description") : group?.Description ?? "";
         showingNav = true;
         foreach (ListViewItem item in nav.Items)
         {
@@ -475,7 +663,7 @@ internal sealed class SettingsPanel : UserControl
             }
             if (searchResults.Items.Count == 0)
             {
-                searchResults.Items.Add(new ListViewItem(new[] { $"Nothing matches \"{q}\". Try a shorter word.", "" }) { ForeColor = DarkTheme.Muted });
+                searchResults.Items.Add(new ListViewItem(new[] { UiLocalization.Format("Settings_SearchNoMatchFormat", q), "" }) { ForeColor = DarkTheme.Muted });
             }
         }
         searchResults.EndUpdate();
@@ -694,15 +882,15 @@ internal sealed class SettingsPanel : UserControl
             groupPartnerCombo.SelectedItem = partners.FirstOrDefault(p => p.Id == group.Partner) ?? partners.FirstOrDefault();
             groupModeCheck.Checked = group.On;
             groupModeCheck.Enabled = groupPartnerCombo.Enabled = partners.Count > 0;
-            var partnerName = (groupPartnerCombo.SelectedItem as GroupPartner)?.Name ?? "her partner";
-            groupModeStatus.Text = partners.Count == 0 ? "Add another character in Characters to use group mode."
-                : !group.On ? "Off."
-                : group.Paused ? $"Paused while a game runs; {partnerName} is back when it ends."
-                : $"On: {partnerName} replies too.";
+            var partnerName = (groupPartnerCombo.SelectedItem as GroupPartner)?.Name ?? UiLocalization.Get("Settings_Memory_GroupMode_FallbackPartner");
+            groupModeStatus.Text = partners.Count == 0 ? UiLocalization.Get("Settings_Memory_GroupMode_NoPartner")
+                : !group.On ? UiLocalization.Get("Common_OffPeriod")
+                : group.Paused ? UiLocalization.Format("Settings_Memory_GroupMode_PausedFormat", partnerName)
+                : UiLocalization.Format("Settings_Memory_GroupMode_OnFormat", partnerName);
         }
         catch (Exception ex)
         {
-            groupModeStatus.Text = $"Couldn't load: {BackendError.Describe(ex)}";
+            groupModeStatus.Text = UiLocalization.Format("Common_CouldnLoadFormat", BackendError.Describe(ex));
         }
         finally
         {
@@ -722,7 +910,7 @@ internal sealed class SettingsPanel : UserControl
         }
         catch (Exception ex)
         {
-            groupModeStatus.Text = $"Couldn't switch it: {BackendError.Describe(ex)}";
+            groupModeStatus.Text = UiLocalization.Format("Settings_CouldNotSwitchFormat", BackendError.Describe(ex));
             return;
         }
         await RefreshGroupModeAsync();
@@ -733,19 +921,113 @@ internal sealed class SettingsPanel : UserControl
     public Action? AvatarSettingsChanged { get; set; }
     public Action? RevertMergedPr { get; set; }
 
-    private static readonly (string Id, string Label)[] Framings = [("full", "Full body"), ("upperHalf", "Upper half"), ("bust", "Bust")];
+    private static readonly (string Id, string LabelKey)[] Framings =
+    [
+        ("full", "Settings_General_Framing_Full"),
+        ("upperHalf", "Settings_General_Framing_UpperHalf"),
+        ("bust", "Settings_General_Framing_Bust"),
+    ];
+
+    private sealed record LanguageChoice(string Code, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    private SettingsRow BuildLanguageRow(ManaSettingsStore saved)
+    {
+        void Populate()
+        {
+            var currentCode = UiLocalization.NormalizeCode(saved.UiLanguage);
+            if (string.IsNullOrEmpty(saved.UiLanguage) && !string.IsNullOrEmpty(UiLocalization.CurrentLanguageCode))
+            {
+                currentCode = UiLocalization.CurrentLanguageCode;
+            }
+            loadingRows = true;
+            try
+            {
+                languageCombo.Items.Clear();
+                foreach (var lang in UiLocalization.SupportedLanguages)
+                {
+                    var label = lang.Code == "" ? UiLocalization.Get("Language_System") : lang.DisplayName;
+                    languageCombo.Items.Add(new LanguageChoice(lang.Code, label));
+                }
+                var idx = UiLocalization.SupportedLanguages
+                    .Select((l, i) => (l, i))
+                    .FirstOrDefault(x => string.Equals(x.l.Code, currentCode, StringComparison.OrdinalIgnoreCase))
+                    .i;
+                languageCombo.SelectedIndex = Math.Clamp(idx, 0, Math.Max(0, languageCombo.Items.Count - 1));
+                languageCombo.Width = Math.Max(150, languageCombo.Items.Cast<LanguageChoice>().Max(o => TextRenderer.MeasureText(o.Label, languageCombo.Font).Width) + 30);
+            }
+            finally
+            {
+                loadingRows = false;
+            }
+        }
+
+        Populate();
+        languageCombo.AccessibleName = UiLocalization.Get("Settings_General_Language");
+        var previous = languageCombo.SelectedIndex;
+        void SelectLanguage(int index, bool recordUndo)
+        {
+            if (index < 0 || index >= languageCombo.Items.Count || languageCombo.Items[index] is not LanguageChoice choice)
+            {
+                return;
+            }
+            var before = previous;
+            previous = index;
+            var latest = ManaSettingsStore.Load(SettingsPath);
+            latest.UiLanguage = string.IsNullOrEmpty(choice.Code) ? null : choice.Code;
+            latest.Save(SettingsPath);
+            saved.UiLanguage = latest.UiLanguage;
+            UiLocalization.ApplyLanguage(choice.Code);
+            if (recordUndo && before != index)
+            {
+                Changed($"{UiLocalization.Get("Settings_General_Language")} {choice.Label}", () =>
+                {
+                    loadingRows = true;
+                    try
+                    {
+                        languageCombo.SelectedIndex = before;
+                    }
+                    finally
+                    {
+                        loadingRows = false;
+                    }
+                    SelectLanguage(before, recordUndo: false);
+                });
+            }
+        }
+
+        languageCombo.SelectedIndexChanged += (_, _) =>
+        {
+            if (loadingRows || previous == languageCombo.SelectedIndex)
+            {
+                return;
+            }
+            SelectLanguage(languageCombo.SelectedIndex, recordUndo: true);
+        };
+
+        var row = LocalizedRow("Settings_General_Language", "Settings_General_Language_Desc", "language locale interface ui", languageCombo);
+        onLanguageChanged.Add(() =>
+        {
+            languageCombo.AccessibleName = UiLocalization.Get("Settings_General_Language");
+            Populate();
+            previous = languageCombo.SelectedIndex;
+        });
+        return row;
+    }
 
     // #1426 stage 2: General as one page of rows -- startup, appearance, the
     // avatar (moved here from the tray), games and hotkeys. Each saves as
     // it's changed, the launcher applies it live, and Undo puts it back.
     private TabPage BuildGeneralPage()
     {
-        var saved = ManaSettingsStore.Load();
+        var saved = ManaSettingsStore.Load(SettingsPath);
         void SaveAvatar(Action<ManaSettingsStore> change)
         {
-            var latest = ManaSettingsStore.Load();
+            var latest = ManaSettingsStore.Load(SettingsPath);
             change(latest);
-            latest.Save();
+            latest.Save(SettingsPath);
             AvatarSettingsChanged?.Invoke();
         }
 
@@ -758,12 +1040,13 @@ internal sealed class SettingsPanel : UserControl
             theme.Save();
             DarkTheme.ApplyPresetLive(preset, accentHex); // every open window, no restart (#688)
         }
-        var themeRow = ChoiceRow("Theme", "Colours for every Mana window", "dark light color colour preset",
+        var themeRow = ChoiceRow(UiLocalization.Get("Settings_General_Theme"), UiLocalization.Get("Settings_General_Theme_Desc"), "dark light color colour preset",
             Array.ConvertAll(presets, p => p.Label), Math.Max(0, Array.FindIndex(presets, p => p.Id == ManaThemeSettings.Load().Preset)),
             i => ApplyTheme(presets[i].Id, ManaThemeSettings.Load().AccentHex));
+        onLanguageChanged.Add(() => themeRow.UpdateLocalization(UiLocalization.Get("Settings_General_Theme"), UiLocalization.Get("Settings_General_Theme_Desc"), "dark light color colour preset"));
 
         var accentNow = SettingsRows.Status();
-        void ShowAccent() => accentNow.Text = ManaThemeSettings.Load().AccentHex ?? "Theme's own";
+        void ShowAccent() => accentNow.Text = ManaThemeSettings.Load().AccentHex ?? UiLocalization.Get("Settings_General_AccentColour_ThemesOwn");
         void SetAccent(string? hex)
         {
             var theme = ManaThemeSettings.Load();
@@ -774,11 +1057,12 @@ internal sealed class SettingsPanel : UserControl
             }
             ApplyTheme(theme.Preset, hex);
             ShowAccent();
-            Changed(hex is null ? "Accent colour back to the theme's" : $"Accent colour {hex}", () => SetAccent(before));
+            Changed(hex is null ? UiLocalization.Get("Settings_General_AccentColour_ResetUndo") : UiLocalization.Format("Settings_General_AccentColour_SetUndoFormat", hex), () => SetAccent(before));
         }
         ShowAccent();
-        var accentRow = new SettingsRow("Accent colour", "Your own highlight colour instead of the theme's", "color accent highlight", accentNow,
-            SettingsRows.Action("Pick…", () =>
+        onLanguageChanged.Add(ShowAccent);
+        var accentRow = LocalizedRow("Settings_General_AccentColour", "Settings_General_AccentColour_Desc", "color accent highlight", accentNow,
+            ActionButton("Settings_General_AccentColour_Pick", () =>
             {
                 using var picker = new ColorDialog { FullOpen = true, Color = DarkTheme.Accent };
                 if (picker.ShowDialog(this) == DialogResult.OK)
@@ -786,27 +1070,28 @@ internal sealed class SettingsPanel : UserControl
                     SetAccent($"#{picker.Color.R:x2}{picker.Color.G:x2}{picker.Color.B:x2}");
                 }
             }),
-            SettingsRows.Action("Default", () => SetAccent(null)));
+            ActionButton("Common_Default", () => SetAccent(null)));
 
         gamingModeCheck.Checked = saved.GamingModeDetection;
-        var gamingRow = SwitchRow("Gaming mode", "Goes quiet and frees memory while a game is running", "game fullscreen detection", saved.GamingModeDetection, on =>
+        var gamingRow = LocalizedSwitchRow("Settings_General_GamingMode", "Settings_General_GamingMode_Desc", "game fullscreen detection", saved.GamingModeDetection, on =>
         {
-            var latest = ManaSettingsStore.Load();
+            var latest = ManaSettingsStore.Load(SettingsPath);
             latest.GamingModeDetection = on;
-            latest.Save(); // the launcher's 5s poll picks it up
+            latest.Save(SettingsPath); // the launcher's 5s poll picks it up
             _ = RefreshPerfTabAsync();
         }, gamingStatusLabel, gamingModeCheck);
 
         var parts = new List<Control>
         {
-            SettingsRows.Section("You"),
+            SectionLabel("Settings_General_Section_You"),
             BuildUserNameRow(),
-            SettingsRows.Section("Startup"),
+            SectionLabel("Settings_General_Section_Startup"),
             BuildStartWithWindowsRow(changed: Changed),
-            SettingsRows.Section("Appearance"),
+            BuildLanguageRow(saved),
+            SectionLabel("Settings_General_Section_Appearance"),
             themeRow,
             accentRow,
-            SwitchRow("Wallpaper glass", "Her glass shows your wallpaper, like Windows 11's Mica, instead of her painted glows", "mica wallpaper glass backdrop glow",
+            LocalizedSwitchRow("Settings_General_WallpaperGlass", "Settings_General_WallpaperGlass_Desc", "mica wallpaper glass backdrop glow",
                 ManaThemeSettings.Load().WallpaperGlass, on =>
                 {
                     var theme = ManaThemeSettings.Load();
@@ -815,37 +1100,37 @@ internal sealed class SettingsPanel : UserControl
                     GlassSurface.WallpaperGlass = on;
                     DarkTheme.ApplyPresetLive(theme.Preset, theme.AccentHex); // redraws every open window's glass
                 }),
-            SettingsRows.Section("Avatar"),
-            SwitchRow("Hide with the chat window", "She leaves the desktop while the chat window is open", "overlay hide",
+            SectionLabel("Settings_General_Section_Avatar"),
+            LocalizedSwitchRow("Settings_General_HideWithChat", "Settings_General_HideWithChat_Desc", "overlay hide",
                 saved.AvatarHidesWithChat, on => SaveAvatar(s => s.AvatarHidesWithChat = on)),
-            SwitchRow("Click-through", "The mouse passes through her", "click through overlay mouse",
+            LocalizedSwitchRow("Settings_General_ClickThrough", "Settings_General_ClickThrough_Desc", "click through overlay mouse",
                 saved.AvatarClickThrough, on => SaveAvatar(s => s.AvatarClickThrough = on)),
-            ChoiceRow("Framing", "How much of her shows", "body bust upper half crop",
-                Array.ConvertAll(Framings, f => f.Label), Array.FindIndex(Framings, f => f.Id == (saved.OverlayFraming ?? "upperHalf")),
+            LocalizedChoiceRow("Settings_General_Framing", "Settings_General_Framing_Desc", "body bust upper half crop",
+                Array.ConvertAll(Framings, f => f.LabelKey), Array.FindIndex(Framings, f => f.Id == (saved.OverlayFraming ?? "upperHalf")),
                 i => SaveAvatar(s => s.OverlayFraming = Framings[i].Id)),
-            ChoiceRow("Size", "How big she is on the desktop", "scale zoom bigger smaller",
+            ChoiceRow(UiLocalization.Get("Settings_General_Size"), UiLocalization.Get("Settings_General_Size_Desc"), "scale zoom bigger smaller",
                 Array.ConvertAll(AvatarOverlayForm.OverlayScales, scale => $"{scale * 100:0}%"), Array.IndexOf(AvatarOverlayForm.OverlayScales, saved.OverlayScale ?? 1.5f),
                 i => SaveAvatar(s => s.OverlayScale = AvatarOverlayForm.OverlayScales[i])),
-            SwitchRow("Captions", "What she says, written under her", "subtitles text",
+            LocalizedSwitchRow("Settings_General_Captions", "Settings_General_Captions_Desc", "subtitles text",
                 saved.CaptionsShown(), on => SaveAvatar(s => s.Captions = on)),
-            SwitchRow("Chat bubbles", "Her replies in bubbles beside her", "speech bubble",
+            LocalizedSwitchRow("Settings_General_ChatBubbles", "Settings_General_ChatBubbles_Desc", "speech bubble",
                 saved.ChatBubbles, on => SaveAvatar(s =>
                 {
                     s.Captions ??= s.CaptionsShown(); // keep captions as they're showing now
                     s.ChatBubbles = on;
                 })),
-            new SettingsRow("VTube Studio", "Drive her model in VTube Studio", "vtube vts live2d model",
-                SettingsRows.Action("Open…", () => new VTubeStudioForm(backendClient).Show())),
-            SettingsRows.Section("Games"),
+            LocalizedRow("Settings_General_VTubeStudio", "Settings_General_VTubeStudio_Desc", "vtube vts live2d model",
+                ActionButton("Common_OpenEllipsis", () => new VTubeStudioForm(backendClient).Show())),
+            SectionLabel("Settings_General_Section_Games"),
             gamingRow,
-            SettingsRows.Section("Hotkeys"),
+            SectionLabel("Settings_General_Section_Hotkeys"),
         };
         foreach (var action in HotkeyBindings.Actions)
         {
             parts.Add(BuildHotkeyRow(action));
         }
-        parts.Add(SettingsRows.Note("Click a box and press the new keys (Ctrl or Alt plus a key). Backspace turns a hotkey off."));
-        return SettingsRows.Page("General", parts.ToArray());
+        parts.Add(NoteLabel("Settings_General_Hotkeys_Note"));
+        return SettingsRows.Page(UiLocalization.Get("Settings_Group_General"), parts.ToArray());
     }
 
     // A row with a switch that saves on each flip; Undo flips it back.
@@ -900,23 +1185,23 @@ internal sealed class SettingsPanel : UserControl
         };
         var parts = new List<Control>
         {
-            SettingsRows.Section("What she knows"),
+            SectionLabel("Settings_Memory_Section_WhatSheKnows"),
             BuildFactsRow(),
-            SettingsRows.Section("Characters"),
+            SectionLabel("Settings_Memory_Section_Characters"),
         };
         parts.AddRange(characterCards.Rows);
         parts.AddRange(relationships.Rows);
         parts.AddRange(BuildGroupModeRows());
-        parts.Add(SettingsRows.Section("Skills"));
+        parts.Add(SectionLabel("Settings_Memory_Section_Skills"));
         parts.AddRange(BuildSkillsRows());
-        parts.Add(SettingsRows.Section("Presets"));
+        parts.Add(SectionLabel("Settings_Memory_Section_Presets"));
         parts.AddRange(BuildPresetsRows());
-        parts.Add(SettingsRows.Section("Tools"));
-        parts.Add(new SettingsRow("Memory graph", "How what she knows connects", "graph map links",
-            SettingsRows.Action("Open…", () => new MemoryGraphForm(backendClient).Show())));
-        parts.Add(new SettingsRow("Edit snapshots", "Her edits, kept so you can roll one back", "snapshots undo rollback history",
-            SettingsRows.Action("Open…", () => new SnapshotsForm(backendClient).Show())));
-        return SettingsRows.Page("Memory", parts.ToArray());
+        parts.Add(SectionLabel("Settings_Memory_Section_Tools"));
+        parts.Add(LocalizedRow("Settings_Memory_MemoryGraph", "Settings_Memory_MemoryGraph_Desc", "graph map links",
+            ActionButton("Common_OpenEllipsis", () => new MemoryGraphForm(backendClient).Show())));
+        parts.Add(LocalizedRow("Settings_Memory_EditSnapshots", "Settings_Memory_EditSnapshots_Desc", "snapshots undo rollback history",
+            ActionButton("Common_OpenEllipsis", () => new SnapshotsForm(backendClient).Show())));
+        return LocalizedPage("Settings_Group_Memory", parts.ToArray());
     }
 
     // #1426: the facts she keeps about you, like Claude's memory tab: a
@@ -924,10 +1209,15 @@ internal sealed class SettingsPanel : UserControl
     // facts grouped by what they're about, one line each, the picked one's
     // actions as icons at its end. Facts sync both ways with the Obsidian
     // vault (#935), whose state is the quiet line under the list.
-    private static readonly (string State, string Label)[] FactFilters = [("active", "Active"), ("pending", "Waiting"), ("archived", "Archived")];
+    private static readonly (string State, string LabelKey)[] FactFilters =
+    [
+        ("active", "Settings_Memory_Filter_Active"),
+        ("pending", "Settings_Memory_Filter_Waiting"),
+        ("archived", "Settings_Memory_Filter_Archived"),
+    ];
     private string factFilter = "active";
     private readonly List<SettingsPill> factChips = new();
-    private readonly LinkLabel openVaultLink = new() { Text = "Open vault", AutoSize = true };
+    private readonly LinkLabel openVaultLink = new() { Text = UiLocalization.Get("Settings_Memory_OpenVault"), AutoSize = true };
     private readonly VaultDot vaultDot = new();
     private ManaVaultStatus? vault;
 
@@ -935,8 +1225,14 @@ internal sealed class SettingsPanel : UserControl
     internal IReadOnlyList<SettingsPill> FactChips => factChips; // tests
 
     // #1426: node-bot's FACT_CATEGORIES, in the order the list shows them.
-    internal static readonly (string Id, string Label)[] FactCategories =
-        [("about-you", "About you"), ("projects", "Projects"), ("hobbies", "Games and hobbies"), ("people", "People"), ("other", "Other")];
+    internal static (string Id, string Label)[] FactCategories =>
+        [
+            ("about-you", UiLocalization.Get("Settings_Memory_Cat_AboutYou")),
+            ("projects", UiLocalization.Get("Settings_Memory_Cat_Projects")),
+            ("hobbies", UiLocalization.Get("Settings_Memory_Cat_Hobbies")),
+            ("people", UiLocalization.Get("Settings_Memory_Cat_People")),
+            ("other", UiLocalization.Get("Settings_Memory_Cat_Other")),
+        ];
 
     internal static string FactState(ManaMemoryFact fact) => fact.Status is "pending" or "archived" ? fact.Status : "active";
 
@@ -948,21 +1244,31 @@ internal sealed class SettingsPanel : UserControl
             return "";
         }
         var local = at.ToOffset(now.Offset);
-        return local.Date == now.Date ? "Today" : local.Year == now.Year ? local.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture) : local.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        if (local.Date == now.Date)
+        {
+            return UiLocalization.Get("Common_Today");
+        }
+        if (UiLocalization.CurrentUICulture.TwoLetterISOLanguageName == "en")
+        {
+            return local.Year == now.Year
+                ? local.ToString("d MMM", System.Globalization.CultureInfo.InvariantCulture)
+                : local.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return UiLocalization.FormatDate(local);
     }
 
     // The vault line: whether the sync works and when it last ran.
     internal static string VaultLine(ManaVaultStatus status, DateTimeOffset now) =>
-        status.VaultDir is null ? "Obsidian sync is off"
-        : status.Error is not null ? "Obsidian · sync failed"
-        : status.LastSyncAt is { } at ? $"Obsidian · synced {Ago(now - at)}"
-        : "Obsidian · not synced yet";
+        status.VaultDir is null ? UiLocalization.Get("Settings_Memory_Vault_Off")
+        : status.Error is not null ? UiLocalization.Get("Settings_Memory_Vault_SyncFailed")
+        : status.LastSyncAt is { } at ? UiLocalization.Format("Settings_Memory_Vault_SyncedFormat", Ago(now - at))
+        : UiLocalization.Get("Settings_Memory_Vault_NotSyncedYet");
 
     private static string Ago(TimeSpan span) =>
-        span.TotalMinutes < 1 ? "just now"
-        : span.TotalHours < 1 ? $"{(int)span.TotalMinutes} min ago"
-        : span.TotalDays < 1 ? $"{(int)span.TotalHours} h ago"
-        : $"{(int)span.TotalDays} d ago";
+        span.TotalMinutes < 1 ? UiLocalization.Get("Common_JustNow")
+        : span.TotalHours < 1 ? UiLocalization.Format("Common_MinutesAgoFormat", (int)span.TotalMinutes)
+        : span.TotalDays < 1 ? UiLocalization.Format("Common_HoursAgoFormat", (int)span.TotalHours)
+        : UiLocalization.Format("Common_DaysAgoFormat", (int)span.TotalDays);
 
     private SettingsRow BuildFactsRow()
     {
@@ -978,14 +1284,14 @@ internal sealed class SettingsPanel : UserControl
 
         StyleSearchBox(factsSearch);
         factsSearch.Dock = DockStyle.Fill;
-        factsSearch.PlaceholderText = "Search facts";
+        factsSearch.PlaceholderText = UiLocalization.Get("Settings_Memory_SearchFacts");
         factsSearch.TextChanged += (_, _) => ShowFacts();
         var search = SettingsRows.RoundField(factsSearch, 200);
         var top = SettingsRows.Line(search);
         top.Margin = Padding.Empty;
-        foreach (var (state, label) in FactFilters)
+        foreach (var (state, labelKey) in FactFilters)
         {
-            var chip = new SettingsPill { Text = label, Tag = (state, label), Checked = state == factFilter, Margin = new Padding(6, 0, 0, 0) };
+            var chip = new SettingsPill { Text = UiLocalization.Get(labelKey), Tag = (state, labelKey), Checked = state == factFilter, Margin = new Padding(6, 0, 0, 0) };
             chip.CheckedChanged += (_, _) =>
             {
                 if (chip.Checked)
@@ -997,7 +1303,7 @@ internal sealed class SettingsPanel : UserControl
             factChips.Add(chip);
             top.Controls.Add(chip);
         }
-        var add = SettingsRows.Action("+ Add", () => _ = AddFactAsync());
+        var add = ActionButton("Settings_Memory_AddButton", () => _ = AddFactAsync());
         SettingsRows.MakePrimary(add);
         add.Margin = new Padding(10, 0, 0, 0);
         top.Controls.Add(add);
@@ -1025,7 +1331,7 @@ internal sealed class SettingsPanel : UserControl
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
             {
-                vaultStatusLabel.Text = $"Couldn't open Obsidian: {ex.Message}";
+                vaultStatusLabel.Text = UiLocalization.Format("Settings_Memory_Vault_OpenErrFormat", ex.Message);
             }
         };
         Link(vaultSyncButton).LinkClicked += async (_, _) =>
@@ -1041,7 +1347,7 @@ internal sealed class SettingsPanel : UserControl
                 Console.WriteLine($"SettingsPanel: vault sync failed. {ex.Message}");
                 if (!IsDisposed)
                 {
-                    vaultStatusLabel.Text = $"Obsidian · sync failed: {BackendError.Describe(ex)}";
+                    vaultStatusLabel.Text = UiLocalization.Format("Settings_Memory_Vault_SyncFailedDetailFormat", BackendError.Describe(ex));
                     vaultSyncButton.Enabled = true;
                 }
             }
@@ -1051,18 +1357,30 @@ internal sealed class SettingsPanel : UserControl
         vaultStatusLabel.Margin = new Padding(2, 1, 0, 0);
         var listPanel = SettingsRows.RoundPanel(factsList);
         var askLine = BuildAskLine();
-        return new SettingsRow("Facts about you", "Shared by every character. Pinned ones go into every reply", "memory remember knowledge facts obsidian vault pin ask tell change",
-            below: true, top, listPanel, askLine, answer, SettingsRows.Line(vaultDot, vaultStatusLabel, openVaultLink, vaultSyncButton));
+        onLanguageChanged.Add(() =>
+        {
+            factsSearch.PlaceholderText = UiLocalization.Get("Settings_Memory_SearchFacts");
+            openVaultLink.Text = UiLocalization.Get("Settings_Memory_OpenVault");
+            vaultSyncButton.Text = UiLocalization.Get("Settings_Memory_SyncNow");
+            askBox.PlaceholderText = UiLocalization.Get("Settings_Memory_AskPlaceholder");
+            askBox.AccessibleName = askBox.PlaceholderText;
+            saveAnswer.Text = UiLocalization.Get("Settings_Memory_SaveAnswer");
+            dropAnswer.Text = pendingAnswer is null ? UiLocalization.Get("Settings_Memory_Okay") : UiLocalization.Get("Settings_Memory_NotThat");
+            if (vault is not null) ShowVaultStatus(vault);
+            ShowFacts();
+        });
+        return LocalizedRowBelow("Settings_Memory_FactsAboutYou", "Settings_Memory_FactsAboutYou_Desc", "memory remember knowledge facts obsidian vault pin ask tell change",
+            top, listPanel, askLine, answer, SettingsRows.Line(vaultDot, vaultStatusLabel, openVaultLink, vaultSyncButton));
     }
 
     // #1426: "Tell Mana what to remember or change" under the facts: she
     // answers with the change she'd make ("I'll change ... Okay?"), saved
     // only by Save it.
-    private readonly TextBox askBox = new() { PlaceholderText = "Tell Mana what to remember or change", AccessibleName = "Tell Mana what to remember or change", Dock = DockStyle.Fill };
+    private readonly TextBox askBox = new() { PlaceholderText = UiLocalization.Get("Settings_Memory_AskPlaceholder"), AccessibleName = UiLocalization.Get("Settings_Memory_AskPlaceholder"), Dock = DockStyle.Fill };
     private readonly Label answerReply = new() { AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = DarkTheme.Text, BackColor = Color.Transparent, UseMnemonic = false };
     private readonly FlowLayoutPanel answerChanges = SettingsRows.Stack();
-    private readonly Button saveAnswer = SettingsRows.Action("Save it", () => { });
-    private readonly LinkLabel dropAnswer = new() { Text = "Not that", AutoSize = true };
+    private readonly Button saveAnswer = SettingsRows.Action(UiLocalization.Get("Settings_Memory_SaveAnswer"), () => { });
+    private readonly LinkLabel dropAnswer = new() { Text = UiLocalization.Get("Settings_Memory_NotThat"), AutoSize = true };
     private Control answer = SettingsRows.Stack();
     private ManaMemoryAnswer? pendingAnswer;
 
@@ -1111,7 +1429,7 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
         pendingAnswer = null;
-        answerReply.Text = "Thinking…";
+        answerReply.Text = UiLocalization.Get("Settings_Memory_Thinking");
         answerReply.ForeColor = DarkTheme.Muted;
         ShowChanges([]);
         saveAnswer.Visible = dropAnswer.Visible = false;
@@ -1139,7 +1457,7 @@ internal sealed class SettingsPanel : UserControl
         pendingAnswer = reply.Changes.Count > 0 ? reply : null;
         saveAnswer.Visible = pendingAnswer is not null;
         dropAnswer.Visible = true;
-        dropAnswer.Text = pendingAnswer is null ? "Okay" : "Not that";
+        dropAnswer.Text = pendingAnswer is null ? UiLocalization.Get("Settings_Memory_Okay") : UiLocalization.Get("Settings_Memory_NotThat");
     }
 
     // Each change on its own line: what changes, the old words struck
@@ -1158,10 +1476,10 @@ internal sealed class SettingsPanel : UserControl
             line.Margin = new Padding(0, 2, 0, 0);
             var (verb, color) = change.Action switch
             {
-                "add" => ("Remember", DarkTheme.Green),
-                "change" => ("Change", DarkTheme.Accent),
-                "archive" => ("Archive", DarkTheme.Muted),
-                _ => ("Forget", Color.IndianRed),
+                "add" => (UiLocalization.Get("Settings_Memory_Change_Remember"), DarkTheme.Green),
+                "change" => (UiLocalization.Get("Settings_Memory_Change_Change"), DarkTheme.Accent),
+                "archive" => (UiLocalization.Get("Settings_Memory_Change_Archive"), DarkTheme.Muted),
+                _ => (UiLocalization.Get("Settings_Memory_Change_Forget"), Color.IndianRed),
             };
             line.Controls.Add(Part(verb, color, FontStyle.Bold));
             line.Controls.Add(Part(change.Key, DarkTheme.Text));
@@ -1193,7 +1511,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (!IsDisposed)
             {
-                answerReply.Text = $"Couldn't save it: {BackendError.Describe(ex)}";
+                answerReply.Text = UiLocalization.Format("Settings_CouldNotSaveItFormat", BackendError.Describe(ex));
             }
             return;
         }
@@ -1214,19 +1532,29 @@ internal sealed class SettingsPanel : UserControl
             return [];
         }
         RowList.RowAction Act(string glyph, string name, Func<Task> run) => new(glyph, name, run);
-        var move = Act("", "Move to…", () => ShowMoveMenu(fact));
+        var move = Act("", UiLocalization.Get("Settings_Memory_Action_MoveTo"), () => ShowMoveMenu(fact));
         return FactState(fact) switch
         {
-            "pending" => [Act("", "Confirm", ConfirmSelectedFactAsync), Act("", "Edit", EditSelectedFactAsync), move, Act("", "Not true", DeleteSelectedFactAsync)],
-            "archived" => [Act("", "Restore", RestoreSelectedFactAsync), Act("", "Delete", DeleteSelectedFactAsync)],
+            "pending" =>
+            [
+                Act("", UiLocalization.Get("Settings_Memory_Action_Confirm"), ConfirmSelectedFactAsync),
+                Act("", UiLocalization.Get("Common_Edit"), EditSelectedFactAsync),
+                move,
+                Act("", UiLocalization.Get("Settings_Memory_Action_NotTrue"), DeleteSelectedFactAsync),
+            ],
+            "archived" =>
+            [
+                Act("", UiLocalization.Get("Settings_Memory_Action_Restore"), RestoreSelectedFactAsync),
+                Act("", UiLocalization.Get("Common_Delete"), DeleteSelectedFactAsync),
+            ],
             _ => new[]
             {
-                Act("", "Edit", EditSelectedFactAsync),
-                Act(fact.Pinned ? "" : "", fact.Pinned ? "Unpin" : "Pin", TogglePinSelectedFactAsync),
-                fact.Trigger == "" ? null : Act(fact.Paused ? "" : "", fact.Paused ? "Resume reminder" : "Pause reminder", TogglePauseSelectedFactAsync),
+                Act("", UiLocalization.Get("Common_Edit"), EditSelectedFactAsync),
+                Act(fact.Pinned ? "" : "", UiLocalization.Get(fact.Pinned ? "Settings_Memory_Action_Unpin" : "Settings_Memory_Action_Pin"), TogglePinSelectedFactAsync),
+                fact.Trigger == "" ? null : Act(fact.Paused ? "" : "", UiLocalization.Get(fact.Paused ? "Settings_Memory_Action_ResumeReminder" : "Settings_Memory_Action_PauseReminder"), TogglePauseSelectedFactAsync),
                 move,
-                Act("", "Archive", ArchiveSelectedFactAsync),
-                Act("", "Delete", DeleteSelectedFactAsync),
+                Act("", UiLocalization.Get("Settings_Memory_Action_Archive"), ArchiveSelectedFactAsync),
+                Act("", UiLocalization.Get("Common_Delete"), DeleteSelectedFactAsync),
             }.OfType<RowList.RowAction>().ToArray(),
         };
     }
@@ -1260,7 +1588,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (!IsDisposed)
             {
-                vaultStatusLabel.Text = $"Couldn't move \"{fact.Key}\": {BackendError.Describe(ex)}";
+                vaultStatusLabel.Text = UiLocalization.Format("Settings_Memory_CouldNotMoveFormat", fact.Key, BackendError.Describe(ex));
             }
             return;
         }
@@ -1284,7 +1612,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (!IsDisposed)
             {
-                vaultStatusLabel.Text = $"Couldn't restore \"{fact.Key}\": {BackendError.Describe(ex)}";
+                vaultStatusLabel.Text = UiLocalization.Format("Settings_Memory_CouldNotRestoreFormat", fact.Key, BackendError.Describe(ex));
             }
             return;
         }
@@ -1304,6 +1632,8 @@ internal sealed class SettingsPanel : UserControl
         groupPartnerCombo.BackColor = DarkTheme.Panel;
         groupPartnerCombo.ForeColor = DarkTheme.Text;
         groupPartnerCombo.DisplayMember = nameof(GroupPartner.Name);
+        groupModeCheck.AccessibleName = UiLocalization.Get("Settings_Memory_GroupMode");
+        groupPartnerCombo.AccessibleName = UiLocalization.Get("Settings_Memory_Partner");
         groupModeCheck.CheckedChanged += async (_, _) => await SaveGroupModeAsync();
         groupPartnerCombo.SelectedIndexChanged += async (_, _) =>
         {
@@ -1312,11 +1642,16 @@ internal sealed class SettingsPanel : UserControl
                 await SaveGroupModeAsync();
             }
         };
+        onLanguageChanged.Add(() =>
+        {
+            groupModeCheck.AccessibleName = UiLocalization.Get("Settings_Memory_GroupMode");
+            groupPartnerCombo.AccessibleName = UiLocalization.Get("Settings_Memory_Partner");
+        });
         return new Control[]
         {
-            new SettingsRow("Group mode", "On casual chat a second character adds a short reply in her own voice. It pauses while a game runs", "group partner duo evil mana second character",
+            LocalizedRow("Settings_Memory_GroupMode", "Settings_Memory_GroupMode_Desc", "group partner duo evil mana second character",
                 groupModeStatus, groupModeCheck),
-            new SettingsRow("Partner", "Who replies alongside her", "group partner", groupPartnerCombo),
+            LocalizedRow("Settings_Memory_Partner", "Settings_Memory_Partner_Desc", "group partner", groupPartnerCombo),
         };
     }
 
@@ -1325,21 +1660,21 @@ internal sealed class SettingsPanel : UserControl
         skillsList.MaxVisibleRows = 6;
         skillsList.ActionsFor = _ =>
         [
-            new("\uE70F", "Edit", EditSelectedSkillAsync),
-            new("\uE74D", "Delete", DeleteSelectedSkillAsync),
+            new("\uE70F", UiLocalization.Get("Common_Edit"), EditSelectedSkillAsync),
+            new("\uE74D", UiLocalization.Get("Common_Delete"), DeleteSelectedSkillAsync),
         ];
         skillsList.ItemActivate += async (_, _) => await EditSelectedSkillAsync();
         return new Control[]
         {
-            new SettingsRow("Her skills", "Know-how every character shares. One you write is approved at once unless it looks risky", "skills know-how abilities",
-                below: true, SettingsRows.RoundPanel(skillsList), SettingsRows.Line(
-                    SettingsRows.Action("New…", () => _ = CreateSkillAsync()),
-                    SettingsRows.Action("Import folder…", () => _ = ImportSkillFolderAsync()),
-                    SettingsRows.Action("Import zip…", () => _ = ImportSkillZipAsync()),
-                    SettingsRows.Action("Import link…", () => _ = ImportSkillLinkAsync()))),
+            LocalizedRowBelow("Settings_Memory_HerSkills", "Settings_Memory_HerSkills_Desc", "skills know-how abilities",
+                SettingsRows.RoundPanel(skillsList), SettingsRows.Line(
+                    ActionButton("Settings_Memory_NewEllipsis", () => _ = CreateSkillAsync()),
+                    ActionButton("Settings_Memory_ImportFolder", () => _ = ImportSkillFolderAsync()),
+                    ActionButton("Settings_Memory_ImportZip", () => _ = ImportSkillZipAsync()),
+                    ActionButton("Settings_Memory_ImportLink", () => _ = ImportSkillLinkAsync()))),
             // Q20: how Mana may use imported skills (default: ask the first time).
-            ChoiceRow("Imported skills", "How she may use a skill you import", "import skill openclaw agentskills",
-                new[] { "Use freely", "Ask each time", "Ask the first time" }, 2, i => _ = SaveImportedSkillUseAsync(i), importedSkillUseBox),
+            LocalizedChoiceRow("Settings_Memory_ImportedSkills", "Settings_Memory_ImportedSkills_Desc", "import skill openclaw agentskills",
+                ["Settings_Memory_ImportedSkills_Free", "Settings_Memory_ImportedSkills_Each", "Settings_Memory_ImportedSkills_First"], 2, i => _ = SaveImportedSkillUseAsync(i), importedSkillUseBox),
         };
     }
 
@@ -1363,14 +1698,14 @@ internal sealed class SettingsPanel : UserControl
         presetsList.MaxVisibleRows = 4;
         presetsList.ActionsFor = _ =>
         [
-            new("\uE70F", "Edit", EditSelectedPresetAsync),
-            new("\uE74D", "Delete", DeleteSelectedPresetAsync),
+            new("\uE70F", UiLocalization.Get("Common_Edit"), EditSelectedPresetAsync),
+            new("\uE74D", UiLocalization.Get("Common_Delete"), DeleteSelectedPresetAsync),
         ];
         presetsList.ItemActivate += async (_, _) => await EditSelectedPresetAsync();
 
         activePresetCombo.BackColor = DarkTheme.Panel;
         activePresetCombo.ForeColor = DarkTheme.Text;
-        activePresetCombo.AccessibleName = "Active preset";
+        activePresetCombo.AccessibleName = UiLocalization.Get("Settings_Memory_ActivePreset");
         activePresetCombo.SelectedIndexChanged += (_, _) =>
         {
             if (!populatingPresets)
@@ -1378,12 +1713,13 @@ internal sealed class SettingsPanel : UserControl
                 SaveActivePresetId((activePresetCombo.SelectedItem as ManaPreset)?.Id);
             }
         };
+        onLanguageChanged.Add(() => activePresetCombo.AccessibleName = UiLocalization.Get("Settings_Memory_ActivePreset"));
         return new Control[]
         {
-            new SettingsRow("Active preset", "Extra instructions added to every reply", "preset style persona instructions", activePresetCombo),
-            new SettingsRow("Your presets", "Sets of instructions you can switch between", "presets instructions",
-                below: true, SettingsRows.RoundPanel(presetsList), SettingsRows.Line(
-                    SettingsRows.Action("New…", () => _ = CreatePresetAsync()))),
+            LocalizedRow("Settings_Memory_ActivePreset", "Settings_Memory_ActivePreset_Desc", "preset style persona instructions", activePresetCombo),
+            LocalizedRowBelow("Settings_Memory_YourPresets", "Settings_Memory_YourPresets_Desc", "presets instructions",
+                SettingsRows.RoundPanel(presetsList), SettingsRows.Line(
+                    ActionButton("Settings_Memory_NewEllipsis", () => _ = CreatePresetAsync()))),
         };
     }
 
@@ -1398,28 +1734,31 @@ internal sealed class SettingsPanel : UserControl
 
     private TabPage BuildPermissionsPage()
     {
-        rememberedList.ActionsFor = _ => [new("", "Forget: ask again next time", ForgetSelectedAsync)];
+        rememberedList.ActionsFor = _ => [new("", UiLocalization.Get("Settings_Permissions_ForgetAction"), ForgetSelectedAsync)];
 
-        var toolRow = ChoiceRow("Ask before tool calls", "Destructive commands (rm -rf, registry edits, download-and-run) always ask, whatever this says", "approval approvals ask tools",
-            ["Smart: unless it's read-only or small", "Every tool call", "Only destructive commands"], 0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo);
+        var toolRow = LocalizedChoiceRow("Settings_Permissions_AskTools", "Settings_Permissions_AskTools_Desc", "approval approvals ask tools",
+            ["Settings_Permissions_AskTools_Smart", "Settings_Permissions_AskTools_Every", "Settings_Permissions_AskTools_Destructive"],
+            0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo);
 
-        (string Name, string Explanation, string Keywords)[] tiers =
+        (string NameKey, string ExplanationKey, string Keywords)[] tiers =
         [
-            ("Local changes", "Branch, commit, merge main in", "git local branch commit"),
-            ("GitHub writes", "Push a branch, open PRs, issues and comments", "github push pr issue comment"),
-            ("Merging and force-pushing", "Merge a PR, push to main, force-push, delete branches, rewrite history", "git merge force push main delete"),
+            ("Settings_Permissions_GitLocal", "Settings_Permissions_GitLocal_Desc", "git local branch commit"),
+            ("Settings_Permissions_GitHub", "Settings_Permissions_GitHub_Desc", "github push pr issue comment"),
+            ("Settings_Permissions_GitDanger", "Settings_Permissions_GitDanger_Desc", "git merge force push main delete"),
         ];
         var gitRows = new List<Control>();
         for (var i = 0; i < gitApprovalCombos.Length; i++)
         {
             var tier = GitApprovalTiers[i];
             var combo = gitApprovalCombos[i];
-            var row = ChoiceRow(tiers[i].Name, tiers[i].Explanation, tiers[i].Keywords,
-                ["Ask every time", "Ask once, then allow", "Without asking"], 0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo);
+            var row = LocalizedChoiceRow(tiers[i].NameKey, tiers[i].ExplanationKey, tiers[i].Keywords,
+                ["Settings_Permissions_GitOpt_Ask", "Settings_Permissions_GitOpt_Once", "Settings_Permissions_GitOpt_Off"],
+                0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo);
             gitRows.Add(tier == "danger" ? Said(gitDangerWarning, row, DarkTheme.Warn) : row);
         }
 
         // #1265: Mana's daily Folio update PRs, through "GitHub writes".
+        keepFolioCheck.AccessibleName = UiLocalization.Get("Settings_Permissions_KeepFolio");
         keepFolioCheck.CheckedChanged += async (_, _) =>
         {
             if (!loadingRows)
@@ -1427,31 +1766,31 @@ internal sealed class SettingsPanel : UserControl
                 await SaveKeepFolioAsync();
             }
         };
+        onLanguageChanged.Add(() => keepFolioCheck.AccessibleName = UiLocalization.Get("Settings_Permissions_KeepFolio"));
         folioStatusLabel.ForeColor = DarkTheme.Muted;
         folioStatusLabel.BackColor = Color.Transparent;
         folioStatusLabel.MaximumSize = new Size(240, 0);
-        var checkFolio = SettingsRows.Action("Check now", () => _ = CheckFolioAsync());
-        checkFolio.AccessibleName = "Check Folio now";
+        var checkFolio = ActionButton("Settings_Permissions_CheckNow", () => _ = CheckFolioAsync(), "Settings_Permissions_CheckFolioAccessible");
 
         desktopFolders = new DesktopFoldersPanel();
         var saved = ManaSettingsStore.Load();
         var parts = new List<Control>
         {
-            SettingsRows.Section("Tools"),
+            SectionLabel("Settings_Permissions_Section_Tools"),
             toolRow,
-            SettingsRows.Section("Git and GitHub"),
+            SectionLabel("Settings_Permissions_Section_Git"),
         };
         parts.AddRange(gitRows);
-        parts.Add(new SettingsRow("Keep Folio up to date", "A PR when Folio's main moves on, merged once every check passes", "folio update pr",
+        parts.Add(LocalizedRow("Settings_Permissions_KeepFolio", "Settings_Permissions_KeepFolio_Desc", "folio update pr",
             folioStatusLabel, checkFolio, keepFolioCheck));
-        parts.Add(SettingsRows.Section("Remembered answers"));
-        parts.Add(new SettingsRow("Always and never", "Answers you told her to remember. Forget one and she asks again", "approval remembered always never forget",
-            below: true, SettingsRows.RoundPanel(rememberedList)));
-        parts.Add(SettingsRows.Section("Files and camera"));
+        parts.Add(SectionLabel("Settings_Permissions_Section_Remembered"));
+        parts.Add(LocalizedRowBelow("Settings_Permissions_AlwaysNever", "Settings_Permissions_AlwaysNever_Desc", "approval remembered always never forget",
+            SettingsRows.RoundPanel(rememberedList)));
+        parts.Add(SectionLabel("Settings_Permissions_Section_FilesCamera"));
         parts.AddRange(desktopFolders.Rows);
         // #912: off by default; read at each snapshot (the camera hotkey, or
         // Mana's vision__camera when I ask her to look at something).
-        parts.Add(SwitchRow("Camera snapshots", "She can take a photo when you ask her to look at something", "camera webcam photo look",
+        parts.Add(LocalizedSwitchRow("Settings_Permissions_CameraSnapshots", "Settings_Permissions_CameraSnapshots_Desc", "camera webcam photo look",
             saved.CameraSnapshots, on =>
             {
                 var latest = ManaSettingsStore.Load();
@@ -1459,12 +1798,12 @@ internal sealed class SettingsPanel : UserControl
                 latest.Save();
             }));
         parts.Add(BuildSnapshotFolderRow());
-        return SettingsRows.Page("Permissions", parts.ToArray());
+        return LocalizedPage("Settings_Group_Permissions", parts.ToArray());
     }
 
     private async Task CheckFolioAsync()
     {
-        folioStatusLabel.Text = "Checking…";
+        folioStatusLabel.Text = UiLocalization.Get("Settings_Permissions_Checking");
         string text;
         try
         {
@@ -1472,7 +1811,7 @@ internal sealed class SettingsPanel : UserControl
         }
         catch (Exception ex)
         {
-            text = $"Couldn't check: {BackendError.Describe(ex)}";
+            text = UiLocalization.Format("Settings_Permissions_CouldNotCheckFormat", BackendError.Describe(ex));
         }
         if (!IsDisposed)
         {
@@ -1518,79 +1857,126 @@ internal sealed class SettingsPanel : UserControl
 
         var parts = new List<Control>
         {
-            SettingsRows.Note("Changes here apply the next time listening starts."),
-            SettingsRows.Section("Microphone"),
-            SwitchRow("Echo cancellation", "Stops her hearing herself through your speakers", "aec feedback speakers",
+            NoteLabel("Settings_Voice_Note"),
+            SectionLabel("Settings_Voice_Section_Microphone"),
+            LocalizedSwitchRow("Settings_Voice_EchoCancellation", "Settings_Voice_EchoCancellation_Desc", "aec feedback speakers",
                 saved.EchoCancellation ?? true, on => Save(s => s.EchoCancellation = on), EnvironmentWins("MANA_VOICE_AEC")),
-            SettingsRows.Section("Listening"),
-            SwitchRow("Wake word", "On: she answers only after you say her name. Off: she answers everything while she's listening", "wake word name hotword always on sleep",
+            SectionLabel("Settings_Voice_Section_Listening"),
+            LocalizedSwitchRow("Settings_Voice_WakeWord", "Settings_Voice_WakeWord_Desc", "wake word name hotword always on sleep",
                 saved.WakeWordRequired ?? false, on => Save(s => s.WakeWordRequired = on), EnvironmentWins("MANA_WAKE_WORD")),
-            ChoiceRow("Wake-word filter", "Ignores speech that doesn't sound like her name. Applies next launch", "wake word hotword prefilter",
-                new[] { "Off", "Loose", "Normal" }, Math.Max(0, Array.IndexOf(WakePrefilterModes, saved.WakePrefilter)),
+            LocalizedChoiceRow("Settings_Voice_WakeFilter", "Settings_Voice_WakeFilter_Desc", "wake word hotword prefilter",
+                ["Common_Off", "Settings_Voice_WakeFilter_Loose", "Settings_Voice_WakeFilter_Normal"], Math.Max(0, Array.IndexOf(WakePrefilterModes, saved.WakePrefilter)),
                 i => Save(s => s.WakePrefilter = i == 0 ? null : WakePrefilterModes[i]), status: EnvironmentWins("MANA_WAKE_PREFILTER")),
-            SliderRow("Speech detection", "What counts as you talking", "threshold vad sensitivity noise",
+            LocalizedSliderRow("Settings_Voice_SpeechDetection", "Settings_Voice_SpeechDetection_Desc", "threshold vad sensitivity noise",
                 0.05, 0.95, 0.05, SileroVadRunner.ResolveThreshold(null, saved.VadThreshold), SileroVadRunner.ResolveThreshold(null, null),
-                "Hears whispers", "Ignores noise", v => v.ToString("0.00", inv), v => Save(s => s.VadThreshold = (float)v), EnvironmentWins("MANA_VAD_THRESHOLD")),
-            SwitchRow("Dictate anywhere", "Hold Right Ctrl and speak to type into any app", "dictation dictate type right ctrl",
+                "Settings_Voice_SpeechDetection_Low", "Settings_Voice_SpeechDetection_High", v => v.ToString("0.00", inv), v => Save(s => s.VadThreshold = (float)v), EnvironmentWins("MANA_VAD_THRESHOLD")),
+            LocalizedSwitchRow("Settings_Voice_DictateAnywhere", "Settings_Voice_DictateAnywhere_Desc", "dictation dictate type right ctrl",
                 saved.DictateAnywhere, on =>
                 {
                     Save(s => s.DictateAnywhere = on);
                     DictateAnywhereChanged?.Invoke(on);
                 }),
-            SettingsRows.Section("Answering"),
-            SliderRow("Pause before answering", "How long she waits after you stop talking", "silence delay timeout end of turn",
+            SectionLabel("Settings_Voice_Section_Answering"),
+            LocalizedSliderRow("Settings_Voice_PauseBeforeAnswering", "Settings_Voice_PauseBeforeAnswering_Desc", "silence delay timeout end of turn",
                 0.3, 10, 0.1, RecordingSegmenter.ResolveSilenceBufferMs(null, saved.SilenceBufferMs) / 1000.0, RecordingSegmenter.ResolveSilenceBufferMs(null, null) / 1000.0,
-                "Answers quickly", "Waits for you", v => v.ToString("0.0 s", inv), v => Save(s => s.SilenceBufferMs = (long)Math.Round(v * 1000)), EnvironmentWins("MANA_SILENCE_BUFFER_MS")),
-            ChoiceRow("Talking over Mana", "Whether she stops when you start speaking", "interrupt barge in",
-                new[] { "After two words", "Straight away", "Never, she finishes first" }, (int)BargeInPolicy.Resolve(null, saved.BargeInMode),
+                "Settings_Voice_PauseBeforeAnswering_Low", "Settings_Voice_PauseBeforeAnswering_High", v => v.ToString("0.0 s", inv), v => Save(s => s.SilenceBufferMs = (long)Math.Round(v * 1000)), EnvironmentWins("MANA_SILENCE_BUFFER_MS")),
+            LocalizedChoiceRow("Settings_Voice_TalkingOverMana", "Settings_Voice_TalkingOverMana_Desc", "interrupt barge in",
+                ["Settings_Voice_TalkingOverMana_TwoWords", "Settings_Voice_TalkingOverMana_StraightAway", "Settings_Voice_TalkingOverMana_Never"], (int)BargeInPolicy.Resolve(null, saved.BargeInMode),
                 i => Save(s => s.BargeInMode = i == 0 ? null : BargeInModes[i]), status: EnvironmentWins("MANA_BARGE_IN_MODE")),
-            ChoiceRow("Voice engine", "Which voice she speaks with", "tts text to speech fish kokoro sovits",
-                TtsProviderLabels, 0, i => _ = SaveVoiceProviderAsync(i), voiceProviderCombo, voiceStatus),
+            BuildVoiceEngineRow(),
             BuildFishAudioKeyRow(),
-            SettingsRows.Section("Your voice"),
-            ChoiceRow("Only your voice can", "Other people's speech is ignored for these", "voiceprint speaker gate only me",
-                new[] { "Nothing, anyone can", "Wake her", "Wake her or talk over her", "Wake her, talk over her or give commands" },
+            SectionLabel("Settings_Voice_Section_YourVoice"),
+            LocalizedChoiceRow("Settings_Voice_OnlyYourVoice", "Settings_Voice_OnlyYourVoice_Desc", "voiceprint speaker gate only me",
+                ["Settings_Voice_OnlyYourVoice_Opt0", "Settings_Voice_OnlyYourVoice_Opt1", "Settings_Voice_OnlyYourVoice_Opt2", "Settings_Voice_OnlyYourVoice_Opt3"],
                 (int)SpeakerGate.ResolveMode(null, saved.VoiceprintGate),
                 i => Save(s => s.VoiceprintGate = i == 0 ? null : SpeakerGate.ModeNames[i]), status: EnvironmentWins("MANA_SPEAKER_GATE")),
             BuildVoiceprintRow(),
             BuildVoiceMatchRow(saved),
-            SettingsRows.Section("Vocabulary"),
+            SectionLabel("Settings_Voice_Section_Vocabulary"),
         };
         parts.AddRange(BuildSpeechWordsRows());
-        parts.Add(SettingsRows.Section("Troubleshooting"));
+        parts.Add(SectionLabel("Settings_Voice_Section_Troubleshooting"));
         parts.Add(BuildSpeechLogRow());
-        return SettingsRows.Page("Voice", parts.ToArray());
+        return LocalizedPage("Settings_Group_Voice", parts.ToArray());
     }
 
-    private static SettingsRow BuildFishAudioKeyRow()
+    private SettingsRow BuildVoiceEngineRow()
+    {
+        string[] Labels() => [UiLocalization.Get("Common_Automatic"), "Kokoro", "Fish Audio", "GPT-SoVITS", "Qwen3-TTS", "CosyVoice3", UiLocalization.Get("Settings_Voice_VoiceEngine_Cli")];
+        var box = SettingsRows.Choice(UiLocalization.Get("Settings_Voice_VoiceEngine"), Labels(), 0, voiceProviderCombo);
+        var previous = box.SelectedIndex;
+        box.SelectedIndexChanged += (_, _) =>
+        {
+            var before = previous;
+            previous = box.SelectedIndex;
+            if (loadingRows || before == box.SelectedIndex)
+            {
+                return;
+            }
+            _ = SaveVoiceProviderAsync(box.SelectedIndex);
+            Changed($"{UiLocalization.Get("Settings_Voice_VoiceEngine")} {box.Text}", () => box.SelectedIndex = before);
+        };
+        var row = LocalizedRow("Settings_Voice_VoiceEngine", "Settings_Voice_VoiceEngine_Desc", "tts text to speech fish kokoro sovits", voiceStatus, box);
+        onLanguageChanged.Add(() =>
+        {
+            box.AccessibleName = UiLocalization.Get("Settings_Voice_VoiceEngine");
+            var selected = box.SelectedIndex;
+            loadingRows = true;
+            try
+            {
+                var labels = Labels();
+                box.Items.Clear();
+                box.Items.AddRange(labels);
+                box.Width = Math.Max(150, labels.Max(o => TextRenderer.MeasureText(o, box.Font).Width) + 30);
+                if (selected >= 0 && selected < box.Items.Count)
+                {
+                    box.SelectedIndex = selected;
+                }
+            }
+            finally
+            {
+                loadingRows = false;
+            }
+        });
+        return row;
+    }
+
+    private SettingsRow BuildFishAudioKeyRow()
     {
         const string name = "FISH_TTS_API_KEY";
         var path = ManaPaths.EnvFilePath(ManaApplicationContext.FindRootDirectory());
-        var field = new SettingsField { UseSystemPasswordChar = true, AccessibleName = "Fish Audio API key" };
+        var field = new SettingsField { UseSystemPasswordChar = true, AccessibleName = UiLocalization.Get("Settings_Voice_FishApiKey") };
         var status = SettingsRows.Status();
-        status.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name)) ? "No key configured" : "Key configured";
-        field.PlaceholderText = "Enter a new key";
+        status.Text = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name))
+            ? UiLocalization.Get("Settings_Voice_FishKeyNone")
+            : UiLocalization.Get("Settings_Voice_FishKeySet");
+        field.PlaceholderText = UiLocalization.Get("Settings_Voice_FishKeyPlaceholder");
         void SaveKey()
         {
             var key = field.Text.Trim();
             if (!System.Text.RegularExpressions.Regex.IsMatch(key, @"\A[A-Za-z0-9_.~-]{20,512}\z"))
             {
-                status.Text = "Enter a valid Fish Audio API key";
+                status.Text = UiLocalization.Get("Settings_Voice_FishKeyInvalid");
                 return;
             }
             try
             {
                 DotEnvFile.SetValue(path, name, key);
                 field.Clear();
-                status.Text = "Key saved. Restart Mana to apply.";
+                status.Text = UiLocalization.Get("Settings_Voice_FishKeySaved");
             }
             catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
             {
-                status.Text = "Could not save the key to Mana’s local configuration";
+                status.Text = UiLocalization.Get("Settings_Voice_FishKeySaveErr");
             }
         }
-        return new SettingsRow("Fish Audio API key", "Used by hosted Fish Audio voice generation", "fish audio api secret key",
-            status, SettingsRows.RoundField(field, 260), SettingsRows.Action("Save", SaveKey));
+        onLanguageChanged.Add(() =>
+        {
+            field.AccessibleName = UiLocalization.Get("Settings_Voice_FishApiKey");
+            field.PlaceholderText = UiLocalization.Get("Settings_Voice_FishKeyPlaceholder");
+        });
+        return LocalizedRow("Settings_Voice_FishApiKey", "Settings_Voice_FishApiKey_Desc", "fish audio api secret key",
+            status, SettingsRows.RoundField(field, 260), ActionButton("Common_Save", SaveKey));
     }
 
     // What a row says when Mana's environment sets the value instead.
@@ -1601,7 +1987,7 @@ internal sealed class SettingsPanel : UserControl
             return null;
         }
         var status = SettingsRows.Status();
-        status.Text = "Set in Mana's environment, which wins";
+        status.Text = UiLocalization.Get("Settings_EnvironmentWins");
         return status;
     }
 
@@ -1619,9 +2005,9 @@ internal sealed class SettingsPanel : UserControl
                 recent.Text = SpeakerScoresText();
             }
         };
-        return SliderRow("Voice match", "How close to your voice speech has to be", "speaker threshold voiceprint",
+        return LocalizedSliderRow("Settings_Voice_VoiceMatch", "Settings_Voice_VoiceMatch_Desc", "speaker threshold voiceprint",
             0.10, 0.90, 0.01, SpeakerGate.ResolveThreshold(null, saved.SpeakerThreshold), SpeakerGate.ResolveThreshold(null),
-            "Anyone close", "Only you", v => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+            "Settings_Voice_VoiceMatch_Low", "Settings_Voice_VoiceMatch_High", v => v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
             v =>
             {
                 var latest = ManaSettingsStore.Load();
@@ -1633,20 +2019,22 @@ internal sealed class SettingsPanel : UserControl
     internal static string SpeakerScoresText(string? logPath = null)
     {
         var scores = VoiceDebugLog.RecentSpeakerScores(path: logPath);
-        return scores.Count == 0 ? "" : $"Recent: {string.Join(", ", scores.Select(s => s.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}";
+        return scores.Count == 0
+            ? ""
+            : UiLocalization.Format("Settings_Voice_RecentScoresFormat", string.Join(", ", scores.Select(s => s.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))));
     }
 
     // What she calls you in the chat's welcome; blank = no name.
-    private static SettingsRow BuildUserNameRow()
+    private SettingsRow BuildUserNameRow()
     {
         var box = new TextBox
         {
             Width = 200,
-            PlaceholderText = "Your name",
+            PlaceholderText = UiLocalization.Get("Settings_General_YourName"),
             Text = ManaSettingsStore.Load().UserName ?? "",
             BackColor = DarkTheme.Panel,
             ForeColor = DarkTheme.Text,
-            AccessibleName = "Your name",
+            AccessibleName = UiLocalization.Get("Settings_General_YourName"),
         };
         box.TextChanged += (_, _) =>
         {
@@ -1655,20 +2043,25 @@ internal sealed class SettingsPanel : UserControl
             latest.Save();
             ChatView.UserName = latest.UserName;
         };
-        return new SettingsRow("Your name", "What she calls you when she greets you", "name call me greeting welcome", box);
+        onLanguageChanged.Add(() =>
+        {
+            box.PlaceholderText = UiLocalization.Get("Settings_General_YourName");
+            box.AccessibleName = UiLocalization.Get("Settings_General_YourName");
+        });
+        return LocalizedRow("Settings_General_YourName", "Settings_General_YourName_Desc", "name call me greeting welcome", box);
     }
 
     // #962: where "save that" puts a snapshot; blank = Pictures\Mana.
-    private static SettingsRow BuildSnapshotFolderRow()
+    private SettingsRow BuildSnapshotFolderRow()
     {
         var folder = new TextBox
         {
             Width = 200,
-            PlaceholderText = @"Pictures\Mana",
+            PlaceholderText = UiLocalization.Get("Settings_Permissions_SnapshotPlaceholder"),
             Text = ManaSettingsStore.Load().CameraSnapshotFolder ?? "",
             BackColor = DarkTheme.Panel,
             ForeColor = DarkTheme.Text,
-            AccessibleName = "Snapshot folder",
+            AccessibleName = UiLocalization.Get("Settings_Permissions_SnapshotAccessible"),
         };
         folder.TextChanged += (_, _) =>
         {
@@ -1676,27 +2069,32 @@ internal sealed class SettingsPanel : UserControl
             latest.CameraSnapshotFolder = string.IsNullOrWhiteSpace(folder.Text) ? null : folder.Text.Trim();
             latest.Save();
         };
-        var browse = SettingsRows.Action("Browse…", () =>
+        var browse = ActionButton("Common_BrowseEllipsis", () =>
         {
-            using var dialog = new FolderBrowserDialog { Description = "Where Mana saves snapshots you ask her to keep", UseDescriptionForTitle = true };
+            using var dialog = new FolderBrowserDialog { Description = UiLocalization.Get("Settings_Permissions_SnapshotBrowseDesc"), UseDescriptionForTitle = true };
             if (dialog.ShowDialog() == DialogResult.OK)
             {
                 folder.Text = dialog.SelectedPath;
             }
         });
+        onLanguageChanged.Add(() =>
+        {
+            folder.PlaceholderText = UiLocalization.Get("Settings_Permissions_SnapshotPlaceholder");
+            folder.AccessibleName = UiLocalization.Get("Settings_Permissions_SnapshotAccessible");
+        });
         folder.Dock = DockStyle.Fill;
-        return new SettingsRow("Snapshot folder", "Where photos you ask her to keep are saved", "camera folder save pictures", SettingsRows.RoundField(folder, 220), browse);
+        return LocalizedRow("Settings_Permissions_SnapshotFolder", "Settings_Permissions_SnapshotFolder_Desc", "camera folder save pictures", SettingsRows.RoundField(folder, 220), browse);
     }
 
     // #682: what the wake-word filter and voice match decided, for fixing problems.
-    private static SettingsRow BuildSpeechLogRow()
+    private SettingsRow BuildSpeechLogRow()
     {
         var status = SettingsRows.Status();
-        var open = SettingsRows.Action("Open", () =>
+        var open = ActionButton("Common_Open", () =>
         {
             if (!File.Exists(VoiceDebugLog.DefaultPath))
             {
-                status.Text = "No speech log yet. It's only written while speech debugging is on.";
+                status.Text = UiLocalization.Get("Settings_Voice_SpeechLogEmpty");
                 return;
             }
             try
@@ -1705,10 +2103,19 @@ internal sealed class SettingsPanel : UserControl
             }
             catch (Exception ex)
             {
-                status.Text = $"Couldn't open it: {ex.Message}";
+                status.Text = UiLocalization.Format("Settings_Voice_SpeechLogOpenErrFormat", ex.Message);
             }
         });
-        return new SettingsRow("Speech log", "What she heard and decided, for fixing problems", "debug log speech", status, open);
+        return LocalizedRow("Settings_Voice_SpeechLog", "Settings_Voice_SpeechLog_Desc", "debug log speech", status, open);
+    }
+
+    private SettingsRow LocalizedSliderRow(string nameKey, string descKey, string keywords, double min, double max, double step, double value, double fallback,
+        string lowKey, string highKey, Func<double, string> format, Action<double> save, Control? status = null)
+    {
+        var row = SliderRow(UiLocalization.Get(nameKey), UiLocalization.Get(descKey), keywords, min, max, step, value, fallback,
+            UiLocalization.Get(lowKey), UiLocalization.Get(highKey), format, save, status);
+        onLanguageChanged.Add(() => row.UpdateLocalization(UiLocalization.Get(nameKey), UiLocalization.Get(descKey), keywords));
+        return row;
     }
 
     // A row with a slider: plain words at each end, the value in real units,
@@ -1750,7 +2157,7 @@ internal sealed class SettingsPanel : UserControl
         }
         slider.MouseUp += (_, _) => Commit();
         slider.KeyUp += (_, _) => Commit();
-        var reset = SettingsRows.Action("Default", () =>
+        var reset = ActionButton("Common_Default", () =>
         {
             slider.Value = Ticks(fallback);
             Commit();
@@ -1772,8 +2179,8 @@ internal sealed class SettingsPanel : UserControl
     private bool undoing;
     private readonly Panel undoBar = new() { Dock = DockStyle.Bottom, Height = 30, Visible = false, Padding = new Padding(14, 0, 14, 0) };
     private readonly Label undoText = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
-    private readonly LinkLabel undoLink = new() { Text = "Undo", Dock = DockStyle.Right, AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 7, 6, 0) };
-    private readonly Label undoHint = new() { Text = "Ctrl+Z", Dock = DockStyle.Right, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
+    private readonly LinkLabel undoLink = new() { Text = UiLocalization.Get("Settings_Undo"), Dock = DockStyle.Right, AutoSize = true, TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(0, 7, 6, 0) };
+    private readonly Label undoHint = new() { Text = UiLocalization.Get("Settings_UndoHint"), Dock = DockStyle.Right, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
 
     internal Label UndoText => undoText; // tests
 
@@ -1784,7 +2191,7 @@ internal sealed class SettingsPanel : UserControl
         undoHint.ForeColor = DarkTheme.Muted;
         undoLink.LinkColor = undoLink.ActiveLinkColor = DarkTheme.Accent;
         undoLink.LinkBehavior = LinkBehavior.HoverUnderline;
-        undoLink.AccessibleName = "Undo the last change";
+        undoLink.AccessibleName = UiLocalization.Get("Settings_UndoAccessible");
         undoLink.LinkClicked += (_, _) => Undo();
         undoBar.Paint += (_, e) =>
         {
@@ -1804,7 +2211,7 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
         changes.Add((what, undo));
-        ShowUndo($"Saved · {what}");
+        ShowUndo(UiLocalization.Format("Settings_SavedPrefixFormat", what));
     }
 
     internal void Undo()
@@ -1824,7 +2231,9 @@ internal sealed class SettingsPanel : UserControl
         {
             undoing = false;
         }
-        ShowUndo(changes.Count > 0 ? $"Undone: {what}" : $"Undone: {what}. Nothing else to undo.");
+        ShowUndo(changes.Count > 0
+            ? UiLocalization.Format("Settings_UndoneFormat", what)
+            : UiLocalization.Format("Settings_UndoneLastFormat", what));
     }
 
     private void ShowUndo(string text)
@@ -1867,7 +2276,8 @@ internal sealed class SettingsPanel : UserControl
     // Saved at once, straight to the Run key (StartWithWindows).
     internal static SettingsRow BuildStartWithWindowsRow(string runKeyPath = StartWithWindows.RunKeyPath, Action<string, Action>? changed = null)
     {
-        var flip = new SettingsSwitch { Checked = StartWithWindows.IsOn(runKeyPath), AccessibleName = "Start with Windows" };
+        var name = UiLocalization.Get("Settings_General_StartWithWindows");
+        var flip = new SettingsSwitch { Checked = StartWithWindows.IsOn(runKeyPath), AccessibleName = name };
         var status = SettingsRows.Status();
         flip.CheckedChanged += (_, _) =>
         {
@@ -1875,14 +2285,15 @@ internal sealed class SettingsPanel : UserControl
             {
                 StartWithWindows.Set(flip.Checked, StartWithWindows.LauncherExe, runKeyPath);
                 status.Text = "";
-                changed?.Invoke($"Start with Windows {(flip.Checked ? "on" : "off")}", () => flip.Checked = !flip.Checked);
+                var currentName = UiLocalization.Get("Settings_General_StartWithWindows");
+                changed?.Invoke(UiLocalization.Format(flip.Checked ? "Settings_SwitchOnFormat" : "Settings_SwitchOffFormat", currentName), () => flip.Checked = !flip.Checked);
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
             {
-                status.Text = $"Couldn't change it: {ex.Message}";
+                status.Text = UiLocalization.Format("Settings_General_StartWithWindows_ErrFormat", ex.Message);
             }
         };
-        return new SettingsRow("Start with Windows", "Mana opens in the tray when you sign in", "login boot startup sign in", status, flip);
+        return new SettingsRow(name, UiLocalization.Get("Settings_General_StartWithWindows_Desc"), "login boot startup sign in", status, flip);
     }
 
 
@@ -1972,67 +2383,88 @@ internal sealed class SettingsPanel : UserControl
         mobileDevicesList.ActionsFor = value => value is ManaMobileDevice { Revoked: false } device
             ? [new("", "New token", () => RotateDeviceTokenAsync(device)), new("", "Revoke", () => RevokeDeviceAsync(device))]
             : [];
-        accountsList.ActionsFor = value => value is ManaAccount account ? [new("", "Revoke", () => DeleteAccountAsync(account))] : [];
-        mcpServersList.ActionsFor = value => value is ManaMcpServer server ? [new("", "Remove", () => DeleteMcpServerAsync(server))] : [];
+        accountsList.ActionsFor = value => value is ManaAccount account ? [new("", UiLocalization.Get("Settings_Connections_Revoke"), () => DeleteAccountAsync(account))] : [];
+        mcpServersList.ActionsFor = value => value is ManaMcpServer server ? [new("", UiLocalization.Get("Common_Remove"), () => DeleteMcpServerAsync(server))] : [];
         pairingLabel.MaximumSize = new Size(300, 0);
+        pluginsSearch.PlaceholderText = UiLocalization.Get("Settings_Connections_SearchPlugins");
+        pluginsSearch.AccessibleName = pluginsSearch.PlaceholderText;
+        onLanguageChanged.Add(() =>
+        {
+            pluginsSearch.PlaceholderText = UiLocalization.Get("Settings_Connections_SearchPlugins");
+            pluginsSearch.AccessibleName = pluginsSearch.PlaceholderText;
+            ShowPlugins();
+        });
 
-        var pairButton = SettingsRows.Action("Pair a phone…", () => _ = GeneratePairingCodeAsync());
-        return SettingsRows.Page("Connections",
-            SettingsRows.Section("Calendar and email"),
-            BuildAccountRow("Email", "Her mail, read only when you ask", "imap mail email inbox", "email",
-                [("Server", mailHostBox), ("Port", mailPortBox), ("Username", mailUserBox), ("App password", mailPasswordBox), ("Mailbox", mailMailboxBox)],
+        var pairButton = ActionButton("Settings_Connections_PairPhone", () => _ = GeneratePairingCodeAsync());
+        return LocalizedPage("Settings_Group_Connections",
+            SectionLabel("Settings_Connections_Section_CalendarEmail"),
+            BuildAccountRow("Settings_Connections_Email", "Settings_Connections_Email_Desc", "imap mail email inbox", "email",
+                [("Settings_Connections_Field_Server", mailHostBox), ("Settings_Connections_Field_Port", mailPortBox), ("Settings_Connections_Field_Username", mailUserBox), ("Settings_Connections_Field_AppPassword", mailPasswordBox), ("Settings_Connections_Field_Mailbox", mailMailboxBox)],
                 mailStatusLabel,
                 () => new { kind = "email", host = mailHostBox.Text.Trim(), port = mailPortBox.Text.Trim(), user = mailUserBox.Text.Trim(), password = mailPasswordBox.Text, mailbox = mailMailboxBox.Text.Trim() }),
-            BuildAccountRow("Calendar", "Read when you ask; an event is added only after you approve it. An iCal feed is read only: leave its username blank", "ical caldav calendar google outlook", "calendar",
-                [("Address", calendarUrlBox), ("Username", calendarUserBox), ("App password", calendarPasswordBox)],
+            BuildAccountRow("Settings_Connections_Calendar", "Settings_Connections_Calendar_Desc", "ical caldav calendar google outlook", "calendar",
+                [("Settings_Connections_Field_Address", calendarUrlBox), ("Settings_Connections_Field_Username", calendarUserBox), ("Settings_Connections_Field_AppPassword", calendarPasswordBox)],
                 calendarStatusLabel,
                 () => new { kind = "calendar", url = calendarUrlBox.Text.Trim(), user = calendarUserBox.Text.Trim(), password = calendarPasswordBox.Text }),
-            new SettingsRow("Setup steps", "How to get an app password or a calendar address, per provider", "help guide gmail outlook",
-                SettingsRows.Action("Open", () => OpenRepoDoc("docs", "mail_calendar_setup.md"))), // #1127
-            SettingsRows.Section("Devices and accounts"),
-            new SettingsRow("Phones", "The Mana app on your phone. Pair one with a code; pick one to give it a new token or revoke it", "mobile phone device pair token",
-                below: true, SettingsRows.RoundPanel(mobileDevicesList), SettingsRows.Line(pairButton, pairingLabel)),
-            new SettingsRow("Accounts", "API keys for other people and apps that reach her", "accounts api keys users",
-                below: true, SettingsRows.RoundPanel(accountsList), SettingsRows.Line(SettingsRows.Action("Create…", () => _ = CreateAccountAsync()))),
-            SettingsRows.Section("Plugins"),
-            new SettingsRow("Plugins and add-ons", "What she can do beyond chat. Add-ons are ones you installed, and ask before they first run", "plugins addon add-on extension enable disable install",
-                below: true,
+            LocalizedRow("Settings_Connections_SetupSteps", "Settings_Connections_SetupSteps_Desc", "help guide gmail outlook",
+                ActionButton("Common_Open", () => OpenRepoDoc("docs", "mail_calendar_setup.md"))), // #1127
+            SectionLabel("Settings_Connections_Section_DevicesAccounts"),
+            LocalizedRowBelow("Settings_Connections_Phones", "Settings_Connections_Phones_Desc", "mobile phone device pair token",
+                SettingsRows.RoundPanel(mobileDevicesList), SettingsRows.Line(pairButton, pairingLabel)),
+            LocalizedRowBelow("Settings_Connections_Accounts", "Settings_Connections_Accounts_Desc", "accounts api keys users",
+                SettingsRows.RoundPanel(accountsList), SettingsRows.Line(ActionButton("Settings_Connections_CreateEllipsis", () => _ = CreateAccountAsync()))),
+            SectionLabel("Settings_Connections_Section_Plugins"),
+            LocalizedRowBelow("Settings_Connections_PluginsAddons", "Settings_Connections_PluginsAddons_Desc", "plugins addon add-on extension enable disable install",
                 SettingsRows.Line(
                     SettingsRows.RoundField(pluginsSearch, 220),
-                    SettingsRows.Action("Install…", () => _ = InstallPluginAsync()),
-                    SettingsRows.Action("How to add one", OpenPluginGuide)),
+                    ActionButton("Settings_Connections_InstallEllipsis", () => _ = InstallPluginAsync()),
+                    ActionButton("Settings_Connections_HowToAdd", OpenPluginGuide)),
                 SettingsRows.RoundPanel(pluginsList)),
-            SettingsRows.Section("MCP servers"),
-            new SettingsRow("Servers", "Other tools she can use. A new one waits for your OK first", "mcp servers tools clients",
-                below: true, SettingsRows.RoundPanel(mcpServersList), SettingsRows.Line(SettingsRows.Action("Register…", () => _ = RegisterMcpServerAsync()))));
+            SectionLabel("Settings_Connections_Section_Mcp"),
+            LocalizedRowBelow("Settings_Connections_McpServers", "Settings_Connections_McpServers_Desc", "mcp servers tools clients",
+                SettingsRows.RoundPanel(mcpServersList), SettingsRows.Line(ActionButton("Settings_Connections_RegisterEllipsis", () => _ = RegisterMcpServerAsync()))));
     }
 
     // Email or calendar: what's set up on the row's own line, the fields
     // behind "Change", and Save and test.
-    private SettingsRow BuildAccountRow(string name, string explanation, string keywords, string kind, (string Label, TextBox Box)[] fields, Label status, Func<object> change)
+    private SettingsRow BuildAccountRow(string nameKey, string descKey, string keywords, string kind, (string LabelKey, TextBox Box)[] fields, Label status, Func<object> change)
     {
         var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, BackColor = Color.Transparent, Margin = new Padding(0, 4, 0, 0), Visible = false };
-        foreach (var (label, box) in fields)
+        var fieldLabels = new List<(string LabelKey, Label Label, TextBox Box)>();
+        foreach (var (labelKey, box) in fields)
         {
-            box.AccessibleName = label;
-            grid.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Muted, BackColor = Color.Transparent, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 3) });
+            var labelText = UiLocalization.Get(labelKey);
+            box.AccessibleName = labelText;
+            var label = new Label { Text = labelText, AutoSize = true, ForeColor = DarkTheme.Muted, BackColor = Color.Transparent, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 3) };
+            fieldLabels.Add((labelKey, label, box));
+            grid.Controls.Add(label);
             grid.Controls.Add(box);
         }
-        var save = SettingsRows.Action("Save and test", () => _ = SaveMailCalendarAsync(kind, change(), status, test: true));
+        var save = ActionButton("Settings_Connections_SaveAndTest", () => _ = SaveMailCalendarAsync(kind, change(), status, test: true));
         SettingsRows.MakePrimary(save);
         grid.Controls.Add(new Label { AutoSize = true, BackColor = Color.Transparent });
-        grid.Controls.Add(SettingsRows.Line(save, SettingsRows.Action("Remove", () => _ = SaveMailCalendarAsync(kind, new { kind, clear = true }, status, test: false))));
-        var toggle = SettingsRows.Action("Change", () => { });
+        grid.Controls.Add(SettingsRows.Line(save, ActionButton("Common_Remove", () => _ = SaveMailCalendarAsync(kind, new { kind, clear = true }, status, test: false))));
+        var toggle = SettingsRows.Action(UiLocalization.Get("Common_Change"), () => { });
         toggle.Click += (_, _) =>
         {
             grid.Visible = !grid.Visible;
-            toggle.Text = grid.Visible ? "Done" : "Change";
+            toggle.Text = UiLocalization.Get(grid.Visible ? "Common_Done" : "Common_Change");
         };
+        onLanguageChanged.Add(() =>
+        {
+            foreach (var (labelKey, label, box) in fieldLabels)
+            {
+                var labelText = UiLocalization.Get(labelKey);
+                label.Text = labelText;
+                box.AccessibleName = labelText;
+            }
+            toggle.Text = UiLocalization.Get(grid.Visible ? "Common_Done" : "Common_Change");
+        });
         status.ForeColor = DarkTheme.Muted;
         status.BackColor = Color.Transparent;
         status.MaximumSize = new Size(320, 0);
         status.Margin = new Padding(0, 7, 10, 0);
-        return new SettingsRow(name, explanation, keywords, below: true, SettingsRows.Line(status, toggle), grid);
+        return LocalizedRowBelow(nameKey, descKey, keywords, SettingsRows.Line(status, toggle), grid);
     }
 
     // #688: plugins grouped by their category, an add-on marked as one.
@@ -2040,10 +2472,13 @@ internal sealed class SettingsPanel : UserControl
     {
         var shown = plugins.Where(p => MatchesSearch(pluginsSearch.Text, p.Name, p.Description, p.Key)).ToList();
         var groups = shown.Select(p => p.Category).Distinct().Select(c => (c, c)).ToList();
+        var onText = UiLocalization.Get("Common_On");
+        var offText = UiLocalization.Get("Common_Off");
+        var addonTag = UiLocalization.Get("Settings_Connections_AddonTag");
         pluginsList.ShowEntries(
-            shown.Select(p => new RowList.Entry(p, p.Name, p.Description ?? "", p.Enabled ? "On" : "Off",
-                Tag: p.Category == AddOnCategory ? "Add-on" : null, Group: p.Category)),
-            groups, pluginsSearch.Text.Trim().Length > 0 ? "Nothing matches" : "No plugins");
+            shown.Select(p => new RowList.Entry(p, p.Name, p.Description ?? "", p.Enabled ? onText : offText,
+                Tag: p.Category == AddOnCategory ? addonTag : null, Group: p.Category)),
+            groups, UiLocalization.Get(pluginsSearch.Text.Trim().Length > 0 ? "Common_NothingMatches" : "Settings_Connections_NoPlugins"));
     }
 
     // An add-on asks the first time it's switched on: it runs code you installed.
@@ -2051,7 +2486,7 @@ internal sealed class SettingsPanel : UserControl
     {
         if (enabled && plugin.Category == AddOnCategory && !(ManaSettingsStore.Load().AddOnsAllowed ?? []).Contains(plugin.Key))
         {
-            if (MessageBox.Show(FindForm(), $"Turn on {plugin.Name}? It's an add-on you installed, so it runs its own code with her.", "Add-on", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (MessageBox.Show(FindForm(), UiLocalization.Format("Settings_Connections_AddonConfirmFormat", plugin.Name), UiLocalization.Get("Settings_Connections_AddonConfirmTitle"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
                 return;
             }
@@ -2314,7 +2749,7 @@ internal sealed class SettingsPanel : UserControl
             Console.WriteLine($"SettingsPanel: failed to load the vault status. {ex.Message}");
             if (!IsDisposed)
             {
-                vaultStatusLabel.Text = "Obsidian · couldn't check the sync";
+                vaultStatusLabel.Text = UiLocalization.Get("Settings_Memory_Vault_CheckFailed");
                 vaultDot.Color = DarkTheme.Muted;
             }
         }
@@ -2389,17 +2824,18 @@ internal sealed class SettingsPanel : UserControl
     {
         foreach (var chip in factChips)
         {
-            var (state, label) = ((string, string))chip.Tag!;
-            chip.Text = $"{label} {facts.Count(f => FactState(f) == state)}";
+            var (state, labelKey) = ((string, string))chip.Tag!;
+            chip.Text = $"{UiLocalization.Get(labelKey)} {facts.Count(f => FactState(f) == state)}";
         }
         var keep = SelectedFact?.Key;
         var now = DateTimeOffset.Now;
+        var pausedSuffix = UiLocalization.Get("Settings_Memory_PausedSuffix");
         var shown = facts
             .Where(f => FactState(f) == factFilter && MatchesSearch(factsSearch.Text, f.Key, f.Text, f.Trigger))
-            .Select(f => new RowList.Entry(f, f.Key, f.Text + (f.Paused ? " (paused)" : ""), UpdatedText(f.UpdatedAt, now),
+            .Select(f => new RowList.Entry(f, f.Key, f.Text + (f.Paused ? pausedSuffix : ""), UpdatedText(f.UpdatedAt, now),
                 Tag: f.Trigger == "" ? null : f.Trigger.Length > 24 ? f.Trigger[..23] + "…" : f.Trigger,
                 Pinned: f.Pinned, Group: f.Category));
-        factsList.ShowEntries(shown, FactCategories, factsSearch.Text.Trim().Length > 0 ? "Nothing matches" : "Nothing here", v => ((ManaMemoryFact)v).Key == keep);
+        factsList.ShowEntries(shown, FactCategories, UiLocalization.Get(factsSearch.Text.Trim().Length > 0 ? "Common_NothingMatches" : "Common_NothingHere"), v => ((ManaMemoryFact)v).Key == keep);
     }
 
 
@@ -2860,10 +3296,18 @@ internal sealed class SettingsPanel : UserControl
 
     private SettingsRow BuildHotkeyRow(HotkeyAction action)
     {
-        var box = new SettingsField { ReadOnly = true, Width = 140, AccessibleName = $"{action.Label} hotkey", ShortcutsEnabled = false };
+        var box = new SettingsField { ReadOnly = true, Width = 140, AccessibleName = UiLocalization.Format("Settings_General_Hotkey_AccessibleFormat", action.Label), ShortcutsEnabled = false };
         var status = SettingsRows.Status();
         var current = HotkeyBindings.Resolve(ManaSettingsStore.Load().Hotkeys, action);
-        box.Text = HotkeyBindings.Format(current);
+        box.Text = current is null ? UiLocalization.Get("Common_Off") : HotkeyBindings.Format(current);
+        onLanguageChanged.Add(() =>
+        {
+            box.AccessibleName = UiLocalization.Format("Settings_General_Hotkey_AccessibleFormat", action.Label);
+            if (current is null)
+            {
+                box.Text = UiLocalization.Get("Common_Off");
+            }
+        });
 
         void Apply(Keys? keys)
         {
@@ -2874,7 +3318,7 @@ internal sealed class SettingsPanel : UserControl
             var settings = ManaSettingsStore.Load();
             if (keys is Keys k && HotkeyBindings.ConflictFor(settings.Hotkeys, action, k) is { } other)
             {
-                status.Text = $"Already used for \"{other.Label}\"";
+                status.Text = UiLocalization.Format("Settings_General_Hotkey_ConflictFormat", other.Label);
                 return;
             }
             if (bindHotkey?.Invoke(action, keys) is { } error)
@@ -2889,9 +3333,9 @@ internal sealed class SettingsPanel : UserControl
             settings.Save();
             var before = current;
             current = keys;
-            box.Text = HotkeyBindings.Format(keys);
-            status.Text = bindHotkey is null ? "Applies next launch" : "";
-            Changed($"{action.Label} {(keys is null ? "off" : HotkeyBindings.Format(keys))}", () => Apply(before));
+            box.Text = keys is null ? UiLocalization.Get("Common_Off") : HotkeyBindings.Format(keys);
+            status.Text = bindHotkey is null ? UiLocalization.Get("Settings_General_Hotkey_NextLaunch") : "";
+            Changed($"{action.Label} {(keys is null ? UiLocalization.Get("Common_Off").ToLowerInvariant() : HotkeyBindings.Format(keys))}", () => Apply(before));
         }
 
         box.KeyDown += (_, e) =>
@@ -2908,22 +3352,22 @@ internal sealed class SettingsPanel : UserControl
             }
             else if ((e.KeyCode & Keys.KeyCode) is not (Keys.ControlKey or Keys.ShiftKey or Keys.Menu))
             {
-                status.Text = "Use Ctrl or Alt plus a key";
+                status.Text = UiLocalization.Get("Settings_General_Hotkey_Hint");
             }
         };
-        return new SettingsRow(action.Label, null, "hotkey shortcut keyboard keys", status, box, SettingsRows.Action("Default", () => Apply(action.Default)));
+        return new SettingsRow(action.Label, null, "hotkey shortcut keyboard keys", status, box, ActionButton("Common_Default", () => Apply(action.Default)));
     }
 
 
     // #907: node-bot's daily briefing (GET/POST /briefing). "Brief me" in
     // chat gives it on demand whatever's set here.
-    private static readonly (string Key, string Label, string Explanation)[] BriefingSections =
+    private static readonly (string Key, string LabelKey, string ExplanationKey)[] BriefingSections =
     {
-        ("reminders", "Reminders", "What's due today"),
-        ("memory", "What's coming up", "Things she remembers are coming up"),
-        ("news", "News", "On your news topics, below"),
-        ("games", "Game news", "Patches and maintenance for your games, below"),
-        ("calendar", "Calendar and mail", "Once they're connected"),
+        ("reminders", "Settings_CheckIns_Sec_Reminders", "Settings_CheckIns_Sec_Reminders_Desc"),
+        ("memory", "Settings_CheckIns_Sec_Memory", "Settings_CheckIns_Sec_Memory_Desc"),
+        ("news", "Settings_CheckIns_Sec_News", "Settings_CheckIns_Sec_News_Desc"),
+        ("games", "Settings_CheckIns_Sec_Games", "Settings_CheckIns_Sec_Games_Desc"),
+        ("calendar", "Settings_CheckIns_Sec_Calendar", "Settings_CheckIns_Sec_Calendar_Desc"),
     };
     private Func<Task>? refreshBriefing;
 
@@ -2937,11 +3381,11 @@ internal sealed class SettingsPanel : UserControl
     {
         proactive = new ProactivePanel(backendClient, loadNow: false, Changed);
         heartbeat = new HeartbeatPanel(backendClient, loadNow: false);
-        var parts = new List<Control> { SettingsRows.Section("Daily briefing") };
+        var parts = new List<Control> { SectionLabel("Settings_CheckIns_Section_DailyBriefing") };
         parts.AddRange(BuildBriefingRows());
-        parts.Add(SettingsRows.Section("Speaking up"));
+        parts.Add(SectionLabel("Settings_CheckIns_Section_SpeakingUp"));
         // Part of #700: the backend reads it when the launcher next starts it.
-        parts.Add(SwitchRow("Check in when you seem down", "At most once a day. Applies next time Mana starts", "mood sad check in wellbeing",
+        parts.Add(LocalizedSwitchRow("Settings_CheckIns_CheckInDown", "Settings_CheckIns_CheckInDown_Desc", "mood sad check in wellbeing",
             !ManaSettingsStore.Load().NoCheckIns, on =>
             {
                 var latest = ManaSettingsStore.Load();
@@ -2949,20 +3393,20 @@ internal sealed class SettingsPanel : UserControl
                 latest.Save();
             }));
         parts.AddRange(proactive.Rows);
-        parts.Add(SettingsRows.Section("Background checks"));
+        parts.Add(SectionLabel("Settings_CheckIns_Section_BackgroundChecks"));
         parts.AddRange(heartbeat.Rows);
-        return SettingsRows.Page("Check-ins", parts.ToArray());
+        return LocalizedPage("Settings_Group_CheckIns", parts.ToArray());
     }
 
     // Each switch saves the whole briefing at once; a box saves when it's left changed.
     private Control[] BuildBriefingRows()
     {
-        var time = SettingsRows.Box("Briefing time", 50, "09:00");
-        var topics = SettingsRows.Box("News topics", 240, "Comma-separated");
-        var games = SettingsRows.Box("Games", 240, "Comma-separated");
+        var time = SettingsRows.Box(UiLocalization.Get("Settings_CheckIns_BriefingTimeAccessible"), 50, "09:00");
+        var topics = SettingsRows.Box(UiLocalization.Get("Settings_CheckIns_NewsTopics"), 240, UiLocalization.Get("Settings_CheckIns_CommaSeparated"));
+        var games = SettingsRows.Box(UiLocalization.Get("Settings_CheckIns_Games"), 240, UiLocalization.Get("Settings_CheckIns_CommaSeparated"));
         var status = SettingsRows.Status();
-        var enabled = new SettingsSwitch { AccessibleName = "Daily briefing" };
-        var sections = BriefingSections.Select(s => new SettingsSwitch { AccessibleName = s.Label, Tag = s.Key }).ToArray();
+        var enabled = new SettingsSwitch { AccessibleName = UiLocalization.Get("Settings_CheckIns_DailyBriefing") };
+        var sections = BriefingSections.Select(s => new SettingsSwitch { AccessibleName = UiLocalization.Get(s.LabelKey), Tag = s.Key }).ToArray();
         ManaBriefingSettings? shown = null;
 
         void Render(ManaBriefingSettings settings)
@@ -3008,7 +3452,7 @@ internal sealed class SettingsPanel : UserControl
             {
                 if (!status.IsDisposed)
                 {
-                    status.Text = $"Couldn't save: {BackendError.Describe(ex)}";
+                    status.Text = UiLocalization.Format("Settings_CouldNotSaveFormat", BackendError.Describe(ex));
                 }
             }
         }
@@ -3034,18 +3478,28 @@ internal sealed class SettingsPanel : UserControl
             }
         };
 
+        var afterLabel = SettingsRows.Words(UiLocalization.Get("Settings_CheckIns_After"));
+        onLanguageChanged.Add(() =>
+        {
+            time.AccessibleName = UiLocalization.Get("Settings_CheckIns_BriefingTimeAccessible");
+            topics.AccessibleName = UiLocalization.Get("Settings_CheckIns_NewsTopics");
+            topics.PlaceholderText = UiLocalization.Get("Settings_CheckIns_CommaSeparated");
+            games.AccessibleName = UiLocalization.Get("Settings_CheckIns_Games");
+            games.PlaceholderText = UiLocalization.Get("Settings_CheckIns_CommaSeparated");
+            afterLabel.Text = UiLocalization.Get("Settings_CheckIns_After");
+        });
         var rows = new List<Control>
         {
-            SwitchRow("Daily briefing", "The first time you're at the PC after this time, as a toast and in her voice. Say \"brief me\" for it any time", "briefing morning summary",
-                false, on => _ = SaveAsync(), SettingsRows.Line(status, SettingsRows.Words("After"), time), enabled),
+            LocalizedSwitchRow("Settings_CheckIns_DailyBriefing", "Settings_CheckIns_DailyBriefing_Desc", "briefing morning summary",
+                false, on => _ = SaveAsync(), SettingsRows.Line(status, afterLabel, time), enabled),
         };
         for (var i = 0; i < sections.Length; i++)
         {
-            var (key, label, explanation) = BriefingSections[i];
-            rows.Add(SwitchRow(label, explanation, $"briefing {key}", false, on => _ = SaveAsync(), flip: sections[i]));
+            var (key, labelKey, descKey) = BriefingSections[i];
+            rows.Add(LocalizedSwitchRow(labelKey, descKey, $"briefing {key}", false, on => _ = SaveAsync(), flip: sections[i]));
         }
-        rows.Add(new SettingsRow("News topics", "What the news part covers", "briefing news topics", topics));
-        rows.Add(new SettingsRow("Games", "Whose patches and maintenance to include", "briefing games patch", games));
+        rows.Add(LocalizedRow("Settings_CheckIns_NewsTopics", "Settings_CheckIns_NewsTopics_Desc", "briefing news topics", topics));
+        rows.Add(LocalizedRow("Settings_CheckIns_Games", "Settings_CheckIns_Games_Desc", "briefing games patch", games));
         return rows.ToArray();
     }
 
@@ -3058,14 +3512,18 @@ internal sealed class SettingsPanel : UserControl
 
     private Control[] BuildSpeechWordsRows()
     {
-        TextBox Box(string placeholder, int width) => SettingsRows.Box(placeholder, width, placeholder);
-        var words = new RowList { MaxVisibleRows = 5, NameWidth = 220, AccessibleName = "Speech words" };
-        var word = Box("Word or name", 160);
-        var addWord = SettingsRows.Action("Add", () => { });
-        var fixes = new RowList { MaxVisibleRows = 5, NameWidth = 140, AccessibleName = "Mishearing fixes" };
-        var heard = Box("She heard", 100);
-        var meant = Box("You said", 100);
-        var addFix = SettingsRows.Action("Add", () => { });
+        TextBox Box(string placeholderKey, int width)
+        {
+            var text = UiLocalization.Get(placeholderKey);
+            return SettingsRows.Box(text, width, text);
+        }
+        var words = new RowList { MaxVisibleRows = 5, NameWidth = 220, AccessibleName = UiLocalization.Get("Settings_Voice_SpeechWordsAccessible") };
+        var word = Box("Settings_Voice_WordOrName", 160);
+        var addWord = ActionButton("Common_Add", () => { });
+        var fixes = new RowList { MaxVisibleRows = 5, NameWidth = 140, AccessibleName = UiLocalization.Get("Settings_Voice_MishearingFixes") };
+        var heard = Box("Settings_Voice_SheHeard", 100);
+        var meant = Box("Settings_Voice_YouSaid", 100);
+        var addFix = ActionButton("Common_Add", () => { });
         var language = new SettingsCombo();
         var status = SettingsRows.Status();
 
@@ -3075,17 +3533,18 @@ internal sealed class SettingsPanel : UserControl
             {
                 return;
             }
-            words.ShowEntries(speech.Words.Select(w => new RowList.Entry(w, w, "")), null, "None yet");
+            var noneYet = UiLocalization.Get("Settings_Voice_NoneYet");
+            words.ShowEntries(speech.Words.Select(w => new RowList.Entry(w, w, "")), null, noneYet);
             fixes.ShowEntries(speech.Corrections.Select(pair =>
             {
                 var (from, to) = pair;
                 return new RowList.Entry(from, from, $"→ {to}");
-            }), null, "None yet");
+            }), null, noneYet);
             loadingRows = true;
             language.SelectedIndex = speech.Language == "auto" ? 1 : 0;
             loadingRows = false;
             language.Enabled = speech.EnvLanguage is null;
-            status.Text = speech.EnvLanguage is null ? "" : "Set in Mana's environment, which wins";
+            status.Text = speech.EnvLanguage is null ? "" : UiLocalization.Get("Settings_EnvironmentWins");
         }
 
         // confirmed: the same change with confirm = true, offered when
@@ -3100,14 +3559,14 @@ internal sealed class SettingsPanel : UserControl
             catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict && confirmed is not null)
             {
                 return !IsDisposed
-                    && MessageBox.Show(this, $"{ex.Message}.\n\nAdd the fix anyway?", "Mishearing fixes", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes
+                    && MessageBox.Show(this, $"{ex.Message}.\n\nAdd the fix anyway?", UiLocalization.Get("Settings_Voice_MishearingFixes"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes
                     && await Save(confirmed);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 if (!status.IsDisposed)
                 {
-                    status.Text = $"Couldn't save: {BackendError.Describe(ex)}";
+                    status.Text = UiLocalization.Format("Settings_CouldNotSaveFormat", BackendError.Describe(ex));
                 }
                 return false;
             }
@@ -3120,7 +3579,7 @@ internal sealed class SettingsPanel : UserControl
                 word.Clear();
             }
         };
-        words.ActionsFor = value => value is string w ? [new("\uE74D", "Remove", () => Save(new { removeWord = w }))] : [];
+        words.ActionsFor = value => value is string w ? [new("\uE74D", UiLocalization.Get("Common_Remove"), () => Save(new { removeWord = w }))] : [];
         addFix.Click += async (_, _) =>
         {
             if (await Save(new { heard = heard.Text, term = meant.Text }, new { heard = heard.Text, term = meant.Text, confirm = true }))
@@ -3129,7 +3588,7 @@ internal sealed class SettingsPanel : UserControl
                 meant.Clear();
             }
         };
-        fixes.ActionsFor = value => value is string from ? [new("\uE74D", "Remove", () => Save(new { removeCorrection = from }))] : [];
+        fixes.ActionsFor = value => value is string from ? [new("\uE74D", UiLocalization.Get("Common_Remove"), () => Save(new { removeCorrection = from }))] : [];
         refreshSpeechWords = async () =>
         {
             try
@@ -3141,15 +3600,23 @@ internal sealed class SettingsPanel : UserControl
                 Console.WriteLine($"SettingsPanel: failed to load speech words. {ex.Message}");
             }
         };
+        onLanguageChanged.Add(() =>
+        {
+            words.AccessibleName = UiLocalization.Get("Settings_Voice_SpeechWordsAccessible");
+            word.PlaceholderText = word.AccessibleName = UiLocalization.Get("Settings_Voice_WordOrName");
+            fixes.AccessibleName = UiLocalization.Get("Settings_Voice_MishearingFixes");
+            heard.PlaceholderText = heard.AccessibleName = UiLocalization.Get("Settings_Voice_SheHeard");
+            meant.PlaceholderText = meant.AccessibleName = UiLocalization.Get("Settings_Voice_YouSaid");
+        });
 
         return new Control[]
         {
-            ChoiceRow("Speech language", "The language she listens for", "whisper language english auto detect",
-                new[] { "English only", "Detect it" }, 0, i => _ = Save(new { language = i == 1 ? "auto" : "en" }), language, status),
-            new SettingsRow("Words she should know", "Names and terms she mishears. Pick one to remove it", "vocabulary names words",
-                below: true, SettingsRows.RoundPanel(words), SettingsRows.Line(word, addWord)),
-            new SettingsRow("Mishearing fixes", "What she keeps hearing, and what you said. Pick one to remove it", "corrections mishear",
-                below: true, SettingsRows.RoundPanel(fixes), SettingsRows.Line(heard, SettingsRows.Words("→"), meant, addFix)),
+            LocalizedChoiceRow("Settings_Voice_SpeechLanguage", "Settings_Voice_SpeechLanguage_Desc", "whisper language english auto detect",
+                ["Settings_Voice_SpeechLanguage_EnOnly", "Settings_Voice_SpeechLanguage_Detect"], 0, i => _ = Save(new { language = i == 1 ? "auto" : "en" }), language, status),
+            LocalizedRowBelow("Settings_Voice_WordsSheShouldKnow", "Settings_Voice_WordsSheShouldKnow_Desc", "vocabulary names words",
+                SettingsRows.RoundPanel(words), SettingsRows.Line(word, addWord)),
+            LocalizedRowBelow("Settings_Voice_MishearingFixes", "Settings_Voice_MishearingFixes_Desc", "corrections mishear",
+                SettingsRows.RoundPanel(fixes), SettingsRows.Line(heard, SettingsRows.Words("→"), meant, addFix)),
         };
     }
 
@@ -3168,11 +3635,13 @@ internal sealed class SettingsPanel : UserControl
         void ShowTotals()
         {
             var (clips, minutes) = Totals();
-            totals.Text = $"{clips} clips, {minutes:F1} min";
+            totals.Text = UiLocalization.Format("Settings_Privacy_ClipsSummaryFormat",
+                UiLocalization.FormatNumber(clips, "N0"),
+                UiLocalization.FormatDecimal(minutes, 1));
         }
         ShowTotals();
 
-        var record = SettingsRows.Action("Record lines…", () =>
+        var record = ActionButton("Settings_Privacy_RecordLines", () =>
         {
             listeningPause?.Pause();
             try
@@ -3186,11 +3655,11 @@ internal sealed class SettingsPanel : UserControl
             }
             ShowTotals();
         });
-        var delete = SettingsRows.Action("Delete…", () =>
+        var delete = ActionButton("Settings_Privacy_DeleteEllipsis", () =>
         {
             var (clips, _) = Totals();
             if (clips == 0
-                || MessageBox.Show(this, $"Delete all {clips} of your voice clips? This can't be undone.", "Voice clips", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                || MessageBox.Show(this, $"Delete all {clips} of your voice clips? This can't be undone.", UiLocalization.Get("Settings_Privacy_YourVoiceClips"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
             {
                 return;
             }
@@ -3207,7 +3676,7 @@ internal sealed class SettingsPanel : UserControl
                 totals.Text = $"Couldn't delete them all: {ex.Message}";
             }
         });
-        var clipsRow = new SettingsRow("Your voice clips", "Kept on this PC only, never uploaded", "voice data training whisper fine-tune", totals, record, delete);
+        var clipsRow = LocalizedRow("Settings_Privacy_YourVoiceClips", "Settings_Privacy_YourVoiceClips_Desc", "voice data training whisper fine-tune", totals, record, delete);
         clipsRow.VisibleChanged += (_, _) =>
         {
             if (clipsRow.Visible)
@@ -3215,9 +3684,10 @@ internal sealed class SettingsPanel : UserControl
                 ShowTotals();
             }
         };
+        onLanguageChanged.Add(ShowTotals);
         return new Control[]
         {
-            SwitchRow("Keep voice clips", "Saves what you say, to train her hearing later", "voice data training record keep",
+            LocalizedSwitchRow("Settings_Privacy_KeepVoiceClips", "Settings_Privacy_KeepVoiceClips_Desc", "voice data training record keep",
                 ManaSettingsStore.Load().KeepVoiceClips, on =>
                 {
                     var latest = ManaSettingsStore.Load();
@@ -3246,28 +3716,33 @@ internal sealed class SettingsPanel : UserControl
 
     private SettingsRow BuildVoiceprintRow()
     {
-        var teach = SettingsRows.Action("Teach her", () => { });
-        var forget = SettingsRows.Action("Delete", () => { });
-        var row = new SettingsRow("Your voice", "", "voiceprint enrol teach speaker", teach, forget);
+        var teach = ActionButton("Settings_Voice_TeachHer", () => { });
+        var forget = ActionButton("Common_Delete", () => { });
+        var row = new SettingsRow(UiLocalization.Get("Settings_Voice_YourVoice"), "", "voiceprint enrol teach speaker", teach, forget);
         var status = row.Explanation!;
         void ShowEnrolled() => status.Text = ManaSettingsStore.Load().Voiceprint is null
-            ? "Not taught yet, so \"Only your voice can\" does nothing"
-            : "Saved on this PC";
+            ? UiLocalization.Get("Settings_Voice_VoiceprintNotTaught")
+            : UiLocalization.Get("Settings_Voice_VoiceprintSaved");
         ShowEnrolled();
+        onLanguageChanged.Add(() =>
+        {
+            row.UpdateLocalization(UiLocalization.Get("Settings_Voice_YourVoice"), status.Text, "voiceprint enrol teach speaker");
+            ShowEnrolled();
+        });
 
         forget.Click += (_, _) =>
         {
             var latest = ManaSettingsStore.Load();
             latest.Voiceprint = null;
             latest.Save();
-            status.Text = "Deleted";
+            status.Text = UiLocalization.Get("Settings_Voice_VoiceprintDeleted");
         };
         teach.Click += async (_, _) =>
         {
             var modelPath = SpeakerEmbedder.ResolveModelPath(ManaApplicationContext.FindRootDirectory());
             if (!File.Exists(modelPath))
             {
-                status.Text = "The speaker model isn't installed";
+                status.Text = UiLocalization.Get("Settings_Voice_VoiceprintModelMissing");
                 return;
             }
             using var cancel = new CancellationTokenSource();
@@ -3467,7 +3942,7 @@ internal sealed class SettingsPanel : UserControl
         }
         var lines = backendLog.Snapshot();
         logsTextBox.Text = lines.Count == 0
-            ? "(no backend log output captured -- the backend may already have been running before Mana started it)"
+            ? UiLocalization.Get("Settings_Advanced_NoLogsCaptured")
             : string.Join(Environment.NewLine, lines);
         logsTextBox.SelectionStart = logsTextBox.Text.Length;
         logsTextBox.ScrollToCaret();
@@ -3487,9 +3962,9 @@ internal sealed class SettingsPanel : UserControl
 
     // #688: like Electron's gaming status line.
     internal static string GamingStatusText(bool enabled, bool running, IReadOnlyList<string> processes) =>
-        !enabled ? "Off"
-        : running ? $"Active: {string.Join(", ", processes)}"
-        : "No watched game running";
+        !enabled ? UiLocalization.Get("Common_Off")
+        : running ? UiLocalization.Format("Settings_General_GamingMode_ActiveFormat", string.Join(", ", processes))
+        : UiLocalization.Get("Settings_General_GamingMode_None");
 
     private async Task RefreshPerfTabAsync()
     {
@@ -3701,31 +4176,31 @@ internal sealed class SettingsPanel : UserControl
     private readonly TextBox mainModelBox = SettingsRows.Box("Main model's name", 180, "Its model name");
     private readonly Button mainSwitch = SettingsRows.Action("Switch", () => { });
     private readonly Label mainStatus = SettingsRows.Status();
-    private readonly ComboBox fallbackSource = new SettingsCombo() { AccessibleName = "Cloud fallback" };
-    private readonly TextBox fallbackModelBox = SettingsRows.Box("Cloud fallback's model", 180, "Its model name");
-    private readonly ComboBox fallbackWait = new SettingsCombo() { AccessibleName = "Fall back" };
+    private readonly ComboBox fallbackSource = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_CloudFallback") };
+    private readonly TextBox fallbackModelBox = SettingsRows.Box(UiLocalization.Get("Settings_Models_CloudFallbackModel"), 180, UiLocalization.Get("Settings_Models_ItsModelName"));
+    private readonly ComboBox fallbackWait = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_FallBack") };
     private readonly Label fallbackStatus = SettingsRows.Status();
-    private readonly ComboBox escalationSource = new SettingsCombo() { AccessibleName = "Self-work escalation" };
+    private readonly ComboBox escalationSource = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_Escalation") };
     private readonly Label escalationStatus = SettingsRows.Status();
     // #1441: the models escalation tries, picked from the provider's list.
-    private readonly ComboBox escalationFirst = new SettingsCombo() { AccessibleName = "Escalation's first tier" };
-    private readonly ComboBox escalationSecond = new SettingsCombo() { AccessibleName = "Escalation's second tier" };
+    private readonly ComboBox escalationFirst = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_EscalationFirstAccessible") };
+    private readonly ComboBox escalationSecond = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_EscalationSecondAccessible") };
     private readonly Label escalationFirstSaid = SettingsRows.Words("");
     private readonly Label escalationSecondSaid = SettingsRows.Words("");
     private Control? escalationFirstRow;
     private Control? escalationSecondRow;
     private ManaEscalationSettings? escalationNow;
     // #1441: prices I set for models without built-in ones.
-    private readonly ComboBox priceModel = new SettingsCombo() { AccessibleName = "Model to price" };
-    private readonly TextBox priceIn = SettingsRows.Box("Input price, dollars per million tokens", 64, "$");
-    private readonly TextBox priceOut = SettingsRows.Box("Output price, dollars per million tokens", 64, "$");
-    private readonly Button priceRemove = SettingsRows.Action("Remove", () => { });
+    private readonly ComboBox priceModel = new SettingsCombo() { AccessibleName = UiLocalization.Get("Settings_Models_ModelToPrice") };
+    private readonly TextBox priceIn = SettingsRows.Box(UiLocalization.Get("Settings_Models_PriceInAccessible"), 64, "$");
+    private readonly TextBox priceOut = SettingsRows.Box(UiLocalization.Get("Settings_Models_PriceOutAccessible"), 64, "$");
+    private readonly Button priceRemove = SettingsRows.Action(UiLocalization.Get("Common_Remove"), () => { });
     private readonly Label pricesStatus = SettingsRows.Status();
     private Control? pricesRow;
     private ManaPrices prices = new();
-    private const string NoFirstModel = "Pick a model";
-    private const string NoSecondModel = "Nothing, stop there";
-    private readonly RowList scanResults = new() { Height = 190, NameWidth = 260, AccessibleName = "Models found on this PC" };
+    private static string NoFirstModel => UiLocalization.Get("Settings_Models_PickAModel");
+    private static string NoSecondModel => UiLocalization.Get("Settings_Models_NothingStopThere");
+    private readonly RowList scanResults = new() { Height = 190, NameWidth = 260, AccessibleName = UiLocalization.Get("Settings_Models_FoundOnPc") };
     private Control? scanRow;
     private static readonly int[] FallbackWaits = [10, 30, 60, 0];
     private ManaModelStatus? modelStatus;
@@ -3761,7 +4236,7 @@ internal sealed class SettingsPanel : UserControl
             combo.ForeColor = DarkTheme.Text;
             combo.Width = 190;
         }
-        modelProfileCombo.AccessibleName = "This PC's model";
+        modelProfileCombo.AccessibleName = UiLocalization.Get("Settings_Models_ThisPcModel");
         mainSource.SelectedIndexChanged += (_, _) => ShowMainFields();
         mainSwitch.Click += async (_, _) => await SwitchMainModelAsync();
         SettingsRows.MakePrimary(mainSwitch);
@@ -3774,7 +4249,14 @@ internal sealed class SettingsPanel : UserControl
                 await SaveFallbackAsync(askFirst: false);
             }
         };
-        var wait = SettingsRows.Choice("Fall back", ["After 10 seconds", "After 30 seconds", "After 60 seconds", "Only when it fails"], 3, fallbackWait);
+        string[] FallBackOptions() =>
+        [
+            UiLocalization.Get("Settings_Models_FallBack_10s"),
+            UiLocalization.Get("Settings_Models_FallBack_30s"),
+            UiLocalization.Get("Settings_Models_FallBack_60s"),
+            UiLocalization.Get("Settings_Models_FallBack_OnlyFail"),
+        ];
+        var wait = SettingsRows.Choice(UiLocalization.Get("Settings_Models_FallBack"), FallBackOptions(), 3, fallbackWait);
         wait.SelectionChangeCommitted += async (_, _) => await SaveFallbackAsync(askFirst: false);
         escalationSource.SelectionChangeCommitted += async (_, _) => await SaveEscalationAsync();
         priceModel.SelectedIndexChanged += (_, _) => ShowPrice();
@@ -3788,11 +4270,12 @@ internal sealed class SettingsPanel : UserControl
         selectedModelLabel.ForeColor = DarkTheme.Muted;
         selectedModelLabel.BackColor = Color.Transparent;
         selectedModelLabel.MaximumSize = new Size(300, 0);
-        scanResults.ActionsFor = _ => [new("", "Use this one", () => SetModelPathAsync((scanResults.SelectedItems.Count > 0 ? scanResults.SelectedItems[0].Tag as ManaGgufFile : null)?.Path))];
+        scanResults.ActionsFor = _ => [new("", UiLocalization.Get("Settings_Models_UseThisOne"), () => SetModelPathAsync((scanResults.SelectedItems.Count > 0 ? scanResults.SelectedItems[0].Tag as ManaGgufFile : null)?.Path))];
         scanResults.ItemActivate += async (_, _) => await SetModelPathAsync((scanResults.SelectedItems.Count > 0 ? scanResults.SelectedItems[0].Tag as ManaGgufFile : null)?.Path);
-        scanRow = new SettingsRow("Models found on this PC", "Pick one to use it", "scan gguf found", below: true, SettingsRows.RoundPanel(scanResults)) { Visible = false };
+        scanRow = LocalizedRowBelow("Settings_Models_FoundOnPc", "Settings_Models_FoundOnPc_Desc", "scan gguf found", SettingsRows.RoundPanel(scanResults));
+        scanRow.Visible = false;
 
-        var vram = new SettingsSwitch { AccessibleName = "Load into VRAM" };
+        var vram = new SettingsSwitch { AccessibleName = UiLocalization.Get("Settings_Models_LoadVramAccessible") };
         loadIntoVramSwitch = vram;
         vram.CheckedChanged += async (_, _) =>
         {
@@ -3812,7 +4295,7 @@ internal sealed class SettingsPanel : UserControl
             path.BackColor = DarkTheme.Panel2;
             path.ForeColor = DarkTheme.Muted;
             path.TextAlign = HorizontalAlignment.Right;
-            path.PlaceholderText = "Found on its own";
+            path.PlaceholderText = UiLocalization.Get("Settings_Models_FoundOnOwn");
             path.Margin = new Padding(0, 7, 6, 0);
         }
 
@@ -3830,55 +4313,102 @@ internal sealed class SettingsPanel : UserControl
 
         codingModeStatus.ForeColor = DarkTheme.Muted;
         codingModeStatus.BackColor = Color.Transparent;
+        codingModeCheck.AccessibleName = UiLocalization.Get("Settings_Models_CodingMode");
         codingModeCheck.CheckedChanged += async (_, _) => await SwitchCodingModeAsync();
 
-        var parts = new List<Control> { SettingsRows.Section("Providers") };
+        var parts = new List<Control> { SectionLabel("Settings_Models_Section_Providers") };
         parts.AddRange(providersPanel.Rows);
-        parts.Add(SettingsRows.Section("Uses"));
-        parts.Add(Said(mainStatus, new SettingsRow("Main model", "Who answers your chats. Switching restarts the model", "model brain local gguf qwen remote profile",
+        parts.Add(SectionLabel("Settings_Models_Section_Uses"));
+        parts.Add(Said(mainStatus, LocalizedRow("Settings_Models_MainModel", "Settings_Models_MainModel_Desc", "model brain local gguf qwen remote profile",
             mainSource, modelProfileCombo, mainModelBox, mainSwitch)));
-        parts.Add(Said(fallbackStatus, new SettingsRow("Cloud fallback", "Used when this PC's model can't answer in time. Provider charges may apply", "fallback cloud remote",
+        parts.Add(Said(fallbackStatus, LocalizedRow("Settings_Models_CloudFallback", "Settings_Models_CloudFallback_Desc", "fallback cloud remote",
             fallbackSource, fallbackModelBox)));
-        parts.Add(new SettingsRow("Fall back", "How long this PC's model gets first", "fallback wait timeout", wait));
-        parts.Add(Said(escalationStatus, new SettingsRow("Self-work escalation", "Tried when her own attempts fail, 5 runs a day. DeepSeek waits for its cheaper hours", "escalation self-work deepseek provider peak",
+        parts.Add(LocalizedRow("Settings_Models_FallBack", "Settings_Models_FallBack_Desc", "fallback wait timeout", wait));
+        parts.Add(Said(escalationStatus, LocalizedRow("Settings_Models_Escalation", "Settings_Models_Escalation_Desc", "escalation self-work deepseek provider peak",
             escalationSource)));
         // How each tier's model has done shows in its row's line, in place of the explanation.
-        escalationFirstRow = Said(escalationFirstSaid, new SettingsRow("First tier", "The model escalation asks first", "escalation model first tier", escalationFirst), DarkTheme.Muted);
-        escalationSecondRow = Said(escalationSecondSaid, new SettingsRow("Second tier", "Asked if the first tier fails. A stronger model, if you want one", "escalation model second tier stronger", escalationSecond), DarkTheme.Muted);
+        escalationFirstRow = Said(escalationFirstSaid, LocalizedRow("Settings_Models_FirstTier", "Settings_Models_FirstTier_Desc", "escalation model first tier", escalationFirst), DarkTheme.Muted);
+        escalationSecondRow = Said(escalationSecondSaid, LocalizedRow("Settings_Models_SecondTier", "Settings_Models_SecondTier_Desc", "escalation model second tier stronger", escalationSecond), DarkTheme.Muted);
         parts.Add(escalationFirstRow);
         parts.Add(escalationSecondRow);
-        parts.Add(SettingsRows.Section("This PC's model"));
-        parts.Add(new SettingsRow("Model file", "Which file this PC's model loads", "gguf file local model scan browse",
+        parts.Add(SectionLabel("Settings_Models_Section_ThisPcModel"));
+        parts.Add(LocalizedRow("Settings_Models_ModelFile", "Settings_Models_ModelFile_Desc", "gguf file local model scan browse",
             selectedModelLabel,
-            SettingsRows.Action("Browse…", () => _ = BrowseForModelAsync()),
-            SettingsRows.Action("Find on this PC", () => _ = ScanForModelsAsync()),
-            SettingsRows.Action("Automatic", () => _ = SetModelPathAsync(null))));
+            ActionButton("Common_BrowseEllipsis", () => _ = BrowseForModelAsync()),
+            ActionButton("Settings_Models_FindOnPc", () => _ = ScanForModelsAsync()),
+            ActionButton("Common_Automatic", () => _ = SetModelPathAsync(null))));
         parts.Add(scanRow);
-        parts.Add(new SettingsRow("Load straight into VRAM", "Saves about 4 GB of RAM. Applies next time the model loads", "gpu memory ram vram mmap", vram));
-        parts.Add(new SettingsRow("Vision model", "What she sees your screen with", "vision eyes screen gguf",
-            visionModelPathBox, SettingsRows.Action("Browse…", () => _ = PickVisionAsync(visionModelPathBox))));
-        parts.Add(new SettingsRow("Vision projector", "The vision model's mmproj file", "vision mmproj projector",
-            visionMmprojPathBox, SettingsRows.Action("Browse…", () => _ = PickVisionAsync(visionMmprojPathBox))));
-        parts.Add(SettingsRows.Section("Spending"));
-        parts.Add(new SettingsRow("API spending", "What her API use has cost", "spending cost money balance tokens price", below: true, spending));
-        var savePrice = SettingsRows.Action("Save", () => _ = SavePriceAsync());
+        parts.Add(LocalizedRow("Settings_Models_LoadVram", "Settings_Models_LoadVram_Desc", "gpu memory ram vram mmap", vram));
+        parts.Add(LocalizedRow("Settings_Models_VisionModel", "Settings_Models_VisionModel_Desc", "vision eyes screen gguf",
+            visionModelPathBox, ActionButton("Common_BrowseEllipsis", () => _ = PickVisionAsync(visionModelPathBox))));
+        parts.Add(LocalizedRow("Settings_Models_VisionProjector", "Settings_Models_VisionProjector_Desc", "vision mmproj projector",
+            visionMmprojPathBox, ActionButton("Common_BrowseEllipsis", () => _ = PickVisionAsync(visionMmprojPathBox))));
+        parts.Add(SectionLabel("Settings_Models_Section_Spending"));
+        parts.Add(LocalizedRowBelow("Settings_Models_ApiSpending", "Settings_Models_ApiSpending_Desc", "spending cost money balance tokens price", spending));
+        var savePrice = ActionButton("Common_Save", () => _ = SavePriceAsync());
         SettingsRows.MakePrimary(savePrice);
-        Label Unit(string text) => new() { Text = text, AutoSize = true, ForeColor = DarkTheme.Muted, BackColor = Color.Transparent, Margin = new Padding(0, 6, 10, 0), UseMnemonic = false };
-        pricesRow = Said(pricesStatus, new SettingsRow("Set prices", "Dollars per million tokens. Counts from now on", "price prices cost per million tokens set in out",
-            priceModel, priceIn, Unit("in"), priceOut, Unit("out"), savePrice, priceRemove));
+        Label Unit(string key) => new() { Text = UiLocalization.Get(key), AutoSize = true, ForeColor = DarkTheme.Muted, BackColor = Color.Transparent, Margin = new Padding(0, 6, 10, 0), UseMnemonic = false };
+        var unitIn = Unit("Settings_Models_UnitIn");
+        var unitOut = Unit("Settings_Models_UnitOut");
+        pricesRow = Said(pricesStatus, LocalizedRow("Settings_Models_SetPrices", "Settings_Models_SetPrices_Desc", "price prices cost per million tokens set in out",
+            priceModel, priceIn, unitIn, priceOut, unitOut, savePrice, priceRemove));
         parts.Add(pricesRow);
-        parts.Add(SettingsRows.Section("Engine"));
-        parts.Add(new SettingsRow("Coding mode", "Loads the bigger 14B engineering model for coding work, and unloads it when you switch this off", "coding 14b engineering code programming",
+        parts.Add(SectionLabel("Settings_Models_Section_Engine"));
+        parts.Add(LocalizedRow("Settings_Models_CodingMode", "Settings_Models_CodingMode_Desc", "coding 14b engineering code programming",
             codingModeStatus, codingModeCheck));
-        parts.Add(new SettingsRow("llama.cpp", "The engine her local models run on", "llama cpp build update rollback",
-            llamaBuildLabel, SettingsRows.Action("Check for update", () => _ = CheckLlamaBuildAsync()), llamaUpdateButton, llamaRollbackButton));
-        parts.Add(SettingsRows.Section("Tools"));
-        parts.Add(new SettingsRow("Compare models", "Two models side by side on the same prompt", "compare models",
-            SettingsRows.Action("Open…", () => new CompareModeForm(backendClient).Show())));
-        parts.Add(new SettingsRow("Model web page", "llama.cpp's own page for this PC's model", "web ui llama",
-            SettingsRows.Action("Open", ManaApplicationContext.OpenModelWebUi)));
+        parts.Add(LocalizedRow("Settings_Models_LlamaCpp", "Settings_Models_LlamaCpp_Desc", "llama cpp build update rollback",
+            llamaBuildLabel, ActionButton("Settings_Models_CheckUpdate", () => _ = CheckLlamaBuildAsync()), llamaUpdateButton, llamaRollbackButton));
+        parts.Add(SectionLabel("Settings_Models_Section_Tools"));
+        parts.Add(LocalizedRow("Settings_Models_CompareModels", "Settings_Models_CompareModels_Desc", "compare models",
+            ActionButton("Common_OpenEllipsis", () => new CompareModeForm(backendClient).Show())));
+        parts.Add(LocalizedRow("Settings_Models_ModelWebPage", "Settings_Models_ModelWebPage_Desc", "web ui llama",
+            ActionButton("Common_Open", ManaApplicationContext.OpenModelWebUi)));
+        onLanguageChanged.Add(() =>
+        {
+            fallbackSource.AccessibleName = UiLocalization.Get("Settings_Models_CloudFallback");
+            fallbackModelBox.AccessibleName = UiLocalization.Get("Settings_Models_CloudFallbackModel");
+            fallbackModelBox.PlaceholderText = UiLocalization.Get("Settings_Models_ItsModelName");
+            fallbackWait.AccessibleName = UiLocalization.Get("Settings_Models_FallBack");
+            escalationSource.AccessibleName = UiLocalization.Get("Settings_Models_Escalation");
+            escalationFirst.AccessibleName = UiLocalization.Get("Settings_Models_EscalationFirstAccessible");
+            escalationSecond.AccessibleName = UiLocalization.Get("Settings_Models_EscalationSecondAccessible");
+            priceModel.AccessibleName = UiLocalization.Get("Settings_Models_ModelToPrice");
+            priceIn.AccessibleName = UiLocalization.Get("Settings_Models_PriceInAccessible");
+            priceOut.AccessibleName = UiLocalization.Get("Settings_Models_PriceOutAccessible");
+            priceRemove.Text = UiLocalization.Get("Common_Remove");
+            scanResults.AccessibleName = UiLocalization.Get("Settings_Models_FoundOnPc");
+            modelProfileCombo.AccessibleName = UiLocalization.Get("Settings_Models_ThisPcModel");
+            vram.AccessibleName = UiLocalization.Get("Settings_Models_LoadVramAccessible");
+            codingModeCheck.AccessibleName = UiLocalization.Get("Settings_Models_CodingMode");
+            mainSwitch.Text = UiLocalization.Get("Common_Switch");
+            llamaUpdateButton.Text = UiLocalization.Get("Settings_Models_Update");
+            llamaRollbackButton.Text = UiLocalization.Get("Settings_Models_RollBack");
+            unitIn.Text = UiLocalization.Get("Settings_Models_UnitIn");
+            unitOut.Text = UiLocalization.Get("Settings_Models_UnitOut");
+            foreach (var path in new[] { visionModelPathBox, visionMmprojPathBox })
+            {
+                path.PlaceholderText = UiLocalization.Get("Settings_Models_FoundOnOwn");
+            }
+            var selected = wait.SelectedIndex;
+            loadingRows = true;
+            try
+            {
+                var opts = FallBackOptions();
+                wait.Items.Clear();
+                wait.Items.AddRange(opts);
+                wait.Width = Math.Max(150, opts.Max(o => TextRenderer.MeasureText(o, wait.Font).Width) + 30);
+                if (selected >= 0 && selected < wait.Items.Count)
+                {
+                    wait.SelectedIndex = selected;
+                }
+            }
+            finally
+            {
+                loadingRows = false;
+            }
+        });
         ShowMainFields();
-        return SettingsRows.Page("Models", parts.ToArray());
+        return LocalizedPage("Settings_Group_Models", parts.ToArray());
     }
 
     // A use's status shows on its row's own line, in place of the
@@ -3926,7 +4456,7 @@ internal sealed class SettingsPanel : UserControl
             {
                 if (mainModelBox.Text.Trim().Length == 0)
                 {
-                    mainStatus.Text = "Type the model's name first";
+                    mainStatus.Text = UiLocalization.Get("Settings_Models_TypeModelNameFirst");
                     return;
                 }
                 await backendClient.SetMainModelAsync(providerId, mainModelBox.Text.Trim());
@@ -3939,7 +4469,7 @@ internal sealed class SettingsPanel : UserControl
                     await backendClient.SetActiveProfileAsync(profile);
                 }
             }
-            mainStatus.Text = "Switched";
+            mainStatus.Text = UiLocalization.Get("Settings_Models_Switched");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -3960,12 +4490,12 @@ internal sealed class SettingsPanel : UserControl
         var providerId = (fallbackSource.SelectedItem as Source)?.ProviderId;
         if (providerId is not null && fallbackModelBox.Text.Trim().Length == 0)
         {
-            fallbackStatus.Text = "Type the model to use";
+            fallbackStatus.Text = UiLocalization.Get("Settings_Models_TypeModelToUse");
             fallbackModelBox.Focus();
             return;
         }
         if (askFirst && providerId is not null && !modelStatus.Fallback.Enabled
-            && MessageBox.Show(FindForm(), $"When this PC's model can't answer in time, send the chat to {fallbackSource.Text}? Provider charges may apply.", "Cloud fallback", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            && MessageBox.Show(FindForm(), UiLocalization.Format("Settings_Models_FallbackConfirmFormat", fallbackSource.Text), UiLocalization.Get("Settings_Models_CloudFallback"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
         {
             await RefreshModelTabAsync();
             return;
@@ -3987,7 +4517,7 @@ internal sealed class SettingsPanel : UserControl
     {
         var providerId = (escalationSource.SelectedItem as Source)?.ProviderId;
         if (providerId is not null
-            && MessageBox.Show(FindForm(), $"Let Mana send her failed self-work issues (the issue, what failed, and the code she reads) to {escalationSource.Text}? It costs money; spending shows below.", "Self-work escalation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            && MessageBox.Show(FindForm(), UiLocalization.Format("Settings_Models_EscalationConfirmFormat", escalationSource.Text), UiLocalization.Get("Settings_Models_Escalation"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
         {
             await RefreshModelTabAsync();
             return;
@@ -4064,7 +4594,9 @@ internal sealed class SettingsPanel : UserControl
         priceIn.Text = set is null ? "" : set.Miss.ToString(System.Globalization.CultureInfo.InvariantCulture);
         priceOut.Text = set is null ? "" : set.Out.ToString(System.Globalization.CultureInfo.InvariantCulture);
         priceRemove.Visible = set is not null;
-        pricesStatus.Text = priceModel.SelectedItem is string m && set is null && prices.Unpriced.Contains(m) ? $"{m} has no price yet, so it shows tokens only" : "";
+        pricesStatus.Text = priceModel.SelectedItem is string m && set is null && prices.Unpriced.Contains(m)
+            ? UiLocalization.Format("Settings_Models_UnpricedFormat", m)
+            : "";
     }
 
     private async Task SavePriceAsync()
@@ -4077,7 +4609,7 @@ internal sealed class SettingsPanel : UserControl
             double.TryParse(text.Trim().TrimStart('$'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v >= 0 ? v : null;
         if (Usd(priceIn.Text) is not { } input || Usd(priceOut.Text) is not { } output)
         {
-            pricesStatus.Text = "Type both prices in dollars per million tokens, like 0.25";
+            pricesStatus.Text = UiLocalization.Get("Settings_Models_EnterBothPrices");
             return;
         }
         try
@@ -4090,7 +4622,7 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
         await RefreshPricesAsync();
-        pricesStatus.Text = $"Saved {model}'s prices";
+        pricesStatus.Text = UiLocalization.Format("Settings_Models_SavedPricesFormat", model);
         await (apiSpending?.ReloadAsync() ?? Task.CompletedTask);
     }
 
@@ -4121,10 +4653,13 @@ internal sealed class SettingsPanel : UserControl
         var stat = stats.FirstOrDefault(s => s.Model == model);
         if (stat is null || stat.Runs == 0)
         {
-            return "Not run yet";
+            return UiLocalization.Get("Settings_Models_NotRunYet");
         }
-        var fixedText = $"Fixed {stat.Passed} of {stat.Runs} {(stat.Runs == 1 ? "issue" : "issues")}";
-        return stat.Usd is { } usd ? $"{fixedText} · about ${usd / stat.Runs:0.00} a run" : $"{fixedText} · cost unknown";
+        var issueWord = UiLocalization.Get(stat.Runs == 1 ? "Settings_Models_IssueSingular" : "Settings_Models_IssuePlural");
+        var fixedText = UiLocalization.Format("Settings_Models_EscalationFixedFormat", stat.Passed, stat.Runs, issueWord);
+        return stat.Usd is { } usd
+            ? UiLocalization.Format("Settings_Models_EscalationCostFormat", fixedText, (usd / stat.Runs).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))
+            : UiLocalization.Format("Settings_Models_EscalationCostUnknownFormat", fixedText);
     }
 
     // The provider's models, keeping the ones it tries even when the list
@@ -4500,7 +5035,7 @@ internal sealed class SettingsPanel : UserControl
             Console.WriteLine($"SettingsPanel: failed to load model status. {ex.Message}");
             if (!IsDisposed)
             {
-                mainStatus.Text = $"Couldn't load: {BackendError.Describe(ex)}";
+                mainStatus.Text = UiLocalization.Format("Common_CouldnLoadFormat", BackendError.Describe(ex));
             }
             return;
         }
@@ -4523,12 +5058,12 @@ internal sealed class SettingsPanel : UserControl
             {
                 modelProfileCombo.SelectedItem = status.ActiveProfile;
             }
-            FillSources(mainSource, "This PC's model", providers, status.BrainType == "openai_compatible" ? status.BrainProviderId : null);
+            FillSources(mainSource, UiLocalization.Get("Settings_Models_ThisPcModel"), providers, status.BrainType == "openai_compatible" ? status.BrainProviderId : null);
             mainModelBox.Text = status.BrainModel;
-            FillSources(fallbackSource, "Off", providers, status.Fallback.Enabled ? status.Fallback.ProviderId : null);
+            FillSources(fallbackSource, UiLocalization.Get("Common_Off"), providers, status.Fallback.Enabled ? status.Fallback.ProviderId : null);
             fallbackModelBox.Text = status.Fallback.Model;
             fallbackWait.SelectedIndex = Array.IndexOf(FallbackWaits, status.Fallback.TimeoutSeconds) is var wait and >= 0 ? wait : 3;
-            FillSources(escalationSource, "Off", providers, escalation.Enabled ? escalation.ProviderId : null);
+            FillSources(escalationSource, UiLocalization.Get("Common_Off"), providers, escalation.Enabled ? escalation.ProviderId : null);
             if (loadIntoVramSwitch is not null)
             {
                 loadIntoVramSwitch.Checked = status.LoadIntoVram;
@@ -4541,20 +5076,20 @@ internal sealed class SettingsPanel : UserControl
         ShowMainFields();
         // #625: the hardware-based suggestion, while it's this PC's model.
         mainStatus.Text = status.BrainType != "openai_compatible" && status.RecommendedProfile is { } suggested && suggested != status.ActiveProfile
-            ? $"Suggested here: {suggested}"
+            ? UiLocalization.Format("Settings_Models_SuggestedFormat", suggested)
             : "";
-        selectedModelLabel.Text = string.IsNullOrEmpty(status.SelectedModelPath) ? "Found on its own" : System.IO.Path.GetFileName(status.SelectedModelPath);
+        selectedModelLabel.Text = string.IsNullOrEmpty(status.SelectedModelPath) ? UiLocalization.Get("Settings_Models_FoundOnOwn") : System.IO.Path.GetFileName(status.SelectedModelPath);
         railTips.SetToolTip(selectedModelLabel, status.SelectedModelPath ?? "");
         fallbackSource.Enabled = fallbackModelBox.Enabled = !status.LocalOnly;
-        fallbackStatus.Text = status.LocalOnly ? "Off in local-only mode"
-            : status.Fallback.Enabled && !status.Fallback.Active ? "Can't reach it right now"
+        fallbackStatus.Text = status.LocalOnly ? UiLocalization.Get("Settings_Models_OffLocalOnly")
+            : status.Fallback.Enabled && !status.Fallback.Active ? UiLocalization.Get("Settings_Models_CantReachNow")
             : "";
         escalationSource.Enabled = !escalation.LocalOnly;
         escalationNow = escalation;
-        escalationStatus.Text = escalation.LocalOnly ? "Off in local-only mode"
-            : providers.Count == 0 ? "Add a provider above to use it"
+        escalationStatus.Text = escalation.LocalOnly ? UiLocalization.Get("Settings_Models_OffLocalOnly")
+            : providers.Count == 0 ? UiLocalization.Get("Settings_Models_AddProviderAbove")
             : !escalation.Enabled || escalation.ProviderId is null ? ""
-            : escalation.Models.Count == 0 ? "Pick a first tier to switch it on"
+            : escalation.Models.Count == 0 ? UiLocalization.Get("Settings_Models_PickFirstTier")
             : "";
         await FillEscalationModelsAsync(escalation);
         visionModelPathBox.Text = status.VisionModelPath;
@@ -4788,7 +5323,7 @@ internal sealed class SettingsPanel : UserControl
     private readonly TextBox mailMailboxBox = new SettingsField() { Width = 260 };
     private readonly Label mailStatusLabel = new() { AutoSize = true, MaximumSize = new Size(520, 0) };
     private readonly TextBox calendarUrlBox = new SettingsField() { Width = 420 };
-    private readonly TextBox calendarUserBox = new SettingsField() { Width = 260, PlaceholderText = "blank for an iCal feed" };
+    private readonly TextBox calendarUserBox = new SettingsField() { Width = 260, PlaceholderText = UiLocalization.Get("Settings_Connections_IcalPlaceholder") };
     private readonly TextBox calendarPasswordBox = new SettingsField() { Width = 260, UseSystemPasswordChar = true };
     private readonly Label calendarStatusLabel = new() { AutoSize = true, MaximumSize = new Size(520, 0) };
 
@@ -4804,12 +5339,12 @@ internal sealed class SettingsPanel : UserControl
                 return;
             }
             status.ForeColor = DarkTheme.Muted;
-            status.Text = "Saved. Testing...";
+            status.Text = UiLocalization.Get("Settings_Connections_SavedTesting");
             var (ok, error) = await backendClient.TestMailCalendarAsync(kind);
             if (!IsDisposed)
             {
                 status.ForeColor = ok ? DarkTheme.Green : Color.Firebrick;
-                status.Text = ok ? "Saved and connected." : $"Saved, but the test failed: {error}";
+                status.Text = ok ? UiLocalization.Get("Settings_Connections_SavedConnected") : UiLocalization.Format("Settings_Connections_SavedTestFailedFormat", error);
             }
         }
         catch (Exception ex)
@@ -4817,7 +5352,7 @@ internal sealed class SettingsPanel : UserControl
             if (!IsDisposed)
             {
                 status.ForeColor = Color.Firebrick;
-                status.Text = $"Failed: {ex.Message}";
+                status.Text = UiLocalization.Format("Settings_Connections_FailedFormat", ex.Message);
             }
         }
     }
@@ -4832,7 +5367,7 @@ internal sealed class SettingsPanel : UserControl
         {
             if (!IsDisposed)
             {
-                mailStatusLabel.Text = calendarStatusLabel.Text = $"Failed to load: {BackendError.Describe(ex)}";
+                mailStatusLabel.Text = calendarStatusLabel.Text = UiLocalization.Format("Common_FailedToLoadFormat", BackendError.Describe(ex));
             }
         }
     }
@@ -4845,31 +5380,33 @@ internal sealed class SettingsPanel : UserControl
         {
             return;
         }
-        const string unreadable = "Saved on another Windows account: enter them again";
+        var unreadable = UiLocalization.Get("Settings_Connections_Unreadable");
+        var savedBlank = UiLocalization.Get("Settings_Connections_SavedBlankKeeps");
+        var notSetUp = UiLocalization.Get("Settings_Connections_NotSetUp");
         var email = state.Email;
         mailHostBox.Text = email?.Host ?? "";
         mailPortBox.Text = email is { Port: > 0 } ? email.Port.ToString() : "993";
         mailUserBox.Text = email?.User ?? "";
         mailMailboxBox.Text = email?.Mailbox ?? "INBOX";
         mailPasswordBox.Clear();
-        mailPasswordBox.PlaceholderText = email?.PasswordSet == true ? "saved (blank keeps it)" : "";
+        mailPasswordBox.PlaceholderText = email?.PasswordSet == true ? savedBlank : "";
         mailStatusLabel.ForeColor = DarkTheme.Muted;
-        mailStatusLabel.Text = email is null ? "Not set up" : email.Unreadable ? unreadable : $"Set up: {email.User} on {email.Host}";
+        mailStatusLabel.Text = email is null ? notSetUp : email.Unreadable ? unreadable : UiLocalization.Format("Settings_Connections_SetUpAccountFormat", email.User, email.Host);
 
         var calendar = state.Calendar;
         calendarUserBox.Text = calendar?.User ?? "";
         calendarUrlBox.Clear();
-        calendarUrlBox.PlaceholderText = calendar is { Unreadable: false } ? "saved (blank keeps it)" : "https://...";
+        calendarUrlBox.PlaceholderText = calendar is { Unreadable: false } ? savedBlank : "https://...";
         calendarPasswordBox.Clear();
-        calendarPasswordBox.PlaceholderText = calendar?.PasswordSet == true ? "saved (blank keeps it)" : "";
+        calendarPasswordBox.PlaceholderText = calendar?.PasswordSet == true ? savedBlank : "";
         calendarStatusLabel.ForeColor = DarkTheme.Muted;
         calendarStatusLabel.Text = calendar is null
-            ? "Not set up"
+            ? notSetUp
             : calendar.Unreadable
                 ? unreadable
                 : calendar.ReadOnly
-                    ? $"Set up: an iCal feed from {calendar.Host}, read only"
-                    : $"Set up: {calendar.User} on {calendar.Host}";
+                    ? UiLocalization.Format("Settings_Connections_SetUpIcalFormat", calendar.Host)
+                    : UiLocalization.Format("Settings_Connections_SetUpAccountFormat", calendar.User, calendar.Host);
     }
 
     // #567: registration goes through the approval gate server-side, not
@@ -4947,7 +5484,7 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
 
-        mcpServersList.ShowEntries(servers.Select(m => new RowList.Entry(m, m.Name, m.TransportSummary, m.AllowedTools)), null, "No MCP servers yet");
+        mcpServersList.ShowEntries(servers.Select(m => new RowList.Entry(m, m.Name, m.TransportSummary, m.AllowedTools)), null, UiLocalization.Get("Settings_Connections_NoMcpServers"));
     }
 
     // #566: PATCH /hooks/:id only settles `enabled` (pause/resume) --
@@ -4965,10 +5502,16 @@ internal sealed class SettingsPanel : UserControl
         // #565: read straight from ManaSettingsStore, and read again only at
         // the next start, so these say so.
         var settings = ManaSettingsStore.Load();
-        var urlBox = new TextBox { Text = settings.BackendBaseUrl, AccessibleName = "Backend address" };
-        var tokenBox = new TextBox { Text = settings.AdminToken ?? "", UseSystemPasswordChar = true, AccessibleName = "Admin token", PlaceholderText = "Not needed on this PC" };
+        var urlBox = new TextBox { Text = settings.BackendBaseUrl, AccessibleName = UiLocalization.Get("Settings_Advanced_BackendAddress") };
+        var tokenBox = new TextBox
+        {
+            Text = settings.AdminToken ?? "",
+            UseSystemPasswordChar = true,
+            AccessibleName = UiLocalization.Get("Settings_Advanced_AdminToken"),
+            PlaceholderText = UiLocalization.Get("Settings_Advanced_AdminToken_Placeholder"),
+        };
         var backendStatus = SettingsRows.Status();
-        var save = SettingsRows.Action("Save", () =>
+        var save = ActionButton("Common_Save", () =>
         {
             var url = urlBox.Text.Trim();
             // A malformed value would throw on the next launch (the client's
@@ -4976,7 +5519,7 @@ internal sealed class SettingsPanel : UserControl
             if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed) || (parsed.Scheme != "http" && parsed.Scheme != "https"))
             {
                 backendStatus.ForeColor = Color.IndianRed;
-                backendStatus.Text = "The address must start with http:// or https://";
+                backendStatus.Text = UiLocalization.Get("Settings_Advanced_UrlErr");
                 return;
             }
             var latest = ManaSettingsStore.Load();
@@ -4984,12 +5527,12 @@ internal sealed class SettingsPanel : UserControl
             latest.AdminToken = string.IsNullOrWhiteSpace(tokenBox.Text) ? null : tokenBox.Text.Trim();
             latest.Save();
             backendStatus.ForeColor = DarkTheme.Muted;
-            backendStatus.Text = "Saved. Applies next time Mana starts";
+            backendStatus.Text = UiLocalization.Get("Settings_Advanced_SavedNextStart");
         });
 
         // #566: a hook's one edit is on or off, beside Delete.
         hooksList.ActionsFor = value => value is ManaHookRule hook
-            ? [new(hook.Enabled ? "" : "", hook.Enabled ? "Turn off" : "Turn on", () => SetHookAsync(hook, !hook.Enabled)), new("", "Delete", () => DeleteHookAsync(hook))]
+            ? [new(hook.Enabled ? "" : "", UiLocalization.Get(hook.Enabled ? "Settings_Connections_TurnOff" : "Settings_Connections_TurnOn"), () => SetHookAsync(hook, !hook.Enabled)), new("", UiLocalization.Get("Common_Delete"), () => DeleteHookAsync(hook))]
             : [];
 
         // #582: the backend's own output, while it's in view.
@@ -5014,29 +5557,35 @@ internal sealed class SettingsPanel : UserControl
         perfSummaryLabel.BackColor = Color.Transparent;
         perfSummaryLabel.Margin = new Padding(0, 2, 0, 6);
 
-        var warning = SettingsRows.Note("For troubleshooting and working on Mana herself. A wrong change here can stop her working.");
+        var warning = NoteLabel("Settings_Advanced_Warning");
         warning.ForeColor = DarkTheme.Warn;
-        return SettingsRows.Page("Advanced",
+        onLanguageChanged.Add(() =>
+        {
+            urlBox.AccessibleName = UiLocalization.Get("Settings_Advanced_BackendAddress");
+            tokenBox.AccessibleName = UiLocalization.Get("Settings_Advanced_AdminToken");
+            tokenBox.PlaceholderText = UiLocalization.Get("Settings_Advanced_AdminToken_Placeholder");
+        });
+        return LocalizedPage("Settings_Group_Advanced",
             warning,
-            SettingsRows.Section("Backend"),
-            new SettingsRow("Backend address", "Where this launcher finds her backend", "url port server backend address",
+            SectionLabel("Settings_Advanced_Section_Backend"),
+            LocalizedRow("Settings_Advanced_BackendAddress", "Settings_Advanced_BackendAddress_Desc", "url port server backend address",
                 SettingsRows.RoundField(urlBox, 300)),
-            new SettingsRow("Admin token", "Only needed when her backend runs on another PC: the ADMIN_TOKEN in node-bot/.env", "admin token secret key",
+            LocalizedRow("Settings_Advanced_AdminToken", "Settings_Advanced_AdminToken_Desc", "admin token secret key",
                 backendStatus, SettingsRows.RoundField(tokenBox, 180), save),
-            SettingsRows.Section("Hooks"),
-            new SettingsRow("Rules", "Run before or after one of her tools. Pick one to switch it or delete it", "hooks rules tool before after",
-                below: true, SettingsRows.RoundPanel(hooksList), SettingsRows.Line(SettingsRows.Action("Add…", () => _ = AddHookAsync()))),
-            SettingsRows.Section("Logs"),
-            new SettingsRow("Backend log", "Her backend's own output, newest at the bottom", "logs output console debug",
-                below: true, SettingsRows.RoundPanel(logsTextBox)),
-            SettingsRows.Section("Timings"),
-            new SettingsRow("How long things take", "Her uptime and memory, and each operation's timings", "performance perf speed timings uptime memory",
-                below: true, perfSummaryLabel, SettingsRows.RoundPanel(perfOperationsList)),
-            SettingsRows.Section("Developer"),
-            new SettingsRow("Project folder", "Mana's own code", "project folder repo source",
-                SettingsRows.Action("Open", () => Process.Start(new ProcessStartInfo { FileName = ManaApplicationContext.FindRootDirectory(), UseShellExecute = true }))),
-            new SettingsRow("Revert a merged PR", "Undo a change that has already merged into her code", "revert pr undo merge",
-                SettingsRows.Action("Revert…", () => RevertMergedPr?.Invoke())));
+            SectionLabel("Settings_Advanced_Section_Hooks"),
+            LocalizedRowBelow("Settings_Advanced_Rules", "Settings_Advanced_Rules_Desc", "hooks rules tool before after",
+                SettingsRows.RoundPanel(hooksList), SettingsRows.Line(ActionButton("Settings_Advanced_AddEllipsis", () => _ = AddHookAsync()))),
+            SectionLabel("Settings_Advanced_Section_Logs"),
+            LocalizedRowBelow("Settings_Advanced_BackendLog", "Settings_Advanced_BackendLog_Desc", "logs output console debug",
+                SettingsRows.RoundPanel(logsTextBox)),
+            SectionLabel("Settings_Advanced_Section_Timings"),
+            LocalizedRowBelow("Settings_Advanced_Timings", "Settings_Advanced_Timings_Desc", "performance perf speed timings uptime memory",
+                perfSummaryLabel, SettingsRows.RoundPanel(perfOperationsList)),
+            SectionLabel("Settings_Advanced_Section_Developer"),
+            LocalizedRow("Settings_Advanced_ProjectFolder", "Settings_Advanced_ProjectFolder_Desc", "project folder repo source",
+                ActionButton("Common_Open", () => Process.Start(new ProcessStartInfo { FileName = ManaApplicationContext.FindRootDirectory(), UseShellExecute = true }))),
+            LocalizedRow("Settings_Advanced_RevertPr", "Settings_Advanced_RevertPr_Desc", "revert pr undo merge",
+                ActionButton("Settings_Advanced_RevertButton", () => RevertMergedPr?.Invoke())));
     }
 
     private async Task SetHookAsync(ManaHookRule hook, bool enabled)
@@ -5117,10 +5666,14 @@ internal sealed class SettingsPanel : UserControl
             return;
         }
 
+        var onText = UiLocalization.Get("Common_On");
+        var offText = UiLocalization.Get("Common_Off");
+        var okSuffix = UiLocalization.Get("Settings_Advanced_HookRunOkSuffix");
+        var failSuffix = UiLocalization.Get("Settings_Advanced_HookRunFailSuffix");
         hooksList.ShowEntries(hooks.Select(h => new RowList.Entry(h, h.ToolName,
                 $"{h.Phase}, {h.Action}" + (string.IsNullOrEmpty(h.PathContains) ? "" : $", on paths with {h.PathContains}"),
-                (h.Enabled ? "On" : "Off") + h.LastRunOk switch { true => " · last run ok", false => " · last run failed", null => "" })),
-            null, "No hooks");
+                (h.Enabled ? onText : offText) + h.LastRunOk switch { true => okSuffix, false => failSuffix, null => "" })),
+            null, UiLocalization.Get("Settings_Advanced_NoHooks"));
     }
 
     // #1426 stage 2: Privacy as one page of rows -- local-only mode, her
@@ -5131,9 +5684,9 @@ internal sealed class SettingsPanel : UserControl
     {
         var parts = new List<Control>
         {
-            SettingsRows.Section("Your data"),
+            SectionLabel("Settings_Privacy_Section_YourData"),
             // #670: the backend reads it when the launcher next starts it.
-            SwitchRow("Local-only mode", "Nothing leaves this PC and your local network. Applies next time Mana starts", "offline cloud local only privacy",
+            LocalizedSwitchRow("Settings_Privacy_LocalOnly", "Settings_Privacy_LocalOnly_Desc", "offline cloud local only privacy",
                 ManaSettingsStore.Load().LocalOnly, on =>
                 {
                     var latest = ManaSettingsStore.Load();
@@ -5143,33 +5696,32 @@ internal sealed class SettingsPanel : UserControl
         };
         parts.AddRange(BuildVoiceClipsRows());
         parts.Add(BuildExportRow());
-        parts.Add(SettingsRows.Section("Delete"));
-        (string Key, string Name, string Explanation)[] categories =
+        parts.Add(SectionLabel("Settings_Privacy_Section_Delete"));
+        (string Key, string NameKey, string DescKey)[] categories =
         [
-            ("voice", "Voice data", "Voice samples, your voiceprint and training clips"),
-            ("chats", "Chat history", "Every conversation and transcript"),
-            ("memory", "Memory facts", "What she has learned about you, and her moods"),
-            ("vault", "Vault sync", "What she remembers of syncing with Obsidian; your notes stay"),
-            ("cache-logs", "Caches and logs", "Tool logs, debug files and upload caches"),
+            ("voice", "Settings_Privacy_Cat_Voice", "Settings_Privacy_Cat_Voice_Desc"),
+            ("chats", "Settings_Privacy_Cat_Chats", "Settings_Privacy_Cat_Chats_Desc"),
+            ("memory", "Settings_Privacy_Cat_Memory", "Settings_Privacy_Cat_Memory_Desc"),
+            ("vault", "Settings_Privacy_Cat_Vault", "Settings_Privacy_Cat_Vault_Desc"),
+            ("cache-logs", "Settings_Privacy_Cat_Cache", "Settings_Privacy_Cat_Cache_Desc"),
         ];
-        foreach (var (key, name, explanation) in categories)
+        foreach (var (key, nameKey, descKey) in categories)
         {
-            parts.Add(BuildDeleteRow(key, name, explanation));
+            parts.Add(BuildDeleteRow(key, nameKey, descKey));
         }
-        parts.Add(BuildDeleteRow(null, "Everything", "Back to a first-run Mana: chats, memory, voice, caches and logs. This can't be undone"));
-        return SettingsRows.Page("Privacy", parts.ToArray());
+        parts.Add(BuildDeleteRow(null, "Settings_Privacy_Cat_Everything", "Settings_Privacy_Cat_Everything_Desc"));
+        return LocalizedPage("Settings_Group_Privacy", parts.ToArray());
     }
 
     private SettingsRow BuildExportRow()
     {
         var status = SettingsRows.Status();
-        var export = SettingsRows.Action("Export…", () => { });
-        export.AccessibleName = "Export everything";
+        var export = ActionButton("Settings_Privacy_ExportButton", () => { }, "Settings_Privacy_ExportEverything");
         export.Click += async (_, _) =>
         {
             using var saveDialog = new SaveFileDialog
             {
-                Title = "Export all Mana data",
+                Title = UiLocalization.Get("Settings_Privacy_ExportDialogTitle"),
                 Filter = "ZIP archive (*.zip)|*.zip",
                 FileName = $"mana-export-{DateTime.UtcNow:yyyy-MM-dd}.zip",
             };
@@ -5179,41 +5731,52 @@ internal sealed class SettingsPanel : UserControl
             }
             export.Enabled = false;
             status.ForeColor = DarkTheme.Muted;
-            status.Text = "Exporting…";
+            status.Text = UiLocalization.Get("Settings_Privacy_Exporting");
             try
             {
                 var zipBytes = await backendClient.ExportAllDataAsync();
                 await File.WriteAllBytesAsync(saveDialog.FileName, zipBytes);
                 status.ForeColor = DarkTheme.Green;
-                status.Text = $"Saved ({zipBytes.Length / 1024:N0} KB)";
+                status.Text = UiLocalization.Format("Settings_Privacy_ExportSavedFormat", UiLocalization.FormatNumber(zipBytes.Length / 1024, "N0"));
             }
             catch (Exception ex)
             {
                 status.ForeColor = Color.IndianRed;
-                status.Text = $"Couldn't export: {BackendError.Describe(ex)}";
+                status.Text = UiLocalization.Format("Settings_Privacy_ExportFailedFormat", BackendError.Describe(ex));
             }
             finally
             {
                 export.Enabled = true;
             }
         };
-        return new SettingsRow("Export everything", "Chats, memory facts, voice samples, artifacts and settings in one ZIP, keys left out", "export backup download zip",
+        return LocalizedRow("Settings_Privacy_ExportEverything", "Settings_Privacy_ExportEverything_Desc", "export backup download zip",
             status, export);
     }
 
     // key null deletes everything. Either way you type what it does first.
-    private SettingsRow BuildDeleteRow(string? key, string name, string explanation)
+    private SettingsRow BuildDeleteRow(string? key, string nameKey, string descKey)
     {
         var status = SettingsRows.Status();
-        var delete = SettingsRows.Action(key is null ? "Delete everything…" : "Delete…", () => { });
+        var delete = SettingsRows.Action(UiLocalization.Get(key is null ? "Settings_Privacy_DeleteEverythingEllipsis" : "Settings_Privacy_DeleteEllipsis"), () => { });
         delete.ForeColor = Color.IndianRed;
-        delete.AccessibleName = key is null ? "Delete everything" : $"Delete {name}";
+        delete.AccessibleName = key is null
+            ? UiLocalization.Get("Settings_Privacy_DeleteEverything")
+            : UiLocalization.Format("Settings_Privacy_DeleteCategoryAccessibleFormat", UiLocalization.Get(nameKey));
+        onLanguageChanged.Add(() =>
+        {
+            delete.Text = UiLocalization.Get(key is null ? "Settings_Privacy_DeleteEverythingEllipsis" : "Settings_Privacy_DeleteEllipsis");
+            delete.AccessibleName = key is null
+                ? UiLocalization.Get("Settings_Privacy_DeleteEverything")
+                : UiLocalization.Format("Settings_Privacy_DeleteCategoryAccessibleFormat", UiLocalization.Get(nameKey));
+        });
         delete.Click += async (_, _) =>
         {
             var expected = key is null ? "delete-everything" : $"delete-{key}";
+            var name = UiLocalization.Get(nameKey);
+            var targetDesc = key is null ? UiLocalization.Get("Settings_Privacy_DeleteEverythingTarget") : name.ToLowerInvariant();
             using var prompt = new TextPromptDialog(
-                key is null ? "Delete everything" : $"Delete {name.ToLowerInvariant()}",
-                $"Type '{expected}' to permanently delete {(key is null ? "all of Mana's data and start fresh" : name.ToLowerInvariant())}:",
+                key is null ? UiLocalization.Get("Settings_Privacy_DeleteEverything") : UiLocalization.Format("Settings_Privacy_DeleteConfirmTitleFormat", name.ToLowerInvariant()),
+                UiLocalization.Format("Settings_Privacy_DeletePromptFormat", expected, targetDesc),
                 "");
             if (prompt.ShowDialog(this) != DialogResult.OK)
             {
@@ -5223,12 +5786,12 @@ internal sealed class SettingsPanel : UserControl
             if (input != expected && !(key is not null && input == "delete-everything"))
             {
                 status.ForeColor = DarkTheme.Muted;
-                status.Text = "Not deleted: the words didn't match";
+                status.Text = UiLocalization.Get("Settings_Privacy_DeleteMismatch");
                 return;
             }
             delete.Enabled = false;
             status.ForeColor = DarkTheme.Muted;
-            status.Text = "Deleting…";
+            status.Text = UiLocalization.Get("Settings_Privacy_Deleting");
             try
             {
                 var done = key is null
@@ -5255,7 +5818,7 @@ internal sealed class SettingsPanel : UserControl
                 delete.Enabled = true;
             }
         };
-        return new SettingsRow(name, explanation, $"delete wipe erase {name.ToLowerInvariant()}", status, delete);
+        return LocalizedRow(nameKey, descKey, $"delete wipe erase {UiLocalization.Get(nameKey).ToLowerInvariant()}", status, delete);
     }
 
 }

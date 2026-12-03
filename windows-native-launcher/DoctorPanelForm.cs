@@ -28,7 +28,7 @@ internal sealed class DoctorPanelForm : Form
     {
         this.backendClient = backendClient;
 
-        Text = "Mana Doctor";
+        Text = UiLocalization.Get("Dialog_Doctor_Title");
         Width = 640;
         Height = 480;
         StartPosition = FormStartPosition.CenterScreen;
@@ -49,14 +49,14 @@ internal sealed class DoctorPanelForm : Form
         list.View = View.Details;
         list.FullRowSelect = true;
         list.GridLines = true;
-        list.Columns.Add("Status", 80);
-        list.Columns.Add("Check", 200);
-        list.Columns.Add("Message", 400);
-        list.AccessibleName = "Health checks";
+        list.Columns.Add(UiLocalization.Get("Dialog_Doctor_ColStatus"), 80);
+        list.Columns.Add(UiLocalization.Get("Dialog_Doctor_ColCheck"), 200);
+        list.Columns.Add(UiLocalization.Get("Dialog_Doctor_ColMessage"), 400);
+        list.AccessibleName = UiLocalization.Get("Dialog_Doctor_HealthChecksAccessible");
         DarkTheme.ApplyListView(list);
 
-        headingLabel.AccessibleName = "Doctor status";
-        summaryLabel.AccessibleName = "Doctor summary";
+        headingLabel.AccessibleName = UiLocalization.Get("Dialog_Doctor_StatusAccessible");
+        summaryLabel.AccessibleName = UiLocalization.Get("Dialog_Doctor_SummaryAccessible");
 
         Controls.Add(list);
         Controls.Add(summaryLabel);
@@ -91,8 +91,8 @@ internal sealed class DoctorPanelForm : Form
             {
                 return;
             }
-            headingLabel.Text = "Doctor: unavailable";
-            summaryLabel.Text = $"Could not reach the backend: {ex.Message}";
+            headingLabel.Text = UiLocalization.Get("Dialog_Doctor_Unavailable");
+            summaryLabel.Text = UiLocalization.Format("Dialog_Doctor_BackendUnreachableFormat", ex.Message);
             return;
         }
 

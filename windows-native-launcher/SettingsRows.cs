@@ -164,6 +164,7 @@ internal static class SettingsRows
 internal sealed class SettingsRow : TableLayoutPanel
 {
     private bool highlighted;
+    private readonly Label titleLabel;
 
     internal SettingsRow(string name, string? explanation, string keywords, params Control[] controls)
         : this(name, explanation, keywords, below: false, controls)
@@ -192,7 +193,8 @@ internal sealed class SettingsRow : TableLayoutPanel
         RowStyles.Add(new RowStyle(SizeType.AutoSize));
         RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        Controls.Add(new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, ForeColor = DarkTheme.Text, BackColor = Color.Transparent, Margin = new Padding(0, 1, 8, 0), UseMnemonic = false }, 0, 0);
+        titleLabel = new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, ForeColor = DarkTheme.Text, BackColor = Color.Transparent, Margin = new Padding(0, 1, 8, 0), UseMnemonic = false };
+        Controls.Add(titleLabel, 0, 0);
         if (explanation is not null)
         {
             Controls.Add(Explanation = new Label { Text = explanation, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, ForeColor = DarkTheme.Muted, BackColor = Color.Transparent, Margin = new Padding(0, 1, 8, 1), UseMnemonic = false }, 0, 1);
@@ -223,12 +225,26 @@ internal sealed class SettingsRow : TableLayoutPanel
         SetRowSpan(right, 3);
     }
 
-    internal string Title { get; }
+    internal string Title { get; private set; }
 
     // The line under the name, for a row that reports progress in it.
     internal Label? Explanation { get; }
 
-    internal string SearchText { get; }
+    internal string SearchText { get; private set; }
+
+    internal void UpdateLocalization(string name, string? explanation, string keywords)
+    {
+        Title = name;
+        SearchText = $"{name} {explanation} {keywords}";
+        AccessibleName = name;
+        titleLabel.Text = name;
+        titleLabel.AccessibleName = name;
+        if (Explanation is not null && explanation is not null)
+        {
+            Explanation.Text = explanation;
+            Explanation.AccessibleName = explanation;
+        }
+    }
 
     // A search result opening it: an accent ring for a moment.
     internal void Flash()

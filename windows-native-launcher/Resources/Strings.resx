@@ -1,0 +1,959 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+
+  <!-- Common buttons and labels -->
+  <data name="Common_OK" xml:space="preserve"><value>OK</value></data>
+  <data name="Common_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Common_Save" xml:space="preserve"><value>Save</value></data>
+  <data name="Common_Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="Common_Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Common_Install" xml:space="preserve"><value>Install</value></data>
+  <data name="Common_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Common_Retry" xml:space="preserve"><value>Retry</value></data>
+  <data name="Common_Edit" xml:space="preserve"><value>Edit</value></data>
+  <data name="Common_Remove" xml:space="preserve"><value>Remove</value></data>
+  <data name="Common_Add" xml:space="preserve"><value>Add</value></data>
+  <data name="Common_Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Common_OpenEllipsis" xml:space="preserve"><value>Open…</value></data>
+  <data name="Common_BrowseEllipsis" xml:space="preserve"><value>Browse…</value></data>
+  <data name="Common_Default" xml:space="preserve"><value>Default</value></data>
+  <data name="Common_On" xml:space="preserve"><value>On</value></data>
+  <data name="Common_Off" xml:space="preserve"><value>Off</value></data>
+  <data name="Common_OffPeriod" xml:space="preserve"><value>Off.</value></data>
+  <data name="Common_Yes" xml:space="preserve"><value>Yes</value></data>
+  <data name="Common_No" xml:space="preserve"><value>No</value></data>
+  <data name="Common_Done" xml:space="preserve"><value>Done</value></data>
+  <data name="Common_Change" xml:space="preserve"><value>Change</value></data>
+  <data name="Common_Create" xml:space="preserve"><value>Create</value></data>
+  <data name="Common_Register" xml:space="preserve"><value>Register</value></data>
+  <data name="Common_Switch" xml:space="preserve"><value>Switch</value></data>
+  <data name="Common_Automatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="Common_None" xml:space="preserve"><value>None</value></data>
+  <data name="Common_Unknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="Common_Ready" xml:space="preserve"><value>Ready</value></data>
+  <data name="Common_Unavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Common_NotNeeded" xml:space="preserve"><value>Not needed</value></data>
+  <data name="Common_WarmingUp" xml:space="preserve"><value>Warming up...</value></data>
+  <data name="Common_NotReadyYet" xml:space="preserve"><value>Not ready yet</value></data>
+  <data name="Common_Stopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="Common_ForceStopping" xml:space="preserve"><value>Force-stopping</value></data>
+  <data name="Common_WaitingEllipsis" xml:space="preserve"><value>Waiting...</value></data>
+  <data name="Common_Today" xml:space="preserve"><value>Today</value></data>
+  <data name="Common_Yesterday" xml:space="preserve"><value>Yesterday</value></data>
+  <data name="Common_YesterdayLower" xml:space="preserve"><value>yesterday</value></data>
+  <data name="Common_JustNow" xml:space="preserve"><value>just now</value></data>
+  <data name="Common_MinutesAgoFormat" xml:space="preserve"><value>{0} min ago</value></data>
+  <data name="Common_HoursAgoFormat" xml:space="preserve"><value>{0} h ago</value></data>
+  <data name="Common_DaysAgoFormat" xml:space="preserve"><value>{0} d ago</value></data>
+  <data name="Common_SecondsAgoFormat" xml:space="preserve"><value>{0} s ago</value></data>
+  <data name="Common_NothingMatches" xml:space="preserve"><value>Nothing matches</value></data>
+  <data name="Common_NothingHere" xml:space="preserve"><value>Nothing here</value></data>
+  <data name="Common_CouldnLoadFormat" xml:space="preserve"><value>Couldn't load: {0}</value></data>
+  <data name="Common_FailedToLoadFormat" xml:space="preserve"><value>Failed to load: {0}</value></data>
+
+  <!-- Language names -->
+  <data name="Language_System" xml:space="preserve"><value>System default</value></data>
+  <data name="Language_English" xml:space="preserve"><value>English</value></data>
+  <data name="Language_Japanese" xml:space="preserve"><value>日本語</value></data>
+
+  <!-- App, Tray, Startup/Shutdown -->
+  <data name="App_Name" xml:space="preserve"><value>Mana</value></data>
+  <data name="App_TrayStatus_Normal" xml:space="preserve"><value>Mana</value></data>
+  <data name="App_TrayStatus_GameMode" xml:space="preserve"><value>Mana - game mode</value></data>
+  <data name="App_TrayStatus_BackendStarting" xml:space="preserve"><value>Mana - backend starting</value></data>
+  <data name="App_TrayStatus_RestartingBackend" xml:space="preserve"><value>Mana - restarting backend</value></data>
+  <data name="App_TrayStatus_FeelingFormat" xml:space="preserve"><value>{0} - feeling {1}</value></data>
+  <data name="App_StartingTitle" xml:space="preserve"><value>Starting Mana</value></data>
+  <data name="App_StartingSubtitle" xml:space="preserve"><value>Starting...</value></data>
+  <data name="App_ClosingTitle" xml:space="preserve"><value>Closing Mana</value></data>
+  <data name="App_ClosingSubtitle" xml:space="preserve"><value>Shutting down...</value></data>
+  <data name="App_FailedToStartTitle" xml:space="preserve"><value>Mana failed to start</value></data>
+  <data name="App_Service_Backend" xml:space="preserve"><value>Backend</value></data>
+  <data name="App_Service_FishSpeech" xml:space="preserve"><value>Fish Speech TTS</value></data>
+  <data name="App_Service_Embedder" xml:space="preserve"><value>Memory search</value></data>
+  <data name="App_Service_WebSearch" xml:space="preserve"><value>Web search</value></data>
+  <data name="App_Service_Retriever" xml:space="preserve"><value>Retriever</value></data>
+  <data name="App_Service_GptSovits" xml:space="preserve"><value>GPT-SoVITS TTS</value></data>
+  <data name="App_Service_Qwen3Tts" xml:space="preserve"><value>Qwen3-TTS</value></data>
+  <data name="App_Service_CosyVoice3" xml:space="preserve"><value>CosyVoice3</value></data>
+  <data name="Tray_MoodFormat" xml:space="preserve"><value>Feeling {0}</value></data>
+  <data name="Tray_OpenMana" xml:space="preserve"><value>Open Mana</value></data>
+  <data name="Tray_Settings" xml:space="preserve"><value>Settings…</value></data>
+  <data name="Tray_LookAtScreen" xml:space="preserve"><value>Look at my screen now</value></data>
+  <data name="Tray_StartListening" xml:space="preserve"><value>Start listening</value></data>
+  <data name="Tray_StopListening" xml:space="preserve"><value>Stop listening</value></data>
+  <data name="Tray_ShowAvatar" xml:space="preserve"><value>Show avatar</value></data>
+  <data name="Tray_MinimizeToOverlay" xml:space="preserve"><value>Minimize to overlay</value></data>
+  <data name="Tray_Character" xml:space="preserve"><value>Character</value></data>
+  <data name="Tray_CharacterUnreachable" xml:space="preserve"><value>Mana isn't reachable</value></data>
+  <data name="Tray_Maintenance" xml:space="preserve"><value>Maintenance</value></data>
+  <data name="Tray_ShowStatus" xml:space="preserve"><value>Show status</value></data>
+  <data name="Tray_Doctor" xml:space="preserve"><value>Doctor</value></data>
+  <data name="Tray_SetupWizard" xml:space="preserve"><value>Setup wizard...</value></data>
+  <data name="Tray_RestartBackend" xml:space="preserve"><value>Restart backend</value></data>
+  <data name="Tray_RestartFishSpeech" xml:space="preserve"><value>Restart Fish Speech</value></data>
+  <data name="Tray_CheckForUpdates" xml:space="preserve"><value>Check for updates...</value></data>
+  <data name="Tray_UpdateNow" xml:space="preserve"><value>Update now</value></data>
+  <data name="Tray_TryPr" xml:space="preserve"><value>Try a PR...</value></data>
+  <data name="Tray_BackToMain" xml:space="preserve"><value>Back to main</value></data>
+  <data name="Tray_BackToMainRunningFormat" xml:space="preserve"><value>Back to main (running {0})</value></data>
+  <data name="Tray_ExitMana" xml:space="preserve"><value>Exit Mana</value></data>
+  <data name="Tray_ManaWaitingTitle" xml:space="preserve"><value>Mana is waiting for you</value></data>
+  <data name="Tray_StatusTitle" xml:space="preserve"><value>Mana Status</value></data>
+  <data name="Tray_AvatarLoadProblemTitle" xml:space="preserve"><value>Avatar model couldn't load</value></data>
+  <data name="Tray_AvatarLoadProblemStaticNote" xml:space="preserve"><value>Mana is using the built-in static avatar for now.</value></data>
+  <data name="Tray_AvatarLoadProblemClickDetails" xml:space="preserve"><value>Click for details.</value></data>
+  <data name="Tray_StatusSummaryFormat" xml:space="preserve"><value>Backend: running
+Game detected: {0}
+Chat model: {1}
+Memory: {2} MB
+TTS: {3}{4}
+Voice detector: {5}{6}</value></data>
+  <data name="Tray_StatusNotLoaded" xml:space="preserve"><value>not loaded</value></data>
+  <data name="Tray_StatusBackendNotReadyFormat" xml:space="preserve"><value>Mana backend is not ready yet.
+
+{0}
+Voice detector: {1}{2}</value></data>
+  <data name="Tray_FishSpeechUnavailableSuffix" xml:space="preserve"><value> (Fish Speech unavailable)</value></data>
+  <data name="Tray_FishSpeechRestarted" xml:space="preserve"><value>Fish Speech restarted.</value></data>
+  <data name="Tray_FishSpeechRestartFailed" xml:space="preserve"><value>Fish Speech failed to start again -- no Fish Speech voice until it's fixed. See tools/fish-speech/launcher.log for details.</value></data>
+  <data name="Tray_CameraLookingTitle" xml:space="preserve"><value>Mana is looking through your camera</value></data>
+  <data name="Tray_CameraLookingBody" xml:space="preserve"><value>One snapshot, not saved.</value></data>
+  <data name="Tray_CameraErrorTitle" xml:space="preserve"><value>Mana couldn't use the camera</value></data>
+  <data name="Tray_CameraSavedTitle" xml:space="preserve"><value>Saved the camera snapshot</value></data>
+  <data name="Tray_UpdateCheckFailedTitle" xml:space="preserve"><value>Mana update check failed</value></data>
+  <data name="Tray_UpToDateTitle" xml:space="preserve"><value>Mana is up to date</value></data>
+  <data name="Tray_UpToDateBodyFormat" xml:space="preserve"><value>You're already on Mana {0}.</value></data>
+  <data name="Tray_UpdateAvailableTitle" xml:space="preserve"><value>Mana Update Available</value></data>
+  <data name="Tray_UpdateAvailablePromptFormat" xml:space="preserve"><value>Mana {0} is available (currently {1}).
+
+Download and restart Mana to install the update now?</value></data>
+  <data name="Tray_DownloadingUpdateTitle" xml:space="preserve"><value>Downloading Mana update</value></data>
+  <data name="Tray_DownloadingUpdateBodyFormat" xml:space="preserve"><value>Downloading Mana {0} in the background...</value></data>
+  <data name="Tray_UpdateFailedTitle" xml:space="preserve"><value>Mana update failed</value></data>
+  <data name="Tray_PromptRevertPrTitle" xml:space="preserve"><value>Revert a merged PR</value></data>
+  <data name="Tray_PromptRevertPrLabel" xml:space="preserve"><value>Merged PR number to revert:</value></data>
+  <data name="Tray_PromptTryPrTitle" xml:space="preserve"><value>Try a PR</value></data>
+  <data name="Tray_PromptTryPrLabel" xml:space="preserve"><value>PR number to run as the live Mana:</value></data>
+
+  <!-- Chat window, composer, rail, welcome -->
+  <data name="Chat_WindowTitle" xml:space="preserve"><value>Mana</value></data>
+  <data name="Chat_NewChat" xml:space="preserve"><value>New chat</value></data>
+  <data name="Chat_SearchChats" xml:space="preserve"><value>Search chats</value></data>
+  <data name="Chat_SearchUngroupedChats" xml:space="preserve"><value>Search ungrouped chats</value></data>
+  <data name="Chat_SearchProjectFormat" xml:space="preserve"><value>Search {0}</value></data>
+  <data name="Chat_NoChatsMatch" xml:space="preserve"><value>No chats match</value></data>
+  <data name="Chat_ContextMenu_MoveToProject" xml:space="preserve"><value>Move to project</value></data>
+  <data name="Chat_ContextMenu_SwitchToSession" xml:space="preserve"><value>Switch to session</value></data>
+  <data name="Chat_ContextMenu_Pin" xml:space="preserve"><value>Pin</value></data>
+  <data name="Chat_ContextMenu_Unpin" xml:space="preserve"><value>Unpin</value></data>
+  <data name="Chat_ContextMenu_Rename" xml:space="preserve"><value>Rename</value></data>
+  <data name="Chat_ContextMenu_SetGoal" xml:space="preserve"><value>Set goal...</value></data>
+  <data name="Chat_ContextMenu_Delete" xml:space="preserve"><value>Delete...</value></data>
+  <data name="Chat_ContextMenu_Export" xml:space="preserve"><value>Export...</value></data>
+  <data name="Chat_ContextMenu_CopyMarkdown" xml:space="preserve"><value>Copy as Markdown</value></data>
+  <data name="Chat_ContextMenu_OpenMemory" xml:space="preserve"><value>Open memory...</value></data>
+  <data name="Chat_Project_All" xml:space="preserve"><value>All projects</value></data>
+  <data name="Chat_Project_Ungrouped" xml:space="preserve"><value>Ungrouped</value></data>
+  <data name="Chat_Project_FilterTitle" xml:space="preserve"><value>Project filter</value></data>
+  <data name="Chat_Project_FilterAccessibleFormat" xml:space="preserve"><value>Project filter: {0}</value></data>
+  <data name="Chat_Project_FilterTooltipFormat" xml:space="preserve"><value>Showing {0}: click to pick a project</value></data>
+  <data name="Chat_Project_AllLower" xml:space="preserve"><value>all projects</value></data>
+  <data name="Chat_Project_New" xml:space="preserve"><value>New project…</value></data>
+  <data name="Chat_Project_Edit" xml:space="preserve"><value>Edit project…</value></data>
+  <data name="Chat_Project_Delete" xml:space="preserve"><value>Delete project…</value></data>
+  <data name="Chat_Project_DeleteConfirmTitle" xml:space="preserve"><value>Delete project</value></data>
+  <data name="Chat_Project_DeleteConfirmBodyFormat" xml:space="preserve"><value>Delete project '{0}'? Chats and original reference files will be kept.</value></data>
+  <data name="Chat_Section_Pinned" xml:space="preserve"><value>Pinned</value></data>
+  <data name="Chat_Section_Today" xml:space="preserve"><value>Today</value></data>
+  <data name="Chat_Section_Yesterday" xml:space="preserve"><value>Yesterday</value></data>
+  <data name="Chat_Section_Earlier" xml:space="preserve"><value>Earlier</value></data>
+  <data name="Chat_Avatar_ZoomAccessible" xml:space="preserve"><value>Avatar framing</value></data>
+  <data name="Chat_Avatar_BringToFront" xml:space="preserve"><value>Bring the avatar overlay to the front</value></data>
+  <data name="Chat_Avatar_StatusAccessibleFormat" xml:space="preserve"><value>Mana status: {0}</value></data>
+  <data name="Chat_Avatar_HearingFormat" xml:space="preserve"><value>Hearing: "{0}"</value></data>
+  <data name="Chat_Avatar_Status_Listening" xml:space="preserve"><value>listening</value></data>
+  <data name="Chat_Avatar_Status_Dreaming" xml:space="preserve"><value>dreaming</value></data>
+  <data name="Chat_Avatar_Status_Working" xml:space="preserve"><value>working</value></data>
+  <data name="Chat_Avatar_Status_Waiting" xml:space="preserve"><value>waiting</value></data>
+  <data name="Chat_Avatar_Status_Done" xml:space="preserve"><value>done</value></data>
+  <data name="Chat_Rail_FocusMode" xml:space="preserve"><value>Focus mode: Mana night, chat list put away</value></data>
+  <data name="Chat_Rail_ToggleSidebar" xml:space="preserve"><value>Toggle sidebar</value></data>
+  <data name="Chat_Rail_Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Chat_Rail_Docs" xml:space="preserve"><value>Docs</value></data>
+  <data name="Chat_Rail_Artifacts" xml:space="preserve"><value>Artifacts</value></data>
+  <data name="Chat_Rail_BackgroundTasks" xml:space="preserve"><value>Background tasks</value></data>
+  <data name="Chat_Rail_Terminal" xml:space="preserve"><value>Terminal</value></data>
+  <data name="Chat_Rail_Browser" xml:space="preserve"><value>Browser</value></data>
+  <data name="Chat_Rail_WaitingForYou" xml:space="preserve"><value>Waiting for you</value></data>
+  <data name="Chat_Rail_WaitingForYouCountFormat" xml:space="preserve"><value>Waiting for you ({0})</value></data>
+  <data name="Chat_Composer_Placeholder" xml:space="preserve"><value>Message Mana…</value></data>
+  <data name="Chat_Composer_Hint" xml:space="preserve"><value>Enter to send, Shift+Enter for a new line</value></data>
+  <data name="Chat_Composer_AccessibleName" xml:space="preserve"><value>Message Mana</value></data>
+  <data name="Chat_Composer_Send" xml:space="preserve"><value>Send</value></data>
+  <data name="Chat_Composer_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="Chat_Composer_SendAccessible" xml:space="preserve"><value>Send message</value></data>
+  <data name="Chat_Composer_StopAccessible" xml:space="preserve"><value>Stop Mana's reply</value></data>
+  <data name="Chat_Composer_AttachFiles" xml:space="preserve"><value>Attach files</value></data>
+  <data name="Chat_Composer_AttachFilesTitle" xml:space="preserve"><value>Attach Files</value></data>
+  <data name="Chat_Composer_AttachFilesTooltip" xml:space="preserve"><value>Attach documents or images (PDF, Word, Excel, PowerPoint, CSV, text, images)</value></data>
+  <data name="Chat_Composer_MicStart" xml:space="preserve"><value>Start listening</value></data>
+  <data name="Chat_Composer_MicStop" xml:space="preserve"><value>Stop listening</value></data>
+  <data name="Chat_Composer_MicTalkNow" xml:space="preserve"><value>Talk to Mana now</value></data>
+  <data name="Chat_Composer_MicTooltipIdle" xml:space="preserve"><value>Talk to Mana: start listening, the next thing you say is for her</value></data>
+  <data name="Chat_Composer_ThinkingLevel" xml:space="preserve"><value>Thinking level</value></data>
+  <data name="Chat_Composer_ThinkingAccessibleFormat" xml:space="preserve"><value>Thinking: {0}</value></data>
+  <data name="Chat_Composer_ThinkingTooltipDefault" xml:space="preserve"><value>Thinking: how hard she thinks before answering</value></data>
+  <data name="Chat_Composer_ThinkingTooltipDeep" xml:space="preserve"><value>Thinking: Mana turned deep thinking on; pick a lower level to end it</value></data>
+  <data name="Chat_Composer_DeepResearch" xml:space="preserve"><value>Deep research</value></data>
+  <data name="Chat_Composer_DeepResearchTooltip" xml:space="preserve"><value>Deep research: your next message becomes a research job -- she reads the web and comes back with a cited report</value></data>
+  <data name="Chat_Composer_StartingResearch" xml:space="preserve"><value>Starting research…</value></data>
+  <data name="Chat_Composer_Researching" xml:space="preserve"><value>Researching…</value></data>
+  <data name="Chat_Composer_StoppingResearch" xml:space="preserve"><value>Stopping…</value></data>
+  <data name="Chat_Composer_ResearchStopped" xml:space="preserve"><value>Research stopped.</value></data>
+  <data name="Chat_Composer_ResearchFailedFormat" xml:space="preserve"><value>Research failed: {0}</value></data>
+  <data name="Chat_Composer_SomethingWentWrong" xml:space="preserve"><value>something went wrong</value></data>
+  <data name="Chat_Model_ChipDefault" xml:space="preserve"><value>Model</value></data>
+  <data name="Chat_Model_ChipAccessible" xml:space="preserve"><value>Chat model</value></data>
+  <data name="Chat_Model_CouldnLoad" xml:space="preserve"><value>Couldn't load the models</value></data>
+  <data name="Chat_ContextMeter_Accessible" xml:space="preserve"><value>Context window usage</value></data>
+  <data name="Chat_ContextMeter_Format" xml:space="preserve"><value>Context {0} / {1} ({2}%)</value></data>
+  <data name="Chat_ContextMeter_BreakdownHeader" xml:space="preserve"><value>Last reply's prompt, in tokens:</value></data>
+  <data name="Chat_ContextMeter_Block_SystemPrompt" xml:space="preserve"><value>System prompt</value></data>
+  <data name="Chat_ContextMeter_Block_Skills" xml:space="preserve"><value>Skills</value></data>
+  <data name="Chat_ContextMeter_Block_PromptMemory" xml:space="preserve"><value>Conversation &amp; memory</value></data>
+  <data name="Chat_ContextMeter_Block_RelatedFacts" xml:space="preserve"><value>Related facts</value></data>
+  <data name="Chat_ContextMeter_Block_ToolSchemas" xml:space="preserve"><value>Tool definitions</value></data>
+  <data name="Chat_ContextMeter_Block_McpTools" xml:space="preserve"><value>MCP tools</value></data>
+  <data name="Chat_ContextMeter_Block_UserTurn" xml:space="preserve"><value>Your message</value></data>
+  <data name="Chat_ContextMeter_UnattributedFormat" xml:space="preserve"><value>Chat template &amp; tool results: {0}</value></data>
+  <data name="Chat_ContextMeter_Estimated" xml:space="preserve"><value>Estimated -- the model's tokenizer wasn't available.</value></data>
+  <data name="Chat_Welcome_Morning" xml:space="preserve"><value>Good morning~</value></data>
+  <data name="Chat_Welcome_MorningNameFormat" xml:space="preserve"><value>Good morning, {0}~</value></data>
+  <data name="Chat_Welcome_Afternoon" xml:space="preserve"><value>Good afternoon~</value></data>
+  <data name="Chat_Welcome_AfternoonNameFormat" xml:space="preserve"><value>Good afternoon, {0}~</value></data>
+  <data name="Chat_Welcome_Evening" xml:space="preserve"><value>Good evening~</value></data>
+  <data name="Chat_Welcome_EveningNameFormat" xml:space="preserve"><value>Good evening, {0}~</value></data>
+  <data name="Chat_Welcome_Night" xml:space="preserve"><value>Hi, night owl~</value></data>
+  <data name="Chat_Welcome_NightNameFormat" xml:space="preserve"><value>Hi, {0}~ Up late?</value></data>
+  <data name="Chat_Welcome_AskMorning" xml:space="preserve"><value>What are we starting with?</value></data>
+  <data name="Chat_Welcome_AskAfternoon" xml:space="preserve"><value>What are we working on?</value></data>
+  <data name="Chat_Welcome_AskEvening" xml:space="preserve"><value>What are we doing tonight?</value></data>
+  <data name="Chat_Welcome_PickUpFormat" xml:space="preserve"><value>Pick up “{0}”</value></data>
+  <data name="Chat_Welcome_WhatDidIMiss" xml:space="preserve"><value>What did I miss today?</value></data>
+  <data name="Chat_Speaker_You" xml:space="preserve"><value>You</value></data>
+  <data name="Chat_Speaker_FallbackSuffix" xml:space="preserve"><value> (fallback)</value></data>
+  <data name="Chat_Thinking_Off" xml:space="preserve"><value>Off</value></data>
+  <data name="Chat_Thinking_Low" xml:space="preserve"><value>Low</value></data>
+  <data name="Chat_Thinking_Medium" xml:space="preserve"><value>Medium</value></data>
+  <data name="Chat_Thinking_High" xml:space="preserve"><value>High</value></data>
+  <data name="Chat_Thinking_Max" xml:space="preserve"><value>Max</value></data>
+  <data name="Chat_DeleteSession_Title" xml:space="preserve"><value>Delete Session</value></data>
+  <data name="Chat_DeleteSession_Confirm" xml:space="preserve"><value>Delete this session? Its stored memory cannot be recovered.</value></data>
+  <data name="Chat_SetGoal_Title" xml:space="preserve"><value>Set Session Goal</value></data>
+  <data name="Chat_SetGoal_Label" xml:space="preserve"><value>Goal (leave blank to clear):</value></data>
+  <data name="Chat_Error_Rename" xml:space="preserve"><value>Couldn't rename the chat.</value></data>
+  <data name="Chat_Error_Delete" xml:space="preserve"><value>Couldn't delete the chat.</value></data>
+  <data name="Chat_Error_Load" xml:space="preserve"><value>Couldn't load chats.</value></data>
+  <data name="Chat_Error_SearchContent" xml:space="preserve"><value>Couldn't search what was said in chats.</value></data>
+  <data name="Chat_Export_Title" xml:space="preserve"><value>Export Chat</value></data>
+  <data name="Chat_Export_FailedFormat" xml:space="preserve"><value>Export failed: {0}</value></data>
+  <data name="Chat_Approval_Approve" xml:space="preserve"><value>Approve</value></data>
+  <data name="Chat_Approval_ApproveAllFormat" xml:space="preserve"><value>Approve all ({0})</value></data>
+  <data name="Chat_Approval_Review" xml:space="preserve"><value>Review</value></data>
+  <data name="Chat_Approval_ReviewEdits" xml:space="preserve"><value>Review edits</value></data>
+  <data name="Chat_Approval_Allow" xml:space="preserve"><value>Allow</value></data>
+  <data name="Chat_Approval_Deny" xml:space="preserve"><value>Deny</value></data>
+  <data name="Chat_Approval_NoLongerWaiting" xml:space="preserve"><value>No longer waiting</value></data>
+  <data name="Chat_Approval_NeedsYourOkFormat" xml:space="preserve"><value>**Needs your OK** · {0}</value></data>
+
+  <!-- Settings Window, Sidebar, Undo -->
+  <data name="Settings_WindowTitle" xml:space="preserve"><value>Settings</value></data>
+  <data name="Settings_SearchPlaceholder" xml:space="preserve"><value>Search settings</value></data>
+  <data name="Settings_SearchResults" xml:space="preserve"><value>Search results</value></data>
+  <data name="Settings_SearchCol_Setting" xml:space="preserve"><value>Setting</value></data>
+  <data name="Settings_SearchCol_Where" xml:space="preserve"><value>Where</value></data>
+  <data name="Settings_SearchHeader_Title" xml:space="preserve"><value>Search</value></data>
+  <data name="Settings_SearchHeader_Description" xml:space="preserve"><value>Settings whose words match</value></data>
+  <data name="Settings_SearchNoMatchFormat" xml:space="preserve"><value>Nothing matches "{0}". Try a shorter word.</value></data>
+  <data name="Settings_NavGroup_Settings" xml:space="preserve"><value>Settings</value></data>
+  <data name="Settings_NavGroup_More" xml:space="preserve"><value>More</value></data>
+  <data name="Settings_GroupsAccessible" xml:space="preserve"><value>Settings groups</value></data>
+  <data name="Settings_PagesAccessible" xml:space="preserve"><value>Pages</value></data>
+  <data name="Settings_Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Settings_UndoHint" xml:space="preserve"><value>or Ctrl+Z</value></data>
+  <data name="Settings_UndoAccessible" xml:space="preserve"><value>Undo the last change</value></data>
+  <data name="Settings_SavedPrefixFormat" xml:space="preserve"><value>Saved · {0}</value></data>
+  <data name="Settings_UndoneFormat" xml:space="preserve"><value>Undone: {0}</value></data>
+  <data name="Settings_UndoneLastFormat" xml:space="preserve"><value>Undone: {0}. Nothing else to undo.</value></data>
+  <data name="Settings_SwitchOnFormat" xml:space="preserve"><value>{0} on</value></data>
+  <data name="Settings_SwitchOffFormat" xml:space="preserve"><value>{0} off</value></data>
+
+  <!-- Settings Groups -->
+  <data name="Settings_Group_General" xml:space="preserve"><value>General</value></data>
+  <data name="Settings_Group_General_Desc" xml:space="preserve"><value>How Mana starts and looks</value></data>
+  <data name="Settings_Group_Voice" xml:space="preserve"><value>Voice</value></data>
+  <data name="Settings_Group_Voice_Desc" xml:space="preserve"><value>How she listens and answers</value></data>
+  <data name="Settings_Group_CheckIns" xml:space="preserve"><value>Check-ins</value></data>
+  <data name="Settings_Group_CheckIns_Desc" xml:space="preserve"><value>When she speaks up on her own</value></data>
+  <data name="Settings_Group_Memory" xml:space="preserve"><value>Memory</value></data>
+  <data name="Settings_Group_Memory_Desc" xml:space="preserve"><value>What she knows and how she replies</value></data>
+  <data name="Settings_Group_Models" xml:space="preserve"><value>Models</value></data>
+  <data name="Settings_Group_Models_Desc" xml:space="preserve"><value>Which brain she uses, and the cost</value></data>
+  <data name="Settings_Group_Permissions" xml:space="preserve"><value>Permissions</value></data>
+  <data name="Settings_Group_Permissions_Desc" xml:space="preserve"><value>What she may do without asking</value></data>
+  <data name="Settings_Group_Privacy" xml:space="preserve"><value>Privacy</value></data>
+  <data name="Settings_Group_Privacy_Desc" xml:space="preserve"><value>What happens to your data</value></data>
+  <data name="Settings_Group_Connections" xml:space="preserve"><value>Connections</value></data>
+  <data name="Settings_Group_Connections_Desc" xml:space="preserve"><value>Accounts, devices and services</value></data>
+  <data name="Settings_Group_Advanced" xml:space="preserve"><value>Advanced</value></data>
+  <data name="Settings_Group_Advanced_Desc" xml:space="preserve"><value>Backend and diagnostics</value></data>
+
+  <!-- Settings > General -->
+  <data name="Settings_General_Section_You" xml:space="preserve"><value>You</value></data>
+  <data name="Settings_General_Section_Startup" xml:space="preserve"><value>Startup</value></data>
+  <data name="Settings_General_Section_Appearance" xml:space="preserve"><value>Appearance</value></data>
+  <data name="Settings_General_Section_Avatar" xml:space="preserve"><value>Avatar</value></data>
+  <data name="Settings_General_Section_Games" xml:space="preserve"><value>Games</value></data>
+  <data name="Settings_General_Section_Hotkeys" xml:space="preserve"><value>Hotkeys</value></data>
+  <data name="Settings_General_YourName" xml:space="preserve"><value>Your name</value></data>
+  <data name="Settings_General_YourName_Desc" xml:space="preserve"><value>What she calls you when she greets you</value></data>
+  <data name="Settings_General_StartWithWindows" xml:space="preserve"><value>Start with Windows</value></data>
+  <data name="Settings_General_StartWithWindows_Desc" xml:space="preserve"><value>Mana opens in the tray when you sign in</value></data>
+  <data name="Settings_General_StartWithWindows_ErrFormat" xml:space="preserve"><value>Couldn't change it: {0}</value></data>
+  <data name="Settings_General_Language" xml:space="preserve"><value>Language</value></data>
+  <data name="Settings_General_Language_Desc" xml:space="preserve"><value>Display language for Mana's interface</value></data>
+  <data name="Settings_General_Theme" xml:space="preserve"><value>Theme</value></data>
+  <data name="Settings_General_Theme_Desc" xml:space="preserve"><value>Colours for every Mana window</value></data>
+  <data name="Settings_General_AccentColour" xml:space="preserve"><value>Accent colour</value></data>
+  <data name="Settings_General_AccentColour_Desc" xml:space="preserve"><value>Your own highlight colour instead of the theme's</value></data>
+  <data name="Settings_General_AccentColour_ThemesOwn" xml:space="preserve"><value>Theme's own</value></data>
+  <data name="Settings_General_AccentColour_Pick" xml:space="preserve"><value>Pick…</value></data>
+  <data name="Settings_General_AccentColour_ResetUndo" xml:space="preserve"><value>Accent colour back to the theme's</value></data>
+  <data name="Settings_General_AccentColour_SetUndoFormat" xml:space="preserve"><value>Accent colour {0}</value></data>
+  <data name="Settings_General_WallpaperGlass" xml:space="preserve"><value>Wallpaper glass</value></data>
+  <data name="Settings_General_WallpaperGlass_Desc" xml:space="preserve"><value>Her glass shows your wallpaper, like Windows 11's Mica, instead of her painted glows</value></data>
+  <data name="Settings_General_HideWithChat" xml:space="preserve"><value>Hide with the chat window</value></data>
+  <data name="Settings_General_HideWithChat_Desc" xml:space="preserve"><value>She leaves the desktop while the chat window is open</value></data>
+  <data name="Settings_General_ClickThrough" xml:space="preserve"><value>Click-through</value></data>
+  <data name="Settings_General_ClickThrough_Desc" xml:space="preserve"><value>The mouse passes through her</value></data>
+  <data name="Settings_General_Framing" xml:space="preserve"><value>Framing</value></data>
+  <data name="Settings_General_Framing_Desc" xml:space="preserve"><value>How much of her shows</value></data>
+  <data name="Settings_General_Framing_Full" xml:space="preserve"><value>Full body</value></data>
+  <data name="Settings_General_Framing_UpperHalf" xml:space="preserve"><value>Upper half</value></data>
+  <data name="Settings_General_Framing_Bust" xml:space="preserve"><value>Bust</value></data>
+  <data name="Settings_General_Size" xml:space="preserve"><value>Size</value></data>
+  <data name="Settings_General_Size_Desc" xml:space="preserve"><value>How big she is on the desktop</value></data>
+  <data name="Settings_General_Captions" xml:space="preserve"><value>Captions</value></data>
+  <data name="Settings_General_Captions_Desc" xml:space="preserve"><value>What she says, written under her</value></data>
+  <data name="Settings_General_ChatBubbles" xml:space="preserve"><value>Chat bubbles</value></data>
+  <data name="Settings_General_ChatBubbles_Desc" xml:space="preserve"><value>Her replies in bubbles beside her</value></data>
+  <data name="Settings_General_VTubeStudio" xml:space="preserve"><value>VTube Studio</value></data>
+  <data name="Settings_General_VTubeStudio_Desc" xml:space="preserve"><value>Drive her model in VTube Studio</value></data>
+  <data name="Settings_General_GamingMode" xml:space="preserve"><value>Gaming mode</value></data>
+  <data name="Settings_General_GamingMode_Desc" xml:space="preserve"><value>Goes quiet and frees memory while a game is running</value></data>
+  <data name="Settings_General_GamingMode_ActiveFormat" xml:space="preserve"><value>Active: {0}</value></data>
+  <data name="Settings_General_GamingMode_None" xml:space="preserve"><value>No watched game running</value></data>
+  <data name="Settings_General_Hotkeys_Note" xml:space="preserve"><value>Click a box and press the new keys (Ctrl or Alt plus a key). Backspace turns a hotkey off.</value></data>
+  <data name="Settings_General_Hotkey_AccessibleFormat" xml:space="preserve"><value>{0} hotkey</value></data>
+  <data name="Settings_General_Hotkey_ConflictFormat" xml:space="preserve"><value>Already used for "{0}"</value></data>
+  <data name="Settings_General_Hotkey_NextLaunch" xml:space="preserve"><value>Applies next launch</value></data>
+  <data name="Settings_General_Hotkey_Hint" xml:space="preserve"><value>Use Ctrl or Alt plus a key</value></data>
+
+  <!-- Settings > Voice -->
+  <data name="Settings_Voice_Note" xml:space="preserve"><value>Changes here apply the next time listening starts.</value></data>
+  <data name="Settings_Voice_Section_Microphone" xml:space="preserve"><value>Microphone</value></data>
+  <data name="Settings_Voice_Section_Listening" xml:space="preserve"><value>Listening</value></data>
+  <data name="Settings_Voice_Section_Answering" xml:space="preserve"><value>Answering</value></data>
+  <data name="Settings_Voice_Section_YourVoice" xml:space="preserve"><value>Your voice</value></data>
+  <data name="Settings_Voice_Section_Vocabulary" xml:space="preserve"><value>Vocabulary</value></data>
+  <data name="Settings_Voice_Section_Troubleshooting" xml:space="preserve"><value>Troubleshooting</value></data>
+  <data name="Settings_Voice_EchoCancellation" xml:space="preserve"><value>Echo cancellation</value></data>
+  <data name="Settings_Voice_EchoCancellation_Desc" xml:space="preserve"><value>Stops her hearing herself through your speakers</value></data>
+  <data name="Settings_Voice_WakeWord" xml:space="preserve"><value>Wake word</value></data>
+  <data name="Settings_Voice_WakeWord_Desc" xml:space="preserve"><value>On: she answers only after you say her name. Off: she answers everything while she's listening</value></data>
+  <data name="Settings_Voice_WakeFilter" xml:space="preserve"><value>Wake-word filter</value></data>
+  <data name="Settings_Voice_WakeFilter_Desc" xml:space="preserve"><value>Ignores speech that doesn't sound like her name. Applies next launch</value></data>
+  <data name="Settings_Voice_WakeFilter_Loose" xml:space="preserve"><value>Loose</value></data>
+  <data name="Settings_Voice_WakeFilter_Normal" xml:space="preserve"><value>Normal</value></data>
+  <data name="Settings_Voice_SpeechDetection" xml:space="preserve"><value>Speech detection</value></data>
+  <data name="Settings_Voice_SpeechDetection_Desc" xml:space="preserve"><value>What counts as you talking</value></data>
+  <data name="Settings_Voice_SpeechDetection_Low" xml:space="preserve"><value>Hears whispers</value></data>
+  <data name="Settings_Voice_SpeechDetection_High" xml:space="preserve"><value>Ignores noise</value></data>
+  <data name="Settings_Voice_DictateAnywhere" xml:space="preserve"><value>Dictate anywhere</value></data>
+  <data name="Settings_Voice_DictateAnywhere_Desc" xml:space="preserve"><value>Hold Right Ctrl and speak to type into any app</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering" xml:space="preserve"><value>Pause before answering</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_Desc" xml:space="preserve"><value>How long she waits after you stop talking</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_Low" xml:space="preserve"><value>Answers quickly</value></data>
+  <data name="Settings_Voice_PauseBeforeAnswering_High" xml:space="preserve"><value>Waits for you</value></data>
+  <data name="Settings_Voice_TalkingOverMana" xml:space="preserve"><value>Talking over Mana</value></data>
+  <data name="Settings_Voice_TalkingOverMana_Desc" xml:space="preserve"><value>Whether she stops when you start speaking</value></data>
+  <data name="Settings_Voice_TalkingOverMana_TwoWords" xml:space="preserve"><value>After two words</value></data>
+  <data name="Settings_Voice_TalkingOverMana_StraightAway" xml:space="preserve"><value>Straight away</value></data>
+  <data name="Settings_Voice_TalkingOverMana_Never" xml:space="preserve"><value>Never, she finishes first</value></data>
+  <data name="Settings_Voice_VoiceEngine" xml:space="preserve"><value>Voice engine</value></data>
+  <data name="Settings_Voice_VoiceEngine_Desc" xml:space="preserve"><value>Which voice she speaks with</value></data>
+  <data name="Settings_Voice_VoiceEngine_Cli" xml:space="preserve"><value>Command line</value></data>
+  <data name="Settings_Voice_FishApiKey" xml:space="preserve"><value>Fish Audio API key</value></data>
+  <data name="Settings_Voice_FishApiKey_Desc" xml:space="preserve"><value>Used by hosted Fish Audio voice generation</value></data>
+  <data name="Settings_Voice_OnlyYourVoice" xml:space="preserve"><value>Only your voice can</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Desc" xml:space="preserve"><value>Other people's speech is ignored for these</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt0" xml:space="preserve"><value>Nothing, anyone can</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt1" xml:space="preserve"><value>Wake her</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt2" xml:space="preserve"><value>Wake her or talk over her</value></data>
+  <data name="Settings_Voice_OnlyYourVoice_Opt3" xml:space="preserve"><value>Wake her, talk over her or give commands</value></data>
+  <data name="Settings_Voice_YourVoice" xml:space="preserve"><value>Your voice</value></data>
+  <data name="Settings_Voice_TeachHer" xml:space="preserve"><value>Teach her</value></data>
+  <data name="Settings_Voice_VoiceMatch" xml:space="preserve"><value>Voice match</value></data>
+  <data name="Settings_Voice_VoiceMatch_Desc" xml:space="preserve"><value>How close to your voice speech has to be</value></data>
+  <data name="Settings_Voice_VoiceMatch_Low" xml:space="preserve"><value>Anyone close</value></data>
+  <data name="Settings_Voice_VoiceMatch_High" xml:space="preserve"><value>Only you</value></data>
+  <data name="Settings_Voice_SpeechLanguage" xml:space="preserve"><value>Speech language</value></data>
+  <data name="Settings_Voice_SpeechLanguage_Desc" xml:space="preserve"><value>The language she listens for</value></data>
+  <data name="Settings_Voice_SpeechLanguage_EnOnly" xml:space="preserve"><value>English only</value></data>
+  <data name="Settings_Voice_SpeechLanguage_Detect" xml:space="preserve"><value>Detect it</value></data>
+  <data name="Settings_Voice_WordsSheShouldKnow" xml:space="preserve"><value>Words she should know</value></data>
+  <data name="Settings_Voice_WordsSheShouldKnow_Desc" xml:space="preserve"><value>Names and terms she mishears. Pick one to remove it</value></data>
+  <data name="Settings_Voice_MishearingFixes" xml:space="preserve"><value>Mishearing fixes</value></data>
+  <data name="Settings_Voice_MishearingFixes_Desc" xml:space="preserve"><value>What she keeps hearing, and what you said. Pick one to remove it</value></data>
+  <data name="Settings_Voice_SpeechLog" xml:space="preserve"><value>Speech log</value></data>
+  <data name="Settings_Voice_SpeechLog_Desc" xml:space="preserve"><value>What she heard and decided, for fixing problems</value></data>
+
+  <!-- Settings > Check-ins -->
+  <data name="Settings_CheckIns_Section_DailyBriefing" xml:space="preserve"><value>Daily briefing</value></data>
+  <data name="Settings_CheckIns_Section_SpeakingUp" xml:space="preserve"><value>Speaking up</value></data>
+  <data name="Settings_CheckIns_Section_BackgroundChecks" xml:space="preserve"><value>Background checks</value></data>
+  <data name="Settings_CheckIns_CheckInDown" xml:space="preserve"><value>Check in when you seem down</value></data>
+  <data name="Settings_CheckIns_CheckInDown_Desc" xml:space="preserve"><value>At most once a day. Applies next time Mana starts</value></data>
+  <data name="Settings_CheckIns_DailyBriefing" xml:space="preserve"><value>Daily briefing</value></data>
+  <data name="Settings_CheckIns_DailyBriefing_Desc" xml:space="preserve"><value>The first time you're at the PC after this time, as a toast and in her voice. Say "brief me" for it any time</value></data>
+  <data name="Settings_CheckIns_After" xml:space="preserve"><value>After</value></data>
+  <data name="Settings_CheckIns_NewsTopics" xml:space="preserve"><value>News topics</value></data>
+  <data name="Settings_CheckIns_NewsTopics_Desc" xml:space="preserve"><value>What the news part covers</value></data>
+  <data name="Settings_CheckIns_Games" xml:space="preserve"><value>Games</value></data>
+  <data name="Settings_CheckIns_Games_Desc" xml:space="preserve"><value>Whose patches and maintenance to include</value></data>
+
+  <!-- Settings > Memory -->
+  <data name="Settings_Memory_Section_WhatSheKnows" xml:space="preserve"><value>What she knows</value></data>
+  <data name="Settings_Memory_Section_Characters" xml:space="preserve"><value>Characters</value></data>
+  <data name="Settings_Memory_Section_Skills" xml:space="preserve"><value>Skills</value></data>
+  <data name="Settings_Memory_Section_Presets" xml:space="preserve"><value>Presets</value></data>
+  <data name="Settings_Memory_Section_Tools" xml:space="preserve"><value>Tools</value></data>
+  <data name="Settings_Memory_FactsAboutYou" xml:space="preserve"><value>Facts about you</value></data>
+  <data name="Settings_Memory_FactsAboutYou_Desc" xml:space="preserve"><value>Shared by every character. Pinned ones go into every reply</value></data>
+  <data name="Settings_Memory_SearchFacts" xml:space="preserve"><value>Search facts</value></data>
+  <data name="Settings_Memory_SearchMemory" xml:space="preserve"><value>Search memory</value></data>
+  <data name="Settings_Memory_Filter_Active" xml:space="preserve"><value>Active</value></data>
+  <data name="Settings_Memory_Filter_Waiting" xml:space="preserve"><value>Waiting</value></data>
+  <data name="Settings_Memory_Filter_Archived" xml:space="preserve"><value>Archived</value></data>
+  <data name="Settings_Memory_Cat_AboutYou" xml:space="preserve"><value>About you</value></data>
+  <data name="Settings_Memory_Cat_Projects" xml:space="preserve"><value>Projects</value></data>
+  <data name="Settings_Memory_Cat_Hobbies" xml:space="preserve"><value>Games and hobbies</value></data>
+  <data name="Settings_Memory_Cat_People" xml:space="preserve"><value>People</value></data>
+  <data name="Settings_Memory_Cat_Other" xml:space="preserve"><value>Other</value></data>
+  <data name="Settings_Memory_AddButton" xml:space="preserve"><value>+ Add</value></data>
+  <data name="Settings_Memory_OpenVault" xml:space="preserve"><value>Open vault</value></data>
+  <data name="Settings_Memory_SyncNow" xml:space="preserve"><value>Sync now</value></data>
+  <data name="Settings_Memory_AskPlaceholder" xml:space="preserve"><value>Tell Mana what to remember or change</value></data>
+  <data name="Settings_Memory_SaveAnswer" xml:space="preserve"><value>Save it</value></data>
+  <data name="Settings_Memory_NotThat" xml:space="preserve"><value>Not that</value></data>
+  <data name="Settings_Memory_Okay" xml:space="preserve"><value>Okay</value></data>
+  <data name="Settings_Memory_Thinking" xml:space="preserve"><value>Thinking…</value></data>
+  <data name="Settings_Memory_Action_MoveTo" xml:space="preserve"><value>Move to…</value></data>
+  <data name="Settings_Memory_Action_Confirm" xml:space="preserve"><value>Confirm</value></data>
+  <data name="Settings_Memory_Action_NotTrue" xml:space="preserve"><value>Not true</value></data>
+  <data name="Settings_Memory_Action_Restore" xml:space="preserve"><value>Restore</value></data>
+  <data name="Settings_Memory_Action_Pin" xml:space="preserve"><value>Pin</value></data>
+  <data name="Settings_Memory_Action_Unpin" xml:space="preserve"><value>Unpin</value></data>
+  <data name="Settings_Memory_Action_Archive" xml:space="preserve"><value>Archive</value></data>
+  <data name="Settings_Memory_Change_Remember" xml:space="preserve"><value>Remember</value></data>
+  <data name="Settings_Memory_Change_Change" xml:space="preserve"><value>Change</value></data>
+  <data name="Settings_Memory_Change_Archive" xml:space="preserve"><value>Archive</value></data>
+  <data name="Settings_Memory_Change_Forget" xml:space="preserve"><value>Forget</value></data>
+  <data name="Settings_Memory_GroupMode" xml:space="preserve"><value>Group mode</value></data>
+  <data name="Settings_Memory_GroupMode_Desc" xml:space="preserve"><value>On casual chat a second character adds a short reply in her own voice. It pauses while a game runs</value></data>
+  <data name="Settings_Memory_GroupMode_NoPartner" xml:space="preserve"><value>Add another character in Characters to use group mode.</value></data>
+  <data name="Settings_Memory_GroupMode_PausedFormat" xml:space="preserve"><value>Paused while a game runs; {0} is back when it ends.</value></data>
+  <data name="Settings_Memory_GroupMode_OnFormat" xml:space="preserve"><value>On: {0} replies too.</value></data>
+  <data name="Settings_Memory_Partner" xml:space="preserve"><value>Partner</value></data>
+  <data name="Settings_Memory_Partner_Desc" xml:space="preserve"><value>Who replies alongside her</value></data>
+  <data name="Settings_Memory_HerSkills" xml:space="preserve"><value>Her skills</value></data>
+  <data name="Settings_Memory_HerSkills_Desc" xml:space="preserve"><value>Know-how every character shares. One you write is approved at once unless it looks risky</value></data>
+  <data name="Settings_Memory_NewEllipsis" xml:space="preserve"><value>New…</value></data>
+  <data name="Settings_Memory_ImportFolder" xml:space="preserve"><value>Import folder…</value></data>
+  <data name="Settings_Memory_ImportZip" xml:space="preserve"><value>Import zip…</value></data>
+  <data name="Settings_Memory_ImportLink" xml:space="preserve"><value>Import link…</value></data>
+  <data name="Settings_Memory_ImportedSkills" xml:space="preserve"><value>Imported skills</value></data>
+  <data name="Settings_Memory_ImportedSkills_Desc" xml:space="preserve"><value>How she may use a skill you import</value></data>
+  <data name="Settings_Memory_ImportedSkills_Free" xml:space="preserve"><value>Use freely</value></data>
+  <data name="Settings_Memory_ImportedSkills_Each" xml:space="preserve"><value>Ask each time</value></data>
+  <data name="Settings_Memory_ImportedSkills_First" xml:space="preserve"><value>Ask the first time</value></data>
+  <data name="Settings_Memory_ActivePreset" xml:space="preserve"><value>Active preset</value></data>
+  <data name="Settings_Memory_ActivePreset_Desc" xml:space="preserve"><value>Extra instructions added to every reply</value></data>
+  <data name="Settings_Memory_YourPresets" xml:space="preserve"><value>Your presets</value></data>
+  <data name="Settings_Memory_YourPresets_Desc" xml:space="preserve"><value>Sets of instructions you can switch between</value></data>
+  <data name="Settings_Memory_MemoryGraph" xml:space="preserve"><value>Memory graph</value></data>
+  <data name="Settings_Memory_MemoryGraph_Desc" xml:space="preserve"><value>How what she knows connects</value></data>
+  <data name="Settings_Memory_EditSnapshots" xml:space="preserve"><value>Edit snapshots</value></data>
+  <data name="Settings_Memory_EditSnapshots_Desc" xml:space="preserve"><value>Her edits, kept so you can roll one back</value></data>
+
+  <!-- Settings > Models -->
+  <data name="Settings_Models_Section_Providers" xml:space="preserve"><value>Providers</value></data>
+  <data name="Settings_Models_Section_Uses" xml:space="preserve"><value>Uses</value></data>
+  <data name="Settings_Models_Section_ThisPcModel" xml:space="preserve"><value>This PC's model</value></data>
+  <data name="Settings_Models_Section_Spending" xml:space="preserve"><value>Spending</value></data>
+  <data name="Settings_Models_Section_Engine" xml:space="preserve"><value>Engine</value></data>
+  <data name="Settings_Models_Section_Tools" xml:space="preserve"><value>Tools</value></data>
+  <data name="Settings_Models_MainModel" xml:space="preserve"><value>Main model</value></data>
+  <data name="Settings_Models_MainModel_Desc" xml:space="preserve"><value>Who answers your chats. Switching restarts the model</value></data>
+  <data name="Settings_Models_ThisPcModel" xml:space="preserve"><value>This PC's model</value></data>
+  <data name="Settings_Models_CloudFallback" xml:space="preserve"><value>Cloud fallback</value></data>
+  <data name="Settings_Models_CloudFallback_Desc" xml:space="preserve"><value>Used when this PC's model can't answer in time. Provider charges may apply</value></data>
+  <data name="Settings_Models_FallBack" xml:space="preserve"><value>Fall back</value></data>
+  <data name="Settings_Models_FallBack_Desc" xml:space="preserve"><value>How long this PC's model gets first</value></data>
+  <data name="Settings_Models_FallBack_10s" xml:space="preserve"><value>After 10 seconds</value></data>
+  <data name="Settings_Models_FallBack_30s" xml:space="preserve"><value>After 30 seconds</value></data>
+  <data name="Settings_Models_FallBack_60s" xml:space="preserve"><value>After 60 seconds</value></data>
+  <data name="Settings_Models_FallBack_OnlyFail" xml:space="preserve"><value>Only when it fails</value></data>
+  <data name="Settings_Models_Escalation" xml:space="preserve"><value>Self-work escalation</value></data>
+  <data name="Settings_Models_Escalation_Desc" xml:space="preserve"><value>Tried when her own attempts fail, 5 runs a day. DeepSeek waits for its cheaper hours</value></data>
+  <data name="Settings_Models_FirstTier" xml:space="preserve"><value>First tier</value></data>
+  <data name="Settings_Models_FirstTier_Desc" xml:space="preserve"><value>The model escalation asks first</value></data>
+  <data name="Settings_Models_SecondTier" xml:space="preserve"><value>Second tier</value></data>
+  <data name="Settings_Models_SecondTier_Desc" xml:space="preserve"><value>Asked if the first tier fails. A stronger model, if you want one</value></data>
+  <data name="Settings_Models_PickAModel" xml:space="preserve"><value>Pick a model</value></data>
+  <data name="Settings_Models_NothingStopThere" xml:space="preserve"><value>Nothing, stop there</value></data>
+  <data name="Settings_Models_NotRunYet" xml:space="preserve"><value>Not run yet</value></data>
+  <data name="Settings_Models_EscalationFixedFormat" xml:space="preserve"><value>Fixed {0} of {1} {2}</value></data>
+  <data name="Settings_Models_IssueSingular" xml:space="preserve"><value>issue</value></data>
+  <data name="Settings_Models_IssuePlural" xml:space="preserve"><value>issues</value></data>
+  <data name="Settings_Models_EscalationCostFormat" xml:space="preserve"><value>{0} · about ${1} a run</value></data>
+  <data name="Settings_Models_EscalationCostUnknownFormat" xml:space="preserve"><value>{0} · cost unknown</value></data>
+  <data name="Settings_Models_ModelFile" xml:space="preserve"><value>Model file</value></data>
+  <data name="Settings_Models_ModelFile_Desc" xml:space="preserve"><value>Which file this PC's model loads</value></data>
+  <data name="Settings_Models_FindOnPc" xml:space="preserve"><value>Find on this PC</value></data>
+  <data name="Settings_Models_FoundOnOwn" xml:space="preserve"><value>Found on its own</value></data>
+  <data name="Settings_Models_LoadVram" xml:space="preserve"><value>Load straight into VRAM</value></data>
+  <data name="Settings_Models_LoadVram_Desc" xml:space="preserve"><value>Saves about 4 GB of RAM. Applies next time the model loads</value></data>
+  <data name="Settings_Models_VisionModel" xml:space="preserve"><value>Vision model</value></data>
+  <data name="Settings_Models_VisionModel_Desc" xml:space="preserve"><value>What she sees your screen with</value></data>
+  <data name="Settings_Models_VisionProjector" xml:space="preserve"><value>Vision projector</value></data>
+  <data name="Settings_Models_VisionProjector_Desc" xml:space="preserve"><value>The vision model's mmproj file</value></data>
+  <data name="Settings_Models_ApiSpending" xml:space="preserve"><value>API spending</value></data>
+  <data name="Settings_Models_ApiSpending_Desc" xml:space="preserve"><value>What her API use has cost</value></data>
+  <data name="Settings_Models_SetPrices" xml:space="preserve"><value>Set prices</value></data>
+  <data name="Settings_Models_SetPrices_Desc" xml:space="preserve"><value>Dollars per million tokens. Counts from now on</value></data>
+  <data name="Settings_Models_CodingMode" xml:space="preserve"><value>Coding mode</value></data>
+  <data name="Settings_Models_CodingMode_Desc" xml:space="preserve"><value>Loads the bigger 14B engineering model for coding work, and unloads it when you switch this off</value></data>
+  <data name="Settings_Models_CodingMode_On" xml:space="preserve"><value>On: the 14B engine is loaded.</value></data>
+  <data name="Settings_Models_CodingMode_LockedFormat" xml:space="preserve"><value>Locked out while {0} is running.</value></data>
+  <data name="Settings_Models_CodingMode_AGame" xml:space="preserve"><value>a game</value></data>
+  <data name="Settings_Models_LlamaCpp" xml:space="preserve"><value>llama.cpp</value></data>
+  <data name="Settings_Models_LlamaCpp_Desc" xml:space="preserve"><value>The engine her local models run on</value></data>
+  <data name="Settings_Models_CheckUpdate" xml:space="preserve"><value>Check for update</value></data>
+  <data name="Settings_Models_Update" xml:space="preserve"><value>Update</value></data>
+  <data name="Settings_Models_RollBack" xml:space="preserve"><value>Roll back</value></data>
+  <data name="Settings_Models_CompareModels" xml:space="preserve"><value>Compare models</value></data>
+  <data name="Settings_Models_CompareModels_Desc" xml:space="preserve"><value>Two models side by side on the same prompt</value></data>
+  <data name="Settings_Models_ModelWebPage" xml:space="preserve"><value>Model web page</value></data>
+  <data name="Settings_Models_ModelWebPage_Desc" xml:space="preserve"><value>llama.cpp's own page for this PC's model</value></data>
+
+  <!-- Settings > Permissions -->
+  <data name="Settings_Permissions_Section_Tools" xml:space="preserve"><value>Tools</value></data>
+  <data name="Settings_Permissions_Section_Git" xml:space="preserve"><value>Git and GitHub</value></data>
+  <data name="Settings_Permissions_Section_Remembered" xml:space="preserve"><value>Remembered answers</value></data>
+  <data name="Settings_Permissions_Section_FilesCamera" xml:space="preserve"><value>Files and camera</value></data>
+  <data name="Settings_Permissions_AskTools" xml:space="preserve"><value>Ask before tool calls</value></data>
+  <data name="Settings_Permissions_AskTools_Desc" xml:space="preserve"><value>Destructive commands (rm -rf, registry edits, download-and-run) always ask, whatever this says</value></data>
+  <data name="Settings_Permissions_AskTools_Smart" xml:space="preserve"><value>Smart: unless it's read-only or small</value></data>
+  <data name="Settings_Permissions_AskTools_Every" xml:space="preserve"><value>Every tool call</value></data>
+  <data name="Settings_Permissions_AskTools_Destructive" xml:space="preserve"><value>Only destructive commands</value></data>
+  <data name="Settings_Permissions_GitLocal" xml:space="preserve"><value>Local changes</value></data>
+  <data name="Settings_Permissions_GitLocal_Desc" xml:space="preserve"><value>Branch, commit, merge main in</value></data>
+  <data name="Settings_Permissions_GitHub" xml:space="preserve"><value>GitHub writes</value></data>
+  <data name="Settings_Permissions_GitHub_Desc" xml:space="preserve"><value>Push a branch, open PRs, issues and comments</value></data>
+  <data name="Settings_Permissions_GitDanger" xml:space="preserve"><value>Merging and force-pushing</value></data>
+  <data name="Settings_Permissions_GitDanger_Desc" xml:space="preserve"><value>Merge a PR, push to main, force-push, delete branches, rewrite history</value></data>
+  <data name="Settings_Permissions_GitOpt_Ask" xml:space="preserve"><value>Ask every time</value></data>
+  <data name="Settings_Permissions_GitOpt_Once" xml:space="preserve"><value>Ask once, then allow</value></data>
+  <data name="Settings_Permissions_GitOpt_Off" xml:space="preserve"><value>Without asking</value></data>
+  <data name="Settings_Permissions_KeepFolio" xml:space="preserve"><value>Keep Folio up to date</value></data>
+  <data name="Settings_Permissions_KeepFolio_Desc" xml:space="preserve"><value>A PR when Folio's main moves on, merged once every check passes</value></data>
+  <data name="Settings_Permissions_CheckNow" xml:space="preserve"><value>Check now</value></data>
+  <data name="Settings_Permissions_CheckFolioAccessible" xml:space="preserve"><value>Check Folio now</value></data>
+  <data name="Settings_Permissions_AlwaysNever" xml:space="preserve"><value>Always and never</value></data>
+  <data name="Settings_Permissions_AlwaysNever_Desc" xml:space="preserve"><value>Answers you told her to remember. Forget one and she asks again</value></data>
+  <data name="Settings_Permissions_CameraSnapshots" xml:space="preserve"><value>Camera snapshots</value></data>
+  <data name="Settings_Permissions_CameraSnapshots_Desc" xml:space="preserve"><value>She can take a photo when you ask her to look at something</value></data>
+  <data name="Settings_Permissions_SnapshotFolder" xml:space="preserve"><value>Snapshot folder</value></data>
+  <data name="Settings_Permissions_SnapshotFolder_Desc" xml:space="preserve"><value>Where photos you ask her to keep are saved</value></data>
+
+  <!-- Settings > Privacy -->
+  <data name="Settings_Privacy_Section_YourData" xml:space="preserve"><value>Your data</value></data>
+  <data name="Settings_Privacy_Section_Delete" xml:space="preserve"><value>Delete</value></data>
+  <data name="Settings_Privacy_LocalOnly" xml:space="preserve"><value>Local-only mode</value></data>
+  <data name="Settings_Privacy_LocalOnly_Desc" xml:space="preserve"><value>Nothing leaves this PC and your local network. Applies next time Mana starts</value></data>
+  <data name="Settings_Privacy_KeepVoiceClips" xml:space="preserve"><value>Keep voice clips</value></data>
+  <data name="Settings_Privacy_KeepVoiceClips_Desc" xml:space="preserve"><value>Saves what you say, to train her hearing later</value></data>
+  <data name="Settings_Privacy_YourVoiceClips" xml:space="preserve"><value>Your voice clips</value></data>
+  <data name="Settings_Privacy_YourVoiceClips_Desc" xml:space="preserve"><value>Kept on this PC only, never uploaded</value></data>
+  <data name="Settings_Privacy_ClipsSummaryFormat" xml:space="preserve"><value>{0} clips, {1} min</value></data>
+  <data name="Settings_Privacy_RecordLines" xml:space="preserve"><value>Record lines…</value></data>
+  <data name="Settings_Privacy_DeleteEllipsis" xml:space="preserve"><value>Delete…</value></data>
+  <data name="Settings_Privacy_ExportEverything" xml:space="preserve"><value>Export everything</value></data>
+  <data name="Settings_Privacy_ExportEverything_Desc" xml:space="preserve"><value>Chats, memory facts, voice samples, artifacts and settings in one ZIP, keys left out</value></data>
+  <data name="Settings_Privacy_ExportButton" xml:space="preserve"><value>Export…</value></data>
+  <data name="Settings_Privacy_ExportDialogTitle" xml:space="preserve"><value>Export all Mana data</value></data>
+  <data name="Settings_Privacy_Exporting" xml:space="preserve"><value>Exporting…</value></data>
+  <data name="Settings_Privacy_ExportSavedFormat" xml:space="preserve"><value>Saved ({0} KB)</value></data>
+  <data name="Settings_Privacy_ExportFailedFormat" xml:space="preserve"><value>Couldn't export: {0}</value></data>
+  <data name="Settings_Privacy_Cat_Voice" xml:space="preserve"><value>Voice data</value></data>
+  <data name="Settings_Privacy_Cat_Voice_Desc" xml:space="preserve"><value>Voice samples, your voiceprint and training clips</value></data>
+  <data name="Settings_Privacy_Cat_Chats" xml:space="preserve"><value>Chat history</value></data>
+  <data name="Settings_Privacy_Cat_Chats_Desc" xml:space="preserve"><value>Every conversation and transcript</value></data>
+  <data name="Settings_Privacy_Cat_Memory" xml:space="preserve"><value>Memory facts</value></data>
+  <data name="Settings_Privacy_Cat_Memory_Desc" xml:space="preserve"><value>What she has learned about you, and her moods</value></data>
+  <data name="Settings_Privacy_Cat_Vault" xml:space="preserve"><value>Vault sync</value></data>
+  <data name="Settings_Privacy_Cat_Vault_Desc" xml:space="preserve"><value>What she remembers of syncing with Obsidian; your notes stay</value></data>
+  <data name="Settings_Privacy_Cat_Cache" xml:space="preserve"><value>Caches and logs</value></data>
+  <data name="Settings_Privacy_Cat_Cache_Desc" xml:space="preserve"><value>Tool logs, debug files and upload caches</value></data>
+  <data name="Settings_Privacy_Cat_Everything" xml:space="preserve"><value>Everything</value></data>
+  <data name="Settings_Privacy_Cat_Everything_Desc" xml:space="preserve"><value>Back to a first-run Mana: chats, memory, voice, caches and logs. This can't be undone</value></data>
+  <data name="Settings_Privacy_DeleteEverything" xml:space="preserve"><value>Delete everything</value></data>
+  <data name="Settings_Privacy_DeleteEverythingEllipsis" xml:space="preserve"><value>Delete everything…</value></data>
+  <data name="Settings_Privacy_DeleteCategoryAccessibleFormat" xml:space="preserve"><value>Delete {0}</value></data>
+
+  <!-- Settings > Connections -->
+  <data name="Settings_Connections_Section_CalendarEmail" xml:space="preserve"><value>Calendar and email</value></data>
+  <data name="Settings_Connections_Section_DevicesAccounts" xml:space="preserve"><value>Devices and accounts</value></data>
+  <data name="Settings_Connections_Section_Plugins" xml:space="preserve"><value>Plugins</value></data>
+  <data name="Settings_Connections_Section_Mcp" xml:space="preserve"><value>MCP servers</value></data>
+  <data name="Settings_Connections_Email" xml:space="preserve"><value>Email</value></data>
+  <data name="Settings_Connections_Email_Desc" xml:space="preserve"><value>Her mail, read only when you ask</value></data>
+  <data name="Settings_Connections_Calendar" xml:space="preserve"><value>Calendar</value></data>
+  <data name="Settings_Connections_Calendar_Desc" xml:space="preserve"><value>Read when you ask; an event is added only after you approve it. An iCal feed is read only: leave its username blank</value></data>
+  <data name="Settings_Connections_SetupSteps" xml:space="preserve"><value>Setup steps</value></data>
+  <data name="Settings_Connections_SetupSteps_Desc" xml:space="preserve"><value>How to get an app password or a calendar address, per provider</value></data>
+  <data name="Settings_Connections_Phones" xml:space="preserve"><value>Phones</value></data>
+  <data name="Settings_Connections_Phones_Desc" xml:space="preserve"><value>The Mana app on your phone. Pair one with a code; pick one to give it a new token or revoke it</value></data>
+  <data name="Settings_Connections_PairPhone" xml:space="preserve"><value>Pair a phone…</value></data>
+  <data name="Settings_Connections_Accounts" xml:space="preserve"><value>Accounts</value></data>
+  <data name="Settings_Connections_Accounts_Desc" xml:space="preserve"><value>API keys for other people and apps that reach her</value></data>
+  <data name="Settings_Connections_CreateEllipsis" xml:space="preserve"><value>Create…</value></data>
+  <data name="Settings_Connections_PluginsAddons" xml:space="preserve"><value>Plugins and add-ons</value></data>
+  <data name="Settings_Connections_PluginsAddons_Desc" xml:space="preserve"><value>What she can do beyond chat. Add-ons are ones you installed, and ask before they first run</value></data>
+  <data name="Settings_Connections_SearchPlugins" xml:space="preserve"><value>Search plugins</value></data>
+  <data name="Settings_Connections_InstallEllipsis" xml:space="preserve"><value>Install…</value></data>
+  <data name="Settings_Connections_HowToAdd" xml:space="preserve"><value>How to add one</value></data>
+  <data name="Settings_Connections_NoPlugins" xml:space="preserve"><value>No plugins</value></data>
+  <data name="Settings_Connections_AddonTag" xml:space="preserve"><value>Add-on</value></data>
+  <data name="Settings_Connections_TurnOn" xml:space="preserve"><value>Turn on</value></data>
+  <data name="Settings_Connections_TurnOff" xml:space="preserve"><value>Turn off</value></data>
+  <data name="Settings_Connections_McpServers" xml:space="preserve"><value>Servers</value></data>
+  <data name="Settings_Connections_McpServers_Desc" xml:space="preserve"><value>Other tools she can use. A new one waits for your OK first</value></data>
+  <data name="Settings_Connections_RegisterEllipsis" xml:space="preserve"><value>Register…</value></data>
+  <data name="Settings_Connections_SaveAndTest" xml:space="preserve"><value>Save and test</value></data>
+
+  <!-- Settings > Advanced -->
+  <data name="Settings_Advanced_Warning" xml:space="preserve"><value>For troubleshooting and working on Mana herself. A wrong change here can stop her working.</value></data>
+  <data name="Settings_Advanced_Section_Backend" xml:space="preserve"><value>Backend</value></data>
+  <data name="Settings_Advanced_Section_Hooks" xml:space="preserve"><value>Hooks</value></data>
+  <data name="Settings_Advanced_Section_Logs" xml:space="preserve"><value>Logs</value></data>
+  <data name="Settings_Advanced_Section_Timings" xml:space="preserve"><value>Timings</value></data>
+  <data name="Settings_Advanced_Section_Developer" xml:space="preserve"><value>Developer</value></data>
+  <data name="Settings_Advanced_BackendAddress" xml:space="preserve"><value>Backend address</value></data>
+  <data name="Settings_Advanced_BackendAddress_Desc" xml:space="preserve"><value>Where this launcher finds her backend</value></data>
+  <data name="Settings_Advanced_AdminToken" xml:space="preserve"><value>Admin token</value></data>
+  <data name="Settings_Advanced_AdminToken_Desc" xml:space="preserve"><value>Only needed when her backend runs on another PC: the ADMIN_TOKEN in node-bot/.env</value></data>
+  <data name="Settings_Advanced_AdminToken_Placeholder" xml:space="preserve"><value>Not needed on this PC</value></data>
+  <data name="Settings_Advanced_Rules" xml:space="preserve"><value>Rules</value></data>
+  <data name="Settings_Advanced_Rules_Desc" xml:space="preserve"><value>Run before or after one of her tools. Pick one to switch it or delete it</value></data>
+  <data name="Settings_Advanced_AddEllipsis" xml:space="preserve"><value>Add…</value></data>
+  <data name="Settings_Advanced_BackendLog" xml:space="preserve"><value>Backend log</value></data>
+  <data name="Settings_Advanced_BackendLog_Desc" xml:space="preserve"><value>Her backend's own output, newest at the bottom</value></data>
+  <data name="Settings_Advanced_Timings" xml:space="preserve"><value>How long things take</value></data>
+  <data name="Settings_Advanced_Timings_Desc" xml:space="preserve"><value>Her uptime and memory, and each operation's timings</value></data>
+  <data name="Settings_Advanced_ProjectFolder" xml:space="preserve"><value>Project folder</value></data>
+  <data name="Settings_Advanced_ProjectFolder_Desc" xml:space="preserve"><value>Mana's own code</value></data>
+  <data name="Settings_Advanced_RevertPr" xml:space="preserve"><value>Revert a merged PR</value></data>
+  <data name="Settings_Advanced_RevertPr_Desc" xml:space="preserve"><value>Undo a change that has already merged into her code</value></data>
+  <data name="Settings_Advanced_RevertButton" xml:space="preserve"><value>Revert…</value></data>
+
+  <!-- Dialogs -->
+  <data name="Dialog_CreateAccount_Title" xml:space="preserve"><value>Create Account</value></data>
+  <data name="Dialog_CreateAccount_Email" xml:space="preserve"><value>Email</value></data>
+  <data name="Dialog_CreateAccount_Role" xml:space="preserve"><value>Role</value></data>
+  <data name="Dialog_CreateAccount_EmailRequired" xml:space="preserve"><value>Email is required.</value></data>
+
+  <data name="Dialog_InstallPlugin_Title" xml:space="preserve"><value>Install Plugin</value></data>
+  <data name="Dialog_InstallPlugin_Source" xml:space="preserve"><value>Source</value></data>
+  <data name="Dialog_InstallPlugin_SourceAccessible" xml:space="preserve"><value>Plugin source type</value></data>
+  <data name="Dialog_InstallPlugin_UrlOrPath" xml:space="preserve"><value>URL or Path</value></data>
+  <data name="Dialog_InstallPlugin_UrlOrPathAccessible" xml:space="preserve"><value>Plugin URL or local path</value></data>
+  <data name="Dialog_InstallPlugin_Browse" xml:space="preserve"><value>Browse</value></data>
+  <data name="Dialog_InstallPlugin_FolderButton" xml:space="preserve"><value>Folder…</value></data>
+  <data name="Dialog_InstallPlugin_FolderAccessible" xml:space="preserve"><value>Browse local plugin folder</value></data>
+  <data name="Dialog_InstallPlugin_ZipButton" xml:space="preserve"><value>.zip…</value></data>
+  <data name="Dialog_InstallPlugin_ZipAccessible" xml:space="preserve"><value>Browse plugin zip or manifest</value></data>
+  <data name="Dialog_InstallPlugin_SourceGitHub" xml:space="preserve"><value>GitHub URL</value></data>
+  <data name="Dialog_InstallPlugin_SourceLocal" xml:space="preserve"><value>Local folder or .zip</value></data>
+  <data name="Dialog_InstallPlugin_LocalPlaceholder" xml:space="preserve"><value>C:\Users\you\my-plugin or .zip</value></data>
+  <data name="Dialog_InstallPlugin_GitHubPlaceholder" xml:space="preserve"><value>https://github.com/owner/plugin-repo</value></data>
+  <data name="Dialog_InstallPlugin_FolderDesc" xml:space="preserve"><value>Select a local plugin folder containing manifest.json</value></data>
+  <data name="Dialog_InstallPlugin_ZipTitle" xml:space="preserve"><value>Select a plugin .zip archive or manifest.json</value></data>
+  <data name="Dialog_InstallPlugin_ZipFilter" xml:space="preserve"><value>Plugin archives or manifests (*.zip;manifest.json)|*.zip;manifest.json|All files (*.*)|*.*</value></data>
+  <data name="Dialog_InstallPlugin_ErrInvalidSource" xml:space="preserve"><value>Choose either GitHub URL or Local folder or .zip.</value></data>
+  <data name="Dialog_InstallPlugin_ErrMissingGitHub" xml:space="preserve"><value>Enter a GitHub plugin URL.</value></data>
+  <data name="Dialog_InstallPlugin_ErrMissingLocal" xml:space="preserve"><value>Enter or browse to a local plugin folder, .zip archive, or manifest.json.</value></data>
+  <data name="Dialog_InstallPlugin_ErrHttps" xml:space="preserve"><value>GitHub plugin URLs must use https:// (for example, https://github.com/owner/repo).</value></data>
+
+  <data name="Dialog_ExportChat_Title" xml:space="preserve"><value>Export Chat</value></data>
+  <data name="Dialog_ExportChat_Format" xml:space="preserve"><value>Format:</value></data>
+  <data name="Dialog_ExportChat_FormatAccessible" xml:space="preserve"><value>Export format</value></data>
+  <data name="Dialog_ExportChat_Markdown" xml:space="preserve"><value>Markdown (.md)</value></data>
+  <data name="Dialog_ExportChat_Html" xml:space="preserve"><value>HTML page (.html)</value></data>
+  <data name="Dialog_ExportChat_Jsonl" xml:space="preserve"><value>JSON Lines (.jsonl)</value></data>
+  <data name="Dialog_ExportChat_IncludeTools" xml:space="preserve"><value>Include tool calls</value></data>
+  <data name="Dialog_ExportChat_IncludeThoughts" xml:space="preserve"><value>Include reasoning / thought process</value></data>
+  <data name="Dialog_ExportChat_ExportButton" xml:space="preserve"><value>Export...</value></data>
+
+  <data name="Dialog_McpServer_Title" xml:space="preserve"><value>Register MCP Server</value></data>
+  <data name="Dialog_McpServer_Name" xml:space="preserve"><value>Name</value></data>
+  <data name="Dialog_McpServer_Transport" xml:space="preserve"><value>Transport</value></data>
+  <data name="Dialog_McpServer_Command" xml:space="preserve"><value>Command</value></data>
+  <data name="Dialog_McpServer_Args" xml:space="preserve"><value>Args, comma-separated</value></data>
+  <data name="Dialog_McpServer_EnvAllowlistAccessible" xml:space="preserve"><value>Env vars to pass through</value></data>
+  <data name="Dialog_McpServer_EnvAllowlist" xml:space="preserve"><value>Env vars to pass through (optional)</value></data>
+  <data name="Dialog_McpServer_Url" xml:space="preserve"><value>URL</value></data>
+  <data name="Dialog_McpServer_AllowedTools" xml:space="preserve"><value>Allowed tools, comma-separated</value></data>
+  <data name="Dialog_McpServer_ErrName" xml:space="preserve"><value>Name is required.</value></data>
+  <data name="Dialog_McpServer_ErrCommand" xml:space="preserve"><value>Command is required for a stdio server.</value></data>
+  <data name="Dialog_McpServer_ErrUrl" xml:space="preserve"><value>URL is required for an http server.</value></data>
+  <data name="Dialog_McpServer_ErrAllowedTools" xml:space="preserve"><value>At least one allowed tool is required.</value></data>
+
+  <data name="Dialog_Wizard_Title" xml:space="preserve"><value>Mana Setup Wizard</value></data>
+  <data name="Dialog_Wizard_Heading" xml:space="preserve"><value>Welcome to Mana — Setup Checklist</value></data>
+  <data name="Dialog_Wizard_Subtitle" xml:space="preserve"><value>Everything below stays local on your PC. You can also drag and drop a Live2D avatar .zip or Cubism SDK .zip/.dll anywhere onto this window.</value></data>
+  <data name="Dialog_Wizard_Dismiss" xml:space="preserve"><value>Don't show automatically on startup</value></data>
+  <data name="Dialog_Wizard_Finish" xml:space="preserve"><value>Finish</value></data>
+  <data name="Dialog_Wizard_Recheck" xml:space="preserve"><value>Recheck</value></data>
+  <data name="Dialog_Wizard_Card1" xml:space="preserve"><value>1. Local AI &amp; Voice</value></data>
+  <data name="Dialog_Wizard_ScanGguf" xml:space="preserve"><value>Scan PC for GGUF Models</value></data>
+  <data name="Dialog_Wizard_ChooseGguf" xml:space="preserve"><value>Choose GGUF File...</value></data>
+  <data name="Dialog_Wizard_OpenModelsFolder" xml:space="preserve"><value>Open Models Folder</value></data>
+  <data name="Dialog_Wizard_LlmChecking" xml:space="preserve"><value>Local LLM: Checking...</value></data>
+  <data name="Dialog_Wizard_VoiceChecking" xml:space="preserve"><value>Voice (Whisper / TTS): Checking...</value></data>
+  <data name="Dialog_Wizard_Card2" xml:space="preserve"><value>2. Live2D Runtime (Cubism Core Native)</value></data>
+  <data name="Dialog_Wizard_OpenLive2d" xml:space="preserve"><value>Open Live2D SDK Page</value></data>
+  <data name="Dialog_Wizard_ImportCubism" xml:space="preserve"><value>Import Cubism SDK ZIP / DLL...</value></data>
+  <data name="Dialog_Wizard_CubismNote" xml:space="preserve"><value>Live2D Cubism Core is proprietary (downloaded after accepting Live2D's terms). Without it, Mana uses her PNG avatar fallback.</value></data>
+  <data name="Dialog_Wizard_Card3" xml:space="preserve"><value>3. Desktop Avatar (Guided DeepSeek-chan Import)</value></data>
+  <data name="Dialog_Wizard_OpenCreator" xml:space="preserve"><value>Open Creator Page (神宫凉子)</value></data>
+  <data name="Dialog_Wizard_ImportAvatar" xml:space="preserve"><value>Import Live2D Avatar ZIP...</value></data>
+  <data name="Dialog_Wizard_AvatarAttribution" xml:space="preserve"><value>DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download the free ZIP from the creator's official page, then import it below.</value></data>
+  <data name="Dialog_Wizard_LlmReadyFormat" xml:space="preserve"><value>Local LLM: Ready ({0})</value></data>
+  <data name="Dialog_Wizard_AiBrainReadyFormat" xml:space="preserve"><value>AI Brain: Ready ({0})</value></data>
+  <data name="Dialog_Wizard_LlmNoGgufFormat" xml:space="preserve"><value>Local LLM: No GGUF configured yet (recommended tier: {0})</value></data>
+  <data name="Dialog_Wizard_LlmOffline" xml:space="preserve"><value>Local LLM: Backend offline — start Mana backend or click Recheck</value></data>
+  <data name="Dialog_Wizard_VoiceStatusFormat" xml:space="preserve"><value>Voice: Whisper = {0}, TTS = {1}</value></data>
+  <data name="Dialog_Wizard_VoiceUnavailable" xml:space="preserve"><value>Voice: Unavailable until backend answers</value></data>
+  <data name="Dialog_Wizard_CubismReady" xml:space="preserve"><value>Cubism Core Native: Installed and ready</value></data>
+  <data name="Dialog_Wizard_CubismMissing" xml:space="preserve"><value>Cubism Core Native: Not installed yet (using PNG fallback)</value></data>
+  <data name="Dialog_Wizard_AvatarFoundFormat" xml:space="preserve"><value>Live2D Model: Found ({0} / {1})</value></data>
+  <data name="Dialog_Wizard_AvatarNone" xml:space="preserve"><value>Live2D Model: None imported yet (using built-in PNG avatar fallback)</value></data>
+  <data name="Dialog_Wizard_ScanningGguf" xml:space="preserve"><value>Scanning PC for .gguf model files...</value></data>
+  <data name="Dialog_Wizard_NoGgufFound" xml:space="preserve"><value>No .gguf files found automatically. Use 'Choose GGUF File...' or drop one into the Models folder.</value></data>
+  <data name="Dialog_Wizard_SelectedModelFormat" xml:space="preserve"><value>Selected model: {0}</value></data>
+  <data name="Dialog_Wizard_ScanFailedFormat" xml:space="preserve"><value>Model scan failed: {0}</value></data>
+  <data name="Dialog_Wizard_SelectGgufTitle" xml:space="preserve"><value>Select a local GGUF model</value></data>
+  <data name="Dialog_Wizard_ModelSetFormat" xml:space="preserve"><value>Model set to {0}.</value></data>
+  <data name="Dialog_Wizard_CouldNotSetModelFormat" xml:space="preserve"><value>Could not set model path: {0}</value></data>
+  <data name="Dialog_Wizard_SelectCubismTitle" xml:space="preserve"><value>Select Live2D Cubism SDK ZIP or Live2DCubismCore.dll</value></data>
+  <data name="Dialog_Wizard_SelectAvatarTitle" xml:space="preserve"><value>Select a Live2D Avatar ZIP (e.g. DeepSeek-chan)</value></data>
+  <data name="Dialog_Wizard_ImportedCubismFormat" xml:space="preserve"><value>Imported Live2DCubismCore.dll to {0}</value></data>
+  <data name="Dialog_Wizard_CubismFailedFormat" xml:space="preserve"><value>Cubism import failed: {0}</value></data>
+  <data name="Dialog_Wizard_AvatarFailedFormat" xml:space="preserve"><value>Avatar import failed: {0}</value></data>
+  <data name="Dialog_Wizard_ImportedAvatarPresetFormat" xml:space="preserve"><value>Imported '{0}' with Mana expressions preset!</value></data>
+  <data name="Dialog_Wizard_ImportedAvatarFormat" xml:space="preserve"><value>Imported Live2D avatar '{0}'.</value></data>
+
+  <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana Doctor</value></data>
+  <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="Dialog_Doctor_ColCheck" xml:space="preserve"><value>Check</value></data>
+  <data name="Dialog_Doctor_ColMessage" xml:space="preserve"><value>Message</value></data>
+  <data name="Dialog_Doctor_HealthChecksAccessible" xml:space="preserve"><value>Health checks</value></data>
+  <data name="Dialog_Doctor_StatusAccessible" xml:space="preserve"><value>Doctor status</value></data>
+  <data name="Dialog_Doctor_SummaryAccessible" xml:space="preserve"><value>Doctor summary</value></data>
+  <data name="Dialog_Doctor_Unavailable" xml:space="preserve"><value>Doctor: unavailable</value></data>
+  <data name="Dialog_Doctor_BackendUnreachableFormat" xml:space="preserve"><value>Could not reach the backend: {0}</value></data>
+  <data name="Dialog_Doctor_Ready" xml:space="preserve"><value>Doctor: ready</value></data>
+  <data name="Dialog_Doctor_Attention" xml:space="preserve"><value>Doctor: attention needed</value></data>
+  <data name="Dialog_Doctor_SummaryFormat" xml:space="preserve"><value>{0} pass, {1} warn, {2} fail</value></data>
+  <data name="Dialog_Doctor_CheckFallback" xml:space="preserve"><value>Check</value></data>
+
+  <data name="Dialog_QuickEntry_Title" xml:space="preserve"><value>Quick Entry</value></data>
+  <data name="Dialog_QuickEntry_Placeholder" xml:space="preserve"><value>Ask Mana...</value></data>
+  <data name="Dialog_QuickEntry_Accessible" xml:space="preserve"><value>Ask Mana</value></data>
+
+  <data name="Dialog_Project_NewTitle" xml:space="preserve"><value>New project</value></data>
+  <data name="Dialog_Project_EditTitle" xml:space="preserve"><value>Edit project</value></data>
+  <data name="Dialog_Project_Name" xml:space="preserve"><value>Name</value></data>
+  <data name="Dialog_Project_NameAccessible" xml:space="preserve"><value>Project name</value></data>
+  <data name="Dialog_Project_Instructions" xml:space="preserve"><value>Standing instructions</value></data>
+  <data name="Dialog_Project_References" xml:space="preserve"><value>Live references</value></data>
+  <data name="Dialog_Project_LinkFiles" xml:space="preserve"><value>Link files...</value></data>
+  <data name="Dialog_Project_LinkFolder" xml:space="preserve"><value>Link folder...</value></data>
+  <data name="Dialog_Project_RemoveLink" xml:space="preserve"><value>Remove link</value></data>
+  <data name="Dialog_Project_ErrorTitle" xml:space="preserve"><value>Projects</value></data>
+  <data name="Dialog_Project_NameRequired" xml:space="preserve"><value>Project name is required.</value></data>
+  <data name="Dialog_Project_LinkFilesTitle" xml:space="preserve"><value>Link live project files</value></data>
+  <data name="Dialog_Project_LinkFolderDesc" xml:space="preserve"><value>Link a live project folder</value></data>
+
+  <data name="Dialog_Preset_Name" xml:space="preserve"><value>Name</value></data>
+  <data name="Dialog_Preset_Instructions" xml:space="preserve"><value>Instructions</value></data>
+  <data name="Dialog_Preset_Required" xml:space="preserve"><value>Name and instructions are both required.</value></data>
+
+  <data name="Dialog_HookRule_Title" xml:space="preserve"><value>Add Hook Rule</value></data>
+  <data name="Dialog_HookRule_Phase" xml:space="preserve"><value>Phase</value></data>
+  <data name="Dialog_HookRule_Action" xml:space="preserve"><value>Action</value></data>
+  <data name="Dialog_HookRule_ToolName" xml:space="preserve"><value>Tool name</value></data>
+  <data name="Dialog_HookRule_PathContains" xml:space="preserve"><value>Path contains</value></data>
+  <data name="Dialog_HookRule_PathContainsOpt" xml:space="preserve"><value>Path contains (optional)</value></data>
+  <data name="Dialog_HookRule_Command" xml:space="preserve"><value>Command</value></data>
+  <data name="Dialog_HookRule_CommandOpt" xml:space="preserve"><value>Command (optional)</value></data>
+  <data name="Dialog_HookRule_Args" xml:space="preserve"><value>Args, comma-separated</value></data>
+  <data name="Dialog_HookRule_ArgsOpt" xml:space="preserve"><value>Args, comma-separated (optional)</value></data>
+  <data name="Dialog_HookRule_Reason" xml:space="preserve"><value>Reason</value></data>
+  <data name="Dialog_HookRule_ReasonOpt" xml:space="preserve"><value>Reason (optional)</value></data>
+  <data name="Dialog_HookRule_ToolRequired" xml:space="preserve"><value>Tool name is required.</value></data>
+
+  <data name="Dialog_SkillEditor_Name" xml:space="preserve"><value>Name</value></data>
+  <data name="Dialog_SkillEditor_Description" xml:space="preserve"><value>Description</value></data>
+  <data name="Dialog_SkillEditor_Body" xml:space="preserve"><value>Body</value></data>
+  <data name="Dialog_SkillEditor_Category" xml:space="preserve"><value>Category</value></data>
+  <data name="Dialog_SkillEditor_CategoryOpt" xml:space="preserve"><value>Category (optional)</value></data>
+  <data name="Dialog_SkillEditor_Required" xml:space="preserve"><value>Name, description, and body are all required.</value></data>
+
+  <!-- Additional SettingsPanel strings -->
+  <data name="Settings_CouldNotSwitchFormat" xml:space="preserve"><value>Couldn't switch it: {0}</value></data>
+  <data name="Settings_CouldNotSaveFormat" xml:space="preserve"><value>Couldn't save: {0}</value></data>
+  <data name="Settings_CouldNotSaveItFormat" xml:space="preserve"><value>Couldn't save it: {0}</value></data>
+  <data name="Settings_EnvironmentWins" xml:space="preserve"><value>Set in Mana's environment, which wins</value></data>
+  <data name="Settings_Memory_GroupMode_FallbackPartner" xml:space="preserve"><value>her partner</value></data>
+  <data name="Settings_Memory_Vault_Off" xml:space="preserve"><value>Obsidian sync is off</value></data>
+  <data name="Settings_Memory_Vault_SyncFailed" xml:space="preserve"><value>Obsidian · sync failed</value></data>
+  <data name="Settings_Memory_Vault_SyncFailedDetailFormat" xml:space="preserve"><value>Obsidian · sync failed: {0}</value></data>
+  <data name="Settings_Memory_Vault_CheckFailed" xml:space="preserve"><value>Obsidian · couldn't check the sync</value></data>
+  <data name="Settings_Memory_Vault_SyncedFormat" xml:space="preserve"><value>Obsidian · synced {0}</value></data>
+  <data name="Settings_Memory_Vault_NotSyncedYet" xml:space="preserve"><value>Obsidian · not synced yet</value></data>
+  <data name="Settings_Memory_Vault_OpenErrFormat" xml:space="preserve"><value>Couldn't open Obsidian: {0}</value></data>
+  <data name="Settings_Memory_Action_PauseReminder" xml:space="preserve"><value>Pause reminder</value></data>
+  <data name="Settings_Memory_Action_ResumeReminder" xml:space="preserve"><value>Resume reminder</value></data>
+  <data name="Settings_Memory_CouldNotMoveFormat" xml:space="preserve"><value>Couldn't move "{0}": {1}</value></data>
+  <data name="Settings_Memory_CouldNotRestoreFormat" xml:space="preserve"><value>Couldn't restore "{0}": {1}</value></data>
+  <data name="Settings_Memory_PausedSuffix" xml:space="preserve"><value> (paused)</value></data>
+  <data name="Settings_Permissions_ForgetAction" xml:space="preserve"><value>Forget: ask again next time</value></data>
+  <data name="Settings_Permissions_Checking" xml:space="preserve"><value>Checking…</value></data>
+  <data name="Settings_Permissions_CouldNotCheckFormat" xml:space="preserve"><value>Couldn't check: {0}</value></data>
+  <data name="Settings_Permissions_SnapshotPlaceholder" xml:space="preserve"><value>Pictures\Mana</value></data>
+  <data name="Settings_Permissions_SnapshotAccessible" xml:space="preserve"><value>Snapshot folder</value></data>
+  <data name="Settings_Permissions_SnapshotBrowseDesc" xml:space="preserve"><value>Where Mana saves snapshots you ask her to keep</value></data>
+  <data name="Settings_Voice_FishKeyPlaceholder" xml:space="preserve"><value>Enter a new key</value></data>
+  <data name="Settings_Voice_FishKeyNone" xml:space="preserve"><value>No key configured</value></data>
+  <data name="Settings_Voice_FishKeySet" xml:space="preserve"><value>Key configured</value></data>
+  <data name="Settings_Voice_FishKeyInvalid" xml:space="preserve"><value>Enter a valid Fish Audio API key</value></data>
+  <data name="Settings_Voice_FishKeySaved" xml:space="preserve"><value>Key saved. Restart Mana to apply.</value></data>
+  <data name="Settings_Voice_FishKeySaveErr" xml:space="preserve"><value>Could not save the key to Mana’s local configuration</value></data>
+  <data name="Settings_Voice_SpeechLogEmpty" xml:space="preserve"><value>No speech log yet. It's only written while speech debugging is on.</value></data>
+  <data name="Settings_Voice_SpeechLogOpenErrFormat" xml:space="preserve"><value>Couldn't open it: {0}</value></data>
+  <data name="Settings_Voice_SpeechWordsAccessible" xml:space="preserve"><value>Speech words</value></data>
+  <data name="Settings_Voice_WordOrName" xml:space="preserve"><value>Word or name</value></data>
+  <data name="Settings_Voice_SheHeard" xml:space="preserve"><value>She heard</value></data>
+  <data name="Settings_Voice_YouSaid" xml:space="preserve"><value>You said</value></data>
+  <data name="Settings_Voice_NoneYet" xml:space="preserve"><value>None yet</value></data>
+  <data name="Settings_Voice_RecentScoresFormat" xml:space="preserve"><value>Recent: {0}</value></data>
+  <data name="Settings_Voice_VoiceprintNotTaught" xml:space="preserve"><value>Not taught yet, so "Only your voice can" does nothing</value></data>
+  <data name="Settings_Voice_VoiceprintSaved" xml:space="preserve"><value>Saved on this PC</value></data>
+  <data name="Settings_Voice_VoiceprintDeleted" xml:space="preserve"><value>Deleted</value></data>
+  <data name="Settings_Voice_VoiceprintModelMissing" xml:space="preserve"><value>The speaker model isn't installed</value></data>
+  <data name="Settings_CheckIns_BriefingTimeAccessible" xml:space="preserve"><value>Briefing time</value></data>
+  <data name="Settings_CheckIns_CommaSeparated" xml:space="preserve"><value>Comma-separated</value></data>
+  <data name="Settings_CheckIns_Sec_Reminders" xml:space="preserve"><value>Reminders</value></data>
+  <data name="Settings_CheckIns_Sec_Reminders_Desc" xml:space="preserve"><value>What's due today</value></data>
+  <data name="Settings_CheckIns_Sec_Memory" xml:space="preserve"><value>What's coming up</value></data>
+  <data name="Settings_CheckIns_Sec_Memory_Desc" xml:space="preserve"><value>Things she remembers are coming up</value></data>
+  <data name="Settings_CheckIns_Sec_News" xml:space="preserve"><value>News</value></data>
+  <data name="Settings_CheckIns_Sec_News_Desc" xml:space="preserve"><value>On your news topics, below</value></data>
+  <data name="Settings_CheckIns_Sec_Games" xml:space="preserve"><value>Game news</value></data>
+  <data name="Settings_CheckIns_Sec_Games_Desc" xml:space="preserve"><value>Patches and maintenance for your games, below</value></data>
+  <data name="Settings_CheckIns_Sec_Calendar" xml:space="preserve"><value>Calendar and mail</value></data>
+  <data name="Settings_CheckIns_Sec_Calendar_Desc" xml:space="preserve"><value>Once they're connected</value></data>
+  <data name="Settings_Connections_Field_Server" xml:space="preserve"><value>Server</value></data>
+  <data name="Settings_Connections_Field_Port" xml:space="preserve"><value>Port</value></data>
+  <data name="Settings_Connections_Field_Username" xml:space="preserve"><value>Username</value></data>
+  <data name="Settings_Connections_Field_AppPassword" xml:space="preserve"><value>App password</value></data>
+  <data name="Settings_Connections_Field_Mailbox" xml:space="preserve"><value>Mailbox</value></data>
+  <data name="Settings_Connections_Field_Address" xml:space="preserve"><value>Address</value></data>
+  <data name="Settings_Connections_Revoke" xml:space="preserve"><value>Revoke</value></data>
+  <data name="Settings_Connections_SavedTesting" xml:space="preserve"><value>Saved. Testing...</value></data>
+  <data name="Settings_Connections_SavedConnected" xml:space="preserve"><value>Saved and connected.</value></data>
+  <data name="Settings_Connections_SavedTestFailedFormat" xml:space="preserve"><value>Saved, but the test failed: {0}</value></data>
+  <data name="Settings_Connections_FailedFormat" xml:space="preserve"><value>Failed: {0}</value></data>
+  <data name="Settings_Connections_NotSetUp" xml:space="preserve"><value>Not set up</value></data>
+  <data name="Settings_Connections_SavedBlankKeeps" xml:space="preserve"><value>saved (blank keeps it)</value></data>
+  <data name="Settings_Connections_IcalPlaceholder" xml:space="preserve"><value>blank for an iCal feed</value></data>
+  <data name="Settings_Connections_Unreadable" xml:space="preserve"><value>Saved on another Windows account: enter them again</value></data>
+  <data name="Settings_Connections_SetUpAccountFormat" xml:space="preserve"><value>Set up: {0} on {1}</value></data>
+  <data name="Settings_Connections_SetUpIcalFormat" xml:space="preserve"><value>Set up: an iCal feed from {0}, read only</value></data>
+  <data name="Settings_Connections_NoMcpServers" xml:space="preserve"><value>No MCP servers yet</value></data>
+  <data name="Settings_Connections_AddonConfirmTitle" xml:space="preserve"><value>Add-on</value></data>
+  <data name="Settings_Connections_AddonConfirmFormat" xml:space="preserve"><value>Turn on {0}? It's an add-on you installed, so it runs its own code with her.</value></data>
+  <data name="Settings_Models_CloudFallbackModel" xml:space="preserve"><value>Cloud fallback's model</value></data>
+  <data name="Settings_Models_ItsModelName" xml:space="preserve"><value>Its model name</value></data>
+  <data name="Settings_Models_EscalationFirstAccessible" xml:space="preserve"><value>Escalation's first tier</value></data>
+  <data name="Settings_Models_EscalationSecondAccessible" xml:space="preserve"><value>Escalation's second tier</value></data>
+  <data name="Settings_Models_ModelToPrice" xml:space="preserve"><value>Model to price</value></data>
+  <data name="Settings_Models_PriceInAccessible" xml:space="preserve"><value>Input price, dollars per million tokens</value></data>
+  <data name="Settings_Models_PriceOutAccessible" xml:space="preserve"><value>Output price, dollars per million tokens</value></data>
+  <data name="Settings_Models_UnitIn" xml:space="preserve"><value>in</value></data>
+  <data name="Settings_Models_UnitOut" xml:space="preserve"><value>out</value></data>
+  <data name="Settings_Models_FoundOnPc" xml:space="preserve"><value>Models found on this PC</value></data>
+  <data name="Settings_Models_FoundOnPc_Desc" xml:space="preserve"><value>Pick one to use it</value></data>
+  <data name="Settings_Models_UseThisOne" xml:space="preserve"><value>Use this one</value></data>
+  <data name="Settings_Models_LoadVramAccessible" xml:space="preserve"><value>Load into VRAM</value></data>
+  <data name="Settings_Models_TypeModelNameFirst" xml:space="preserve"><value>Type the model's name first</value></data>
+  <data name="Settings_Models_TypeModelToUse" xml:space="preserve"><value>Type the model to use</value></data>
+  <data name="Settings_Models_Switched" xml:space="preserve"><value>Switched</value></data>
+  <data name="Settings_Models_SuggestedFormat" xml:space="preserve"><value>Suggested here: {0}</value></data>
+  <data name="Settings_Models_OffLocalOnly" xml:space="preserve"><value>Off in local-only mode</value></data>
+  <data name="Settings_Models_CantReachNow" xml:space="preserve"><value>Can't reach it right now</value></data>
+  <data name="Settings_Models_AddProviderAbove" xml:space="preserve"><value>Add a provider above to use it</value></data>
+  <data name="Settings_Models_PickFirstTier" xml:space="preserve"><value>Pick a first tier to switch it on</value></data>
+  <data name="Settings_Models_FallbackConfirmFormat" xml:space="preserve"><value>When this PC's model can't answer in time, send the chat to {0}? Provider charges may apply.</value></data>
+  <data name="Settings_Models_EscalationConfirmFormat" xml:space="preserve"><value>Let Mana send her failed self-work issues (the issue, what failed, and the code she reads) to {0}? It costs money; spending shows below.</value></data>
+  <data name="Settings_Models_UnpricedFormat" xml:space="preserve"><value>{0} has no price yet, so it shows tokens only</value></data>
+  <data name="Settings_Models_EnterBothPrices" xml:space="preserve"><value>Type both prices in dollars per million tokens, like 0.25</value></data>
+  <data name="Settings_Models_SavedPricesFormat" xml:space="preserve"><value>Saved {0}'s prices</value></data>
+  <data name="Settings_Advanced_UrlErr" xml:space="preserve"><value>The address must start with http:// or https://</value></data>
+  <data name="Settings_Advanced_SavedNextStart" xml:space="preserve"><value>Saved. Applies next time Mana starts</value></data>
+  <data name="Settings_Advanced_NoHooks" xml:space="preserve"><value>No hooks</value></data>
+  <data name="Settings_Advanced_NoLogsCaptured" xml:space="preserve"><value>(no backend log output captured -- the backend may already have been running before Mana started it)</value></data>
+  <data name="Settings_Advanced_HookRunOkSuffix" xml:space="preserve"><value> · last run ok</value></data>
+  <data name="Settings_Advanced_HookRunFailSuffix" xml:space="preserve"><value> · last run failed</value></data>
+  <data name="Settings_Privacy_DeleteConfirmTitleFormat" xml:space="preserve"><value>Delete {0}</value></data>
+  <data name="Settings_Privacy_DeletePromptFormat" xml:space="preserve"><value>Type '{0}' to permanently delete {1}:</value></data>
+  <data name="Settings_Privacy_DeleteEverythingTarget" xml:space="preserve"><value>all of Mana's data and start fresh</value></data>
+  <data name="Settings_Privacy_DeleteMismatch" xml:space="preserve"><value>Not deleted: the words didn't match</value></data>
+  <data name="Settings_Privacy_Deleting" xml:space="preserve"><value>Deleting…</value></data>
+</root>

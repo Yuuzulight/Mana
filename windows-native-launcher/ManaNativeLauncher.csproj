@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <RootNamespace>Mana.NativeLauncher</RootNamespace>
     <OutputType>WinExe</OutputType>
     <!-- #524: versioned (not plain net10.0-windows) so NuGet resolves
          Microsoft.Toolkit.Uwp.Notifications' windows10.0-specific asset,

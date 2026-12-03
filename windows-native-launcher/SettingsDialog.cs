@@ -21,7 +21,7 @@ internal sealed class SettingsDialog : Form
     // last open.
     public SettingsDialog(SettingsPanel panel, string? group = null, string? settingsPath = null)
     {
-        Text = "Settings";
+        ApplyLocalization();
         AutoScaleMode = AutoScaleMode.Dpi;
         MinimumSize = new Size(760, 520);
         var saved = ManaSettingsStore.Load(settingsPath);
@@ -51,7 +51,19 @@ internal sealed class SettingsDialog : Form
         Shown += async (_, _) => await panel.RefreshAllAsync();
         this.settingsPath = settingsPath;
         FormClosing += (_, _) => SaveState();
+        UiLocalization.Changed += ApplyLocalization;
+        Disposed += (_, _) => UiLocalization.Changed -= ApplyLocalization;
         AccessibilityHelpers.ApplyFormAccessibility(this);
+    }
+
+    private void ApplyLocalization()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+        Text = UiLocalization.Get("Settings_WindowTitle");
+        AccessibleName = Text;
     }
 
     private readonly string? settingsPath;

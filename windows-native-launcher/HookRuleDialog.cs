@@ -11,13 +11,13 @@ namespace Mana.NativeLauncher;
 // regardless of phase and letting the server 400 on a bad combination.
 internal sealed class HookRuleDialog : Form
 {
-    private readonly ComboBox phaseBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Phase" };
-    private readonly ComboBox actionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Action" };
-    private readonly TextBox toolNameBox = new() { Width = 220, AccessibleName = "Tool name" };
-    private readonly TextBox pathContainsBox = new() { Width = 220, AccessibleName = "Path contains" };
-    private readonly TextBox commandBox = new() { Width = 220, AccessibleName = "Command" };
-    private readonly TextBox argsBox = new() { Width = 220, AccessibleName = "Args, comma-separated" };
-    private readonly TextBox reasonBox = new() { Width = 220, AccessibleName = "Reason" };
+    private readonly ComboBox phaseBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_Phase") };
+    private readonly ComboBox actionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_Action") };
+    private readonly TextBox toolNameBox = new() { Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_ToolName") };
+    private readonly TextBox pathContainsBox = new() { Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_PathContains") };
+    private readonly TextBox commandBox = new() { Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_Command") };
+    private readonly TextBox argsBox = new() { Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_Args") };
+    private readonly TextBox reasonBox = new() { Width = 220, AccessibleName = UiLocalization.Get("Dialog_HookRule_Reason") };
 
     public string Phase => (string)phaseBox.SelectedItem!;
     public string Action => (string)actionBox.SelectedItem!;
@@ -33,7 +33,7 @@ internal sealed class HookRuleDialog : Form
 
     public HookRuleDialog()
     {
-        Text = "Add Hook Rule";
+        Text = UiLocalization.Get("Dialog_HookRule_Title");
         Width = 440;
         Height = 400;
         StartPosition = FormStartPosition.CenterParent;
@@ -56,15 +56,15 @@ internal sealed class HookRuleDialog : Form
         phaseBox.SelectedIndexChanged += (_, _) => RepopulateActions();
         phaseBox.SelectedIndex = 0;
 
-        var okButton = new Button { Text = "Add", DialogResult = DialogResult.OK };
-        var cancelButton = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var okButton = new Button { Text = UiLocalization.Get("Common_Add"), DialogResult = DialogResult.OK };
+        var cancelButton = new Button { Text = UiLocalization.Get("Common_Cancel"), DialogResult = DialogResult.Cancel };
         DarkTheme.ApplyButton(okButton);
         DarkTheme.ApplyButton(cancelButton);
         okButton.Click += (_, _) =>
         {
             if (string.IsNullOrWhiteSpace(ToolName))
             {
-                MessageBox.Show(this, "Tool name is required.", "Add Hook Rule", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, UiLocalization.Get("Dialog_HookRule_ToolRequired"), UiLocalization.Get("Dialog_HookRule_Title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 DialogResult = DialogResult.None;
             }
         };
@@ -75,13 +75,13 @@ internal sealed class HookRuleDialog : Form
             layout.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = DarkTheme.Text, Anchor = AnchorStyles.Left, Margin = new Padding(3, 8, 3, 3) });
             layout.Controls.Add(control);
         }
-        AddRow("Phase", phaseBox);
-        AddRow("Action", actionBox);
-        AddRow("Tool name", toolNameBox);
-        AddRow("Path contains (optional)", pathContainsBox);
-        AddRow("Command (optional)", commandBox);
-        AddRow("Args, comma-separated (optional)", argsBox);
-        AddRow("Reason (optional)", reasonBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_Phase"), phaseBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_Action"), actionBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_ToolName"), toolNameBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_PathContainsOpt"), pathContainsBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_CommandOpt"), commandBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_ArgsOpt"), argsBox);
+        AddRow(UiLocalization.Get("Dialog_HookRule_ReasonOpt"), reasonBox);
 
         var buttonRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = 40, BackColor = DarkTheme.Background };
         buttonRow.Controls.Add(okButton);

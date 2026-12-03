@@ -1510,9 +1510,9 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
     // The mockups' line under the greeting, by the hour like it.
     internal static string WelcomeAsk(int hour) => hour switch
     {
-        >= 5 and < 12 => "What are we starting with?",
-        >= 12 and < 17 => "What are we working on?",
-        _ => "What are we doing tonight?",
+        >= 5 and < 12 => UiLocalization.Get("Chat_Welcome_AskMorning"),
+        >= 12 and < 17 => UiLocalization.Get("Chat_Welcome_AskAfternoon"),
+        _ => UiLocalization.Get("Chat_Welcome_AskEvening"),
     };
 
     private readonly Panel welcomeAvatar = new() { BackColor = Color.Transparent, Visible = false };
@@ -1549,10 +1549,10 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         name = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
         return hour switch
         {
-            >= 5 and < 12 => name is null ? "Good morning~" : $"Good morning, {name}~",
-            >= 12 and < 17 => name is null ? "Good afternoon~" : $"Good afternoon, {name}~",
-            >= 17 and < 22 => name is null ? "Good evening~" : $"Good evening, {name}~",
-            _ => name is null ? "Hi, night owl~" : $"Hi, {name}~ Up late?",
+            >= 5 and < 12 => name is null ? UiLocalization.Get("Chat_Welcome_Morning") : UiLocalization.Format("Chat_Welcome_MorningNameFormat", name),
+            >= 12 and < 17 => name is null ? UiLocalization.Get("Chat_Welcome_Afternoon") : UiLocalization.Format("Chat_Welcome_AfternoonNameFormat", name),
+            >= 17 and < 22 => name is null ? UiLocalization.Get("Chat_Welcome_Evening") : UiLocalization.Format("Chat_Welcome_EveningNameFormat", name),
+            _ => name is null ? UiLocalization.Get("Chat_Welcome_Night") : UiLocalization.Format("Chat_Welcome_NightNameFormat", name),
         };
     }
 
@@ -1633,7 +1633,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
                 g.TranslateTransform(icon.X, icon.Y);
                 g.ScaleTransform(icon.Width / 16f, icon.Height / 16f);
                 pen.Width = 1.3f * 16f / icon.Width;
-                if (label.StartsWith("What did I miss", StringComparison.Ordinal))
+                if (label.StartsWith("What did I miss", StringComparison.Ordinal) || label == UiLocalization.Get("Chat_Welcome_WhatDidIMiss"))
                 {
                     // An inbox tray.
                     g.DrawLines(pen, new PointF[] { new(2, 9), new(4, 3), new(12, 3), new(14, 9), new(14, 13), new(2, 13), new(2, 9) });
@@ -3014,7 +3014,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         public DateTime? At { get; set; }
         public string? AnswerModel { get; set; }
         public bool CloudFallback { get; set; }
-        public string Speaker => FromUser ? "You" : (Name ?? "Mana") + (AnswerModel is null ? "" : $" · {AnswerModel}{(CloudFallback ? " (fallback)" : "")}");
+        public string Speaker => FromUser ? UiLocalization.Get("Chat_Speaker_You") : (Name ?? UiLocalization.Get("App_Name")) + (AnswerModel is null ? "" : $" · {AnswerModel}{(CloudFallback ? UiLocalization.Get("Chat_Speaker_FallbackSuffix") : "")}");
         public List<MarkdownBlock> Blocks { get; } = new();
         public List<Line> Lines { get; set; } = new();
         public string Text { get; set; } = "";
