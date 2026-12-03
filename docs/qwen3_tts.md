@@ -2,24 +2,25 @@
 
 `TTS_PROVIDER=qwen3tts` gives Mana her voice through
 [Qwen3-TTS-12Hz-0.6B-Base](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-Base).
-It runs via [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts)
-with CUDA graphs and clones her voice from the same reference clip and
+It uses Mana's `fast_tts` CUDA graphs by default and clones her voice from the same reference clip and
 transcript that Fish Speech uses. `tools/qwen3tts_service.py` is a small
 loopback-only HTTP service: node-bot posts each sentence to `POST /synthesize`
 and plays the WAV that comes back. See #891.
 
-## Numbers (RTX 5080, measured 2026-09-30)
+## RTX 5080 benchmark (2026-12-04)
 
-| | Qwen3-TTS 0.6B (`faster_qwen3_tts`) | Qwen3-TTS (`fast_tts` opt-in) | Fish S1-mini (`--compile`) |
-|---|---|---|---:|
-| Start (load + CUDA graphs) | ~12 s | *pending idle-GPU `bench_fast_tts.py` run* | ~58 s |
-| VRAM resident | ~+2.7 GB | *pending idle-GPU `bench_fast_tts.py` run* | +5.1 GB |
-| VRAM peak while speaking | 3.3–3.9 GB | *pending idle-GPU `bench_fast_tts.py` run* | |
-| Host RAM (working set) once ready | ~0.12 GB (~2.5 GB while starting) | *pending idle-GPU `bench_fast_tts.py` run* | |
-| Short sentence | 0.7–0.9 s | *pending idle-GPU `bench_fast_tts.py` run* | |
-| Streaming first audio (not used yet) | 0.2–0.3 s | *pending idle-GPU `bench_fast_tts.py` run* | |
+| Metric | `faster_qwen3_tts` | `fast_tts` (default) |
+|---|---|---|
+| Startup | 27.10 s | 23.46 s |
+| Mean time to first audio | 0.425 s | 0.297 s |
+| Total synthesis time | 5.721 s | 5.524 s |
+| Generated audio | 16.64 s | 16.88 s |
+| Real-time factor | 0.344 | 0.327 |
+| VRAM resident / peak | 4186 / 4586 MiB | 4186 / 4577 MiB |
 
-See [fast_tts.md](fast_tts.md) for the universal `fast_tts` adapter (`QWEN3_TTS_FAST_BACKEND=fast_tts`, default `faster_qwen3_tts` reported in `GET /health`'s `fast_backend`) and the unified `tools/benchmarks/bench_fast_tts.py` harness.
+Both backends streamed the same three prompts with the Mitsuki reference. `fast_tts` reduced mean time to first audio by 30% and real-time factor by 5%. See [the full RTX 5080 comparison](fast_tts.md#rtx-5080-results-2026-12-04-singapore-time).
+
+Set `QWEN3_TTS_FAST_BACKEND=faster_qwen3_tts` to select the previous backend. `GET /health` reports the selected `fast_backend`. [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts)
 
 Host RAM, measured on 2026-09-30 with FFXIV running (#904): the process
 reaches a ~2.5 GB working set while loading. Most of that is CUDA/cuDNN DLL
@@ -125,8 +126,8 @@ To run the service by hand, set the same variables in your shell and run
 
 Qwen3-TTS stays loaded and keeps speaking while a watched game runs. There's no
 switch to Kokoro and no stop/restart, unlike Fish, which hands over to Kokoro
-and parks its weights in RAM. With ~2.7 GB of VRAM it fits next to FFXIV and
-the 4B gaming chat model on a 16 GB card.
+and parks its weights in RAM. The idle RTX 5080 benchmark measured 4186 MiB
+of resident PyTorch allocations with the default `fast_tts` backend.
 
 ## Known break: the RoPE shim
 

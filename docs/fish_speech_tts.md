@@ -58,14 +58,20 @@ Important notes
   after warmup is now closer to a second than minutes.
   - **Universal `fast_tts` opt-in (`FISH_TTS_FAST_BACKEND=fast_tts`)**: skips
     `--compile` and wraps `decode_one_token_ar` via `tools/fast_tts/fish.py`
-    (`StaticStepGraph`, see [fast_tts.md](fast_tts.md)). `--compile` remains
-    the default (`auto`/`compile`); head-to-head RTX 5080 metrics are:
+    (`StaticStepGraph`, see [fast_tts.md](fast_tts.md)). `compile` remains
+    the default because it delivers first audio sooner and has a lower real-time factor after warm-up.
 
-  | Metric (RTX 5080) | Fish S1-mini (`--compile`, measured) | Fish S1-mini (`fast_tts` opt-in) |
+  | Metric (RTX 5080, 2026-12-04) | `compile` (default) | `fast_tts` |
   |---|---|---|
-  | Steady-state RTF | ~0.22–0.42 | *pending idle-GPU `bench_fast_tts.py` run* |
-  | Cold / warm compile or graph capture | 150–255 s cold / ~12 s warm cache | *pending idle-GPU `bench_fast_tts.py` run* |
-  | VRAM resident | ~+4.9–5.1 GB | *pending idle-GPU `bench_fast_tts.py` run* |
+  | Startup | 39.60 s | 10.24 s |
+  | Mean time to first audio | 0.922 s | 3.630 s |
+  | Total synthesis time | 2.766 s | 10.890 s |
+  | Generated audio | 17.00 s | 16.81 s |
+  | Real-time factor | 0.163 | 0.648 |
+  | VRAM resident / peak | 4398 / 5310 MiB | 4414 / 5323 MiB |
+
+  Both backends used whole-utterance decoding for the same three prompts and the Mitsuki reference. The `compile` run used a warm Inductor disk cache. See [the full RTX 5080 comparison](fast_tts.md#rtx-5080-results-2026-12-04-singapore-time).
+
 - **VRAM headroom is thin.** With the model loaded and idle, an 8GB card
   has only a few hundred MB free. This has been reliable for the verified
   Mitsuki reference clip below, but see the known issue further down.

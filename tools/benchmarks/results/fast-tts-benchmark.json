@@ -1,0 +1,204 @@
+{
+  "generated_at": "2026-12-03T19:29:58.909247+00:00",
+  "dry_run": false,
+  "ref_audio": "gpt-sovits-mitsuki.wav",
+  "lines": [
+    "Good morning! I made some tea, and I was thinking we could sit by the window.",
+    "Let me check that diff carefully before we push anything to the branch.",
+    "Even when a long sentence wraps across multiple clauses with pauses and numbers like 42, the voice should stay natural."
+  ],
+  "results": [
+    {
+      "provider": "cosyvoice3",
+      "backend": "eager",
+      "status": "ok",
+      "startup_s": 35.792,
+      "ttfa_s": 6.0262,
+      "total_s": 23.9915,
+      "audio_s": 16.8,
+      "rtf": 1.4281,
+      "vram_resident_mb": 3313.0,
+      "vram_peak_mb": 4998.8,
+      "lines": [
+        {
+          "ttfa_s": 3.7234,
+          "total_s": 8.9125,
+          "audio_s": 5.88,
+          "rtf": 1.5157
+        },
+        {
+          "ttfa_s": 5.4068,
+          "total_s": 5.4315,
+          "audio_s": 3.88,
+          "rtf": 1.3999
+        },
+        {
+          "ttfa_s": 8.9485,
+          "total_s": 9.6475,
+          "audio_s": 7.04,
+          "rtf": 1.3704
+        }
+      ]
+    },
+    {
+      "provider": "cosyvoice3",
+      "backend": "fast_tts",
+      "status": "ok",
+      "startup_s": 30.927,
+      "ttfa_s": 0.7618,
+      "total_s": 9.1359,
+      "audio_s": 19.56,
+      "rtf": 0.4671,
+      "vram_resident_mb": 2430.1,
+      "vram_peak_mb": 2583.3,
+      "lines": [
+        {
+          "ttfa_s": 1.1393,
+          "total_s": 3.9499,
+          "audio_s": 7.24,
+          "rtf": 0.5456
+        },
+        {
+          "ttfa_s": 0.5672,
+          "total_s": 1.7791,
+          "audio_s": 3.32,
+          "rtf": 0.5359
+        },
+        {
+          "ttfa_s": 0.579,
+          "total_s": 3.4069,
+          "audio_s": 9.0,
+          "rtf": 0.3785
+        }
+      ]
+    },
+    {
+      "provider": "qwen3tts",
+      "backend": "faster_qwen3_tts",
+      "status": "ok",
+      "startup_s": 27.101,
+      "ttfa_s": 0.4248,
+      "total_s": 5.7205,
+      "audio_s": 16.64,
+      "rtf": 0.3438,
+      "vram_resident_mb": 4186.4,
+      "vram_peak_mb": 4585.8,
+      "lines": [
+        {
+          "ttfa_s": 0.4509,
+          "total_s": 1.7147,
+          "audio_s": 4.64,
+          "rtf": 0.3696
+        },
+        {
+          "ttfa_s": 0.4101,
+          "total_s": 1.4015,
+          "audio_s": 4.0,
+          "rtf": 0.3504
+        },
+        {
+          "ttfa_s": 0.4135,
+          "total_s": 2.6043,
+          "audio_s": 8.0,
+          "rtf": 0.3255
+        }
+      ]
+    },
+    {
+      "provider": "qwen3tts",
+      "backend": "fast_tts",
+      "status": "ok",
+      "startup_s": 23.464,
+      "ttfa_s": 0.2975,
+      "total_s": 5.5244,
+      "audio_s": 16.88,
+      "rtf": 0.3273,
+      "vram_resident_mb": 4186.4,
+      "vram_peak_mb": 4576.7,
+      "lines": [
+        {
+          "ttfa_s": 0.3133,
+          "total_s": 1.7108,
+          "audio_s": 4.88,
+          "rtf": 0.3506
+        },
+        {
+          "ttfa_s": 0.2768,
+          "total_s": 1.3787,
+          "audio_s": 4.16,
+          "rtf": 0.3314
+        },
+        {
+          "ttfa_s": 0.3023,
+          "total_s": 2.4349,
+          "audio_s": 7.84,
+          "rtf": 0.3106
+        }
+      ]
+    },
+    {
+      "provider": "fish",
+      "backend": "compile",
+      "status": "ok",
+      "startup_s": 39.602,
+      "ttfa_s": 0.9221,
+      "total_s": 2.7662,
+      "audio_s": 16.996,
+      "rtf": 0.1628,
+      "vram_resident_mb": 4398.3,
+      "vram_peak_mb": 5310.5,
+      "lines": [
+        {
+          "ttfa_s": 0.8062,
+          "total_s": 0.8062,
+          "audio_s": 4.69,
+          "rtf": 0.1719
+        },
+        {
+          "ttfa_s": 0.7488,
+          "total_s": 0.7488,
+          "audio_s": 4.272,
+          "rtf": 0.1753
+        },
+        {
+          "ttfa_s": 1.2112,
+          "total_s": 1.2112,
+          "audio_s": 8.034,
+          "rtf": 0.1508
+        }
+      ]
+    },
+    {
+      "provider": "fish",
+      "backend": "fast_tts",
+      "status": "ok",
+      "startup_s": 10.245,
+      "ttfa_s": 3.63,
+      "total_s": 10.8899,
+      "audio_s": 16.812,
+      "rtf": 0.6477,
+      "vram_resident_mb": 4414.5,
+      "vram_peak_mb": 5322.8,
+      "lines": [
+        {
+          "ttfa_s": 3.0431,
+          "total_s": 3.0431,
+          "audio_s": 4.644,
+          "rtf": 0.6553
+        },
+        {
+          "ttfa_s": 2.7571,
+          "total_s": 2.7571,
+          "audio_s": 4.18,
+          "rtf": 0.6597
+        },
+        {
+          "ttfa_s": 5.0897,
+          "total_s": 5.0897,
+          "audio_s": 7.988,
+          "rtf": 0.6372
+        }
+      ]
+    }
+  ]
+}

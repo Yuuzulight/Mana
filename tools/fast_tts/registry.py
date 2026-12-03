@@ -1,7 +1,7 @@
 """#1474: Backend resolution registry across TTS providers.
 
-Preserves existing proven defaults (CosyVoice3 -> fast_tts, Qwen3-TTS -> faster_qwen3_tts,
-Fish Speech -> compile) while allowing opt-in switching via environment variables.
+Defaults use the fastest steady-state backend measured for each provider.
+Environment variables can override those defaults.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Mapping
 
 PROVIDER_DEFAULTS: dict[str, str] = {
     "cosyvoice3": "fast_tts",
-    "qwen3tts": "faster_qwen3_tts",
+    "qwen3tts": "fast_tts",
     "fish": "compile",
 }
 

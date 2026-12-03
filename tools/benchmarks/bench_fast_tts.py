@@ -225,6 +225,8 @@ def format_markdown_table(report: dict[str, Any]) -> str:
 
 
 def _summarize_samples(samples: list[dict[str, float]], startup_s: float, vram_res_mb: float, vram_peak_mb: float) -> dict[str, Any]:
+    if not samples or any(sample["audio_s"] <= 0 for sample in samples):
+        raise RuntimeError("Benchmark produced no audio for at least one prompt")
     total_s = sum(s["total_s"] for s in samples)
     audio_s = sum(s["audio_s"] for s in samples)
     ttfa_s = sum(s["ttfa_s"] for s in samples) / max(len(samples), 1)
@@ -317,6 +319,8 @@ def _worker_qwen3tts(backend: str, ref_audio: str, ref_text: str, lines: list[st
         )
         tts = enable_fast_qwen3(base_model, max_seq_len=svc.MAX_SEQ_LEN, device="cuda", dtype=torch.bfloat16)
         tts.warmup(prefill_len=100)
+        if not tts.predictor_graph.step_graph.captured or tts.talker_decoder.graph is None:
+            raise RuntimeError("Qwen3 fast_tts fell back to eager instead of capturing both CUDA graphs")
         stream_fn = tts.stream_voice_clone
     else:
         from faster_qwen3_tts import FasterQwen3TTS
@@ -379,6 +383,7 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
 
     inductor_config.use_static_cuda_launcher = False
     from fish_speech.inference_engine.reference_loader import ReferenceLoader
+    from fish_speech.inference_engine.vq_manager import VQManager
     from fish_speech.models.dac import inference as dac_inference
     from fish_speech.models.text2semantic import inference as t2s_inference
 
@@ -397,12 +402,13 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
         decode_one_token = wrap_decode_one_token(decode_one_token, device="cuda")
 
     # Encode Mitsuki reference once
-    loader = ReferenceLoader()
-    ref_audio_arr = loader.load_audio(ref_audio, decoder_model.spec_transform.sample_rate)
-    audios = torch.from_numpy(ref_audio_arr).to("cuda")[None, None, :]
-    audio_lens = torch.tensor([audios.shape[2]], device="cuda", dtype=torch.long)
-    prompt_tokens = decoder_model.encode(audios, audio_lens)[0][0].cpu()
+    vq_manager = VQManager()
+    vq_manager.decoder_model = decoder_model
+    vq_manager.load_audio = ReferenceLoader().load_audio
+    with torch.inference_mode():
+        prompt_tokens = vq_manager.encode_reference(ref_audio, enable_reference_audio=True).cpu()
 
+    @torch.inference_mode()
     def _run_once(text: str):
         t_start = time.perf_counter()
         codes_list = []
@@ -419,17 +425,20 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
         ):
             if resp.action == "sample" and resp.codes is not None:
                 codes_list.append(resp.codes)
-        codes = torch.cat(codes_list, dim=1) if codes_list else torch.zeros((10, 0), dtype=torch.long, device="cuda")
-        feat_lens = torch.tensor([codes.shape[1]], device="cuda", dtype=torch.long)
-        wav = decoder_model.decode(indices=codes[None], feature_lengths=feat_lens)[0].squeeze()
+        if not codes_list:
+            raise RuntimeError("Fish Speech generated no codec frames")
+        codes = torch.cat(codes_list, dim=1)
+        wav = vq_manager.decode_vq_tokens(codes).cpu()
         torch.cuda.synchronize()
         total_s = time.perf_counter() - t_start
-        sr = int(decoder_model.spec_transform.sample_rate)
+        sr = int(decoder_model.sample_rate)
         audio_s = wav.numel() / float(sr)
         return {"ttfa_s": round(total_s, 4), "total_s": round(total_s, 4), "audio_s": round(audio_s, 3), "rtf": round(total_s / max(audio_s, 1e-6), 4)}
 
     _run_once("Ready.")
     torch.cuda.synchronize()
+    if backend == "fast_tts" and not decode_one_token.step_graph.captured:
+        raise RuntimeError("Fish Speech fast_tts fell back to eager instead of capturing its CUDA graph")
     startup_s = time.perf_counter() - t0
     vram_res_mb = torch.cuda.memory_allocated() / (1024 * 1024)
     torch.cuda.reset_peak_memory_stats()
@@ -499,13 +508,14 @@ def run_suite(
         for line in lines:
             cmd.extend(["--line", line])
         cwd = os.path.join(TOOLS_DIR, "fish-speech") if provider == "fish" else REPO_ROOT
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, shell=False, check=False)
+        print(f"Measuring {provider}/{backend}", file=sys.stderr, flush=True)
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", shell=False, check=False)
         if proc.returncode != 0:
             results.append({
                 "provider": provider,
                 "backend": backend,
                 "status": f"error (rc={proc.returncode})",
-                "stderr": (proc.stderr or "")[-800:],
+                "stderr": (proc.stderr or "")[-4000:],
             })
             continue
         payload = json.loads(proc.stdout.strip().splitlines()[-1])

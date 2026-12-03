@@ -10,19 +10,18 @@ made. `tools/cosyvoice3_service.py` is a small loopback-only HTTP service:
 node-bot posts each sentence to `POST /synthesize` and plays the WAV that comes
 back, the same shape as [Qwen3-TTS](qwen3_tts.md).
 
-## Numbers (RTX 5080, measured 2026-10-09 on `fast_tts`)
+## RTX 5080 benchmark (2026-12-04)
 
-| | CosyVoice3 on fast_tts | CosyVoice3 as shipped |
+| Metric | `eager` | `fast_tts` (default) |
 |---|---|---|
-| Time to speak 10 s of audio | ~4.7 s (0.45x real time) | ~10 s (1.0x) |
-| Streaming first audio | 1.6-1.9 s | 3.4-3.6 s |
-| Start (load + warm-up) | ~60 s | ~100 s |
-| VRAM | ~+4.0 GB resident, ~5.1 GB at load | |
+| Startup | 35.79 s | 30.93 s |
+| Mean time to first audio | 6.026 s | 0.762 s |
+| Total synthesis time | 23.991 s | 9.136 s |
+| Generated audio | 16.80 s | 19.56 s |
+| Real-time factor | 1.428 | 0.467 |
+| VRAM resident / peak | 3313 / 4999 MiB | 2430 / 2583 MiB |
 
-For cross-provider `fast_tts` architecture, shared modules, and unified head-to-head benchmarking (CosyVoice3 vs Qwen3-TTS vs Fish Speech S1-mini), see [fast_tts.md](fast_tts.md).
-
-Qwen3-TTS is faster (0.7-0.9 s for a short sentence, ~2.7 GB), so keep it as the
-other choice.
+Both backends streamed the same three prompts with the Mitsuki reference. See [the full RTX 5080 comparison](fast_tts.md#rtx-5080-results-2026-12-04-singapore-time) for Qwen3-TTS and Fish Speech S1-mini.
 
 ## Setup
 
