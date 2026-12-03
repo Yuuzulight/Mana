@@ -1005,4 +1005,14 @@ Download and restart Mana to install the update now?</value></data>
   <data name="Settings_Privacy_DeleteEverythingTarget" xml:space="preserve"><value>all of Mana's data and start fresh</value></data>
   <data name="Settings_Privacy_DeleteMismatch" xml:space="preserve"><value>Not deleted: the words didn't match</value></data>
   <data name="Settings_Privacy_Deleting" xml:space="preserve"><value>Deleting…</value></data>
+  <data name="AgentActivity_WindowTitle" xml:space="preserve"><value>Agent Activity</value></data>
+  <data name="AgentActivity_Stop" xml:space="preserve"><value>Stop</value></data>
+  <data name="AgentActivity_Stopping" xml:space="preserve"><value>Stopping...</value></data>
+  <data name="AgentActivity_Redirect" xml:space="preserve"><value>Redirect</value></data>
+  <data name="AgentActivity_StopAccessible" xml:space="preserve"><value>Stop agent run</value></data>
+  <data name="AgentActivity_StopPieceAccessibleFormat" xml:space="preserve"><value>Stop {0}</value></data>
+  <data name="AgentActivity_RedirectPieceAccessibleFormat" xml:space="preserve"><value>Redirect {0}</value></data>
+  <data name="AgentActivity_RowStatusAccessible" xml:space="preserve"><value>Agent activity status</value></data>
+  <data name="AgentActivity_RedirectTitle" xml:space="preserve"><value>Redirect Piece</value></data>
+  <data name="AgentActivity_RedirectPromptFormat" xml:space="preserve"><value>New guidance for {0}:</value></data>
 </root>

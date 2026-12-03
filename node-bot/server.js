@@ -107,6 +107,7 @@ const { createVTubeRuntime } = require("./vtube-runtime");
   registerPendingWritesRoutes,
 } = require("./server-routes");
 const { createCodingHub } = require("./coding-hub/coding-hub");
+const { createTeamCoordinator } = require("./coding-hub/team-coordinator");
 const { createWorktreePolicy } = require("./coding-hub/agent-adapters");
 const { registerCodingHubRoutes } = require("./routes/coding-hub");
 	const { ADMIN_KEY_REQUIRED_ERROR, checkAdminSecret, requireAdminKeyByDefault } = require("./admin-key");
@@ -3127,7 +3128,21 @@ function registerRoutes(app, upload, deps = {}) {
       adapters: deps.codingHubAdapters,
     });
   app.locals.codingHub = codingHub;
-  registerCodingHubRoutes(app, { codingHub, checkAdminAuth });
+  const codingHubTeamCoordinator =
+    deps.codingHubTeamCoordinator ||
+    createTeamCoordinator({
+      codingHub,
+      splitGoalFn: deps.codingHubTeamSplitGoalFn,
+      verifyGoalFn: deps.codingHubTeamVerifyGoalFn,
+      maxConcurrent: deps.codingHubTeamMaxConcurrent,
+      maxLocalConcurrent: deps.codingHubTeamMaxLocalConcurrent,
+    });
+  app.locals.codingHubTeamCoordinator = codingHubTeamCoordinator;
+  registerCodingHubRoutes(app, {
+    codingHub,
+    teamCoordinator: codingHubTeamCoordinator,
+    checkAdminAuth,
+  });
   registerDesktopControlRoutes(app, {
     desktopControlSession,
     checkAdminAuth,

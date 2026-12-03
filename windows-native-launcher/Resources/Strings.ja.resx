@@ -1005,4 +1005,14 @@ TTS: {3}{4}
   <data name="Settings_Privacy_DeleteEverythingTarget" xml:space="preserve"><value>Mana のすべてのデータを削除して最初からやり直す</value></data>
   <data name="Settings_Privacy_DeleteMismatch" xml:space="preserve"><value>削除しませんでした: 入力が一致しません</value></data>
   <data name="Settings_Privacy_Deleting" xml:space="preserve"><value>削除中…</value></data>
+  <data name="AgentActivity_WindowTitle" xml:space="preserve"><value>エージェントの動作状況</value></data>
+  <data name="AgentActivity_Stop" xml:space="preserve"><value>停止</value></data>
+  <data name="AgentActivity_Stopping" xml:space="preserve"><value>停止中...</value></data>
+  <data name="AgentActivity_Redirect" xml:space="preserve"><value>方針変更</value></data>
+  <data name="AgentActivity_StopAccessible" xml:space="preserve"><value>エージェント実行を停止</value></data>
+  <data name="AgentActivity_StopPieceAccessibleFormat" xml:space="preserve"><value>{0} を停止</value></data>
+  <data name="AgentActivity_RedirectPieceAccessibleFormat" xml:space="preserve"><value>{0} の方針を変更</value></data>
+  <data name="AgentActivity_RowStatusAccessible" xml:space="preserve"><value>エージェントの動作状態</value></data>
+  <data name="AgentActivity_RedirectTitle" xml:space="preserve"><value>作業方針を変更</value></data>
+  <data name="AgentActivity_RedirectPromptFormat" xml:space="preserve"><value>{0} への新しい指示:</value></data>
 </root>

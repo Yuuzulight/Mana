@@ -3321,6 +3321,11 @@ internal sealed class ManaBackendClient
                     ToolCount = element.TryGetProperty("toolCount", out var countElement) ? countElement.GetInt32() : 0,
                     LastTool = element.TryGetProperty("lastTool", out var lastToolElement) ? lastToolElement.GetString() : null,
                     Stopping = element.TryGetProperty("stopping", out var stoppingElement) && stoppingElement.ValueKind == JsonValueKind.True,
+                    TeamId = StepStr(element, "teamId"),
+                    PieceId = StepStr(element, "pieceId"),
+                    Title = StepStr(element, "title"),
+                    AgentId = StepStr(element, "agentId"),
+                    Status = StepStr(element, "status"),
                 });
             }
         }
@@ -3464,6 +3469,29 @@ internal sealed class ManaBackendClient
         var payload = JsonSerializer.Serialize(new { id });
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var response = await http.PostAsync("/agent/stop", content);
+        response.EnsureSuccessStatusCode();
+    }
+
+    // #703: per-piece live control for coding-hub team runs.
+    public async Task StopTeamPieceAsync(string teamId, string pieceId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pieceId);
+        var url = $"/coding-hub/teams/{Uri.EscapeDataString(teamId.Trim())}/pieces/{Uri.EscapeDataString(pieceId.Trim())}/stop";
+        using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync(url, content);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task RedirectTeamPieceAsync(string teamId, string pieceId, string guidance)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(pieceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(guidance);
+        var url = $"/coding-hub/teams/{Uri.EscapeDataString(teamId.Trim())}/pieces/{Uri.EscapeDataString(pieceId.Trim())}/redirect";
+        var payload = JsonSerializer.Serialize(new { guidance = guidance.Trim() });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync(url, content);
         response.EnsureSuccessStatusCode();
     }
 
@@ -4589,6 +4617,12 @@ internal sealed class ManaAgentRun
     public int ToolCount { get; init; }
     public string? LastTool { get; init; }
     public bool Stopping { get; init; }
+    public string? TeamId { get; init; }
+    public string? PieceId { get; init; }
+    public string? Title { get; init; }
+    public string? AgentId { get; init; }
+    public string? Status { get; init; }
+    public bool IsTeamPiece => !string.IsNullOrWhiteSpace(TeamId) && !string.IsNullOrWhiteSpace(PieceId);
 }
 
 // #577: GET /research/:jobId's shape -- see deep-research-capability.js's
