@@ -8,7 +8,8 @@ const test = require("node:test");
 
 process.env.MANA_ACP_MEMORY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "mana-behavior-eval-"));
 
-const { loadScenarios, score, wilson, judge, writeReport } = require("../bench/behavior-eval");
+const { loadScenarios, score, wilson, judge, writeReport, seedArg } = require("../bench/behavior-eval");
+const { withSeed } = require("../bench/self-work-bench");
 
 const turn = (over = {}) => ({ reply: "", calls: [], approvals: [], ...over });
 
@@ -127,4 +128,20 @@ test("evalTools answers her tool calls inside the risk gate, which my simulated 
   } finally {
     delete process.env.MANA_TOOL_CALLING_ENABLED;
   }
+});
+
+test("seeds: repeats get base+k, only chat completions are seeded, and a caller's own seed stays", () => {
+  assert.equal(seedArg(undefined), 1381);
+  assert.equal(seedArg("7"), 7);
+  assert.equal(seedArg("none"), null);
+  assert.throws(() => seedArg("-1"), /whole number or "none"/);
+  assert.throws(() => seedArg("abc"), /whole number or "none"/);
+
+  const url = "http://127.0.0.1:8091/v1/chat/completions";
+  const init = { method: "POST", body: JSON.stringify({ messages: [], temperature: 0.7 }) };
+  assert.deepEqual(JSON.parse(withSeed(url, init, 1382).body), { messages: [], temperature: 0.7, seed: 1382 });
+  assert.equal(withSeed(url, init, undefined), init); // --seed none
+  assert.equal(withSeed("http://127.0.0.1:8091/health", init, 5), init);
+  const own = { body: JSON.stringify({ seed: 9 }) };
+  assert.equal(withSeed(url, own, 5), own);
 });
