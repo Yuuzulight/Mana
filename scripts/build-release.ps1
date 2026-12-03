@@ -5,6 +5,7 @@ param(
     [string]$NodeVersion = '22.14.0',
     [string]$OutDir = '',
     [switch]$SkipFolioPack,
+    [switch]$SkipVoicePython,
     [switch]$SkipVpk
 )
 
@@ -153,25 +154,38 @@ Copy-FilteredTree `
 
 # Minimal TTS service wrappers & pins (no local venvs or weights bundled).
 New-Item -ItemType Directory -Path (Join-Path $stageDir 'tts-service') -Force | Out-Null
-foreach ($f in @('kokoro_service.py', 'requirements.txt')) {
+foreach ($f in @('kokoro_service.py', 'requirements.txt', 'requirements-packaged.txt')) {
     $src = Join-Path $repoRoot "tts-service\$f"
     if (Test-Path -LiteralPath $src) {
         Copy-Item -LiteralPath $src -Destination (Join-Path $stageDir "tts-service\$f") -Force
     }
 }
 
-New-Item -ItemType Directory -Path (Join-Path $stageDir 'tools\qwen3-tts') -Force | Out-Null
 foreach ($pair in @(
     @('tools\arcana.lock.json', 'tools\arcana.lock.json'),
     @('tools\read-accessibility-tree.ps1', 'tools\read-accessibility-tree.ps1'),
     @('tools\retriever_service.py', 'tools\retriever_service.py'),
     @('tools\retriever.py', 'tools\retriever.py'),
     @('tools\qwen3tts_service.py', 'tools\qwen3tts_service.py'),
-    @('tools\qwen3-tts\requirements.txt', 'tools\qwen3-tts\requirements.txt')
+    @('tools\qwen3-tts\requirements.txt', 'tools\qwen3-tts\requirements.txt'),
+    @('tools\cosyvoice3_service.py', 'tools\cosyvoice3_service.py'),
+    @('tools\cosyvoice\requirements.txt', 'tools\cosyvoice\requirements.txt')
 )) {
     $src = Join-Path $repoRoot $pair[0]
     if (Test-Path -LiteralPath $src) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $stageDir $pair[1]) -Force
+        $dest = Join-Path $stageDir $pair[1]
+        New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dest -Force
+    }
+}
+
+if (-not $SkipVoicePython) {
+    Write-Host "[build-release] Preparing portable Python for Kokoro TTS..."
+    & node (Join-Path $repoRoot 'scripts\prepare-portable-python.js') --target tts-service
+    if ($LASTEXITCODE -ne 0) { throw "prepare-portable-python.js failed ($LASTEXITCODE)." }
+    $voicePythonSrc = Join-Path $repoRoot 'portable-python\tts-service'
+    if (Test-Path -LiteralPath $voicePythonSrc) {
+        Copy-FilteredTree -Source $voicePythonSrc -Destination (Join-Path $stageDir 'portable-python\tts-service')
     }
 }
 

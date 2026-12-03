@@ -795,6 +795,17 @@ Download and restart Mana to install the update now?</value></data>
   <data name="Dialog_Wizard_AvatarFailedFormat" xml:space="preserve"><value>Avatar import failed: {0}</value></data>
   <data name="Dialog_Wizard_ImportedAvatarPresetFormat" xml:space="preserve"><value>Imported '{0}' with Mana expressions preset!</value></data>
   <data name="Dialog_Wizard_ImportedAvatarFormat" xml:space="preserve"><value>Imported Live2D avatar '{0}'.</value></data>
+  <data name="Dialog_Wizard_SetupVoice" xml:space="preserve"><value>Set up Voice</value></data>
+  <data name="Dialog_Wizard_VoiceReadyButton" xml:space="preserve"><value>Voice Ready</value></data>
+  <data name="Dialog_Wizard_KokoroBundled" xml:space="preserve"><value>Kokoro TTS: Bundled portable runtime ready</value></data>
+  <data name="Dialog_Wizard_KokoroVenvReady" xml:space="preserve"><value>Kokoro TTS: Local Python environment ready</value></data>
+  <data name="Dialog_Wizard_KokoroMissing" xml:space="preserve"><value>Kokoro TTS: Not set up yet — click 'Set up Voice'</value></data>
+  <data name="Dialog_Wizard_VoiceSetupStarting" xml:space="preserve"><value>Setting up local Kokoro voice environment...</value></data>
+  <data name="Dialog_Wizard_VoiceSetupDone" xml:space="preserve"><value>Kokoro voice environment is ready!</value></data>
+  <data name="Dialog_Wizard_VoiceSetupFailedFormat" xml:space="preserve"><value>Voice setup failed: {0}</value></data>
+  <data name="Dialog_Wizard_VoiceStatusWithKokoroFormat" xml:space="preserve"><value>Voice: Whisper = {0}, TTS = {1} ({2})</value></data>
+  <data name="Dialog_Wizard_KokoroShortReady" xml:space="preserve"><value>Kokoro ready</value></data>
+  <data name="Dialog_Wizard_KokoroShortMissing" xml:space="preserve"><value>Kokoro missing</value></data>
 
   <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana Doctor</value></data>
   <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>Status</value></data>

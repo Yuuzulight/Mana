@@ -22,56 +22,65 @@ internal static class Program
         }
 
         // #689: a second launcher shows the first one's window and exits.
-        using var instance = SingleInstance.Claim();
+        var instance = SingleInstance.Claim();
         if (instance is null)
         {
             return;
         }
 
-        // #995: a build staged while Mana was closed is installed first.
-        var updated = args.Contains(LauncherUpdate.UpdatedArg);
-        if (!updated && LauncherUpdate.IsStaged(LauncherUpdate.LiveDir))
+        try
         {
-            LauncherUpdate.StartInstaller(LauncherUpdate.LiveDir, args);
-            return;
+            // #995: a build staged while Mana was closed is installed first.
+            var updated = args.Contains(LauncherUpdate.UpdatedArg);
+            if (!updated && LauncherUpdate.IsStaged(LauncherUpdate.LiveDir))
+            {
+                LauncherUpdate.StartInstaller(LauncherUpdate.LiveDir, args);
+                return;
+            }
+
+            var root = ManaApplicationContext.FindRootDirectory();
+            // An exception on the UI thread is logged and Mana carries on,
+            // rather than WinForms' Continue/Quit dialog waiting for a click.
+            // One on another thread still ends the launcher (node-bot goes with
+            // it, KillOnCloseJob), logged first.
+            var errorLog = ManaPaths.ErrorLogPath(root);
+            Application.ThreadException += (_, e) => LogError(errorLog, e.Exception);
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => LogError(errorLog, e.ExceptionObject);
+
+            // node-bot/.env (or %LOCALAPPDATA%\Mana\mana.env when installed) first,
+            // before anything reads its environment -- every env-driven setting below,
+            // and every child process, sees it.
+            DotEnvFile.Load(ManaPaths.EnvFilePath(root));
+
+            // #1335: apply saved UI language before any forms or localized strings are built.
+            UiLocalization.ApplyLanguage(ManaSettingsStore.Load().UiLanguage);
+
+            // #576: must run before anything else touches DarkTheme -- the
+            // class's own static fields (and the SolidBrush instances built
+            // from them) are only ever assigned their real value once, the
+            // first time any DarkTheme member is used, so this has to be the
+            // first such use.
+            var theme = ManaThemeSettings.Load();
+            DarkTheme.ApplyPreset(theme.Preset, theme.AccentHex);
+            GlassSurface.WallpaperGlass = theme.WallpaperGlass;
+
+            Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+            ApplicationConfiguration.Initialize();
+            using var context = new ManaApplicationContext(
+                LauncherUpdate.ChatBoundsFrom(args),
+                releaseSingleInstance: () => SingleInstance.ReleaseHeld(Interlocked.Exchange(ref instance, null)));
+            if (updated)
+            {
+                // #995: the self-check the installer waits for: this build got
+                // as far as a running message loop.
+                Application.Idle += WriteStartedMarker;
+            }
+            Application.Run(context);
         }
-
-        var root = ManaApplicationContext.FindRootDirectory();
-        // An exception on the UI thread is logged and Mana carries on,
-        // rather than WinForms' Continue/Quit dialog waiting for a click.
-        // One on another thread still ends the launcher (node-bot goes with
-        // it, KillOnCloseJob), logged first.
-        var errorLog = ManaPaths.ErrorLogPath(root);
-        Application.ThreadException += (_, e) => LogError(errorLog, e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => LogError(errorLog, e.ExceptionObject);
-
-        // node-bot/.env (or %LOCALAPPDATA%\Mana\mana.env when installed) first,
-        // before anything reads its environment -- every env-driven setting below,
-        // and every child process, sees it.
-        DotEnvFile.Load(ManaPaths.EnvFilePath(root));
-
-        // #1335: apply saved UI language before any forms or localized strings are built.
-        UiLocalization.ApplyLanguage(ManaSettingsStore.Load().UiLanguage);
-
-        // #576: must run before anything else touches DarkTheme -- the
-        // class's own static fields (and the SolidBrush instances built
-        // from them) are only ever assigned their real value once, the
-        // first time any DarkTheme member is used, so this has to be the
-        // first such use.
-        var theme = ManaThemeSettings.Load();
-        DarkTheme.ApplyPreset(theme.Preset, theme.AccentHex);
-        GlassSurface.WallpaperGlass = theme.WallpaperGlass;
-
-        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
-        ApplicationConfiguration.Initialize();
-        using var context = new ManaApplicationContext(LauncherUpdate.ChatBoundsFrom(args));
-        if (updated)
+        finally
         {
-            // #995: the self-check the installer waits for: this build got
-            // as far as a running message loop.
-            Application.Idle += WriteStartedMarker;
+            SingleInstance.ReleaseHeld(Interlocked.Exchange(ref instance, null));
         }
-        Application.Run(context);
     }
 
     internal static void LogError(string path, object error)

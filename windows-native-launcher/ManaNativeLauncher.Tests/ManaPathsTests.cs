@@ -74,6 +74,43 @@ public class ManaPathsTests : IDisposable
     }
 
     [Fact]
+    public void VoiceVenvAndBundledPythonPaths_SeparateInstalledVenvsFromRepoCheckouts()
+    {
+        var repoDir = Path.Combine(tempDir, "repo-voice");
+        Directory.CreateDirectory(Path.Combine(repoDir, ".git"));
+        var localAppData = Path.Combine(tempDir, "localappdata-voice");
+
+        var prevUserDataEnv = Environment.GetEnvironmentVariable(ManaPaths.UserDataDirVar);
+        try
+        {
+            Environment.SetEnvironmentVariable(ManaPaths.UserDataDirVar, null);
+
+            Assert.Equal(repoDir, ManaPaths.UserVenvsDirectory(repoDir, localAppData));
+            Assert.Equal(Path.Combine(repoDir, "tts-service", "venv"), ManaPaths.KokoroVenvDirectory(repoDir, localAppData));
+            Assert.Equal(Path.Combine(repoDir, "tts-service", "venv", "Scripts", "python.exe"), ManaPaths.KokoroVenvPythonPath(repoDir, localAppData));
+            Assert.Equal(Path.Combine(repoDir, "tools", "qwen3-tts", ".venv", "Scripts", "python.exe"), ManaPaths.Qwen3TtsVenvPythonPath(repoDir, localAppData));
+            Assert.Equal(Path.Combine(repoDir, "tools", "cosyvoice", ".venv", "Scripts", "python.exe"), ManaPaths.CosyVoice3VenvPythonPath(repoDir, localAppData));
+            Assert.Equal(Path.Combine(repoDir, "portable-python", "tts-service", "python.exe"), ManaPaths.BundledKokoroPythonPath(repoDir));
+
+            var installedDir = Path.Combine(tempDir, "installed-voice");
+            Directory.CreateDirectory(installedDir);
+            File.WriteAllText(Path.Combine(installedDir, ManaPaths.InstalledMarkerFile), "1.0.0");
+
+            var expectedVenvs = Path.Combine(localAppData, "venvs");
+            Assert.Equal(expectedVenvs, ManaPaths.UserVenvsDirectory(installedDir, localAppData));
+            Assert.Equal(Path.Combine(expectedVenvs, "kokoro"), ManaPaths.KokoroVenvDirectory(installedDir, localAppData));
+            Assert.Equal(Path.Combine(expectedVenvs, "kokoro", "Scripts", "python.exe"), ManaPaths.KokoroVenvPythonPath(installedDir, localAppData));
+            Assert.Equal(Path.Combine(expectedVenvs, "qwen3-tts", "Scripts", "python.exe"), ManaPaths.Qwen3TtsVenvPythonPath(installedDir, localAppData));
+            Assert.Equal(Path.Combine(expectedVenvs, "cosyvoice3", "Scripts", "python.exe"), ManaPaths.CosyVoice3VenvPythonPath(installedDir, localAppData));
+            Assert.Equal(Path.Combine(installedDir, "portable-python", "tts-service", "python.exe"), ManaPaths.BundledKokoroPythonPath(installedDir));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ManaPaths.UserDataDirVar, prevUserDataEnv);
+        }
+    }
+
+    [Fact]
     public void NodeExecutablePath_PrefersBundledNodeBinBeforeSystemPath()
     {
         var appDir = Path.Combine(tempDir, "app");

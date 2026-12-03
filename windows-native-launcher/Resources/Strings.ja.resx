@@ -795,6 +795,17 @@ TTS: {3}{4}
   <data name="Dialog_Wizard_AvatarFailedFormat" xml:space="preserve"><value>アバターの取り込みに失敗しました: {0}</value></data>
   <data name="Dialog_Wizard_ImportedAvatarPresetFormat" xml:space="preserve"><value>'{0}' を Mana 表情プリセット付きで取り込みました！</value></data>
   <data name="Dialog_Wizard_ImportedAvatarFormat" xml:space="preserve"><value>Live2D アバター '{0}' を取り込みました。</value></data>
+  <data name="Dialog_Wizard_SetupVoice" xml:space="preserve"><value>音声をセットアップ</value></data>
+  <data name="Dialog_Wizard_VoiceReadyButton" xml:space="preserve"><value>音声準備完了</value></data>
+  <data name="Dialog_Wizard_KokoroBundled" xml:space="preserve"><value>Kokoro TTS: 同梱ポータブルランタイム利用可能</value></data>
+  <data name="Dialog_Wizard_KokoroVenvReady" xml:space="preserve"><value>Kokoro TTS: ローカル Python 環境利用可能</value></data>
+  <data name="Dialog_Wizard_KokoroMissing" xml:space="preserve"><value>Kokoro TTS: 未セットアップ —「音声をセットアップ」をクリックしてください</value></data>
+  <data name="Dialog_Wizard_VoiceSetupStarting" xml:space="preserve"><value>ローカル Kokoro 音声環境をセットアップしています...</value></data>
+  <data name="Dialog_Wizard_VoiceSetupDone" xml:space="preserve"><value>Kokoro 音声環境のセットアップが完了しました！</value></data>
+  <data name="Dialog_Wizard_VoiceSetupFailedFormat" xml:space="preserve"><value>音声セットアップに失敗しました: {0}</value></data>
+  <data name="Dialog_Wizard_VoiceStatusWithKokoroFormat" xml:space="preserve"><value>音声: Whisper = {0}, TTS = {1} ({2})</value></data>
+  <data name="Dialog_Wizard_KokoroShortReady" xml:space="preserve"><value>Kokoro 準備完了</value></data>
+  <data name="Dialog_Wizard_KokoroShortMissing" xml:space="preserve"><value>Kokoro 未導入</value></data>
 
   <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana 診断</value></data>
   <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>状態</value></data>

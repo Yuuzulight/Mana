@@ -25,6 +25,7 @@ internal sealed class FirstRunWizardForm : Form
     private readonly Label avatarStatusLabel = new();
     private readonly Label dropFeedbackLabel = new();
     private readonly CheckBox dismissCheckBox = new();
+    private readonly Button setupVoiceButton = new();
     private readonly Button recheckButton = new();
     private readonly Button finishButton = new();
 
@@ -162,13 +163,17 @@ internal sealed class FirstRunWizardForm : Form
         var openModelsDirButton = CreateActionButton(UiLocalization.Get("Dialog_Wizard_OpenModelsFolder"));
         openModelsDirButton.Click += (_, _) => OpenFolder(ManaPaths.UserModelsDirectory(rootDirectory));
 
+        ConfigureActionButton(setupVoiceButton, UiLocalization.Get("Dialog_Wizard_SetupVoice"));
+        setupVoiceButton.AccessibleName = UiLocalization.Get("Dialog_Wizard_SetupVoice");
+        setupVoiceButton.Click += async (_, _) => await SetupVoiceAsync();
+
         modelStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_LlmChecking");
         voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceChecking");
 
         return BuildCard(
             UiLocalization.Get("Dialog_Wizard_Card1"),
             [modelStatusLabel, voiceStatusLabel],
-            [scanButton, pickModelButton, openModelsDirButton]);
+            [scanButton, pickModelButton, openModelsDirButton, setupVoiceButton]);
     }
 
     private Panel BuildCubismCoreCard()
@@ -276,16 +281,19 @@ internal sealed class FirstRunWizardForm : Form
 
     private static Button CreateActionButton(string text)
     {
-        var btn = new Button
-        {
-            Text = text,
-            AutoSize = true,
-            Height = 30,
-            Padding = new Padding(8, 2, 8, 2),
-            Margin = new Padding(0, 2, 8, 2),
-        };
-        DarkTheme.ApplyButton(btn);
+        var btn = new Button();
+        ConfigureActionButton(btn, text);
         return btn;
+    }
+
+    private static void ConfigureActionButton(Button btn, string text)
+    {
+        btn.Text = text;
+        btn.AutoSize = true;
+        btn.Height = 30;
+        btn.Padding = new Padding(8, 2, 8, 2);
+        btn.Margin = new Padding(0, 2, 8, 2);
+        DarkTheme.ApplyButton(btn);
     }
 
     internal async Task RefreshStatusAsync()
@@ -337,13 +345,28 @@ internal sealed class FirstRunWizardForm : Form
                     || c.Id.Contains("kokoro", StringComparison.OrdinalIgnoreCase));
                 var whisperState = whisper is null ? UiLocalization.Get("Common_Unknown") : whisper.Status;
                 var ttsState = tts is null ? UiLocalization.Get("Common_Unknown") : tts.Status;
-                voiceStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_VoiceStatusFormat", whisperState, ttsState);
-                voiceStatusLabel.ForeColor = whisper?.Status == "pass" ? DarkTheme.Green : DarkTheme.Warn;
+                var kokoro = VoiceEnvironmentInstaller.DetectKokoro(rootDirectory);
+                var kokoroSummary = kokoro.Kind == KokoroEnvironmentKind.Missing
+                    ? UiLocalization.Get("Dialog_Wizard_KokoroShortMissing")
+                    : UiLocalization.Get("Dialog_Wizard_KokoroShortReady");
+                voiceStatusLabel.Text = UiLocalization.Format("Dialog_Wizard_VoiceStatusWithKokoroFormat", whisperState, ttsState, kokoroSummary);
+                voiceStatusLabel.ForeColor = whisper?.Status == "pass" && kokoro.Kind != KokoroEnvironmentKind.Missing
+                    ? DarkTheme.Green
+                    : DarkTheme.Warn;
             }
             catch
             {
-                voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceUnavailable");
-                voiceStatusLabel.ForeColor = DarkTheme.Muted;
+                var kokoro = VoiceEnvironmentInstaller.DetectKokoro(rootDirectory);
+                if (kokoro.Kind == KokoroEnvironmentKind.Missing)
+                {
+                    voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_KokoroMissing");
+                    voiceStatusLabel.ForeColor = DarkTheme.Warn;
+                }
+                else
+                {
+                    voiceStatusLabel.Text = $"{voiceStatusLabel.Text} — {UiLocalization.Get("Dialog_Wizard_VoiceUnavailable")}";
+                    voiceStatusLabel.ForeColor = DarkTheme.Green;
+                }
             }
         }
         finally
@@ -354,6 +377,33 @@ internal sealed class FirstRunWizardForm : Form
 
     private void RefreshLocalAssetLabels()
     {
+        var kokoro = VoiceEnvironmentInstaller.DetectKokoro(rootDirectory);
+        switch (kokoro.Kind)
+        {
+            case KokoroEnvironmentKind.BundledPortable:
+                voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_KokoroBundled");
+                voiceStatusLabel.ForeColor = DarkTheme.Green;
+                setupVoiceButton.Enabled = false;
+                setupVoiceButton.Text = UiLocalization.Get("Dialog_Wizard_VoiceReadyButton");
+                setupVoiceButton.AccessibleName = UiLocalization.Get("Dialog_Wizard_VoiceReadyButton");
+                break;
+            case KokoroEnvironmentKind.UserVenv:
+            case KokoroEnvironmentKind.RepoVenv:
+                voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_KokoroVenvReady");
+                voiceStatusLabel.ForeColor = DarkTheme.Green;
+                setupVoiceButton.Enabled = false;
+                setupVoiceButton.Text = UiLocalization.Get("Dialog_Wizard_VoiceReadyButton");
+                setupVoiceButton.AccessibleName = UiLocalization.Get("Dialog_Wizard_VoiceReadyButton");
+                break;
+            default:
+                voiceStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_KokoroMissing");
+                voiceStatusLabel.ForeColor = DarkTheme.Warn;
+                setupVoiceButton.Enabled = true;
+                setupVoiceButton.Text = UiLocalization.Get("Dialog_Wizard_SetupVoice");
+                setupVoiceButton.AccessibleName = UiLocalization.Get("Dialog_Wizard_SetupVoice");
+                break;
+        }
+
         bool coreAvailable = CubismCoreLibrary.IsAvailable(rootDirectory);
         cubismStatusLabel.Text = coreAvailable
             ? UiLocalization.Get("Dialog_Wizard_CubismReady")
@@ -371,6 +421,46 @@ internal sealed class FirstRunWizardForm : Form
         {
             avatarStatusLabel.Text = UiLocalization.Get("Dialog_Wizard_AvatarNone");
             avatarStatusLabel.ForeColor = DarkTheme.Muted;
+        }
+    }
+
+    private async Task SetupVoiceAsync()
+    {
+        setupVoiceButton.Enabled = false;
+        recheckButton.Enabled = false;
+        dropFeedbackLabel.ForeColor = DarkTheme.Accent;
+        dropFeedbackLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceSetupStarting");
+        try
+        {
+            var result = await VoiceEnvironmentInstaller.SetupKokoroAsync(
+                rootDirectory,
+                onProgress: msg =>
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(() => dropFeedbackLabel.Text = msg);
+                    }
+                });
+            if (result.Success)
+            {
+                dropFeedbackLabel.ForeColor = DarkTheme.Green;
+                dropFeedbackLabel.Text = UiLocalization.Get("Dialog_Wizard_VoiceSetupDone");
+            }
+            else
+            {
+                dropFeedbackLabel.ForeColor = DarkTheme.Warn;
+                dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_VoiceSetupFailedFormat", result.Error ?? "");
+            }
+        }
+        catch (Exception ex)
+        {
+            dropFeedbackLabel.ForeColor = DarkTheme.Warn;
+            dropFeedbackLabel.Text = UiLocalization.Format("Dialog_Wizard_VoiceSetupFailedFormat", ex.Message);
+        }
+        finally
+        {
+            recheckButton.Enabled = true;
+            await RefreshStatusAsync();
         }
     }
 

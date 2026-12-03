@@ -32,6 +32,34 @@ internal static class SingleInstance
         return null;
     }
 
+    // #692: releases and disposes the held single-instance mutex (e.g. right
+    // before Velopack restarts into an updated version) so the new instance
+    // does not exit thinking the old one is still alive.
+    public static void ReleaseHeld(Mutex? mutex)
+    {
+        if (mutex is null)
+        {
+            return;
+        }
+
+        try
+        {
+            mutex.ReleaseMutex();
+        }
+        catch (ApplicationException)
+        {
+            // Not owned by the calling thread or already released.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed.
+        }
+        finally
+        {
+            mutex.Dispose();
+        }
+    }
+
     // Runs onShow (on a thread-pool thread) each time a second launcher starts.
     public static IDisposable ListenForShow(Action onShow, string name = DefaultName) => Listen($"{name}.Show", onShow);
 

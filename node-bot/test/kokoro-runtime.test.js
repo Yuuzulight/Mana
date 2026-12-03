@@ -23,6 +23,7 @@ function fakeChild() {
 }
 
 const VENV_PYTHON = path.join("C:\\mana", "tts-service", "venv", "Scripts", "python.exe");
+const USER_VENV_PYTHON = path.join("C:\\Users\\test\\AppData\\Local\\Mana", "venvs", "kokoro", "Scripts", "python.exe");
 const PORTABLE_PYTHON = path.join("C:\\mana", "portable-python", "tts-service", "python.exe");
 
 // A fake Kokoro service: healthy once spawned (or `up` from the start).
@@ -86,10 +87,39 @@ test("ensure starts Kokoro from tts-service/venv once, hidden, and reuses it", q
   kokoro.runtime.stop();
 }));
 
-test("an installer's bundled portable Python is preferred over the venv", quietly(async () => {
-  const kokoro = fakeKokoro({ files: [PORTABLE_PYTHON, VENV_PYTHON], env: { MANA_KOKORO_IDLE_MS: "0" } });
+test("an installer's bundled portable Python is preferred over user-data and repo venvs", quietly(async () => {
+  const kokoro = fakeKokoro({
+    files: [PORTABLE_PYTHON, USER_VENV_PYTHON, VENV_PYTHON],
+    env: {
+      MANA_KOKORO_IDLE_MS: "0",
+      MANA_USER_DATA_DIR: "C:\\Users\\test\\AppData\\Local\\Mana",
+    },
+  });
   await kokoro.runtime.ensure();
   assert.equal(kokoro.calls.spawn[0].bin, PORTABLE_PYTHON);
+  kokoro.runtime.stop();
+}));
+
+test("MANA_USER_DATA_DIR/venvs/kokoro is preferred over tts-service/venv when bundled portable is absent", quietly(async () => {
+  const kokoro = fakeKokoro({
+    files: [USER_VENV_PYTHON, VENV_PYTHON],
+    env: {
+      MANA_KOKORO_IDLE_MS: "0",
+      MANA_USER_DATA_DIR: "C:\\Users\\test\\AppData\\Local\\Mana",
+    },
+  });
+  await kokoro.runtime.ensure();
+  assert.equal(kokoro.calls.spawn[0].bin, USER_VENV_PYTHON);
+  kokoro.runtime.stop();
+}));
+
+test("user-data venv is ignored when MANA_USER_DATA_DIR is unset", quietly(async () => {
+  const kokoro = fakeKokoro({
+    files: [USER_VENV_PYTHON, VENV_PYTHON],
+    env: { MANA_KOKORO_IDLE_MS: "0" },
+  });
+  await kokoro.runtime.ensure();
+  assert.equal(kokoro.calls.spawn[0].bin, VENV_PYTHON);
   kokoro.runtime.stop();
 }));
 
@@ -135,6 +165,7 @@ test("a missing venv warns once with the setup step, rejects, and is not retried
   }
   assert.equal(kokoro.calls.spawn.length, 0);
   assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Set up Voice/);
   assert.match(warnings[0], /python -m venv tts-service\/venv.*start_kokoro\.ps1/);
 });
 

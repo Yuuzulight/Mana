@@ -343,7 +343,7 @@ internal sealed class ManaProcessManager : IDisposable
     {
         "fish-speech" => File.Exists(ResolveVenvPython(Path.Combine(RootDirectory, "tools", "fish-speech"), ".venv-native"))
             && File.Exists(Path.Combine(RootDirectory, "tools", "fish_speech_native_server.py")),
-        "qwen3-tts" => File.Exists(ResolveVenvPython(Path.Combine(RootDirectory, "tools", "qwen3-tts"), ".venv"))
+        "qwen3-tts" => ResolveQwen3TtsPython() is not null
             && File.Exists(Path.Combine(RootDirectory, "tools", "qwen3tts_service.py")),
         "cosyvoice3" => ResolveCosyVoice3Python() is not null
             && File.Exists(Path.Combine(RootDirectory, "tools", "cosyvoice3_service.py")),
@@ -693,6 +693,15 @@ internal sealed class ManaProcessManager : IDisposable
             new() { ["PYTHONIOENCODING"] = "utf-8", ["PYTHONUTF8"] = "1" });
     }
 
+    internal string? ResolveQwen3TtsPython(string? localAppDataRoot = null)
+    {
+        var repoPython = ResolveVenvPython(Path.Combine(RootDirectory, "tools", "qwen3-tts"), ".venv");
+        var installedPython = ManaPaths.Qwen3TtsVenvPythonPath(RootDirectory, localAppDataRoot);
+        return new[] { installedPython, repoPython }
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(File.Exists);
+    }
+
     // #891: Qwen3-TTS (tools/qwen3tts_service.py), only with
     // TTS_PROVIDER=qwen3tts, from its own venv (docs/qwen3_tts.md). Logs
     // like Fish's, since a model-load failure is otherwise invisible;
@@ -700,9 +709,9 @@ internal sealed class ManaProcessManager : IDisposable
     private Process? StartQwen3Tts()
     {
         var qwenDir = Path.Combine(RootDirectory, "tools", "qwen3-tts");
-        var python = ResolveVenvPython(qwenDir, ".venv");
+        var python = ResolveQwen3TtsPython();
         var serviceScript = Path.Combine(RootDirectory, "tools", "qwen3tts_service.py");
-        if (!HasModelSetup("qwen3-tts"))
+        if (python is null || !HasModelSetup("qwen3-tts"))
         {
             Console.WriteLine($"Qwen3-TTS not set up at {qwenDir}; see docs/qwen3_tts.md.");
             return null;
@@ -712,7 +721,7 @@ internal sealed class ManaProcessManager : IDisposable
             var process = StartHiddenProcess(
                 python,
                 Quote(serviceScript),
-                qwenDir,
+                Directory.Exists(qwenDir) ? qwenDir : RootDirectory,
                 stdoutLogPath: Path.Combine(qwenDir, "service.out.log"),
                 stderrLogPath: Path.Combine(qwenDir, "service.err.log"));
             process.PriorityClass = ProcessPriorityClass.BelowNormal;
@@ -726,11 +735,15 @@ internal sealed class ManaProcessManager : IDisposable
     }
 
     // The python tools/cosyvoice3_service.py runs under (docs/cosyvoice3_tts.md):
-    // a venv at tools/cosyvoice/.venv, or the conda-style tools/cosyvoice/env.
-    internal string? ResolveCosyVoice3Python()
+    // %LOCALAPPDATA%\Mana\venvs\cosyvoice3 when installed, or
+    // tools/cosyvoice/.venv or tools/cosyvoice/env in a repo checkout.
+    internal string? ResolveCosyVoice3Python(string? localAppDataRoot = null)
     {
         var dir = Path.Combine(RootDirectory, "tools", "cosyvoice");
-        return new[] { ResolveVenvPython(dir, ".venv"), Path.Combine(dir, "env", "python.exe") }.FirstOrDefault(File.Exists);
+        var installedPython = ManaPaths.CosyVoice3VenvPythonPath(RootDirectory, localAppDataRoot);
+        return new[] { installedPython, ResolveVenvPython(dir, ".venv"), Path.Combine(dir, "env", "python.exe") }
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(File.Exists);
     }
 
     // CosyVoice3 (tools/cosyvoice3_service.py), only with
@@ -751,7 +764,7 @@ internal sealed class ManaProcessManager : IDisposable
             var process = StartHiddenProcess(
                 python,
                 Quote(serviceScript),
-                cosyDir,
+                Directory.Exists(cosyDir) ? cosyDir : RootDirectory,
                 stdoutLogPath: Path.Combine(cosyDir, "service.out.log"),
                 stderrLogPath: Path.Combine(cosyDir, "service.err.log"),
                 environment: new() { ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8" });
@@ -1175,6 +1188,18 @@ internal sealed class ManaProcessManager : IDisposable
             StopAndReport("gpt-sovits", gptSovitsProcess),
             StopAndReport("qwen3-tts", qwen3TtsProcess),
             StopAndReport("cosyvoice3", cosyVoice3Process));
+    }
+
+    // #692: clean shutdown before Velopack swaps files and restarts the app.
+    // Stops all child processes, waits for exit, closes BackendLog file writing,
+    // and disposes the KillOnClose job object.
+    public async Task StopAllForUpdateAsync(Action<string, bool>? onServiceStopped = null)
+    {
+        disposed = true;
+        await StopAllAsync(onServiceStopped);
+        BackendLog.CloseFile();
+        backendJob?.Dispose();
+        backendJob = null;
     }
 
     private bool disposed;

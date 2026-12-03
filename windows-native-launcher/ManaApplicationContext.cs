@@ -57,6 +57,7 @@ internal sealed class ManaApplicationContext : ApplicationContext
     private readonly IDisposable quitRequests;
     private bool swapPending;
     private readonly Rectangle? restoreChat;
+    private readonly Action? releaseSingleInstance;
     private bool updateRunning;
     private readonly VelopackUpdateService velopackUpdates = new();
     // #689: Doctor's latest warn/fail ("label: message"), kept in the tray
@@ -149,9 +150,10 @@ internal sealed class ManaApplicationContext : ApplicationContext
     private bool showAvatar = ManaSettingsStore.Load().ShowAvatar;
     private bool servicesStarted;
 
-    public ManaApplicationContext(Rectangle? restoreChat = null)
+    public ManaApplicationContext(Rectangle? restoreChat = null, Action? releaseSingleInstance = null)
     {
         this.restoreChat = restoreChat;
+        this.releaseSingleInstance = releaseSingleInstance;
         rootDir = FindRootDirectory();
         var settings = ManaSettingsStore.Load();
         processManager = new ManaProcessManager(rootDir, backendBaseUrl: settings.BackendBaseUrl, localOnly: settings.LocalOnly, noCheckIns: settings.NoCheckIns);
@@ -1495,8 +1497,9 @@ internal sealed class ManaApplicationContext : ApplicationContext
                 beforeRestartAsync: async () =>
                 {
                     voiceLoop.Stop();
-                    await processManager.StopAllAsync();
+                    await processManager.StopAllForUpdateAsync();
                     trayIcon.Visible = false;
+                    releaseSingleInstance?.Invoke();
                 });
         }
         catch (Exception ex)

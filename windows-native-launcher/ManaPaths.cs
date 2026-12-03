@@ -116,6 +116,52 @@ internal static class ManaPaths
         return Path.Combine(rootDirectory, "tools");
     }
 
+    public static string UserVenvsDirectory(string rootDirectory, string? localAppDataRoot = null)
+    {
+        if (IsInstalledLayout(rootDirectory))
+        {
+            return Path.Combine(UserDataDirectory(rootDirectory, localAppDataRoot: localAppDataRoot), "venvs");
+        }
+
+        return rootDirectory;
+    }
+
+    public static string KokoroVenvDirectory(string rootDirectory, string? localAppDataRoot = null)
+    {
+        if (IsInstalledLayout(rootDirectory))
+        {
+            return Path.Combine(UserVenvsDirectory(rootDirectory, localAppDataRoot), "kokoro");
+        }
+
+        return Path.Combine(rootDirectory, "tts-service", "venv");
+    }
+
+    public static string BundledKokoroPythonPath(string rootDirectory) =>
+        Path.Combine(rootDirectory, "portable-python", "tts-service", "python.exe");
+
+    public static string KokoroVenvPythonPath(string rootDirectory, string? localAppDataRoot = null) =>
+        Path.Combine(KokoroVenvDirectory(rootDirectory, localAppDataRoot), "Scripts", "python.exe");
+
+    public static string Qwen3TtsVenvPythonPath(string rootDirectory, string? localAppDataRoot = null)
+    {
+        if (IsInstalledLayout(rootDirectory))
+        {
+            return Path.Combine(UserVenvsDirectory(rootDirectory, localAppDataRoot), "qwen3-tts", "Scripts", "python.exe");
+        }
+
+        return Path.Combine(rootDirectory, "tools", "qwen3-tts", ".venv", "Scripts", "python.exe");
+    }
+
+    public static string CosyVoice3VenvPythonPath(string rootDirectory, string? localAppDataRoot = null)
+    {
+        if (IsInstalledLayout(rootDirectory))
+        {
+            return Path.Combine(UserVenvsDirectory(rootDirectory, localAppDataRoot), "cosyvoice3", "Scripts", "python.exe");
+        }
+
+        return Path.Combine(rootDirectory, "tools", "cosyvoice", ".venv", "Scripts", "python.exe");
+    }
+
     public static IReadOnlyDictionary<string, string> BuildBackendDataDirEnv(string userDataRoot)
     {
         var dataRoot = Path.Combine(userDataRoot, "node-bot-data");
