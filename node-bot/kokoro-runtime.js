@@ -21,10 +21,14 @@ function createKokoroRuntime(options = {}) {
   const fs = options.fs || defaultFs;
   const rootDir = options.rootDir || path.join(__dirname, "..");
   const serviceDir = path.join(rootDir, "tts-service");
-  // Same order as desktop-client/python-env.js: an installer's bundled
-  // portable Python first, then the tts-service venv.
+  // Same order as VoiceEnvironmentInstaller / ManaPaths: an installer's
+  // bundled portable Python first, then a persistent user-data venv
+  // (MANA_USER_DATA_DIR/venvs/kokoro), then the repo tts-service venv.
   const pythonCandidates = [
     path.join(rootDir, "portable-python", "tts-service", "python.exe"),
+    ...(env.MANA_USER_DATA_DIR
+      ? [path.join(env.MANA_USER_DATA_DIR, "venvs", "kokoro", "Scripts", "python.exe")]
+      : []),
     path.join(serviceDir, "venv", "Scripts", "python.exe"),
   ];
 
@@ -48,7 +52,8 @@ function createKokoroRuntime(options = {}) {
       const python = pythonCandidates.find((file) => fs.existsSync(file));
       if (!python) {
         const message =
-          `Kokoro TTS is not set up (${pythonCandidates[1]} not found). Set it up once: ` +
+          `Kokoro TTS is not set up (${pythonCandidates[pythonCandidates.length - 1]} not found). ` +
+          "Use the First-Run Setup Wizard's \"Set up Voice\" button, or set it up manually: " +
           "python -m venv tts-service/venv, then run tts-service/start_kokoro.ps1 (see tts-service/README.md).";
         if (!warnedMissing) {
           warnedMissing = true;

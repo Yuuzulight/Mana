@@ -31,6 +31,16 @@ internal sealed class BackendLogBuffer
         }
     }
 
+    // #692: stops mirroring future lines to disk under the lock so any
+    // in-flight write finishes cleanly before an installer/updater swaps files.
+    public void CloseFile()
+    {
+        lock (gate)
+        {
+            filePath = null;
+        }
+    }
+
     public void Add(string line)
     {
         lock (gate)
