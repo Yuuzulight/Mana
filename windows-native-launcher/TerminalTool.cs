@@ -115,11 +115,14 @@ internal sealed class TerminalTool : Panel
 
         var shellPage = new TabPage("My shell") { BackColor = DarkTheme.Panel2, Padding = new Padding(6) };
         shellPage.Controls.Add(new MyShellPanel(shellFolder, sendToMana) { Dock = DockStyle.Fill });
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new TabControl { Dock = DockStyle.Fill, AccessibleName = "Terminal views" };
         DarkTheme.ApplyTabControl(tabs);
         tabs.TabPages.Add(runsPage);
         tabs.TabPages.Add(shellPage);
         Controls.Add(tabs);
+        AccessibleName = "Terminal";
+        detailLabel.AccessibleName = "Command details";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
 
         pollTimer.Tick += async (_, _) => await RefreshAsync();
         // Only while "Mana's runs" is the tab on screen.

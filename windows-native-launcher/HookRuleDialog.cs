@@ -11,13 +11,13 @@ namespace Mana.NativeLauncher;
 // regardless of phase and letting the server 400 on a bad combination.
 internal sealed class HookRuleDialog : Form
 {
-    private readonly ComboBox phaseBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-    private readonly ComboBox actionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-    private readonly TextBox toolNameBox = new() { Width = 220 };
-    private readonly TextBox pathContainsBox = new() { Width = 220 };
-    private readonly TextBox commandBox = new() { Width = 220 };
-    private readonly TextBox argsBox = new() { Width = 220 };
-    private readonly TextBox reasonBox = new() { Width = 220 };
+    private readonly ComboBox phaseBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Phase" };
+    private readonly ComboBox actionBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220, AccessibleName = "Action" };
+    private readonly TextBox toolNameBox = new() { Width = 220, AccessibleName = "Tool name" };
+    private readonly TextBox pathContainsBox = new() { Width = 220, AccessibleName = "Path contains" };
+    private readonly TextBox commandBox = new() { Width = 220, AccessibleName = "Command" };
+    private readonly TextBox argsBox = new() { Width = 220, AccessibleName = "Args, comma-separated" };
+    private readonly TextBox reasonBox = new() { Width = 220, AccessibleName = "Reason" };
 
     public string Phase => (string)phaseBox.SelectedItem!;
     public string Action => (string)actionBox.SelectedItem!;
@@ -91,6 +91,7 @@ internal sealed class HookRuleDialog : Form
         Controls.Add(buttonRow);
         AcceptButton = okButton;
         CancelButton = cancelButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private void RepopulateActions()

@@ -24,6 +24,7 @@ internal sealed class StartupOverlayForm : Form
 
     public StartupOverlayForm(string title, string subtitle, IReadOnlyList<(string Key, string Label)> rowDefs)
     {
+        Text = title;
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.Dpi;
         ShowInTaskbar = false;
@@ -109,6 +110,7 @@ internal sealed class StartupOverlayForm : Form
         // Show(), and InvokeRequired reads false (not throws) with no
         // handle yet, which would silently skip the marshal it needs.
         _ = Handle;
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
     }
 
     public void SetSubtitle(string subtitle)

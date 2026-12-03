@@ -13,13 +13,13 @@ namespace Mana.NativeLauncher;
 // irrelevant one being set.
 internal sealed class McpServerDialog : Form
 {
-    private readonly TextBox nameBox = new() { Width = 260 };
-    private readonly ComboBox kindBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
-    private readonly TextBox commandBox = new() { Width = 260 };
-    private readonly TextBox argsBox = new() { Width = 260 };
-    private readonly TextBox envAllowlistBox = new() { Width = 260 };
-    private readonly TextBox urlBox = new() { Width = 260 };
-    private readonly TextBox allowedToolsBox = new() { Width = 260 };
+    private readonly TextBox nameBox = new() { Width = 260, AccessibleName = "Name" };
+    private readonly ComboBox kindBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260, AccessibleName = "Transport" };
+    private readonly TextBox commandBox = new() { Width = 260, AccessibleName = "Command" };
+    private readonly TextBox argsBox = new() { Width = 260, AccessibleName = "Args, comma-separated" };
+    private readonly TextBox envAllowlistBox = new() { Width = 260, AccessibleName = "Env vars to pass through" };
+    private readonly TextBox urlBox = new() { Width = 260, AccessibleName = "URL" };
+    private readonly TextBox allowedToolsBox = new() { Width = 260, AccessibleName = "Allowed tools, comma-separated" };
     private readonly Label commandLabel;
     private readonly Label argsLabel;
     private readonly Label envAllowlistLabel;
@@ -100,6 +100,7 @@ internal sealed class McpServerDialog : Form
         CancelButton = cancelButton;
 
         kindBox.SelectedIndex = 0;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private void UpdateFieldVisibility()

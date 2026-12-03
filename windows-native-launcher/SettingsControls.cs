@@ -157,6 +157,10 @@ internal sealed class SettingsButton : Button
             }
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, hovered ? DarkTheme.Accent : DarkTheme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            if (Focused && ShowFocusCues)
+            {
+                ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4));
+            }
             return;
         }
         var fill = primary

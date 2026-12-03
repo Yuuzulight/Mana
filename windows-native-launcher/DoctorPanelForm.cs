@@ -52,11 +52,16 @@ internal sealed class DoctorPanelForm : Form
         list.Columns.Add("Status", 80);
         list.Columns.Add("Check", 200);
         list.Columns.Add("Message", 400);
+        list.AccessibleName = "Health checks";
         DarkTheme.ApplyListView(list);
+
+        headingLabel.AccessibleName = "Doctor status";
+        summaryLabel.AccessibleName = "Doctor summary";
 
         Controls.Add(list);
         Controls.Add(summaryLabel);
         Controls.Add(headingLabel);
+        AccessibilityHelpers.ApplyFormAccessibility(this);
 
         Load += async (_, _) => await RefreshAsync();
     }
@@ -106,12 +111,21 @@ internal sealed class DoctorPanelForm : Form
             var item = new ListViewItem(row.Status.ToUpperInvariant());
             item.SubItems.Add(row.Label);
             item.SubItems.Add(row.Message);
-            item.BackColor = row.Status switch
-            {
-                "fail" => FailColor,
-                "warn" => WarnColor,
-                _ => PassColor,
-            };
+            item.BackColor = DarkTheme.IsLight
+                ? row.Status switch
+                {
+                    "fail" => Color.FromArgb(253, 231, 231),
+                    "warn" => Color.FromArgb(254, 243, 215),
+                    _ => Color.FromArgb(226, 245, 231),
+                }
+                : DarkTheme.Background == Color.Black
+                    ? DarkTheme.Panel
+                    : row.Status switch
+                    {
+                        "fail" => FailColor,
+                        "warn" => WarnColor,
+                        _ => PassColor,
+                    };
             list.Items.Add(item);
         }
     }

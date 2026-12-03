@@ -51,6 +51,7 @@ internal sealed class SettingsDialog : Form
         Shown += async (_, _) => await panel.RefreshAllAsync();
         this.settingsPath = settingsPath;
         FormClosing += (_, _) => SaveState();
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private readonly string? settingsPath;

@@ -34,6 +34,7 @@ internal sealed class MobileTokenRevealDialog : Form
             BackColor = DarkTheme.Panel2,
             ForeColor = DarkTheme.Text,
             Margin = new Padding(12, 0, 12, 6),
+            AccessibleName = "Device token",
         };
 
         var copyButton = new Button { Text = "Copy to Clipboard" };
@@ -53,5 +54,7 @@ internal sealed class MobileTokenRevealDialog : Form
         Controls.Add(layout);
         Controls.Add(buttonRow);
         AcceptButton = closeButton;
+        CancelButton = closeButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 }

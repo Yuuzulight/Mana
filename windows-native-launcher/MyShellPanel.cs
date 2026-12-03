@@ -52,10 +52,14 @@ internal sealed class MyShellPanel : Panel
         toolbar.Controls.Add(closeButton);
         toolbar.Controls.Add(sendButton);
         sessions.SelectedIndexChanged += (_, _) => UpdateButtons();
+        sessions.AccessibleName = "Shell sessions";
+        DarkTheme.ApplyTabControl(sessions);
 
         Controls.Add(sessions);
         Controls.Add(errorLabel);
         Controls.Add(toolbar);
+        AccessibleName = "My shell";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
 
         // The first shell opens the first time the tab is on screen.
         VisibleChanged += (_, _) =>

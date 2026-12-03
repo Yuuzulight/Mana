@@ -38,8 +38,12 @@ internal sealed class QuickEntryForm : Form
         input.BackColor = BackColor;
         input.ForeColor = DarkTheme.Text;
         input.Font = new Font("Segoe UI", 12F);
+        input.PlaceholderText = "Ask Mana...";
+        input.AccessibleName = "Ask Mana";
         input.KeyDown += OnInputKeyDown;
         Controls.Add(input);
+        Text = "Quick Entry";
+        AccessibilityHelpers.ApplyFormAccessibility(this, closeOnEscape: false);
     }
 
     public void ToggleVisible()

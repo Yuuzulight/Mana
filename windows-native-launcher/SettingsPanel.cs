@@ -164,6 +164,8 @@ internal sealed class SettingsPanel : UserControl
             titleFont.Dispose();
         };
         ShowGroup("general");
+        AccessibleName = "Settings";
+        AccessibilityHelpers.ApplyContainerAccessibility(this);
     }
 
     internal sealed record SettingsGroup(string Id, string Label, string Description, TabControl Tabs);

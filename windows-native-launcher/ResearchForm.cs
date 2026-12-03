@@ -42,11 +42,15 @@ internal sealed class ResearchForm : Form
         questionBox.BackColor = DarkTheme.Panel;
         questionBox.ForeColor = DarkTheme.Text;
         questionBox.BorderStyle = BorderStyle.FixedSingle;
+        questionBox.PlaceholderText = "What should Mana research?";
+        questionBox.AccessibleName = "Research question";
         startButton.Text = "Research";
+        startButton.AccessibleName = "Start research";
         startButton.Dock = DockStyle.Fill;
         startButton.Click += async (_, _) => await StartAsync();
         DarkTheme.ApplyButton(startButton);
         cancelButton.Text = "Cancel";
+        cancelButton.AccessibleName = "Cancel research";
         cancelButton.Dock = DockStyle.Fill;
         cancelButton.Enabled = false;
         cancelButton.Click += async (_, _) => await CancelAsync();
@@ -62,6 +66,7 @@ internal sealed class ResearchForm : Form
         progressLabel.Height = 24;
         progressLabel.ForeColor = DarkTheme.Muted;
         progressLabel.Padding = new Padding(4, 4, 0, 0);
+        progressLabel.AccessibleName = "Research progress";
 
         reportBox.Multiline = true;
         reportBox.ReadOnly = true;
@@ -70,10 +75,13 @@ internal sealed class ResearchForm : Form
         reportBox.BackColor = DarkTheme.Panel;
         reportBox.ForeColor = DarkTheme.Text;
         reportBox.BorderStyle = BorderStyle.FixedSingle;
+        reportBox.AccessibleName = "Research report";
 
         Controls.Add(reportBox);
         Controls.Add(progressLabel);
         Controls.Add(topRow);
+        AcceptButton = startButton;
+        AccessibilityHelpers.ApplyFormAccessibility(this);
     }
 
     private async Task StartAsync()

@@ -520,6 +520,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
                 }
                 last.Invalidate();
                 Relayout(forceScroll: false);
+                AnnounceMessage(last);
             }
             return;
         }
@@ -548,6 +549,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         }
         message.Invalidate();
         Relayout(forceScroll: false);
+        AnnounceMessage(message);
     });
 
     // #1526: the artifact's card goes where its fenced block was (else at the end).
@@ -697,7 +699,15 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
     // checks then for edits to approve and attaches buttons for them.
     public event Action? ReplyEnded;
 
-    public void ReplyFinished() => RunOnUiThread(() => ReplyEnded?.Invoke());
+    public void ReplyFinished() => RunOnUiThread(() =>
+    {
+        var last = messages.LastOrDefault(m => !m.FromUser && m.Steps is null);
+        if (last is not null)
+        {
+            AnnounceMessage(last);
+        }
+        ReplyEnded?.Invoke();
+    });
 
     // #619: SessionListForm shows it in the avatar card's status line.
     public event Action<string?>? HearingChanged;
@@ -719,6 +729,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         message.Blocks.AddRange(blocks);
         Add(message, forceScroll: false);
         ManaMessageAppended?.Invoke(text);
+        AnnounceMessage(message);
     });
 
     // #914: "Noted: ..." -- her relationship note or milestone, its own
@@ -729,6 +740,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         message.Blocks.AddRange(ChatMarkdownParser.Parse(text));
         message.Actions.Add(new ChatAction("Undo", false, undo));
         Add(message, forceScroll: false);
+        AnnounceMessage(message);
     });
 
     // #1426 stage 3: a request from this chat waiting on my OK, as a card
@@ -744,7 +756,27 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
         message.Blocks.AddRange(ChatMarkdownParser.Parse(text));
         message.Actions.AddRange(actions);
         Add(message, forceScroll: false);
+        AnnounceMessage(message);
     });
+
+    private void AnnounceMessage(Message message)
+    {
+        if (message.Announced || message.FromUser)
+        {
+            return;
+        }
+        var text = message.PlainText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+        message.Announced = true;
+        ScreenReaderAnnouncer.Announce(
+            this,
+            $"{message.Speaker}: {text}",
+            System.Windows.Forms.Automation.AutomationNotificationKind.ItemAdded,
+            System.Windows.Forms.Automation.AutomationNotificationProcessing.All);
+    }
 
     public void EndApprovalCard(string id, string note) => RunOnUiThread(() =>
     {
@@ -2774,7 +2806,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
     }
 
     protected override bool IsInputKey(Keys keyData) =>
-        keyData is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.Home or Keys.End or Keys.Escape or Keys.Enter or Keys.E or Keys.F2 or Keys.R or Keys.B or (Keys.Alt | Keys.Down) || base.IsInputKey(keyData);
+        keyData is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.Home or Keys.End or Keys.Escape or Keys.Enter or Keys.E or Keys.F2 or Keys.R or Keys.B or Keys.T or (Keys.Alt | Keys.Down) || base.IsInputKey(keyData);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
@@ -2819,6 +2851,12 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
                 break;
             case Keys.B when selected >= 0 && selected < messages.Count && messages[selected].TurnIndex >= 0:
                 OnBranchFromMessage?.Invoke(messages[selected].TurnIndex);
+                e.Handled = true;
+                break;
+            case Keys.T when selected >= 0 && selected < messages.Count && !string.IsNullOrWhiteSpace(messages[selected].Thought):
+                messages[selected].ThoughtOpen = !messages[selected].ThoughtOpen;
+                messages[selected].LaidOutWidth = -1;
+                Relayout(forceScroll: false);
                 e.Handled = true;
                 break;
             case Keys.Left when selected >= 0 && selected < messages.Count && messages[selected].Versions is { Count: > 1 } v && messages[selected].VersionIndex > 0:
@@ -3007,6 +3045,7 @@ internal sealed class ChatView : Control, IChatLog, IArtifactSink
 
         // The full reply text once VoiceLoop reported it; later sentences start a new bubble.
         public string? FinalText { get; set; }
+        public bool Announced { get; set; }
 
         // #1426: set on a request card (ShowApprovalCard): the approval's id.
         public string? ApprovalId { get; init; }
