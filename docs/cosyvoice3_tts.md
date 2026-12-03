@@ -69,7 +69,11 @@ Other settings (defaults in `node-bot\.env.sample`):
 - `COSYVOICE3_TTS_MODEL_DIR`: the weights, if they're not under
   `tools\cosyvoice\models\Fun-CosyVoice3-0.5B-2512`.
 - `COSYVOICE3_TTS_SEED`: a fixed sampling seed. Unset, every sentence is sampled fresh.
-- `COSYVOICE3_TTS_EMOTION=off`: one pace for every emotion tag.
+- `COSYVOICE3_TTS_EMOTION_MODE` (default `instruct`):
+  - `instruct`: routes non-neutral canonical emotion tags (`happy`, `excited`, `surprised`, `sad`, `disappointed`, `angry`, `disgusted`, `embarrassed`, `thinking`, `questioning`, `wink`, plus aliases matching `node-bot/utils/emotion-tags.js`) through `inference_instruct2` with `You are a helpful assistant. <style instruction><|endofprompt|>` and no artificial pitch/rate resampling.
+  - `rate`: uses cross-lingual synthesis with `EMOTION_RATES` FFT pace/pitch resampling.
+  - `off` (or `COSYVOICE3_TTS_EMOTION=off`): disables emotion modulation and keeps one neutral delivery.
+- `COSYVOICE3_TTS_EMOTION_REFS_DIR`: optional directory of per-emotion `<emotion>.wav` + `<emotion>.txt` reference clips (otherwise `<dirname(ref_audio)>/emotions/` is checked automatically when it exists). When a matching clip exists and emotion is not `off`, it is cloned directly without `EMOTION_RATES` resampling. `GET /health` reports `emotion_mode` and `emotion_refs`.
 - `COSYVOICE3_TTS_FALLBACK_PROVIDER` (default `none`): with `none`, a reply it
   can't voice shows as text and the error surfaces. `kokoro` speaks it through
   Kokoro instead.

@@ -62,6 +62,11 @@ internal sealed class ManaSettingsStore
     public long? SilenceBufferMs { get; set; }
     public float? VadThreshold { get; set; }
 
+    // #909: semantic end-of-turn detection (SmartTurnRunner). null = default
+    // (enabled, 0.50 threshold). MANA_SMART_TURN overrides both.
+    public bool? SmartTurnEnabled { get; set; }
+    public double? SmartTurnThreshold { get; set; }
+
     // #670: local-only mode for the node-bot this launcher starts (passed
     // as MANA_LAUNCHER_LOCAL_ONLY=1). Settings > Connection; applies on the
     // next start. MANA_LOCAL_ONLY=1 in node-bot/.env turns it on regardless.

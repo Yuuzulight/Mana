@@ -71,6 +71,14 @@ internal sealed class SmartTurnRunner : IDisposable
         : float.TryParse(env, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && value > 0f && value < 1f ? value
         : DefaultThreshold;
 
+    // #909: env (MANA_SMART_TURN) wins if non-blank; else saved Settings > Voice
+    // toggle/threshold (disabled -> null, threshold in (0, 1) -> float), else DefaultThreshold.
+    internal static float? ResolveThreshold(string? env, bool? savedEnabled, double? savedThreshold) =>
+        !string.IsNullOrWhiteSpace(env) ? ResolveThreshold(env)
+        : savedEnabled == false ? null
+        : savedThreshold is > 0.0 and < 1.0 ? (float)savedThreshold.Value
+        : DefaultThreshold;
+
     // assets\turn\ (fetched at build time, gitignored). A missing or broken
     // model leaves the end of a turn to the silence and transcript rules.
     internal static SmartTurnRunner? TryLoad(string rootDir)

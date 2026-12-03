@@ -91,7 +91,95 @@ def run():
         assert samples("excited") == round(3600 / 1.07)
         assert samples("sparkly") == samples(None) == 3600
 
-    assert client.get("/health").json()["ok"] is True
+    health = client.get("/health").json()
+    assert health["ok"] is True
+    assert health["emotion_mode"] == "rate" and health["emotion_refs"] == [], health
+
+    # #909: canonical allowlist, aliases, traversal rejection, and per-emotion clips with ICL (xvec_only=False).
+    for emo in svc.CANONICAL_EMOTIONS:
+        assert svc.canonical_emotion(emo) == emo
+    assert svc.canonical_emotion("joy") == "happy"
+    assert svc.canonical_emotion("  CURIOUS ") == "questioning"
+    assert svc.canonical_emotion("../secret") is None
+
+    svc.model = fake
+    with mock.patch("torch.cuda.empty_cache"):
+        # Alias without a clip falls back to xvec_only=True + EMOTION_RATES.
+        res = client.post("/synthesize", json={"text": "Hi", "emotion": "joy"})
+        assert res.status_code == 200
+        assert len(sf.read(io.BytesIO(res.content))[0]) == round(3600 / 1.04)
+        assert fake.calls[-1]["xvec_only"] is True
+
+        with tempfile.TemporaryDirectory() as tmp:
+            refs_dir = os.path.join(tmp, "qwen_refs")
+            os.makedirs(refs_dir)
+            happy_wav = os.path.join(refs_dir, "happy.wav")
+            happy_txt = os.path.join(refs_dir, "happy.txt")
+            sad_wav = os.path.join(refs_dir, "sad.wav")  # missing .txt -> ignored
+            open(happy_wav, "wb").close()
+            with open(happy_txt, "w", encoding="utf-8") as f:
+                f.write("I am so happy today!")
+            open(sad_wav, "wb").close()
+
+            assert svc.resolve_emotion_ref("../secret", "ref.wav", refs_dir=refs_dir) is None
+            assert svc.resolve_emotion_ref("sad", "ref.wav", refs_dir=refs_dir) is None
+            assert svc.resolve_emotion_ref("joy", "ref.wav", refs_dir=refs_dir) == (
+                os.path.realpath(happy_wav),
+                "I am so happy today!",
+            )
+
+            with mock.patch.dict(os.environ, {"QWEN3_TTS_EMOTION_REFS_DIR": refs_dir}):
+                health = client.get("/health").json()
+                assert health["emotion_mode"] == "clips" and health["emotion_refs"] == ["happy"], health
+
+                res = client.post("/synthesize", json={"text": "Yay!", "emotion": "joy"})
+                assert res.status_code == 200
+                assert len(sf.read(io.BytesIO(res.content))[0]) == 3600
+                call = fake.calls[-1]
+                assert call["ref_audio"] == os.path.realpath(happy_wav)
+                assert call["ref_text"] == "I am so happy today!"
+                assert call["xvec_only"] is False
+
+                # QWEN3_TTS_EMOTION_ICL=0 keeps xvec_only=True even with a per-emotion clip.
+                with mock.patch.dict(os.environ, {"QWEN3_TTS_EMOTION_ICL": "0"}):
+                    res = client.post("/synthesize", json={"text": "Yay!", "emotion": "happy"})
+                    assert res.status_code == 200
+                    assert fake.calls[-1]["xvec_only"] is True
+                    assert fake.calls[-1]["ref_audio"] == os.path.realpath(happy_wav)
+
+                # Missing clip falls back to xvec_only=True + rate resampling.
+                res = client.post("/synthesize", json={"text": "Oh no.", "emotion": "sad"})
+                assert res.status_code == 200
+                assert len(sf.read(io.BytesIO(res.content))[0]) == round(3600 / 0.93)
+                assert fake.calls[-1]["xvec_only"] is True
+
+                # QWEN3_TTS_EMOTION=off disables both per-emotion clips and rate warping.
+                with mock.patch.dict(os.environ, {"QWEN3_TTS_EMOTION": "off"}):
+                    health = client.get("/health").json()
+                    assert health["emotion_mode"] == "off", health
+                    res = client.post("/synthesize", json={"text": "Yay!", "emotion": "happy"})
+                    assert res.status_code == 200
+                    assert len(sf.read(io.BytesIO(res.content))[0]) == 3600
+                    assert fake.calls[-1]["xvec_only"] is True
+                    assert fake.calls[-1]["ref_audio"] == svc.REF_AUDIO
+
+            # Auto-discovery under <dirname(ref_audio)>/emotions/.
+            base_ref = os.path.join(tmp, "mana.wav")
+            open(base_ref, "wb").close()
+            auto_dir = os.path.join(tmp, "emotions")
+            os.makedirs(auto_dir)
+            excited_wav = os.path.join(auto_dir, "excited.wav")
+            excited_txt = os.path.join(auto_dir, "excited.txt")
+            open(excited_wav, "wb").close()
+            with open(excited_txt, "w", encoding="utf-8") as f:
+                f.write("Wait, really?!")
+            with mock.patch.object(svc, "REF_AUDIO", base_ref):
+                assert client.get("/health").json()["emotion_refs"] == ["excited"]
+                res = client.post("/synthesize", json={"text": "No way!", "emotion": "excited"})
+                assert res.status_code == 200
+                assert fake.calls[-1]["ref_audio"] == os.path.realpath(excited_wav)
+                assert fake.calls[-1]["xvec_only"] is False
+
     # #904: a real call on this process, so the ctypes signatures are
     # checked too (nothing to trim off Windows).
     assert svc.trim_working_set() is (os.name == "nt")

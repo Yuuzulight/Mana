@@ -41,10 +41,50 @@ VOICES_DIR = os.path.realpath(os.path.join(HERE, "..", "node-bot", "data"))
 PORT = urlsplit(os.environ.get("COSYVOICE3_TTS_URL") or "http://127.0.0.1:5013").port or 5013
 # Fun-CosyVoice3 wants this in front of the text it speaks and of the prompt text.
 PREFIX = "You are a helpful assistant.<|endofprompt|>"
-# #909: the reply's emotion tag sets her speaking rate by resampling the audio
-# (faster is a little higher, slower a little lower), the same table
-# qwen3tts_service.py uses. COSYVOICE3_TTS_EMOTION=off keeps one voice for every tag.
-EMOTION_RATES = {} if os.environ.get("COSYVOICE3_TTS_EMOTION") == "off" else {
+# #909: canonical emotion vocabulary matching node-bot/utils/emotion-tags.js.
+CANONICAL_EMOTIONS = (
+    "neutral",
+    "happy",
+    "excited",
+    "surprised",
+    "sad",
+    "disappointed",
+    "angry",
+    "disgusted",
+    "embarrassed",
+    "thinking",
+    "questioning",
+    "wink",
+)
+_CANONICAL_SET = frozenset(CANONICAL_EMOTIONS)
+EMOTION_ALIASES = {
+    "joy": "happy",
+    "smile": "happy",
+    "surprise": "surprised",
+    "confused": "questioning",
+    "curious": "questioning",
+    "shy": "embarrassed",
+    "mad": "angry",
+    "disgust": "disgusted",
+}
+# #909: real emotional delivery via CosyVoice3 inference_instruct2
+# (tools/cosyvoice/CosyVoice/cosyvoice/utils/common.py + example.py format).
+EMOTION_INSTRUCTS = {
+    "happy": "You are a helpful assistant. Speak warmly and cheerfully with a happy smile.<|endofprompt|>",
+    "excited": "You are a helpful assistant. Speak with bright, energetic excitement and enthusiasm.<|endofprompt|>",
+    "surprised": "You are a helpful assistant. Speak with sudden, genuine surprise and lifted intonation.<|endofprompt|>",
+    "sad": "You are a helpful assistant. Speak softly and slowly with a sad, gentle tone.<|endofprompt|>",
+    "disappointed": "You are a helpful assistant. Speak quietly with mild disappointment and a fallen tone.<|endofprompt|>",
+    "angry": "You are a helpful assistant. Speak sharply and firmly with frustration and anger.<|endofprompt|>",
+    "disgusted": "You are a helpful assistant. Speak with mild disgust and wry distaste.<|endofprompt|>",
+    "embarrassed": "You are a helpful assistant. Speak shyly and hesitantly with gentle embarrassment.<|endofprompt|>",
+    "thinking": "You are a helpful assistant. Speak thoughtfully and deliberately, as if pondering.<|endofprompt|>",
+    "questioning": "You are a helpful assistant. Speak curiously with a rising, questioning inflection.<|endofprompt|>",
+    "wink": "You are a helpful assistant. Speak playfully and teasingly with a lighthearted wink.<|endofprompt|>",
+}
+# Legacy FFT speaking-rate fallback when COSYVOICE3_TTS_EMOTION_MODE=rate (or
+# when a runtime lacks inference_instruct2).
+EMOTION_RATES = {
     "excited": 1.07,
     "surprised": 1.05,
     "happy": 1.04,
@@ -53,6 +93,20 @@ EMOTION_RATES = {} if os.environ.get("COSYVOICE3_TTS_EMOTION") == "off" else {
     "disappointed": 0.95,
     "sad": 0.93,
 }
+VALID_EMOTION_MODES = ("instruct", "rate", "off")
+
+
+def _resolve_emotion_mode():
+    if os.environ.get("COSYVOICE3_TTS_EMOTION", "").strip().lower() == "off":
+        return "off"
+    mode = os.environ.get("COSYVOICE3_TTS_EMOTION_MODE", "").strip().lower()
+    return mode if mode in VALID_EMOTION_MODES else "instruct"
+
+
+EMOTION_MODE = _resolve_emotion_mode()
+_INITIAL_EMOTION_MODE = EMOTION_MODE
+EMOTION_REFS_DIR = os.environ.get("COSYVOICE3_TTS_EMOTION_REFS_DIR", "")
+_INITIAL_EMOTION_REFS_DIR = EMOTION_REFS_DIR
 # A fixed seed makes every sentence sample the same way; unset (the default) is random.
 SEED = os.environ.get("COSYVOICE3_TTS_SEED")
 
@@ -72,6 +126,73 @@ class SynthesizeBody(BaseModel):
     # #914: another character's voice, both or neither (see Qwen3-TTS).
     ref_audio: str | None = None
     ref_text: str | None = None
+
+
+def current_emotion_mode():
+    if EMOTION_MODE != _INITIAL_EMOTION_MODE:
+        return EMOTION_MODE if EMOTION_MODE in VALID_EMOTION_MODES else "instruct"
+    return _resolve_emotion_mode()
+
+
+def current_emotion_refs_dir():
+    if EMOTION_REFS_DIR != _INITIAL_EMOTION_REFS_DIR:
+        return EMOTION_REFS_DIR
+    return os.environ.get("COSYVOICE3_TTS_EMOTION_REFS_DIR", "")
+
+
+def canonical_emotion(raw):
+    """Map a raw emotion tag or alias onto the canonical allowlist, or None."""
+    if not isinstance(raw, str):
+        return None
+    key = raw.strip().lower()
+    if key in _CANONICAL_SET:
+        return key
+    return EMOTION_ALIASES.get(key)
+
+
+def _emotion_refs_dir_for(base_ref_audio, refs_dir=None):
+    if refs_dir is not None:
+        return refs_dir
+    configured = current_emotion_refs_dir().strip()
+    if configured:
+        return configured
+    if base_ref_audio:
+        return os.path.join(os.path.dirname(os.path.abspath(base_ref_audio)), "emotions")
+    return ""
+
+
+def resolve_emotion_ref(emotion, base_ref_audio, refs_dir=None):
+    """Return (wav_path, ref_text) for a canonical emotion clip inside the refs dir, or None."""
+    canon = canonical_emotion(emotion)
+    if not canon:
+        return None
+    candidate_dir = _emotion_refs_dir_for(base_ref_audio, refs_dir=refs_dir)
+    if not candidate_dir:
+        return None
+    resolved_dir = os.path.realpath(candidate_dir)
+    if not os.path.isdir(resolved_dir):
+        return None
+    wav_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.wav"))
+    txt_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.txt"))
+    if not (wav_path.startswith(resolved_dir + os.sep) and txt_path.startswith(resolved_dir + os.sep)):
+        return None
+    if not (os.path.isfile(wav_path) and os.path.isfile(txt_path)):
+        return None
+    with open(txt_path, "r", encoding="utf-8") as handle:
+        emo_text = handle.read().strip()
+    if not emo_text:
+        return None
+    return wav_path, emo_text
+
+
+def discover_emotion_refs(base_ref_audio=None, refs_dir=None):
+    """Return sorted canonical emotion names that have both .wav and .txt clips."""
+    base = base_ref_audio if base_ref_audio is not None else REF_AUDIO
+    found = []
+    for emo in CANONICAL_EMOTIONS:
+        if resolve_emotion_ref(emo, base, refs_dir=refs_dir) is not None:
+            found.append(emo)
+    return sorted(found)
 
 
 def change_rate(audio, rate):
@@ -101,20 +222,50 @@ def synthesize_wav(tts, text, language=None, emotion=None, ref_audio=None, ref_t
         raise ValueError("No text provided")
     if bool(ref_audio) != bool(ref_text):
         raise ValueError("ref_audio and ref_text go together")
+    custom_voice = bool(ref_audio)
     if ref_audio:
         ref_audio = os.path.realpath(ref_audio)
         if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
     ref_audio, ref_text = ref_audio or REF_AUDIO, ref_text or REF_TEXT
+
+    canon = canonical_emotion(emotion)
+    emotion_mode = current_emotion_mode()
+    emo_ref = (
+        resolve_emotion_ref(
+            canon,
+            ref_audio,
+            refs_dir=os.path.join(os.path.dirname(ref_audio), "emotions") if custom_voice else None,
+        )
+        if emotion_mode != "off" and canon
+        else None
+    )
+    instruct = (
+        EMOTION_INSTRUCTS.get(canon)
+        if emotion_mode == "instruct" and emo_ref is None and canon and hasattr(tts, "inference_instruct2")
+        else None
+    )
+
     with lock:
         try:
             if SEED is not None:
                 torch.manual_seed(int(SEED))
-            chunks = [
-                np.asarray(out["tts_speech"].detach().float().cpu().numpy(), dtype=np.float32).reshape(-1)
-                for out in tts.inference_cross_lingual(
+            if emo_ref is not None:
+                emo_audio, emo_text = emo_ref
+                outputs = tts.inference_cross_lingual(
+                    PREFIX + text, emo_audio, zero_shot_spk_id=voice_id(tts, emo_audio, emo_text), stream=True
+                )
+            elif instruct is not None:
+                outputs = tts.inference_instruct2(
+                    text, instruct, ref_audio, zero_shot_spk_id=voice_id(tts, ref_audio, ref_text), stream=True
+                )
+            else:
+                outputs = tts.inference_cross_lingual(
                     PREFIX + text, ref_audio, zero_shot_spk_id=voice_id(tts, ref_audio, ref_text), stream=True
                 )
+            chunks = [
+                np.asarray(out["tts_speech"].detach().float().cpu().numpy(), dtype=np.float32).reshape(-1)
+                for out in outputs
             ]
         finally:
             # Hand the generation's scratch VRAM back instead of letting
@@ -122,7 +273,8 @@ def synthesize_wav(tts, text, language=None, emotion=None, ref_audio=None, ref_t
             torch.cuda.empty_cache()
     if not chunks:
         raise RuntimeError("CosyVoice3 returned no audio")
-    audio = change_rate(np.concatenate(chunks), EMOTION_RATES.get(emotion, 1.0))
+    rate = EMOTION_RATES.get(canon, 1.0) if (emotion_mode != "off" and emo_ref is None and instruct is None) else 1.0
+    audio = change_rate(np.concatenate(chunks), rate)
     buffer = io.BytesIO()
     sf.write(buffer, audio, tts.sample_rate, format="WAV")
     return buffer.getvalue()
@@ -169,7 +321,13 @@ def trim_working_set():
 @app.get("/health")
 def health():
     # Only served once load_model() has finished, so reachable means ready.
-    return {"ok": True, "model": os.path.basename(MODEL_DIR), "ref_audio": os.path.basename(REF_AUDIO)}
+    return {
+        "ok": True,
+        "model": os.path.basename(MODEL_DIR),
+        "ref_audio": os.path.basename(REF_AUDIO),
+        "emotion_mode": current_emotion_mode(),
+        "emotion_refs": discover_emotion_refs(REF_AUDIO),
+    }
 
 
 @app.post("/synthesize")

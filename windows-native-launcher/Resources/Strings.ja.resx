@@ -398,6 +398,14 @@ TTS: {3}{4}
   <data name="Settings_Voice_PauseBeforeAnswering_Desc" xml:space="preserve"><value>話し終わってから返答するまでの待ち時間</value></data>
   <data name="Settings_Voice_PauseBeforeAnswering_Low" xml:space="preserve"><value>すぐ返答</value></data>
   <data name="Settings_Voice_PauseBeforeAnswering_High" xml:space="preserve"><value>待ってから返答</value></data>
+  <data name="Settings_Voice_SmartTurn" xml:space="preserve"><value>スマート発話終了検出</value></data>
+  <data name="Settings_Voice_SmartTurn_Desc" xml:space="preserve"><value>声の抑揚から言い終わりか言いよどみかを判定します</value></data>
+  <data name="Settings_Voice_SmartTurn_ModelReady" xml:space="preserve"><value>判定モデル準備完了</value></data>
+  <data name="Settings_Voice_SmartTurn_ModelMissing" xml:space="preserve"><value>判定モデル未インストール</value></data>
+  <data name="Settings_Voice_SmartTurnCertainty" xml:space="preserve"><value>発話終了の確信度</value></data>
+  <data name="Settings_Voice_SmartTurnCertainty_Desc" xml:space="preserve"><value>返答する前に話し終わったとみなす確信度のしきい値</value></data>
+  <data name="Settings_Voice_SmartTurnCertainty_Low" xml:space="preserve"><value>早めに返答</value></data>
+  <data name="Settings_Voice_SmartTurnCertainty_High" xml:space="preserve"><value>確実に終わるまで待機</value></data>
   <data name="Settings_Voice_TalkingOverMana" xml:space="preserve"><value>発話の割り込み</value></data>
   <data name="Settings_Voice_TalkingOverMana_Desc" xml:space="preserve"><value>あなたが話し始めたときに Mana が話すのを止めるか</value></data>
   <data name="Settings_Voice_TalkingOverMana_TwoWords" xml:space="preserve"><value>2語話したら停止</value></data>

@@ -38,13 +38,38 @@ PORT = urlsplit(os.environ.get("QWEN3_TTS_URL") or "http://127.0.0.1:5012").port
 # +2.7 GB (the default 2048 roughly doubles the cache) and still fits a long
 # sentence plus the ~9 s reference prompt; generation just stops at the cap.
 MAX_SEQ_LEN = 1024
-# #909: the reply's emotion tag sets her speaking rate. The 0.6B Base model
-# ignores `instruct` on a cloned voice (a probe measured no change in pace or
-# pitch), so the clip is resampled instead: faster is also a little higher,
-# slower a little lower, as people sound when excited or sad: at most 7% and
-# ~1.3 semitones either way. QWEN3_TTS_EMOTION=off keeps one voice for every
-# tag.
-EMOTION_RATES = {} if os.environ.get("QWEN3_TTS_EMOTION") == "off" else {
+# #909: canonical emotion vocabulary matching node-bot/utils/emotion-tags.js.
+CANONICAL_EMOTIONS = (
+    "neutral",
+    "happy",
+    "excited",
+    "surprised",
+    "sad",
+    "disappointed",
+    "angry",
+    "disgusted",
+    "embarrassed",
+    "thinking",
+    "questioning",
+    "wink",
+)
+_CANONICAL_SET = frozenset(CANONICAL_EMOTIONS)
+EMOTION_ALIASES = {
+    "joy": "happy",
+    "smile": "happy",
+    "surprise": "surprised",
+    "confused": "questioning",
+    "curious": "questioning",
+    "shy": "embarrassed",
+    "mad": "angry",
+    "disgust": "disgusted",
+}
+# #909: when per-emotion reference clips exist (QWEN3_TTS_EMOTION_REFS_DIR or
+# <dirname(ref_audio)>/emotions/<emotion>.wav + .txt), Qwen3-TTS clones them in
+# ICL mode (xvec_only=False) without artificial resampling. Otherwise it falls
+# back to xvec_only=True plus EMOTION_RATES pace/pitch resampling.
+# QWEN3_TTS_EMOTION=off disables both.
+EMOTION_RATES = {
     "excited": 1.07,
     "surprised": 1.05,
     "happy": 1.04,
@@ -53,6 +78,8 @@ EMOTION_RATES = {} if os.environ.get("QWEN3_TTS_EMOTION") == "off" else {
     "disappointed": 0.95,
     "sad": 0.93,
 }
+EMOTION_REFS_DIR = os.environ.get("QWEN3_TTS_EMOTION_REFS_DIR", "")
+_INITIAL_EMOTION_REFS_DIR = EMOTION_REFS_DIR
 
 app = FastAPI(title="Mana Qwen3-TTS")
 model = None
@@ -103,6 +130,75 @@ def change_rate(audio, rate):
     return (np.fft.irfft(np.fft.rfft(audio), n) * (n / len(audio))).astype(np.float32)
 
 
+def _is_emotion_off():
+    return os.environ.get("QWEN3_TTS_EMOTION", "").strip().lower() == "off"
+
+
+def _emotion_icl_disabled():
+    return os.environ.get("QWEN3_TTS_EMOTION_ICL", "1").strip().lower() in ("0", "false", "off", "no")
+
+
+def current_emotion_refs_dir():
+    if EMOTION_REFS_DIR != _INITIAL_EMOTION_REFS_DIR:
+        return EMOTION_REFS_DIR
+    return os.environ.get("QWEN3_TTS_EMOTION_REFS_DIR", "")
+
+
+def canonical_emotion(raw):
+    """Map a raw emotion tag or alias onto the canonical allowlist, or None."""
+    if not isinstance(raw, str):
+        return None
+    key = raw.strip().lower()
+    if key in _CANONICAL_SET:
+        return key
+    return EMOTION_ALIASES.get(key)
+
+
+def _emotion_refs_dir_for(base_ref_audio, refs_dir=None):
+    if refs_dir is not None:
+        return refs_dir
+    configured = current_emotion_refs_dir().strip()
+    if configured:
+        return configured
+    if base_ref_audio:
+        return os.path.join(os.path.dirname(os.path.abspath(base_ref_audio)), "emotions")
+    return ""
+
+
+def resolve_emotion_ref(emotion, base_ref_audio, refs_dir=None):
+    """Return (wav_path, ref_text) for a canonical emotion clip inside the refs dir, or None."""
+    canon = canonical_emotion(emotion)
+    if not canon:
+        return None
+    candidate_dir = _emotion_refs_dir_for(base_ref_audio, refs_dir=refs_dir)
+    if not candidate_dir:
+        return None
+    resolved_dir = os.path.realpath(candidate_dir)
+    if not os.path.isdir(resolved_dir):
+        return None
+    wav_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.wav"))
+    txt_path = os.path.realpath(os.path.join(resolved_dir, f"{canon}.txt"))
+    if not (wav_path.startswith(resolved_dir + os.sep) and txt_path.startswith(resolved_dir + os.sep)):
+        return None
+    if not (os.path.isfile(wav_path) and os.path.isfile(txt_path)):
+        return None
+    with open(txt_path, "r", encoding="utf-8") as handle:
+        emo_text = handle.read().strip()
+    if not emo_text:
+        return None
+    return wav_path, emo_text
+
+
+def discover_emotion_refs(base_ref_audio=None, refs_dir=None):
+    """Return sorted canonical emotion names that have both .wav and .txt clips."""
+    base = base_ref_audio if base_ref_audio is not None else REF_AUDIO
+    found = []
+    for emo in CANONICAL_EMOTIONS:
+        if resolve_emotion_ref(emo, base, refs_dir=refs_dir) is not None:
+            found.append(emo)
+    return sorted(found)
+
+
 def max_reasonable_audio_sec(text: str) -> float:
     """Script-aware upper bound on plausible speech duration to prevent EOS loops."""
     s = text.strip()
@@ -124,10 +220,34 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         raise ValueError("No text provided")
     if bool(ref_audio) != bool(ref_text):
         raise ValueError("ref_audio and ref_text go together")
+    custom_voice = bool(ref_audio)
     if ref_audio:
         ref_audio = os.path.realpath(ref_audio)
         if not ref_audio.startswith(VOICES_DIR + os.sep) or not os.path.isfile(ref_audio):
             raise ValueError(f"Reference clip must be a file under {VOICES_DIR}")
+    active_ref_audio = ref_audio or REF_AUDIO
+    active_ref_text = ref_text or REF_TEXT
+
+    canon = canonical_emotion(emotion)
+    emotion_off = _is_emotion_off()
+    emo_ref = (
+        resolve_emotion_ref(
+            canon,
+            active_ref_audio,
+            refs_dir=os.path.join(os.path.dirname(active_ref_audio), "emotions") if custom_voice else None,
+        )
+        if not emotion_off and canon
+        else None
+    )
+    if emo_ref is not None:
+        use_ref_audio, use_ref_text = emo_ref
+        use_xvec_only = _emotion_icl_disabled()
+        rate = 1.0
+    else:
+        use_ref_audio, use_ref_text = active_ref_audio, active_ref_text
+        use_xvec_only = True
+        rate = 1.0 if emotion_off else EMOTION_RATES.get(canon, 1.0)
+
     max_sec = max_reasonable_audio_sec(text)
     token_cap = max_new_tokens_for_sec(max_sec)
 
@@ -136,11 +256,9 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
             wavs, sample_rate = tts.generate_voice_clone(
                 text=text,
                 language=language or "auto",
-                ref_audio=ref_audio or REF_AUDIO,
-                ref_text=ref_text or REF_TEXT,
-                # Keep Alice's speaker embedding without feeding the reference
-                # audio codes into the decoder at every sentence boundary.
-                xvec_only=True,
+                ref_audio=use_ref_audio,
+                ref_text=use_ref_text,
+                xvec_only=use_xvec_only,
                 non_streaming_mode=True,
                 do_sample=True,
                 max_new_tokens=token_cap,
@@ -168,7 +286,7 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
         if duration_sec > max_sec:
             audio = audio[: int(max_sec * sample_rate)]
 
-    audio = change_rate(audio, EMOTION_RATES.get(emotion, 1.0))
+    audio = change_rate(audio, rate)
     buffer = io.BytesIO()
     sf.write(buffer, audio, sample_rate, format="WAV")
     return buffer.getvalue()
@@ -214,7 +332,15 @@ def trim_working_set():
 @app.get("/health")
 def health():
     # Only served once load_model() has finished, so reachable means ready.
-    return {"ok": True, "model": os.path.basename(MODEL_DIR), "ref_audio": os.path.basename(REF_AUDIO)}
+    refs = discover_emotion_refs(REF_AUDIO)
+    mode = "off" if _is_emotion_off() else ("clips" if refs else "rate")
+    return {
+        "ok": True,
+        "model": os.path.basename(MODEL_DIR),
+        "ref_audio": os.path.basename(REF_AUDIO),
+        "emotion_mode": mode,
+        "emotion_refs": refs,
+    }
 
 
 @app.post("/synthesize")

@@ -1880,6 +1880,10 @@ internal sealed class SettingsPanel : UserControl
             LocalizedSliderRow("Settings_Voice_PauseBeforeAnswering", "Settings_Voice_PauseBeforeAnswering_Desc", "silence delay timeout end of turn",
                 0.3, 10, 0.1, RecordingSegmenter.ResolveSilenceBufferMs(null, saved.SilenceBufferMs) / 1000.0, RecordingSegmenter.ResolveSilenceBufferMs(null, null) / 1000.0,
                 "Settings_Voice_PauseBeforeAnswering_Low", "Settings_Voice_PauseBeforeAnswering_High", v => v.ToString("0.0 s", inv), v => Save(s => s.SilenceBufferMs = (long)Math.Round(v * 1000)), EnvironmentWins("MANA_SILENCE_BUFFER_MS")),
+        };
+        parts.AddRange(BuildSmartTurnRows(saved, Save, inv));
+        parts.AddRange(new Control[]
+        {
             LocalizedChoiceRow("Settings_Voice_TalkingOverMana", "Settings_Voice_TalkingOverMana_Desc", "interrupt barge in",
                 ["Settings_Voice_TalkingOverMana_TwoWords", "Settings_Voice_TalkingOverMana_StraightAway", "Settings_Voice_TalkingOverMana_Never"], (int)BargeInPolicy.Resolve(null, saved.BargeInMode),
                 i => Save(s => s.BargeInMode = i == 0 ? null : BargeInModes[i]), status: EnvironmentWins("MANA_BARGE_IN_MODE")),
@@ -1893,7 +1897,7 @@ internal sealed class SettingsPanel : UserControl
             BuildVoiceprintRow(),
             BuildVoiceMatchRow(saved),
             SectionLabel("Settings_Voice_Section_Vocabulary"),
-        };
+        });
         parts.AddRange(BuildSpeechWordsRows());
         parts.Add(SectionLabel("Settings_Voice_Section_Troubleshooting"));
         parts.Add(BuildSpeechLogRow());
@@ -2109,29 +2113,104 @@ internal sealed class SettingsPanel : UserControl
         return LocalizedRow("Settings_Voice_SpeechLog", "Settings_Voice_SpeechLog_Desc", "debug log speech", status, open);
     }
 
-    private SettingsRow LocalizedSliderRow(string nameKey, string descKey, string keywords, double min, double max, double step, double value, double fallback,
-        string lowKey, string highKey, Func<double, string> format, Action<double> save, Control? status = null)
+    // #909: Smart Turn semantic end-of-turn toggle, certainty threshold slider,
+    // and on-disk model availability status.
+    private Control[] BuildSmartTurnRows(ManaSettingsStore saved, Action<Action<ManaSettingsStore>> save, System.Globalization.CultureInfo inv)
     {
+        var envOverrides = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MANA_SMART_TURN"));
+        var turnModelPath = Path.Combine(ManaApplicationContext.FindRootDirectory(), "windows-native-launcher", "assets", "turn", SmartTurnRunner.ModelFileName);
+        var modelPresent = File.Exists(turnModelPath);
+
+        var modelStatus = SettingsRows.Status();
+        string ModelStatusText() => UiLocalization.Get(modelPresent ? "Settings_Voice_SmartTurn_ModelReady" : "Settings_Voice_SmartTurn_ModelMissing");
+        modelStatus.Text = ModelStatusText();
+        onLanguageChanged.Add(() => modelStatus.Text = ModelStatusText());
+
+        var envStatus = EnvironmentWins("MANA_SMART_TURN");
+        var toggleStatus = envStatus is null
+            ? (Control)modelStatus
+            : SettingsRows.Line(modelStatus, envStatus);
+
+        var toggle = new SettingsSwitch
+        {
+            AccessibleName = UiLocalization.Get("Settings_Voice_SmartTurn"),
+            Enabled = !envOverrides,
+        };
+        var slider = new SettingsSlider
+        {
+            AccessibleName = UiLocalization.Get("Settings_Voice_SmartTurnCertainty"),
+        };
+        var reset = ActionButton("Common_Default", () => { });
+
+        void SyncEnabled(bool enabled)
+        {
+            var active = !envOverrides && enabled;
+            slider.Enabled = active;
+            reset.Enabled = active;
+        }
+
+        var toggleRow = LocalizedSwitchRow(
+            "Settings_Voice_SmartTurn",
+            "Settings_Voice_SmartTurn_Desc",
+            "smart turn semantic end of turn pause intonation",
+            saved.SmartTurnEnabled ?? true,
+            on =>
+            {
+                save(s => s.SmartTurnEnabled = on);
+                SyncEnabled(on);
+            },
+            toggleStatus,
+            toggle);
+
+        var thresholdValue = SmartTurnRunner.ResolveThreshold(null, true, saved.SmartTurnThreshold) ?? SmartTurnRunner.DefaultThreshold;
+        var certaintyRow = LocalizedSliderRow(
+            "Settings_Voice_SmartTurnCertainty",
+            "Settings_Voice_SmartTurnCertainty_Desc",
+            "smart turn certainty threshold confidence pause",
+            0.2,
+            0.8,
+            0.05,
+            thresholdValue,
+            SmartTurnRunner.DefaultThreshold,
+            "Settings_Voice_SmartTurnCertainty_Low",
+            "Settings_Voice_SmartTurnCertainty_High",
+            v => v.ToString("0.00", inv),
+            v => save(s => s.SmartTurnThreshold = Math.Round(v, 2)),
+            EnvironmentWins("MANA_SMART_TURN"),
+            slider,
+            reset);
+
+        SyncEnabled(toggle.Checked);
+        return [toggleRow, certaintyRow];
+    }
+
+    private SettingsRow LocalizedSliderRow(string nameKey, string descKey, string keywords, double min, double max, double step, double value, double fallback,
+        string lowKey, string highKey, Func<double, string> format, Action<double> save, Control? status = null, SettingsSlider? sliderControl = null, Button? resetButton = null)
+    {
+        var slider = sliderControl ?? new SettingsSlider();
         var row = SliderRow(UiLocalization.Get(nameKey), UiLocalization.Get(descKey), keywords, min, max, step, value, fallback,
-            UiLocalization.Get(lowKey), UiLocalization.Get(highKey), format, save, status);
-        onLanguageChanged.Add(() => row.UpdateLocalization(UiLocalization.Get(nameKey), UiLocalization.Get(descKey), keywords));
+            UiLocalization.Get(lowKey), UiLocalization.Get(highKey), format, save, status, slider, resetButton);
+        onLanguageChanged.Add(() =>
+        {
+            var name = UiLocalization.Get(nameKey);
+            slider.AccessibleName = name;
+            row.UpdateLocalization(name, UiLocalization.Get(descKey), keywords);
+        });
         return row;
     }
 
     // A row with a slider: plain words at each end, the value in real units,
     // and Default. Saves as it moves; one drag or key press is one Undo.
     internal SettingsRow SliderRow(string name, string explanation, string keywords, double min, double max, double step, double value, double fallback,
-        string low, string high, Func<double, string> format, Action<double> save, Control? status = null)
+        string low, string high, Func<double, string> format, Action<double> save, Control? status = null, SettingsSlider? sliderControl = null, Button? resetButton = null)
     {
         int Ticks(double v) => (int)Math.Round((Math.Clamp(v, min, max) - min) / step);
         double ValueAt(int ticks) => Math.Round(min + (ticks * step), 6);
-        var slider = new SettingsSlider
-        {
-            Maximum = Ticks(max),
-            Value = Ticks(value),
-            LargeChange = Math.Max(1, Ticks(max) / 10),
-            AccessibleName = name,
-        };
+        var slider = sliderControl ?? new SettingsSlider();
+        slider.Maximum = Ticks(max);
+        slider.Value = Ticks(value);
+        slider.LargeChange = Math.Max(1, Ticks(max) / 10);
+        slider.AccessibleName = name;
         Label Words(string text, Color color) => new() { Text = text, AutoSize = true, ForeColor = color, BackColor = Color.Transparent, Anchor = AnchorStyles.Left, UseMnemonic = false };
         var shown = Words(format(ValueAt(slider.Value)), DarkTheme.Text);
         shown.MinimumSize = new Size(44, 0);
@@ -2157,11 +2236,12 @@ internal sealed class SettingsPanel : UserControl
         }
         slider.MouseUp += (_, _) => Commit();
         slider.KeyUp += (_, _) => Commit();
-        var reset = ActionButton("Common_Default", () =>
+        var reset = resetButton ?? ActionButton("Common_Default", () => { });
+        reset.Click += (_, _) =>
         {
             slider.Value = Ticks(fallback);
             Commit();
-        });
+        };
         var controls = new List<Control>();
         if (status is not null)
         {
