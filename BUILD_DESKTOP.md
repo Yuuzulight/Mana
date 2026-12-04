@@ -24,7 +24,13 @@ v2: Tauri desktop app (`mana-desktop/`)
   (or `aarch64-pc-windows-msvc`). It builds the NSIS/MSI installer and a
   portable bundle.
 - **Package for macOS or Linux:** `bash scripts/build-v2-release.sh <target>`.
-- **In CI:** `.github/workflows/v2-release.yml` packages every platform.
+- **Signing key:** packaging makes signed update bundles, so it needs
+  `TAURI_SIGNING_PRIVATE_KEY` (the key, or its file path) and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set. Without them the build fails. For
+  a build that skips packaging, use `npx tauri build --no-bundle`, as CI does.
+- **In CI:** `.github/workflows/v2-release.yml` packages every platform and
+  publishes the release and the updater feed; see
+  [docs/auto_update_setup.md](docs/auto_update_setup.md).
 
 The Electron desktop client this guide used to describe was removed in #479.
 It's archived on the `archive/electron-launcher` branch; see

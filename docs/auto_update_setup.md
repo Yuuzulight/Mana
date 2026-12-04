@@ -23,14 +23,41 @@ The installer is unsigned, so installs and updates still show a SmartScreen
 
 ## v2: Tauri app (`mana-desktop/`)
 
-`mana-desktop/src-tauri/tauri.conf.json` points Tauri's updater at
-`https://github.com/Yuuzulight/Mana/releases/latest/download/latest.json`.
-`v2-release.yml` signs the update bundles with the
-`TAURI_SIGNING_PRIVATE_KEY` secret.
+The app checks a signed feed and installs from it (#1610).
 
-The updater isn't usable yet: its `pubkey` is still empty, so the app has no
-key to check those signatures against. Set it to the public half of that
-signing key to turn updates on.
+**In the app**
+- **Settings > General > Check for Updates.** When a check finds an update,
+  the button becomes **Install … and restart**: it downloads (with progress),
+  installs and relaunches.
+- **The tray's Check for Updates** opens Settings and runs the same check.
+- **At startup**, with `autoCheckUpdates` on (the default), it checks and opens
+  Settings only if there's something to install.
+- **`MANA_AUTO_UPDATE_ENABLED=0`** turns checks off.
+
+**The feed**
+- The updater reads
+  `https://github.com/Yuuzulight/Mana/releases/download/v2-updates/latest.json`.
+  It doesn't use the repo's Latest release, which is v1's Velopack release.
+- `v2-release.yml` (run by hand with a tag) packages every platform, then:
+  - fails if the tag doesn't match `mana-desktop/package.json`'s version (the
+    app's only version source);
+  - builds `latest.json` from the `.sig` files with
+    `scripts/make-updater-manifest.mjs`;
+  - publishes the release as a pre-release, so v1's Latest stays put;
+  - uploads `latest.json` to the `v2-updates` release, creating it the first
+    time. Don't delete that release.
+- To ship an update, bump `mana-desktop/package.json`'s version and run the
+  workflow with the matching tag (e.g. `v2.0.0-rc.2`). The app offers it only
+  when that version is newer than the installed one.
+
+**Signing.** Every update bundle must be signed; the app refuses anything
+that doesn't match the public key in `tauri.conf.json` (`plugins.updater.pubkey`).
+- The private key and its password are the `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Keep a backup of both.
+- If the key or password is lost, installed apps can't update again. You'd
+  have to ship a new key in a release people install by hand.
+- This isn't code signing, so it doesn't remove SmartScreen warnings; see
+  [code_signing_setup.md](code_signing_setup.md).
 
 ## Electron client (removed)
 
