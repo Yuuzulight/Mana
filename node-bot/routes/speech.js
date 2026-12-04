@@ -1,4 +1,6 @@
 const { ValidationError, optionalString, requireFile, requireString, sendValidationError } = require('../request-validation');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 
 function registerSpeechRoutes(context) {
 context.app.post("/transcribe-only", context.upload.single("file"), async (req, res) => {
@@ -133,6 +135,11 @@ context.app.post("/vision/capture-result", (req, res) => {
   });
 
 context.app.post("/synthesize", async (req, res) => {
+    const cancellation = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) cancellation.abort();
+    };
+    res.once("close", onClose);
     try {
       const rawText = requireString(req.body?.text, "text");
       const text = rawText.replace(/\[\d+\](?:\([^)]*\))?/g, "").trim();
@@ -147,16 +154,31 @@ context.app.post("/synthesize", async (req, res) => {
       const character = typeof req.body?.character === "string" ? req.body.character : null;
       // Part of #700: an untagged sentence takes her mood's lean instead
       // (read inside speakAs, so it's the speaking character's mood).
-      const synthesize = () => context.synthesizeReply(text, { emotion: emotion || context.moodStore?.get().emotion || undefined });
+      const synthesize = () => context.synthesizeReply(text, {
+        emotion: emotion || context.moodStore?.get().emotion || undefined,
+        ...(req.body?.stream === true && {
+          signal: cancellation.signal,
+          onPcm: async ({ body, sampleRate }) => {
+            res.setHeader("Content-Type", "audio/pcm");
+            res.setHeader("X-Mana-Sample-Rate", String(sampleRate));
+            await pipeline(Readable.fromWeb(body), res, { signal: cancellation.signal });
+          },
+        }),
+      });
       const audio = await (character && context.characters ? context.characters.speakAs(character, synthesize) : synthesize());
+      if (res.writableEnded || res.destroyed) return;
       res.setHeader("Content-Type", "audio/wav");
       return res.send(audio);
     } catch (e) {
+      if (cancellation.signal.aborted || res.destroyed) return;
+      if (res.headersSent) { res.destroy(e); return; }
       if (e instanceof ValidationError) {
         return sendValidationError(res, e);
       }
       console.error(e);
       return res.status(500).json({ error: String(e) });
+    } finally {
+      res.off("close", onClose);
     }
   });
 }

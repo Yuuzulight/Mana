@@ -227,65 +227,98 @@ class FishFastAdapter:
             right_context_tokens=self.right_context_tokens if right_context_tokens is None else right_context_tokens,
         )
 
-        dec_device = getattr(dec, "device", torch.device("cpu"))
-        prev_tail: np.ndarray | None = None
-        chunk_index = 0
-
-        def _decode_window(win_frames: list[torch.Tensor], core_slice: slice, is_final: bool):
-            nonlocal prev_tail, chunk_index
-            codes = torch.stack([f.reshape(-1) for f in win_frames], dim=1).to(dec_device)
-            feat_len = torch.tensor([codes.shape[1]], device=codes.device, dtype=torch.long)
-            if hasattr(dec, "decode"):
-                wav = dec.decode(indices=codes[None], feature_lengths=feat_len)[0].squeeze()
-            else:
-                wav = dec(codes[None], feat_len)[0].squeeze()
-            wav_np = wav.detach().float().cpu().numpy().reshape(-1)
-
-            total_frames = codes.shape[1]
-            samples_per_frame = len(wav_np) / max(total_frames, 1)
-            start_s = int(round(core_slice.start * samples_per_frame))
-            stop_s = len(wav_np) if core_slice.stop >= total_frames else int(round(core_slice.stop * samples_per_frame))
-            core_audio = wav_np[start_s:stop_s]
-
-            if overlap > 0 and prev_tail is not None and len(core_audio) > 0:
-                eff = min(overlap, len(prev_tail), len(core_audio))
-                if eff > 0:
-                    core_audio = crossfade_chunks(prev_tail[-eff:], core_audio, eff)
-            if overlap > 0 and len(core_audio) > 0 and not is_final:
-                keep = min(overlap, len(core_audio))
-                prev_tail = core_audio[-keep:].copy()
-                emitted = core_audio[:-keep] if keep < len(core_audio) else np.zeros(0, dtype=np.float32)
-            else:
-                prev_tail = None
-                emitted = core_audio
-
-            info = {
-                "chunk_index": chunk_index,
-                "window_frames": total_frames,
-                "core_frames": core_slice.stop - core_slice.start,
-                "is_final": is_final,
-            }
-            chunk_index += 1
-            return emitted, sr, info
-
+        stream = FishAudioStream(dec, chunker=chunker, overlap_samples=overlap)
         for item in codes_iter:
-            tensor = torch.as_tensor(item)
-            if tensor.ndim == 1:
-                frames = [tensor]
-            elif tensor.ndim == 2:
-                frames = [tensor[:, i] for i in range(tensor.shape[1])]
-            else:
-                raise ValueError(f"Expected 1D or 2D codec tensor, got shape {tuple(tensor.shape)}")
-            for frame in frames:
-                for win, core_slice, is_final in chunker.push(frame):
-                    emitted, sample_rate, info = _decode_window(win, core_slice, is_final)
-                    if len(emitted) > 0:
-                        yield emitted, sample_rate, info
+            for audio, info in stream.push(item):
+                yield audio, sr, info
+        for audio, info in stream.finish():
+            yield audio, sr, info
 
-        for win, core_slice, is_final in chunker.flush():
-            emitted, sample_rate, info = _decode_window(win, core_slice, is_final)
-            if len(emitted) > 0 or is_final:
-                yield emitted, sample_rate, info
+
+class FishAudioStream:
+    """Decode Fish VQ frames in shared windows, preserving the full sample count."""
+
+    def __init__(self, decoder, *, chunker=None, chunk_tokens=64, overlap_samples=256):
+        self.decoder = decoder
+        self.device = getattr(decoder, "device", torch.device("cpu"))
+        self.chunker = chunker or StreamingChunker(12, chunk_tokens, left_context_tokens=12, right_context_tokens=4)
+        self.overlap_samples = max(0, overlap_samples)
+        self.tail = np.empty(0, dtype=np.float32)
+        self.chunk_index = 0
+
+    def push(self, codes):
+        codes = torch.as_tensor(codes)
+        if codes.ndim == 1:
+            frames = (codes,)
+        elif codes.ndim == 2:
+            frames = codes.unbind(dim=1)
+        else:
+            raise ValueError(f"Expected a frame or a matrix of Fish VQ codes, got {codes.shape}")
+        return self._decode_windows(self.chunker.extend(frames))
+
+    def finish(self):
+        yield from self._decode_windows(self.chunker.flush())
+        if self.tail.size:
+            yield self.tail, self._chunk_info(0, 0, True)
+            self.tail = np.empty(0, dtype=np.float32)
+
+    def _chunk_info(self, window_frames, core_frames, is_final):
+        info = dict(chunk_index=self.chunk_index, window_frames=window_frames,
+                    core_frames=core_frames, is_final=is_final)
+        self.chunk_index += 1
+        return info
+
+    def _decode_windows(self, windows):
+        for frames, core, is_final in windows:
+            codes = torch.stack(frames, dim=1).to(self.device)
+            length = torch.full((1,), codes.shape[1], device=codes.device, dtype=torch.long)
+            with torch.profiler.record_function("fish.vq_decode"):
+                if hasattr(self.decoder, "decode"):
+                    wav = self.decoder.decode(indices=codes[None], feature_lengths=length)[0]
+                else:
+                    wav = self.decoder(codes[None], length)[0]
+            with torch.profiler.record_function("fish.audio_to_host"):
+                wav = wav.detach().float().cpu().numpy().reshape(-1)
+            stride = wav.size / len(frames)
+            start, stop = round(core.start * stride), round(core.stop * stride)
+            # Blend two decodes of the same samples from the left context.
+            overlap = min(start, self.tail.size)
+            audio = crossfade_chunks(self.tail, wav[start - overlap:stop], overlap)
+            keep = min(self.overlap_samples, len(audio)) if not is_final else 0
+            self.tail = audio[-keep:].copy() if keep else np.empty(0, dtype=np.float32)
+            emitted = audio[:len(audio) - keep]
+            if emitted.size or is_final:
+                yield emitted, self._chunk_info(len(frames), core.stop - core.start, is_final)
+
+
+def generate_streaming_audio(generate_long, decode_one_token, stream, emit, *, on_codes=None, **kwargs):
+    """Stream one utterance by observing accepted frames outside the compiled step."""
+    if kwargs.get("num_samples", 1) != 1:
+        raise ValueError("Fish streaming supports one generated sample per stream")
+    emitted_frames = 0
+
+    def observe_step(*args, **step):
+        nonlocal emitted_frames
+        # Fish passes the last accepted frame in x. Its final stop token is
+        # consumed by the generation loop and never appears in this input.
+        for audio, _ in stream.push(step["x"][0, 1:, 0]):
+            emit(audio)
+        emitted_frames += 1
+        return decode_one_token(*args, **step)
+
+    for result in generate_long(decode_one_token=observe_step, **kwargs):
+        if result.action == "sample" and result.codes is not None:
+            if emitted_frames > result.codes.shape[1]:
+                raise RuntimeError("Fish returned fewer codec frames than its decode loop emitted")
+            # A request can stop at its token limit before the last frame
+            # has been passed to another decode step.
+            for audio, _ in stream.push(result.codes[:, emitted_frames:]):
+                emit(audio)
+            if on_codes is not None:
+                on_codes(result.codes)
+    for audio, _ in stream.finish():
+        if audio.size:
+            emit(audio)
 
 
 def enable(

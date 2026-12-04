@@ -20,16 +20,18 @@ internal sealed class StreamingReplyPlayer
 {
     private readonly ManaBackendClient backendClient;
     private readonly Func<byte[], Task<bool>> playAsync; // true = clip finished naturally, false = interrupted (#479 sub-project 3)
+    private readonly Func<Stream, int, CancellationToken, Task<bool>>? playPcmAsync;
     private readonly Action<bool> setTalking; // true once the first chunk starts, false once talking stops (naturally or interrupted)
     private readonly Action<bool>? setToolRunning; // #661: true on a "tool" start event, false on its end
     private readonly Action<string, string?, TimeSpan>? onSentencePlaying; // each sentence's text, #623 emotion tag (null if untagged) and audio length, as its audio starts
     private readonly Action<AgentSteps>? onSteps; // #1337: the reply's steps so far, from its "tool" events, in stream order with its sentences
 
-    public StreamingReplyPlayer(ManaBackendClient backendClient, Func<byte[], Task<bool>> playAsync, Action<bool> setTalking, Action<bool>? setToolRunning = null, Action<string, string?, TimeSpan>? onSentencePlaying = null, Action<AgentSteps>? onSteps = null)
+    public StreamingReplyPlayer(ManaBackendClient backendClient, Func<byte[], Task<bool>> playAsync, Action<bool> setTalking, Action<bool>? setToolRunning = null, Action<string, string?, TimeSpan>? onSentencePlaying = null, Action<AgentSteps>? onSteps = null, Func<Stream, int, CancellationToken, Task<bool>>? playPcmAsync = null)
     {
         this.onSteps = onSteps;
         this.backendClient = backendClient;
         this.playAsync = playAsync;
+        this.playPcmAsync = playPcmAsync;
         this.setTalking = setTalking;
         this.setToolRunning = setToolRunning;
         this.onSentencePlaying = onSentencePlaying;
@@ -279,7 +281,9 @@ internal sealed class StreamingReplyPlayer
             }
         }
 
-        var currentTask = TakeAndSynthesizeNextAsync(sentences, TakeNext);
+        using var playbackCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var currentTask = TakeAndSynthesizeNextAsync(sentences, TakeNext, playbackCancellation.Token);
+        Task<SentenceAudio?>? unplayedTask = currentTask;
         var talking = false;
         var interrupted = false;
         var pending = new List<string>();
@@ -288,6 +292,7 @@ internal sealed class StreamingReplyPlayer
             while (true)
             {
                 var next = await currentTask.ConfigureAwait(false);
+                unplayedTask = null;
                 if (next is not { } sentence)
                 {
                     break;
@@ -305,13 +310,17 @@ internal sealed class StreamingReplyPlayer
                 // matches the acceptable-risk call already made for this same
                 // kind of dangling in-flight synth call elsewhere in this file.
                 var nextAlreadyQueued = sentences.TryPeek(out _);
-                var nextTask = TakeAndSynthesizeNextAsync(sentences, TakeNext);
-                var duration = AudioPlayer.Duration(sentence.Audio);
+                using var response = sentence.Response;
+                var nextTask = TakeAndSynthesizeNextAsync(sentences, TakeNext, playbackCancellation.Token);
+                unplayedTask = nextTask;
+                var duration = sentence.Audio is { } wav
+                    ? AudioPlayer.Duration(wav)
+                    : TimeSpan.FromMilliseconds(Math.Max(800, sentence.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length * 220));
                 if (!talking)
                 {
                     // A short opening clip can run out before the next WAV is
                     // ready. Give already-queued speech a small head start.
-                    if (nextAlreadyQueued && duration > TimeSpan.Zero && duration < TimeSpan.FromSeconds(2) && !nextTask.IsCompleted)
+                    if (response is null && nextAlreadyQueued && duration > TimeSpan.Zero && duration < TimeSpan.FromSeconds(2) && !nextTask.IsCompleted)
                     {
                         await Task.WhenAny(nextTask, Task.Delay(TimeSpan.FromMilliseconds(750), cancellationToken)).ConfigureAwait(false);
                         cancellationToken.ThrowIfCancellationRequested();
@@ -321,7 +330,10 @@ internal sealed class StreamingReplyPlayer
                 }
                 onSentencePlaying?.Invoke(sentence.Text, sentence.Emotion, duration);
                 playingCharacter = sentence.Character;
-                var completedNaturally = await playAsync(sentence.Audio).ConfigureAwait(false);
+                var completedNaturally = response is null
+                    ? await playAsync(sentence.Audio!).ConfigureAwait(false)
+                    : await playPcmAsync!(await response.Content.ReadAsStreamAsync(playbackCancellation.Token).ConfigureAwait(false),
+                        sentence.SampleRate, playbackCancellation.Token).ConfigureAwait(false);
                 if (!completedNaturally)
                 {
                     interrupted = true;
@@ -348,6 +360,15 @@ internal sealed class StreamingReplyPlayer
         }
         finally
         {
+            playbackCancellation.Cancel();
+            if (unplayedTask is not null)
+            {
+                _ = unplayedTask.ContinueWith(task =>
+                {
+                    if (task.IsCompletedSuccessfully) task.Result?.Response?.Dispose();
+                    else _ = task.Exception;
+                }, TaskContinuationOptions.ExecuteSynchronously);
+            }
             // Must run even if a later sentence's synthesis throws mid-loop
             // (e.g. SynthesizeAsync failing) -- otherwise setTalking(false)
             // never fires and the caller (VoiceLoop, via avatarOverlay) is
@@ -362,9 +383,12 @@ internal sealed class StreamingReplyPlayer
         return (interrupted, pending);
     }
 
-    private async Task<(string Text, string? Emotion, string? Character, byte[] Audio)?> TakeAndSynthesizeNextAsync(ChannelReader<(string Text, string? Emotion, string? Character)> sentences, Func<(string Text, string? Emotion, string? Character)?> takeNext)
+    private sealed record SentenceAudio(string Text, string? Emotion, string? Character, byte[]? Audio,
+        HttpResponseMessage? Response = null, int SampleRate = 0);
+
+    private async Task<SentenceAudio?> TakeAndSynthesizeNextAsync(ChannelReader<(string Text, string? Emotion, string? Character)> sentences, Func<(string Text, string? Emotion, string? Character)?> takeNext, CancellationToken cancellationToken)
     {
-        if (!await sentences.WaitToReadAsync().ConfigureAwait(false))
+        if (!await sentences.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
@@ -376,7 +400,27 @@ internal sealed class StreamingReplyPlayer
         try
         {
             var spokenText = ManaBackendClient.StripCitationMarkers(next.Text);
-            return (next.Text, next.Emotion, next.Character, await backendClient.SynthesizeAsync(spokenText, next.Emotion, next.Character).ConfigureAwait(false));
+            if (playPcmAsync is null)
+            {
+                var wav = await backendClient.SynthesizeAsync(spokenText, next.Emotion, next.Character).ConfigureAwait(false);
+                return new SentenceAudio(next.Text, next.Emotion, next.Character, wav);
+            }
+            var response = await backendClient.OpenSynthesisAsync(spokenText, next.Emotion, next.Character, cancellationToken).ConfigureAwait(false);
+            if (response.Content.Headers.ContentType?.MediaType == "audio/pcm")
+            {
+                if (response.Headers.TryGetValues("X-Mana-Sample-Rate", out var rates) &&
+                    int.TryParse(rates.FirstOrDefault(), out var rate) && rate is >= 8000 and <= 96000)
+                {
+                    return new SentenceAudio(next.Text, next.Emotion, next.Character, null, response, rate);
+                }
+                response.Dispose();
+                throw new InvalidDataException("The synthesis stream is missing a valid PCM sample rate.");
+            }
+            using (response)
+            {
+                var wav = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                return new SentenceAudio(next.Text, next.Emotion, next.Character, wav);
+            }
         }
         finally
         {

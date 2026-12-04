@@ -58,6 +58,7 @@ BENCHMARK_TARGETS: tuple[tuple[str, str], ...] = (
     ("fish", "compile"),
     ("fish", "fast_tts"),
 )
+FISH_STREAMING_TARGET = ("fish", "compile_streaming")
 
 _VENV_CANDIDATES: dict[str, tuple[str, ...]] = {
     "cosyvoice3": (
@@ -374,7 +375,15 @@ def _worker_qwen3tts(backend: str, ref_audio: str, ref_text: str, lines: list[st
     return _summarize_samples(samples, startup_s, vram_res_mb, vram_peak_mb)
 
 
-def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) -> dict[str, Any]:
+def _worker_fish(
+    backend: str,
+    ref_audio: str,
+    ref_text: str,
+    lines: list[str],
+    fish_artifacts: str | None = None,
+    fish_trace: str | None = None,
+    fish_chunk_frames: int = 64,
+) -> dict[str, Any]:
     fish_dir = os.path.join(TOOLS_DIR, "fish-speech")
     sys.path[:0] = [fish_dir, TOOLS_DIR]
 
@@ -386,12 +395,13 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
     from fish_speech.inference_engine.vq_manager import VQManager
     from fish_speech.models.dac import inference as dac_inference
     from fish_speech.models.text2semantic import inference as t2s_inference
+    from fast_tts.fish import FishAudioStream, generate_streaming_audio
 
     ckpt_dir = os.path.join(fish_dir, "checkpoints", "openaudio-s1-mini")
     t0 = time.perf_counter()
     with torch.device("cuda"):
         llama_model, decode_one_token = t2s_inference.init_model(
-            ckpt_dir, "cuda", torch.bfloat16, compile=(backend == "compile")
+            ckpt_dir, "cuda", torch.bfloat16, compile=backend in ("compile", "compile_streaming")
         )
         llama_model.setup_caches(max_batch_size=1, max_seq_len=llama_model.config.max_seq_len, dtype=torch.bfloat16)
         decoder_model = dac_inference.load_model("modded_dac_vq", os.path.join(ckpt_dir, "codec.pth"), "cuda")
@@ -407,33 +417,57 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
     vq_manager.load_audio = ReferenceLoader().load_audio
     with torch.inference_mode():
         prompt_tokens = vq_manager.encode_reference(ref_audio, enable_reference_audio=True).cpu()
+    saved_audio = []
 
     @torch.inference_mode()
-    def _run_once(text: str):
+    def _run_once(text: str, sample_idx=None):
         t_start = time.perf_counter()
         codes_list = []
-        for resp in t2s_inference.generate_long(
+        kwargs = dict(
             model=llama_model,
             device="cuda",
-            decode_one_token=decode_one_token,
             text=text,
             prompt_text=[ref_text],
             prompt_tokens=[prompt_tokens],
             temperature=0.7,
             top_p=0.7,
             repetition_penalty=1.1,
-        ):
-            if resp.action == "sample" and resp.codes is not None:
-                codes_list.append(resp.codes)
-        if not codes_list:
-            raise RuntimeError("Fish Speech generated no codec frames")
-        codes = torch.cat(codes_list, dim=1)
-        wav = vq_manager.decode_vq_tokens(codes).cpu()
-        torch.cuda.synchronize()
+        )
+        chunks = []
+        ttfa_s = None
+
+        def emit(audio):
+            nonlocal ttfa_s
+            if not audio.size:
+                return
+            if ttfa_s is None:
+                ttfa_s = time.perf_counter() - t_start
+            chunks.append(audio)
+
+        if backend == "compile_streaming":
+            stream = FishAudioStream(decoder_model, chunk_tokens=fish_chunk_frames)
+            with torch.profiler.record_function("fish.generation"):
+                generate_streaming_audio(t2s_inference.generate_long, decode_one_token, stream, emit,
+                                         on_codes=codes_list.append, **kwargs)
+        else:
+            with torch.profiler.record_function("fish.generation"):
+                for resp in t2s_inference.generate_long(decode_one_token=decode_one_token, **kwargs):
+                    if resp.action == "sample" and resp.codes is not None:
+                        codes_list.append(resp.codes)
+            with torch.profiler.record_function("fish.vq_decode"):
+                audio = vq_manager.decode_vq_tokens(torch.cat(codes_list, dim=1))
+            with torch.profiler.record_function("fish.audio_to_host"):
+                emit(audio.float().cpu().numpy().reshape(-1))
+
         total_s = time.perf_counter() - t_start
         sr = int(decoder_model.sample_rate)
-        audio_s = wav.numel() / float(sr)
-        return {"ttfa_s": round(total_s, 4), "total_s": round(total_s, 4), "audio_s": round(audio_s, 3), "rtf": round(total_s / max(audio_s, 1e-6), 4)}
+        audio_s = sum(chunk.size for chunk in chunks) / sr
+        if ttfa_s is None:
+            raise RuntimeError("Fish Speech generated no audio")
+        sample = {"ttfa_s": round(ttfa_s, 4), "total_s": round(total_s, 4), "audio_s": round(audio_s, 3), "rtf": round(total_s / audio_s, 4)}
+        if fish_artifacts and sample_idx is not None:
+            saved_audio.append((chunks, [codes.cpu() for codes in codes_list]))
+        return sample
 
     _run_once("Ready.")
     torch.cuda.synchronize()
@@ -443,20 +477,59 @@ def _worker_fish(backend: str, ref_audio: str, ref_text: str, lines: list[str]) 
     vram_res_mb = torch.cuda.memory_allocated() / (1024 * 1024)
     torch.cuda.reset_peak_memory_stats()
 
-    samples = [_run_once(text) for text in lines]
+    torch.manual_seed(1474)
+    samples = [_run_once(text, sample_idx) for sample_idx, text in enumerate(lines)]
     vram_peak_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
-    return _summarize_samples(samples, startup_s, vram_res_mb, vram_peak_mb)
+
+    if saved_audio:
+        import numpy as np
+        import soundfile as sf
+
+        os.makedirs(fish_artifacts, exist_ok=True)
+        for idx, (chunks, codes) in enumerate(saved_audio):
+            base = os.path.join(fish_artifacts, f"{backend}-{idx + 1}")
+            waveform = np.concatenate(chunks)
+            sf.write(base + ".wav", waveform, decoder_model.sample_rate)
+            if backend != "compile_streaming":
+                continue
+            with torch.inference_mode():
+                reference = vq_manager.decode_vq_tokens(torch.cat(codes, dim=1).cuda()).float().cpu().numpy()
+            if waveform.size != reference.size:
+                raise RuntimeError(f"Streaming changed audio length: {waveform.size} vs {reference.size}")
+            sf.write(base + "-same-codes-batch.wav", reference, decoder_model.sample_rate)
+            samples[idx]["same_codes_rmse"] = round(float(np.sqrt(np.mean((waveform - reference) ** 2))), 6)
+            seams = np.cumsum([chunk.size for chunk in chunks[:-1]], dtype=np.intp)
+            errors = np.abs(np.diff(waveform)[seams - 1] - np.diff(reference)[seams - 1])
+            samples[idx]["max_chunk_boundary_error"] = round(float(errors.max(initial=0)), 6)
+    if fish_trace:
+        torch.manual_seed(1474)
+        with torch.profiler.profile(activities=torch.profiler.supported_activities()) as prof:
+            _run_once(lines[0])
+        prof.export_chrome_trace(fish_trace)
+    report = _summarize_samples(samples, startup_s, vram_res_mb, vram_peak_mb)
+    if backend == "compile_streaming":
+        report["steady_chunk_frames"] = fish_chunk_frames
+    return report
 
 
-def run_worker(provider: str, backend: str, ref_audio: str, ref_text: str, lines: list[str]) -> dict[str, Any]:
-    if (provider, backend) not in BENCHMARK_TARGETS:
+def run_worker(
+    provider: str,
+    backend: str,
+    ref_audio: str,
+    ref_text: str,
+    lines: list[str],
+    fish_artifacts: str | None = None,
+    fish_trace: str | None = None,
+    fish_chunk_frames: int = 64,
+) -> dict[str, Any]:
+    if (provider, backend) not in (*BENCHMARK_TARGETS, FISH_STREAMING_TARGET):
         raise ValueError(f"Unsupported benchmark target {(provider, backend)!r}")
     ref_audio = validate_ref_audio(ref_audio, require_exists=True)
     if provider == "cosyvoice3":
         return _worker_cosyvoice3(backend, ref_audio, ref_text, lines)
     if provider == "qwen3tts":
         return _worker_qwen3tts(backend, ref_audio, ref_text, lines)
-    return _worker_fish(backend, ref_audio, ref_text, lines)
+    return _worker_fish(backend, ref_audio, ref_text, lines, fish_artifacts, fish_trace, fish_chunk_frames)
 
 
 def run_suite(
@@ -465,6 +538,9 @@ def run_suite(
     ref_text: str,
     lines: list[str],
     dry_run: bool = False,
+    fish_artifacts: str | None = None,
+    fish_cache_root: str | None = None,
+    fish_chunk_frames: int = 64,
 ) -> dict[str, Any]:
     validated_ref = validate_ref_audio(ref_audio, require_exists=not dry_run)
     results: list[dict[str, Any]] = []
@@ -508,8 +584,15 @@ def run_suite(
         for line in lines:
             cmd.extend(["--line", line])
         cwd = os.path.join(TOOLS_DIR, "fish-speech") if provider == "fish" else REPO_ROOT
+        env = os.environ.copy()
+        if provider == "fish" and fish_cache_root:
+            env["TORCHINDUCTOR_CACHE_DIR"] = os.path.join(fish_cache_root, backend)
+        if provider == "fish" and fish_artifacts:
+            cmd.extend(["--fish-artifacts", fish_artifacts])
+        if (provider, backend) == FISH_STREAMING_TARGET:
+            cmd.extend(["--fish-stream-chunk-frames", str(fish_chunk_frames)])
         print(f"Measuring {provider}/{backend}", file=sys.stderr, flush=True)
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", shell=False, check=False)
+        proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, encoding="utf-8", errors="replace", shell=False, check=False)
         if proc.returncode != 0:
             results.append({
                 "provider": provider,
@@ -539,6 +622,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref-audio", default=DEFAULT_REF_AUDIO)
     parser.add_argument("--ref-text", default=DEFAULT_REF_TEXT)
     parser.add_argument("--line", action="append", dest="lines", help="Benchmark text line (repeatable)")
+    parser.add_argument("--compare-fish-streaming", action="store_true", help="Include compiled Fish with shared streaming")
+    parser.add_argument("--fish-artifacts", type=os.path.abspath, help="Save Fish audio for boundary and quality comparisons")
+    parser.add_argument("--fish-cache-root", type=os.path.abspath, help="Use separate Inductor caches for each Fish backend")
+    parser.add_argument("--fish-trace", type=os.path.abspath, help="Save a separate Fish worker CPU/CUDA trace after measuring")
+    parser.add_argument("--fish-stream-chunk-frames", type=int, default=64, help="Frames per Fish streaming window after the first")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--provider", choices=("cosyvoice3", "qwen3tts", "fish"))
     parser.add_argument("--backend")
@@ -552,11 +640,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     lines = args.lines or list(BENCHMARK_LINES)
+    if args.fish_stream_chunk_frames < 1:
+        parser.error("--fish-stream-chunk-frames must be positive")
 
     if args.worker:
         if not args.provider or not args.backend:
             parser.error("--worker requires --provider and --backend")
-        result = run_worker(args.provider, args.backend, args.ref_audio, args.ref_text, lines)
+        result = run_worker(args.provider, args.backend, args.ref_audio, args.ref_text, lines,
+                            args.fish_artifacts, args.fish_trace, args.fish_stream_chunk_frames)
         print(json.dumps(result))
         return 0
 
@@ -570,7 +661,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
 
-    report = run_suite(BENCHMARK_TARGETS, args.ref_audio, args.ref_text, lines, dry_run=args.dry_run)
+    targets = (*BENCHMARK_TARGETS, FISH_STREAMING_TARGET) if args.compare_fish_streaming else BENCHMARK_TARGETS
+    targets = tuple(target for target in targets if not args.provider or target[0] == args.provider)
+    report = run_suite(targets, args.ref_audio, args.ref_text, lines, dry_run=args.dry_run,
+                       fish_artifacts=args.fish_artifacts, fish_cache_root=args.fish_cache_root,
+                       fish_chunk_frames=args.fish_stream_chunk_frames)
     print(format_markdown_table(report))
 
     if not args.dry_run:

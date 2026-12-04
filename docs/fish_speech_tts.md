@@ -72,6 +72,10 @@ Important notes
 
   Both backends used whole-utterance decoding for the same three prompts and the Mitsuki reference. The `compile` run used a warm Inductor disk cache. See [the full RTX 5080 comparison](fast_tts.md#rtx-5080-results-2026-12-04-singapore-time).
 
+  The benchmark also includes a compiled decoder with shared waveform streaming. The tuned experiment reached first audio in 0.273 s and measured 0.179 RTF, compared with 1.026 s and 0.173 RTF for the paired compiled baseline. See [compiled Fish with shared streaming](fast_tts.md#compiled-fish-with-shared-streaming).
+
+  The Windows native launcher uses this streaming path for conversational replies when local compiled Fish is selected. It receives PCM as Fish produces each audio window and plays the sentence through one audio output. Older Fish servers fall back to the buffered WAV path. Set `FISH_TTS_STREAMING=0` in Mana's environment to use buffered synthesis for these replies.
+
 - **VRAM headroom is thin.** With the model loaded and idle, an 8GB card
   has only a few hundred MB free. This has been reliable for the verified
   Mitsuki reference clip below, but see the known issue further down.

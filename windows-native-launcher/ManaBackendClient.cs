@@ -330,6 +330,26 @@ internal sealed class ManaBackendClient
         return await response.Content.ReadAsByteArrayAsync();
     }
 
+    public async Task<HttpResponseMessage> OpenSynthesisAsync(string text, string? emotion, string? character, CancellationToken cancellationToken)
+    {
+        var payload = JsonSerializer.Serialize(new { text = StripCitationMarkers(text), emotion, character, stream = true });
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/synthesize")
+        {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json"),
+        };
+        var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            response.EnsureSuccessStatusCode();
+            return response;
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
     // Issue #331 (#479 sub-project 2): POST /reply/stream sends newline-
     // delimited JSON, one object per line -- zero or more {"type":
     // "sentence","text":"..."} events as the reply streams, then exactly

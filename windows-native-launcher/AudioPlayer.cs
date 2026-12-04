@@ -104,30 +104,34 @@ internal sealed class AudioPlayer : IDisposable
         {
             stream = new MemoryStream(wavBytes);
             reader = new WaveFileReader(stream);
-            ISampleProvider samples = reader.ToSampleProvider();
-            if (onSamplesPlayed is not null)
-            {
-                samples = new TappingSampleProvider(samples, onSamplesPlayed);
-            }
-            gain = new VolumeSampleProvider(samples) { Volume = volume };
-            var newOutput = new WasapiOut(AudioClientShareMode.Shared, latency: 100);
-            newOutput.Init(gain.ToWaveProvider());
-
-            var myGeneration = ++generation;
-            currentClipCompletedNaturally = false;
-            newOutput.PlaybackStopped += (_, _) =>
-            {
-                lock (syncRoot)
-                {
-                    if (generation != myGeneration) return; // stale clip -- Stop()/Play() already moved on
-                    currentClipCompletedNaturally = true;
-                }
-                PlaybackCompleted?.Invoke();
-            };
-
-            output = newOutput;
-            newOutput.Play();
+            StartPlayback(reader.ToSampleProvider());
         }
+    }
+
+    private void StartPlayback(ISampleProvider samples)
+    {
+        if (onSamplesPlayed is not null)
+        {
+            samples = new TappingSampleProvider(samples, onSamplesPlayed);
+        }
+        gain = new VolumeSampleProvider(samples) { Volume = volume };
+        var newOutput = new WasapiOut(AudioClientShareMode.Shared, latency: 100);
+        newOutput.Init(gain.ToWaveProvider());
+
+        var myGeneration = ++generation;
+        currentClipCompletedNaturally = false;
+        newOutput.PlaybackStopped += (_, _) =>
+        {
+            lock (syncRoot)
+            {
+                if (generation != myGeneration) return;
+                currentClipCompletedNaturally = true;
+            }
+            PlaybackCompleted?.Invoke();
+        };
+
+        output = newOutput;
+        newOutput.Play();
     }
 
     // Issue #331 (#479 sub-project 2): the streaming reply pipeline plays a
@@ -156,7 +160,9 @@ internal sealed class AudioPlayer : IDisposable
         }
     }
 
-    public Task<bool> PlayAsync(byte[] wavBytes)
+    public Task<bool> PlayAsync(byte[] wavBytes) => WaitForPlayback(() => Play(wavBytes));
+
+    private Task<bool> WaitForPlayback(Action start)
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -178,7 +184,7 @@ internal sealed class AudioPlayer : IDisposable
         PlaybackInterrupted += OnInterrupted;
         try
         {
-            Play(wavBytes);
+            start();
         }
         catch
         {
@@ -188,6 +194,100 @@ internal sealed class AudioPlayer : IDisposable
         }
 
         return tcs.Task;
+    }
+
+    public async Task<bool> PlayPcmAsync(Stream pcm, int sampleRate, CancellationToken cancellationToken)
+    {
+        using var transfer = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var bytes = new byte[16385];
+        var count = await pcm.ReadAtLeastAsync(bytes.AsMemory(0, bytes.Length - 1), 2, false, transfer.Token).ConfigureAwait(false);
+        if (count < 2) throw new InvalidDataException("The synthesis stream did not contain PCM audio.");
+
+        var provider = new StreamingPcmProvider(sampleRate);
+        provider.Add(bytes, count & ~1);
+        var carry = count & 1;
+        if (carry != 0) bytes[0] = bytes[count - 1];
+
+        var playback = WaitForPlayback(() =>
+        {
+            Stop();
+            lock (syncRoot)
+            {
+                StartPlayback(provider.ToSampleProvider());
+            }
+        });
+        using var stopOnCancellation = cancellationToken.Register(Stop);
+        var pump = PumpAsync();
+        try
+        {
+            if (await Task.WhenAny(playback, pump).ConfigureAwait(false) == pump)
+                await pump.ConfigureAwait(false);
+            return await playback.ConfigureAwait(false);
+        }
+        catch
+        {
+            if (!playback.IsCompleted) Stop();
+            throw;
+        }
+        finally
+        {
+            transfer.Cancel();
+            try { await pump.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (transfer.IsCancellationRequested) { }
+        }
+
+        async Task PumpAsync()
+        {
+            try
+            {
+                int read;
+                while ((read = await pcm.ReadAsync(bytes.AsMemory(carry, bytes.Length - carry), transfer.Token).ConfigureAwait(false)) > 0)
+                {
+                    count = read + carry;
+                    while (provider.BufferedBytes > sampleRate * 4)
+                        await Task.Delay(20, transfer.Token).ConfigureAwait(false);
+                    provider.Add(bytes, count & ~1);
+                    carry = count & 1;
+                    if (carry != 0) bytes[0] = bytes[count - 1];
+                }
+                if (carry != 0) throw new InvalidDataException("The PCM synthesis stream ended mid-sample.");
+            }
+            finally
+            {
+                provider.Complete();
+            }
+        }
+    }
+
+    private sealed class StreamingPcmProvider(int sampleRate) : IWaveProvider
+    {
+        private readonly object gate = new();
+        private readonly BufferedWaveProvider buffer = new(new WaveFormat(sampleRate, 16, 1)) { ReadFully = false };
+        private bool complete;
+
+        public WaveFormat WaveFormat => buffer.WaveFormat;
+        public int BufferedBytes => buffer.BufferedBytes;
+
+        public void Add(byte[] bytes, int count)
+        {
+            lock (gate) buffer.AddSamples(bytes, 0, count);
+        }
+
+        public void Complete()
+        {
+            lock (gate) complete = true;
+        }
+
+        public int Read(byte[] bytes, int offset, int count)
+        {
+            lock (gate)
+            {
+                int read = buffer.Read(bytes, offset, count);
+                if (complete) return read;
+                Array.Clear(bytes, offset + read, count - read);
+                return count;
+            }
+        }
     }
 
     public void Stop()

@@ -72,3 +72,23 @@ python tools\benchmarks\bench_fast_tts.py --format-table tools\benchmarks\result
 Startup includes model load and warm-up. TTFA is the mean time to first audio across three prompts. RTF is total synthesis time divided by total audio duration. VRAM measures PyTorch allocations in MiB after warm-up and at peak during synthesis. Both Fish backends use whole-utterance DAC decoding, so mean TTFA equals mean utterance synthesis time. The `compile` row used an existing Inductor disk cache. The [raw report](../tools/benchmarks/results/fast-tts-benchmark.json) includes per-prompt measurements.
 
 CosyVoice3 and Qwen3-TTS use `fast_tts` by default. Fish Speech uses `compile`, which delivered first audio about 2.7 s sooner and ran at about one quarter of the `fast_tts` RTF after warm-up.
+
+### Compiled Fish with shared streaming
+
+`compile_streaming` keeps Fish's compiled one-token decoder and feeds accepted codec frames into the shared `StreamingChunker` while generation is running. The first waveform window uses 12 frames and 4 frames of right context. Subsequent windows use 64 frames by default and carry left context so adjacent waveform decodes can blend their overlapping samples. Mana's Windows native launcher uses these windows for conversational replies when local compiled Fish is selected. Use `--compare-fish-streaming` to include the configuration in the benchmark, and `--fish-stream-chunk-frames 32` to reproduce the two runs below.
+
+Use `--fish-cache-root` with a new directory for the cold pass and reuse it for the warm pass. This gives each Fish backend its own Inductor disk cache. `--fish-artifacts` saves generated WAVs and compares streamed audio against a full decode of the exact same codec frames, outside the measured synthesis timings.
+
+Both seven-configuration passes completed on the RTX 5080. The cache condition refers to Fish's Inductor disk cache. The metrics for each pass include three synthesis requests after model warm-up.
+
+| Fish backend | Cold / warm startup (s) | Cold / warm first audio (s) | Cold / warm RTF | Warm resident / peak (MiB) |
+|---|---:|---:|---:|---:|
+| `compile` (default) | 358.27 / 45.99 | 1.001 / 1.007 | 0.168 / 0.169 | 4398 / 5326 |
+| `fast_tts` CUDA graphs | 24.35 / 23.06 | 3.335 / 3.383 | 0.680 / 0.690 | 4414 / 5063 |
+| `compile_streaming` | 346.36 / 37.88 | 0.301 / 0.310 | 0.378 / 0.223 | 4398 / 4652 |
+
+The hybrid reached first audio about 69% sooner with a warm cache. A separate CPU/CUDA profile of the first prompt measured about 1.03 s in generation for `compile` and 1.08 s for `compile_streaming` after excluding waveform work. Windowing increased the number of DAC decodes from one to four and their total CPU wall time from 44 to 201 ms in that profile. The standalone `fast_tts` graph path spent 3.69 s in generation in the same profile. CUDA synchronization wall time includes waiting for GPU work.
+
+The warm 32-frame streaming output preserved the exact sample count of its same-code full decode for all three prompts. The maximum chunk-boundary error was 0.00564 on the normalized PCM scale. Whisper large-v3-turbo transcribed all 49 words correctly in the compiled baseline, streamed output, and same-code full decodes. These checks measure intelligibility and waveform continuity. Listening quality was not evaluated.
+
+A focused warm run increased the steady window from 32 to 64 frames. RTF improved from 0.209 to 0.196, with first audio at 0.303 and 0.306 s respectively. In both runs, each audio chunk arrived before the preceding audio would have finished playing on all three prompts. A separate warm run through the benchmark CLI confirmed 0.273 s to first audio, 0.179 RTF and 4822 MiB peak with the 64-frame window. The paired `compile` baseline measured 1.026 s, 0.173 RTF and 5326 MiB peak. The 64-frame run preserved sample counts and transcribed all 49 words correctly. `compile` remains the native service default because it finishes synthesis faster after warm-up.
