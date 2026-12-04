@@ -504,6 +504,23 @@ test("manual provider override wins over the configured provider", async () => {
   assert.equal(audioAfterClear.toString("utf8"), "fish-audio");
 });
 
+test("hosted Fish gets the sentence emotion as a leading direction; local Fish doesn't", async () => {
+  const sent = [];
+  const make = (url) => createTtsRuntime({
+    env: { TTS_PROVIDER: "fish", FISH_TTS_URL: url },
+    postFishTtsBuffer: async (text) => { sent.push(text); return Buffer.from("a"); },
+    nowMs: () => 1,
+    logPerf: () => {},
+  });
+  const hosted = make("https://api.fish.audio");
+  await hosted.synthesizeReply("Is she still eating?", "questioning");
+  await hosted.synthesizeReply("Sure.", "neutral");
+  await hosted.synthesizeReply("Hi.", "toString");
+  await hosted.synthesizeReply("Hi.");
+  await make("http://127.0.0.1:8080").synthesizeReply("Oh no.", "sad");
+  assert.deepEqual(sent, ["[curious] Is she still eating?", "Sure.", "Hi.", "Hi.", "Oh no."]);
+});
+
 test("fish request times out and falls back to Kokoro instead of hanging", async () => {
   const kokoroCalls = [];
   const runtime = createTtsRuntime({
