@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { ManaBackendClient } from "./api/backendClient";
 import {
+  checkForUpdates,
   emitCompanionState,
   getAudioDevices,
   getBackendConnection,
@@ -119,6 +120,8 @@ export default function App() {
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
+  // Bumped to open Settings > General and run an update check there.
+  const [updateCheckNonce, setUpdateCheckNonce] = useState(0);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -147,6 +150,17 @@ export default function App() {
           }
           if (!s.value.firstRunWizardDismissed) {
             setShowWizard(true);
+          }
+          // Startup check: only surfaces Settings when there is something to install.
+          if (s.value.autoCheckUpdates) {
+            void checkForUpdates()
+              .then((r) => {
+                if (active && r.updateAvailable) {
+                  setRailTab("settings");
+                  setUpdateCheckNonce((n) => n + 1);
+                }
+              })
+              .catch(() => {});
           }
         } else {
           applyThemePreset("mana");
@@ -185,6 +199,10 @@ export default function App() {
       if (act === "setup_wizard") setShowWizard(true);
       else if (act === "open_doctor") setRailTab("doctor");
       else if (act === "open_settings") setRailTab("settings");
+      else if (act === "check_updates") {
+        setRailTab("settings");
+        setUpdateCheckNonce((n) => n + 1);
+      }
     });
     const u3 = listen<{ text?: string }>("quick-entry-submit", (ev) => {
       if (ev.payload?.text) void handleSend(ev.payload.text);
@@ -1005,6 +1023,7 @@ export default function App() {
                 audioDevices={audioDevices}
                 migrationStatus={migrationStatus}
                 onUpdateSettings={handleUpdateSettings}
+                checkUpdatesNonce={updateCheckNonce}
                 onOpenWizard={() => setShowWizard(true)}
               />
             )}
