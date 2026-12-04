@@ -1,0 +1,10 @@
+{
+  "name": "mana-plugin-video-generation",
+  "version": "1.0.0",
+  "description": "Short video clips with sound from MiniMax H3 on a local ComfyUI.",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "private": true
+}
