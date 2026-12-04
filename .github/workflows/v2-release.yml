@@ -65,3 +65,53 @@ jobs:
         with:
           name: mana-v2-${{ matrix.target }}
           path: release-artifacts-v2/*
+  publish:
+    name: Publish release + updater feed
+    needs: package-v2
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mana-v2-*
+          path: dist
+      - name: Check the tag matches the app version
+        run: |
+          version=$(node -p "require('./mana-desktop/package.json').version")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG doesn't match mana-desktop/package.json ($version); the updater would never offer it."
+            exit 1
+          fi
+      - name: Build the updater manifest
+        run: |
+          node --test scripts/make-updater-manifest.test.mjs
+          node scripts/make-updater-manifest.mjs dist "$TAG" > latest.json
+          cat latest.json
+      # Pre-release, so v1's "Latest" release (which Velopack updates from) stays put.
+      - name: Publish the release
+        run: |
+          # Every platform writes SHA256SUMS.txt; name each after its target.
+          for f in dist/*/SHA256SUMS.txt; do
+            [ -e "$f" ] || continue
+            d=$(basename "$(dirname "$f")")
+            mv "$f" "$(dirname "$f")/SHA256SUMS-${d#mana-v2-}.txt"
+          done
+          dupes=$(find dist -type f -printf '%f\n' | sort | uniq -d)
+          if [ -n "$dupes" ]; then echo "::error::Two platforms built the same file name: $dupes"; exit 1; fi
+          mapfile -t files < <(find dist -type f)
+          gh release create "$TAG" "${files[@]}" latest.json --repo "$GITHUB_REPOSITORY" \
+            --prerelease --target "$GITHUB_SHA" --title "Mana $TAG" --notes "Mana $TAG (Tauri desktop app)."
+      # The app's updater endpoint is releases/download/v2-updates/latest.json.
+      - name: Point the updater feed at this release
+        run: |
+          if ! gh release view v2-updates --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v2-updates --repo "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+              --title "Mana v2 update feed" --notes "Holds latest.json for the Tauri app's updater. Don't delete it."
+          fi
+          gh release upload v2-updates latest.json --repo "$GITHUB_REPOSITORY" --clobber

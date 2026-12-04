@@ -145,6 +145,25 @@ export async function checkForUpdates(): Promise<UpdateCheckReport> {
   return invoke<UpdateCheckReport>("check_for_updates_cmd");
 }
 
+// Downloads the signed update, installs it and relaunches. Reports download
+// progress as a fraction (0-1) when the server sends a size.
+export async function installUpdate(onProgress?: (fraction: number) => void): Promise<void> {
+  const { check } = await import("@tauri-apps/plugin-updater");
+  const { relaunch } = await import("@tauri-apps/plugin-process");
+  const update = await check();
+  if (!update) throw new Error("No update available any more.");
+  let done = 0;
+  let total = 0;
+  await update.downloadAndInstall((e) => {
+    if (e.event === "Started") total = e.data.contentLength ?? 0;
+    else if (e.event === "Progress" && total > 0) {
+      done += e.data.chunkLength;
+      onProgress?.(Math.min(done / total, 1));
+    }
+  });
+  await relaunch();
+}
+
 export async function setDesktopControlGuard(armed: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return armed;
   return invoke<boolean>("set_desktop_control_guard", { armed });
