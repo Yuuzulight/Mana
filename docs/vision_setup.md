@@ -88,12 +88,12 @@ E4B on real image-description tasks before this became the default; see
 
 ## Launcher hotkey
 
-With the launcher running, press **Ctrl+Alt+Shift+M** (**Ctrl+Alt+M** in the Electron launcher) anywhere — including inside a
+With the launcher running, press **Ctrl+Alt+Shift+M** anywhere — including inside a
 game — and Mana captures the primary display, looks at it with the vision
 model, replies in the launcher, and speaks the answer through TTS.
 
-- Change the shortcut with `MANA_VISION_HOTKEY` (Electron accelerator syntax,
-  e.g. `Control+Shift+V`); set it to `off` to disable.
+- Change the shortcut in Settings > Hotkeys. `MANA_VISION_HOTKEY=off` (or
+  `0`) turns it off.
 - If the shortcut is already taken by another app, the launcher logs a
   warning at startup and the hotkey stays inactive.
 - The first press after a text chat swaps the loaded model to the vision
