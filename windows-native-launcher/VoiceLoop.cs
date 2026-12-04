@@ -340,7 +340,8 @@ internal sealed class VoiceLoop : IDisposable
                 // model's emotion tag, else read from the sentence's text.
                 avatarOverlay.SetState(MapReplyEmotionToAvatarState(ReplyEmotionDetector.DetectReplyEmotion(sentence, emotion)), null, emotion);
             },
-            steps => this.chatLog?.ShowStreamSteps(steps)); // #1337
+            steps => this.chatLog?.ShowStreamSteps(steps), // #1337
+            audioPlayer.PlayPcmAsync);
     }
 
     // #681: true between Start() and Stop() -- what the tray's and chat

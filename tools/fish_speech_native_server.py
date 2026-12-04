@@ -120,8 +120,14 @@ dac_inference.load_model = _load_codec_on_device
 
 if __name__ == "__main__":
     backend = resolve_backend("fish")
-    sys.argv = ["api_server.py", "--compile"] if backend == "compile" else ["api_server.py"]
+    flags = ["--compile"] if backend == "compile" else []
+    sys.argv = ["api_server.py", *flags, *sys.argv[1:]]
 
     import runpy
+    if backend == "compile" and os.environ.get("FISH_TTS_STREAMING") != "0":
+        from fast_tts.fish_service import install
+        from tools.server.views import routes
+
+        install(t2s_inference, routes)
 
     runpy.run_module("tools.api_server", run_name="__main__")

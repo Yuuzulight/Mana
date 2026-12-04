@@ -699,7 +699,7 @@ function createTtsRuntime(options = {}) {
     return { audio: Buffer.from(audio), timings };
   }
 
-  async function synthesizeReply(text, emotion) {
+  function normalizeReply(text) {
     if (!text) {
       throw new Error("No text provided for synthesis");
     }
@@ -717,6 +717,37 @@ function createTtsRuntime(options = {}) {
       // Never let speech normalization break synthesis.
     }
 
+    return text;
+  }
+
+  async function openFishStream(text, signal) {
+    if ((providerOverride || ttsProvider) !== "fish" || fishHosted ||
+        fishTtsFormat !== "wav" || env.FISH_TTS_STREAMING === "0" || options.postFishTtsBuffer) return null;
+    const timeout = AbortSignal.timeout(fishTtsTimeoutMs);
+    try {
+      const response = await fetch(new URL("/v1/mana-stream", fishTtsUrl), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(fishTtsApiKey ? { Authorization: `Bearer ${fishTtsApiKey}` } : {}),
+        },
+        body: JSON.stringify(buildFishTtsRequest(normalizeReply(text))),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      const sampleRate = Number(response.headers.get("x-mana-sample-rate"));
+      if (response.ok && response.body && response.headers.get("content-type") === "audio/pcm" &&
+          Number.isInteger(sampleRate) && sampleRate >= 8000 && sampleRate <= 96000) {
+        return { body: response.body, sampleRate };
+      }
+      await response.body?.cancel();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
+    return null;
+  }
+
+  async function synthesizeReply(text, emotion) {
+    text = normalizeReply(text);
     // A manual override (e.g. "use Kokoro while gaming") wins over the
     // configured provider until it's cleared.
     const activeProvider = providerOverride || ttsProvider;
@@ -823,6 +854,7 @@ function createTtsRuntime(options = {}) {
     pickQwen3TtsLanguage,
     runTts,
     synthesizeReply,
+    openFishStream,
     synthesizeWithConfiguredProvider,
     ttsProvider,
     fishHosted,

@@ -344,7 +344,7 @@ def check_qwen3_adapter_cpu_mocked():
 
 def check_fish_adapter_cpu_mocked():
     import torch
-    from fast_tts.fish import FishFastAdapter, wrap_decode_one_token
+    from fast_tts.fish import FishAudioStream, FishFastAdapter, generate_streaming_audio, wrap_decode_one_token
 
     calls = []
 
@@ -391,7 +391,25 @@ def check_fish_adapter_cpu_mocked():
     assert len(out_chunks) == 3  # 4 + 6 + 5 frames
     assert out_chunks[-1][2]["is_final"] is True
     total_samples = sum(len(a) for a, _, _ in out_chunks)
-    assert total_samples == 15 * 512 - 2 * 64
+    assert total_samples == 15 * 512
+
+    # With an exact chunk boundary, finish must still emit the held overlap.
+    exact = list(adapter.stream_decode_codes(frames[:10]))
+    assert sum(len(audio) for audio, _, _ in exact) == 10 * 512
+    assert exact[-1][2]["is_final"]
+
+    emitted = []
+
+    def generate_long(decode_one_token):
+        for i in range(5):
+            decode_one_token(x=torch.full((1, 11, 1), i, dtype=torch.long))
+        assert len(emitted) == 1  # First audio reached the callback during token generation.
+        yield types.SimpleNamespace(action="sample", codes=torch.stack(frames[:6], dim=1))
+        yield types.SimpleNamespace(action="next", codes=None)
+
+    stream = FishAudioStream(MockDac(), chunker=StreamingChunker(4, 6, left_context_tokens=2))
+    generate_streaming_audio(generate_long, lambda **_: None, stream, emitted.append)
+    assert sum(len(audio) for audio in emitted) == 6 * 512
     print("fish adapter CPU: wrap_decode_one_token + stream_decode_codes ok")
 
 

@@ -578,6 +578,61 @@ test("swapFishDevice hits POST /admin/device and skips repeat requests for the s
   }
 });
 
+test("Mana forwards Fish PCM before synthesis finishes and falls back to WAV on older servers", { timeout: 5000 }, async () => {
+  const express = require("express");
+  const { createSpeechRuntime } = require("../ai/speech-runtime");
+  const { registerSpeechRoutes } = require("../routes/speech");
+  let legacy = false;
+  let finish;
+  let released = 0;
+  const fish = http.createServer((req, res) => {
+    if (req.url === "/v1/mana-stream" && !legacy) {
+      res.writeHead(200, { "Content-Type": "audio/pcm", "X-Mana-Sample-Rate": "44100" });
+      res.write(Buffer.from([1, 2]));
+      finish = () => res.end(Buffer.from([3, 4]));
+    } else if (req.url === "/v1/tts") {
+      res.end("RIFF");
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise(resolve => fish.listen(0, "127.0.0.1", resolve));
+  const speech = createSpeechRuntime({
+    ttsRuntime: createTtsRuntime({ env: { TTS_PROVIDER: "fish", FISH_TTS_URL: `http://127.0.0.1:${fish.address().port}` } }),
+    turnArbiter: { acquireTurn: async () => () => released++ },
+  });
+  const app = express();
+  app.use(express.json());
+  registerSpeechRoutes({ app, upload: { single: () => (_req, _res, next) => next() },
+    TTS_PROVIDER: "fish", synthesizeReply: speech.synthesizeReply });
+  const mana = app.listen(0, "127.0.0.1");
+  await new Promise(resolve => mana.once("listening", resolve));
+  try {
+    const synthesize = () => fetch(`http://127.0.0.1:${mana.address().port}/synthesize`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Hello.", stream: true }), signal: AbortSignal.timeout(2500),
+    });
+    const streamed = await synthesize();
+    assert.equal(streamed.headers.get("content-type"), "audio/pcm");
+    const reader = streamed.body.getReader();
+    assert.deepEqual(Array.from((await reader.read()).value), [1, 2]);
+    assert.equal(released, 0);
+    finish();
+    assert.deepEqual(Array.from((await reader.read()).value), [3, 4]);
+    assert.equal((await reader.read()).done, true);
+    legacy = true;
+    const wav = await synthesize();
+    assert.equal(wav.headers.get("content-type"), "audio/wav");
+    assert.equal(await wav.text(), "RIFF");
+    assert.equal(released, 2);
+  } finally {
+    mana.closeAllConnections();
+    fish.closeAllConnections();
+    mana.close();
+    fish.close();
+  }
+});
+
 test("swapFishDevice retries after a failed swap instead of getting stuck", async () => {
   let requestCount = 0;
   const server = http.createServer((req, res) => {
