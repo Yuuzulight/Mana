@@ -27,6 +27,6 @@ This document lists steps to enable GPU passthrough to WSL so your RTX 3070 Ti c
      sudo apt install -y python3 python3-venv python3-pip
 
 Notes
-- WSLg on Windows 11 supports audio forwarding which can be helpful. However in this scaffold the Electron app captures microphone in Windows and sends the audio to WSL over HTTP, which avoids most audio forwarding issues.
+- WSLg on Windows 11 supports audio forwarding which can be helpful. However in this scaffold the desktop launcher captures microphone in Windows and sends the audio to WSL over HTTP, which avoids most audio forwarding issues.
 - If you get CUDA errors when importing PyTorch, ensure your pip-installed torch is the CUDA-enabled build compatible with your driver and the WSL CUDA toolkit. For most projects, installing the proper torch wheel from pytorch.org (Linux + CUDA) inside WSL is recommended.
 

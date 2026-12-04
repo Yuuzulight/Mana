@@ -32,8 +32,7 @@ The service listens on this PC only (`MANA_BIND_HOST=127.0.0.1`), and every
 backend route needs an admin key. A launcher's own per-run key only works
 for a node-bot that launcher started, so a launcher using the service needs
 `ADMIN_TOKEN`: set it in `node-bot/.env`, then the same value in the native
-launcher's Settings > Admin token (or as `ADMIN_TOKEN` in the Electron
-launchers' environment).
+launcher's Settings > Admin token.
 
 The native launcher finds a backend already running at
 `http://127.0.0.1:5005` and uses it instead of starting its own.
@@ -62,7 +61,7 @@ cd node-bot\service
 ```
 
 One-shot health summary: `Get-Service ManaNodeBot` status, `/health`, and a
-per-check `/doctor` summary -- without opening either Electron app. No
+per-check `/doctor` summary -- without opening the launcher. No
 elevation needed (read-only). Exits non-zero if the service isn't running,
 `/health` doesn't respond, or any `/doctor` check reports `fail` (a `warn`
 alone doesn't fail it), so it's usable from a scheduled task, not just

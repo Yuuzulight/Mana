@@ -128,7 +128,7 @@ Performance notes
   - Unset, nothing changes: a game start only drops the vision mmproj and stops the memory embedder and reranker, as before.
 
 Speech recognition debugging
-- In the Electron dev console, run `localStorage.manaSpeechDebug = "1"` to log audio stats and skip reasons.
+- Set `$env:MANA_SPEECH_DEBUG = "1"` before launching to have the native launcher log one line per heard speech segment (kept, or why it was dropped) to `%LOCALAPPDATA%\Mana\logs\`.
 - Set `$env:SPEECH_DEBUG = "1"` before launching Mana to include backend Whisper debug metadata.
 - With `manaSpeechDebug` on, transcription events (audio stats, skip/reject reasons, gain applied, wake-word matches, hallucination filtering) are also written to a per-session log file so you can review a "why didn't Mana hear me" report after the fact, not just live in devtools: `%APPDATA%\local-voice-bot-launcher\logs\speech-debug.log` (JSON lines, next to the existing `voice-crash.log`).
 - Use short `.wav` samples for testing your voice. Mono 16-bit PCM at 16kHz or 48kHz is preferred.
