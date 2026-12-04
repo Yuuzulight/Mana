@@ -227,11 +227,24 @@ teasing anime little sister" personality in wording — see the base and
 `CASUAL_SYSTEM_PROMPT` system prompts). Tags observed/documented on the
 model card include `(angry)`, `(sad)`, `(whispering)`, `(shouting)`,
 `(laughing)`, `(sobbing)` — use them sparingly, inline, e.g.
-`"(shy) U-um... welcome home."` This is a manual text convention (there is
-no automatic mapping from Mana's detected reply sentiment to a tag today);
-treat it as an optional layer for future work if fine-grained emotional
-delivery becomes worth the added prompt/text engineering, not something
-Mana's replies do automatically yet.
+`"(shy) U-um... welcome home."` With local S1-mini this is a manual text
+convention: Mana doesn't add these tags herself.
+
+Hosted Fish Audio (`FISH_TTS_URL=https://api.fish.audio`, with
+`FISH_TTS_API_KEY`, `FISH_TTS_REFERENCE_ID`, and `FISH_TTS_MODEL`, which
+defaults to `s3-pro-free`) does this automatically (#1601). Each spoken
+sentence's emotion tag (#623) goes in front as an S3 Pro bracket
+direction, such as `"[sad] Oh no, your cat is sick?"`, so the same voice
+changes emotion per sentence:
+
+- happy, excited, surprised, sad, disappointed, angry, disgusted and
+  embarrassed keep their names;
+- thinking becomes `[thoughtful]`, questioning becomes `[curious]`, and
+  wink becomes `[playful]`;
+- neutral sends no direction.
+
+S3 Pro reads the direction as delivery, not words. The old parenthesis
+style is S1-only and isn't converted on S3, so it isn't used there.
 
 Expected Fish Speech server
 - Mana calls `POST /v1/tts` on `FISH_TTS_URL`.
