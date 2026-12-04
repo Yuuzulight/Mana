@@ -1,14 +1,38 @@
 Fish Speech TTS
 
-Fish Speech (S1-mini) is Mana's default TTS provider on an NVIDIA GPU with
-about 5 GB of free VRAM. Without a CUDA GPU, or with less free VRAM than
-that at startup, Mana defaults to Kokoro (CPU) instead; setting
-`TTS_PROVIDER` explicitly always overrides this. Kokoro and GPT-SoVITS
-are secondary choices, available by setting `TTS_PROVIDER` explicitly. Kokoro
-also runs as S1-mini's automatic fallback voice so Mana never goes silent if
-S1-mini is unreachable or errors.
+Mana's voice: hosted Fish Audio (s3-pro-free)
 
-Recommended checkpoint: S1-mini
+Mana speaks through Fish Audio's cloud API, using the `s3-pro-free` model and
+her registered voice. In `node-bot/.env`:
+
+- `TTS_PROVIDER=fish`. Set this explicitly: without it, Mana only picks Fish
+  when there's a GPU with about 5 GB of free VRAM, which the cloud doesn't need.
+- `FISH_TTS_URL=https://api.fish.audio`
+- `FISH_TTS_API_KEY`: your Fish Audio API key.
+- `FISH_TTS_REFERENCE_ID`: the voice model's ID on Fish Audio.
+- `FISH_TTS_MODEL`: optional, defaults to `s3-pro-free`.
+
+`s3-pro-free` replaced `s2.1-pro-free`. On the same five sentences it held
+pitch within 3.4 semitones against 9.6 for `s2.1-pro-free`, so her voice no
+longer drifts between sentences. Each sentence's emotion goes along as a
+delivery direction; see "Voice delivery" below.
+
+Things to know about the hosted model:
+- It needs internet. A request takes about 1-2 s per sentence.
+- It's free under fair use, with no uptime guarantee.
+- Fish says requests may be used to improve its models.
+
+No fallback by default: if Fish fails, the reply shows as text and the error
+surfaces, instead of switching to a different voice. To fall back to Kokoro
+(CPU), set `FISH_TTS_FALLBACK_PROVIDER=kokoro`.
+
+Without `TTS_PROVIDER`, Mana picks a provider herself:
+- local Fish (S1-mini, below) on an NVIDIA GPU with about 5 GB of free VRAM;
+- otherwise Kokoro.
+Kokoro, GPT-SoVITS, Qwen3-TTS and CosyVoice3 are also available by setting
+`TTS_PROVIDER` explicitly.
+
+Offline option: local S1-mini
 - Model: https://huggingface.co/fishaudio/s1-mini
 - 0.5B parameters (a distilled version of Fish Audio's larger S1 model) —
   small enough to run comfortably on an 8GB-VRAM GPU, unlike Fish Audio's
@@ -233,11 +257,24 @@ teasing anime little sister" personality in wording — see the base and
 `CASUAL_SYSTEM_PROMPT` system prompts). Tags observed/documented on the
 model card include `(angry)`, `(sad)`, `(whispering)`, `(shouting)`,
 `(laughing)`, `(sobbing)` — use them sparingly, inline, e.g.
-`"(shy) U-um... welcome home."` This is a manual text convention (there is
-no automatic mapping from Mana's detected reply sentiment to a tag today);
-treat it as an optional layer for future work if fine-grained emotional
-delivery becomes worth the added prompt/text engineering, not something
-Mana's replies do automatically yet.
+`"(shy) U-um... welcome home."` With local S1-mini this is a manual text
+convention: Mana doesn't add these tags herself.
+
+Hosted Fish Audio (`FISH_TTS_URL=https://api.fish.audio`, with
+`FISH_TTS_API_KEY`, `FISH_TTS_REFERENCE_ID`, and `FISH_TTS_MODEL`, which
+defaults to `s3-pro-free`) does this automatically (#1601). Each spoken
+sentence's emotion tag (#623) goes in front as an S3 Pro bracket
+direction, such as `"[sad] Oh no, your cat is sick?"`, so the same voice
+changes emotion per sentence:
+
+- happy, excited, surprised, sad, disappointed, angry, disgusted and
+  embarrassed keep their names;
+- thinking becomes `[thoughtful]`, questioning becomes `[curious]`, and
+  wink becomes `[playful]`;
+- neutral sends no direction.
+
+S3 Pro reads the direction as delivery, not words. The old parenthesis
+style is S1-only and isn't converted on S3, so it isn't used there.
 
 Expected Fish Speech server
 - Mana calls `POST /v1/tts` on `FISH_TTS_URL`.
