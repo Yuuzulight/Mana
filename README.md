@@ -109,7 +109,10 @@ For the full setup flow, including model paths, Whisper, TTS services, gaming mo
 - **Local AI by default**: Mana uses local `llama.cpp` models unless remote AI is explicitly enabled. See [Model Stack](#model-stack).
 - **Voice loop**: she answers everything while she's listening, no wake word. Settings > Voice > Wake word brings it back: say `Mana` or `wake up` once, then keep talking.
 - **Voice barge-in**: interrupt Mana mid-reply with a hotkey or just by talking over her, on by default. See [docs/roadmap/issue-219-voice-barge-in.md](docs/roadmap/issue-219-voice-barge-in.md).
-- **Local transcription and speech output**: audio goes through `whisper.cpp`, and replies are spoken locally (`Qwen3-TTS 0.6B` on CUDA GPUs, `Kokoro` fallback, or optional Fish Speech / GPT-SoVITS; see [docs/qwen3_tts.md](docs/qwen3_tts.md)).
+- **Transcription and speech output**:
+  - **Transcription** runs locally through `whisper.cpp`.
+  - **Mana's voice** is Fish Audio's hosted `s3-pro-free` model. It needs internet, and each sentence carries its emotion. See [docs/fish_speech_tts.md](docs/fish_speech_tts.md).
+  - **Local voice options**: Fish Speech S1-mini, [Qwen3-TTS](docs/qwen3_tts.md), CosyVoice3, Kokoro and GPT-SoVITS. Choose one with `TTS_PROVIDER`.
 - **Screen text awareness**: after Mana is awake, the launcher can capture the primary display and read the text on it locally.
 - **Look-at-my-screen hotkey**: press `Ctrl+Alt+Shift+M` (remappable in Settings > Hotkeys) to have Mana describe the screen and speak the answer. See [docs/vision_setup.md](docs/vision_setup.md).
 - **Desktop avatar support**: Mana emotes through a built-in Live2D avatar with lip sync and emotion reactions. See [docs/live2d_avatar_setup.md](docs/live2d_avatar_setup.md).
@@ -190,7 +193,7 @@ These are the models Mana's code picks by default. Each profile tries its models
 |---|---|---|
 | Default chat | `Qwen3-4B-Q4_K_M.gguf` | `qwen2.5-1.5b-instruct-q4_k_m.gguf`, then `Qwen3-8B-Q4_K_M.gguf` |
 | Fast fallback | `Qwen3-1.7B-Q8_0.gguf` | `qwen2.5-1.5b-instruct-q4_k_m.gguf`, `Qwen3-4B-Q4_K_M.gguf`, `Qwen3-8B-Q4_K_M.gguf` |
-| Quality | `Qwen3.5-9B-Q4_K_M.gguf` | `Qwen3-14B-Q4_K_M.gguf`, `Qwen3-8B-Q4_K_M.gguf`, `Qwen3-4B-Q4_K_M.gguf`, `qwen2.5-1.5b-instruct-q4_k_m.gguf` |
+| Quality | `Qwen3.5-9B-heretic-v2-Q4_K_M.gguf` | `Qwen3.5-9B-Q4_K_M.gguf`, `Qwen3-14B-Q4_K_M.gguf`, `Qwen3-8B-Q4_K_M.gguf`, `Qwen3-4B-Q4_K_M.gguf`, `qwen2.5-1.5b-instruct-q4_k_m.gguf` |
 | Coding | `qwen2.5-coder-14b-instruct-q4_k_m.gguf` when present, else `qwen2.5-coder-7b-instruct-mana-imat-Q4_K_M.gguf` | `Qwen3-4B-Q4_K_M.gguf`, `qwen2.5-1.5b-instruct-q4_k_m.gguf`, `Qwen3-8B-Q4_K_M.gguf` |
 | Vision (optional) | any vision GGUF with its `mmproj` file | see [docs/vision_setup.md](docs/vision_setup.md) |
 
