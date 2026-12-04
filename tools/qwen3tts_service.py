@@ -9,6 +9,7 @@ tools/qwen3-tts/.venv's python; the native launcher does that for you.
 
 import io
 import os
+import sys
 import threading
 from urllib.parse import urlsplit
 
@@ -23,6 +24,10 @@ from fastapi.responses import Response  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from fast_tts.registry import resolve_backend  # noqa: E402
 MODEL_DIR = os.environ.get("QWEN3_TTS_MODEL_DIR") or os.path.join(
     HERE, "qwen3-tts", "models", "Qwen3-TTS-12Hz-1.7B-Base"
 )
@@ -300,16 +305,42 @@ def synthesize_wav(tts, text, language, emotion=None, ref_audio=None, ref_text=N
     return buffer.getvalue()
 
 
+def active_fast_backend():
+    return resolve_backend("qwen3tts")
+
+
 def load_model():
     if not (REF_AUDIO and REF_TEXT):
         raise SystemExit("Set QWEN3_TTS_REF_AUDIO and QWEN3_TTS_REF_TEXT (or FISH_TTS_REF_*); see docs/qwen3_tts.md")
     patch_rope_theta()
-    from faster_qwen3_tts import FasterQwen3TTS
+    backend = active_fast_backend()
+    if backend in ("fast_tts", "eager"):
+        import torch
+        from qwen_tts import Qwen3TTSModel
+        from fast_tts.qwen3 import enable as enable_fast_qwen3
 
-    tts = FasterQwen3TTS.from_pretrained(MODEL_DIR, max_seq_len=MAX_SEQ_LEN, local_files_only=True)
-    # Match upstream sampled decoding policy so the captured CUDA predictor graph does not lock into greedy EOS collapse.
-    tts.predictor_graph.do_sample = True
-    tts.warmup(prefill_len=100)  # captures the CUDA graphs
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        dtype = torch.bfloat16 if device == "cuda" else torch.float32
+        base_model = Qwen3TTSModel.from_pretrained(
+            MODEL_DIR,
+            device_map=device,
+            torch_dtype=dtype,
+            attn_implementation="sdpa",
+            local_files_only=True,
+        )
+        tts = enable_fast_qwen3(base_model, max_seq_len=MAX_SEQ_LEN, device=device, dtype=dtype)
+        if backend == "eager":
+            tts.predictor_graph.step_graph.eager_fallback = True
+            tts.talker_decoder._capture_failed = True
+        else:
+            tts.warmup(prefill_len=100)
+    else:
+        from faster_qwen3_tts import FasterQwen3TTS
+
+        tts = FasterQwen3TTS.from_pretrained(MODEL_DIR, max_seq_len=MAX_SEQ_LEN, local_files_only=True)
+        # Match upstream sampled decoding policy so the captured CUDA predictor graph does not lock into greedy EOS collapse.
+        tts.predictor_graph.do_sample = True
+        tts.warmup(prefill_len=100)  # captures the CUDA graphs
     # Encodes and caches the clone prompt now, not on Mana's first reply.
     synthesize_wav(tts, "Ready.", "english")
     return tts
@@ -348,6 +379,7 @@ def health():
         "ref_audio": os.path.basename(REF_AUDIO),
         "emotion_mode": mode,
         "emotion_refs": refs,
+        "fast_backend": active_fast_backend(),
     }
 
 
