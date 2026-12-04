@@ -27,6 +27,7 @@
 // extension, say) still gets nothing else without the key.
 const net = require("net");
 const { presentedDeviceToken, presentsAdminKey, resolvePairedDevice } = require("./admin-key");
+const { createCfAccess } = require("./cf-access");
 
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const EXTENSION_ORIGIN = /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/;
@@ -93,6 +94,8 @@ function isSafeSuffixHost(hostname, suffix) {
 
 function createRequestGuard(env = process.env, options = {}) {
   let deviceStore = options.deviceStore || null;
+  // #470: requests through Cloudflare must carry my Access login (cf-access.js); null when not set up.
+  const cfAccess = options.cfAccess !== undefined ? options.cfAccess : createCfAccess({ env });
   const allowedHosts = new Set(["localhost", ...splitList(env.MANA_ALLOWED_HOSTS)]);
   for (const name of ["MANA_TUNNEL_URL", "CLOUDFLARE_TUNNEL_URL"]) {
     try {
@@ -159,9 +162,19 @@ function createRequestGuard(env = process.env, options = {}) {
 
   function middleware(req, res, next) {
     const reason = blockReason(req);
-    if (!reason) return next();
-    warnOnce(reason);
-    return res.status(403).json({ error: reason });
+    if (reason) {
+      warnOnce(reason);
+      return res.status(403).json({ error: reason });
+    }
+    if (!cfAccess) return next();
+    return cfAccess.blockReason(req).then(
+      (why) => {
+        if (!why) return next();
+        warnOnce(why);
+        return res.status(403).json({ error: why });
+      },
+      next,
+    );
   }
 
   // cors()'s per-request options form: reflect allowed origins only.
@@ -211,7 +224,7 @@ function createRequestGuard(env = process.env, options = {}) {
 
   // For the ws servers' 'upgrade' handlers: true if the socket was rejected.
   function rejectUpgrade(req, socket) {
-    const reason = blockReason(req, { upgrade: true });
+    const reason = blockReason(req, { upgrade: true }) || cfAccess?.blockReasonSync(req);
     if (reason) {
       warnOnce(reason);
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");

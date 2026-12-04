@@ -734,7 +734,19 @@ function remoteModel(repoRoot, tokens, spend, { model, thinking }, local = {}) {
 // #1221: --server-args starts the bench's llama-server itself with those
 // extra flags (a MoE model with its experts in RAM: "-ngl 99 --n-cpu-moe
 // 20"); the runtime then adopts it as the server for that model.
-function realModel(repoRoot, tokens, { model, context, serverArgs, adopt } = {}) {
+// #1381: a fixed sampling seed on a chat completion request (llama-server
+// takes "seed" per request), unless the caller already set one.
+function withSeed(url, init, seed) {
+  if (!Number.isInteger(seed) || !/\/chat\/completions$/.test(url) || typeof init?.body !== "string") return init;
+  try {
+    const body = JSON.parse(init.body);
+    return body.seed === undefined ? { ...init, body: JSON.stringify({ ...body, seed }) } : init;
+  } catch {
+    return init;
+  }
+}
+
+function realModel(repoRoot, tokens, { model, context, serverArgs, adopt, seed } = {}) {
   const { createLlamaServerRuntime } = require("../ai/llama-server-runtime");
   const { refuteEdit } = require("../ai/adversarial-verifier");
   const env = benchEnv(repoRoot);
@@ -750,7 +762,7 @@ function realModel(repoRoot, tokens, { model, context, serverArgs, adopt } = {})
     process.env.MANA_SELF_WORK_LLAMA_CONTEXT = String(context);
   }
   const fetch = async (url, init) => {
-    const resp = await globalThis.fetch(url, init);
+    const resp = await globalThis.fetch(url, withSeed(url, init, seed));
     if (resp.ok && /\/chat\/completions$/.test(url)) {
       const json = await resp.clone().json().catch(() => null);
       const prompt = Number(json?.usage?.prompt_tokens) || 0;
@@ -1022,4 +1034,5 @@ if (require.main === module) {
 }
 
 module.exports = {
+  withSeed,
   claudeLimitStop, spendDelta, addSpend, worktreePrefix, caseEstimateMs, HARNESS_ERROR, hiddenTestGuard, benchTestGate, loadCases, runCase, verifyCase, writeReport, summarize, failureKind, makeWorktree, removeWorktree, waitOut, waitUp, realModel, remoteModel, blocker, isGamingNow, benchEnv };

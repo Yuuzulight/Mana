@@ -1,6 +1,6 @@
 // #1407: once one of her merged PRs is deployed (her live copy runs it),
 // the behaviour evals (#1392) run once for that change: 3 repeats against
-// the latest passing report. This only picks the moment and records the
+// the newest complete run without a regression, held only for clear drops (#1381). This only picks the moment and records the
 // verdict on #1386's lifecycle: a failed gate marks the issue regressed,
 // which holds it, and tells me. It never reverts anything.
 const fs = require("fs");
@@ -12,7 +12,7 @@ const EVAL = path.join(__dirname, "bench", "behavior-eval.js");
 const RESULTS = path.join(__dirname, "bench", "results");
 const MAX_TRIES = 3;
 
-// The newest behaviour-eval report.json that passed its gate, or null.
+// The newest behaviour-eval report.json with no regression in it, or null.
 function latestBaseline(dir = RESULTS) {
   let best = null;
   let names = [];
@@ -25,7 +25,9 @@ function latestBaseline(dir = RESULTS) {
       const at = fs.statSync(file).mtimeMs;
       if (best && at <= best.at) continue;
       const r = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (r.gate?.passed === true && Array.isArray(r.scenarios)) best = { file, at };
+      // #1381: the newest complete run with no regression in it, whether or
+      // not it reached every scenario's minimum (her model may not yet).
+      if (Array.isArray(r.scenarios) && !r.aborted && !r.scenarios.some((s) => s.baseline?.regressed)) best = { file, at };
     } catch {}
   }
   return best?.file || null;
@@ -35,7 +37,8 @@ function latestBaseline(dir = RESULTS) {
 // (0 passed, 1 failed its gate, 2 couldn't run).
 function runEval({ head, label, baseline }) {
   return new Promise((resolve) => {
-    const args = [EVAL, "--ref", head, "--repeat", "3", "--label", label, ...(baseline ? ["--baseline", baseline] : [])];
+    // Held only for getting worse than the baseline (#1381), not for minimums.
+    const args = [EVAL, "--ref", head, "--repeat", "3", "--label", label, "--gate", "regression", ...(baseline ? ["--baseline", baseline] : [])];
     const child = spawn(process.execPath, args, { cwd: __dirname, windowsHide: true, stdio: "ignore" });
     try {
       os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);

@@ -246,12 +246,26 @@ async function runDeepResearch(question, options = {}) {
   const isCancelled = options.isCancelled || (() => false);
   const nowMs = options.nowMs || (() => Date.now());
   const startedAt = nowMs();
-  const elapsed = () => nowMs() - startedAt;
+  // #491: a pause gate lets the user step in between stages (add a source,
+  // steer it) and leave notes the report has to take into account. Paused
+  // time doesn't count against maxTotalMs.
+  const gate = options.pauseGate || null;
+  const userNotes = [];
+  const elapsed = () => nowMs() - startedAt - (gate ? gate.pausedMs() : 0);
   const throwIfCancelled = () => {
     if (isCancelled()) {
       throw new ResearchCancelledError();
     }
   };
+  const checkpoint = async () => {
+    if (gate) {
+      const note = await gate.wait();
+      if (note) userNotes.push(note);
+    }
+    throwIfCancelled();
+  };
+  const reportQuestion = () =>
+    userNotes.length ? `${cleanQuestion}\n\nNotes from the user, given mid-research (take them into account):\n${userNotes.join("\n")}` : cleanQuestion;
 
   // Step 1 (optional): decompose the question into sub-queries. Any failure
   // here silently falls back to single-query mode -- a research pass should
@@ -301,7 +315,7 @@ async function runDeepResearch(question, options = {}) {
         hitTimeLimit = true;
         break;
       }
-      throwIfCancelled();
+      await checkpoint();
       onProgress({
         step: "searching",
         label:
@@ -444,11 +458,11 @@ async function runDeepResearch(question, options = {}) {
   if (elapsed() >= maxTotalMs) {
     hitTimeLimit = true;
   }
-  throwIfCancelled();
+  await checkpoint();
   onProgress({ step: "synthesizing", label: "Synthesizing report..." });
 
   let report = sources.length
-    ? await options.synthesize(buildResearchPrompt(cleanQuestion, sources))
+    ? await options.synthesize(buildResearchPrompt(reportQuestion(), sources))
     : "No sources could be found or read for this question.";
 
   // Issue #197: reflect on the synthesized report for a genuine, named gap
@@ -467,7 +481,7 @@ async function runDeepResearch(question, options = {}) {
         hitTimeLimit = true;
         break;
       }
-      throwIfCancelled();
+      await checkpoint();
       onProgress({ step: "reflecting", label: "Checking for gaps..." });
 
       let gapQuery = null;
@@ -492,7 +506,7 @@ async function runDeepResearch(question, options = {}) {
       }
       throwIfCancelled();
       onProgress({ step: "synthesizing", label: "Synthesizing updated report..." });
-      report = await options.synthesize(buildResearchPrompt(cleanQuestion, sources));
+      report = await options.synthesize(buildResearchPrompt(reportQuestion(), sources));
     }
   }
 

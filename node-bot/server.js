@@ -200,6 +200,7 @@ const { plainTextSecretKeys } = require("./load-env");
 	const documentReaderPlugin = require("../plugins/document-reader");
 	const cronSchedulerPlugin = require("../plugins/cron-scheduler");
 	const imageGenerationPlugin = require("../plugins/image-generation");
+	const videoGenerationPlugin = require("../plugins/video-generation");
 	const browserAutomationPlugin = require("../plugins/browser-automation");
 	const telegramBridgePlugin = require("../plugins/telegram-bridge");
 	const discordBotPlugin = require("../plugins/discord-bot");
@@ -2710,6 +2711,7 @@ function registerRoutes(app, upload, deps = {}) {
     documentReaderPlugin,
     cronSchedulerPlugin,
     imageGenerationPlugin,
+    videoGenerationPlugin,
     browserAutomationPlugin,
     telegramBridgePlugin,
     discordBotPlugin,
@@ -2851,6 +2853,8 @@ function registerRoutes(app, upload, deps = {}) {
   }
   const capabilityContext = {
     browserAutomationToolSource: activeBrowserAutomationToolSource,
+    // #315: video jobs wait for a GPU lease
+    resourceCoordinator,
     documentAccess,
     projectsStore: activeProjectsStore,
     acpMemoryStore: deps.acpMemoryStore || acpMemoryStore,
@@ -4188,6 +4192,7 @@ function registerRoutes(app, upload, deps = {}) {
     get BACKGROUND_MEMORY_BLOCK() { return BACKGROUND_MEMORY_BLOCK; },
     get briefing() { return briefing; },
     get browserAutomationPlugin() { return browserAutomationPlugin; },
+    get videoGenerationPlugin() { return videoGenerationPlugin; },
     get buildSkillsIndexBlock() { return buildSkillsIndexBlock; },
     get buildToolPolicy() { return buildToolPolicy; },
     get characterStore() { return characterStore; },

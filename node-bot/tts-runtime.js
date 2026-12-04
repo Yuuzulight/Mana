@@ -87,6 +87,22 @@ const GPT_SOVITS_LANGUAGE_MAP = {
   korean: "ko",
 };
 
+// Mana's sentence emotion tags (utils/emotion-tags.js) as hosted Fish S3 Pro
+// delivery directions. Neutral gets none; face-only tags get a voice word.
+const FISH_EMOTION_DIRECTIONS = {
+  happy: "happy",
+  excited: "excited",
+  surprised: "surprised",
+  sad: "sad",
+  disappointed: "disappointed",
+  angry: "angry",
+  disgusted: "disgusted",
+  embarrassed: "embarrassed",
+  thinking: "thoughtful",
+  questioning: "curious",
+  wink: "playful",
+};
+
 function detectTtsLanguage(text) {
   if (/[\u3040-\u30ff]/.test(text)) {
     return "japanese";
@@ -171,7 +187,7 @@ function createTtsRuntime(options = {}) {
   const kokoroTtsUrl = env.KOKORO_TTS_URL || "http://127.0.0.1:5011";
   const fishTtsUrl = env.FISH_TTS_URL || "http://127.0.0.1:8080";
   const fishHosted = new URL(fishTtsUrl).origin === "https://api.fish.audio";
-  const fishHostedModel = env.FISH_TTS_MODEL || "s2.1-pro-free";
+  const fishHostedModel = env.FISH_TTS_MODEL || "s3-pro-free";
   // S1-mini can slow to a crawl (not fail outright) when the GPU is under
   // contention (e.g. a game holding VRAM) -- without a timeout, a slow
   // response never trips the fallback-to-Kokoro logic below, it just hangs.
@@ -598,7 +614,11 @@ function createTtsRuntime(options = {}) {
     let audio = null;
     if (provider === "fish") {
       const startedAt = nowMs();
-      audio = await postFish(text);
+      // Hosted S3 Pro reads a leading [direction] as delivery, not words, so
+      // the same voice changes emotion per sentence. Timings use the bare text.
+      const direction = fishHosted && Object.hasOwn(FISH_EMOTION_DIRECTIONS, emotion)
+        && FISH_EMOTION_DIRECTIONS[emotion];
+      audio = await postFish(direction ? `[${direction}] ${text}` : text);
       logPerf("tts fish", startedAt);
     } else if (provider === "kokoro") {
       await ensureKokoro();
@@ -734,7 +754,7 @@ function createTtsRuntime(options = {}) {
 
     if (activeProvider === "fish") {
       try {
-        const res = await synthesizeWithConfiguredProvider("fish", text);
+        const res = await synthesizeWithConfiguredProvider("fish", text, emotion);
         return res.audio;
       } catch (error) {
         if (fishTtsFallbackProvider === "none") {
@@ -747,6 +767,7 @@ function createTtsRuntime(options = {}) {
         const res = await synthesizeWithConfiguredProvider(
           fishTtsFallbackProvider,
           text,
+          emotion,
         );
         return res.audio;
       }

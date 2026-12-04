@@ -1111,6 +1111,10 @@ async function buildAssistantReply(
             // of ever calling approveEditProposal.
             // #787: approvalGate enables coding__run_tests (asks first).
             context.createCodingToolSource({ editors: context.getEditorIntegrations(), approvalGate: context.activeApprovalGate, reviewEdit: context.reviewEdit, includeAciTools: true }),
+            // #315: offered only while the plugin is on; every clip asks first.
+            ...(context.videoGenerationPlugin && context.isPluginEnabled(context.videoGenerationPlugin, context.activePluginSettingsStore)
+              ? [context.videoGenerationPlugin.createVideoToolSource({ approvalGate: context.activeApprovalGate, resourceCoordinator: context.resourceCoordinator })]
+              : []),
             ...(context.isPluginEnabled(context.browserAutomationPlugin, context.activePluginSettingsStore)
               ? [context.activeBrowserAutomationToolSource.forSession?.(sessionId) || context.activeBrowserAutomationToolSource]
               : []),

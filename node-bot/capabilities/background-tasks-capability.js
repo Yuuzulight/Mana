@@ -17,11 +17,15 @@
 // in_progress, done, skipped or failed): an agent run's own plan
 // (task_steps__update), or deep research's stages.
 //
+// #491: canPause / paused on self-work and research: POST .../pause holds the
+// run at its next step for a mid-task handoff, POST .../resume { note } lets
+// it go on (the note is passed to it), and cancel still ends it.
+//
 // Sources come in as context.backgroundTaskSources (server.js); any of
 // them may be missing, and one that throws is left out of the list rather
 // than failing it.
 const rateLimit = require("express-rate-limit");
-const { cancelResearchJob } = require("./deep-research-capability");
+const { cancelResearchJob, pauseResearchJob, resumeResearchJob } = require("./deep-research-capability");
 const { sanitizeDescription } = require("../ai/step-description");
 
 // server.js's app-wide limiter already covers these; a route-local one is
@@ -219,21 +223,26 @@ const collectors = {
   research({ researchJobs }) {
     if (!researchJobs) return [];
     const status = { running: "running", done: "done", cancelled: "done", error: "failed" };
-    return [...researchJobs.values()].map((job) => ({
+    return [...researchJobs.values()].map((job) => {
+      const paused = job.status === "running" && Boolean(job.gate?.paused);
+      return {
       id: `research:${job.id}`,
       kind: "research",
       title: job.question ? `Research: ${job.question}` : "Research",
-      status: status[job.status] || "running",
+      status: paused ? "paused" : status[job.status] || "running",
       startedAt: job.startedAt,
       // Sources read is the one step it counts; the rest is indeterminate.
       progress: job.status === "running" && job.progress?.step === "reading" ? progressOf(job.progress.index, job.progress.total, "sources") : undefined,
-      detail: job.status === "cancelled" ? "Cancelled" : job.error || job.progress?.label,
+      detail: paused ? "Paused for you. Resume with a note to steer the report." : job.status === "cancelled" ? "Cancelled" : job.error || job.progress?.label,
       currentAction: job.status === "running" ? sanitizeDescription(job.progress?.label) || undefined : undefined,
       canCancel: job.status === "running" && !job.cancelRequested,
+      canPause: job.status === "running" && !job.cancelRequested,
+      paused,
       // #1337: the chat that started it.
       sessionId: job.sessionId || undefined,
       steps: researchSteps(job),
-    }));
+      };
+    });
   },
 
   selfWork({ selfWork }) {
@@ -245,15 +254,17 @@ const collectors = {
         id: "self-work",
         kind: "self-work",
         title: `#${st.issue}: ${st.title}`,
-        status: status[st.state] || "failed",
+        status: st.state === "running" && st.paused ? "paused" : status[st.state] || "failed",
         startedAt: st.startedAt,
         // Rounds out of goal mode's cap: she may finish before it, so no ETA.
         progress: st.state === "running" && st.round > 0 ? progressOf(st.round, st.maxRounds, "rounds") : undefined,
-        detail: st.step || undefined,
-        currentAction: st.state === "running" ? sanitizeDescription(st.step) || undefined : undefined,
+        detail: st.state === "running" && st.paused ? `Paused for you. Her worktree: ${st.worktree}` : st.step || undefined,
+        currentAction: st.state === "running" && !st.paused ? sanitizeDescription(st.step) || undefined : undefined,
         toolUses: st.log?.length,
         transcript: true,
         canCancel: st.state === "running",
+        canPause: st.state === "running",
+        paused: st.state === "running" && Boolean(st.paused),
         sessionId: st.sessionId || undefined,
       },
     ];
@@ -404,6 +415,23 @@ function cancelBackgroundTask(sources = {}, id) {
   }
 }
 
+// #491: true, false (not running, or already in that state), or null (no
+// such task, or one that can't be handed over).
+function pauseBackgroundTask(sources = {}, id, { resume = false, note } = {}) {
+  const [kind, ...rest] = String(id).split(":");
+  if (kind === "research") {
+    const job = sources.researchJobs?.get(rest.join(":"));
+    if (!job) return null;
+    return resume ? resumeResearchJob(job, note) : pauseResearchJob(job);
+  }
+  if (kind === "self-work") {
+    const selfWork = sources.selfWork?.();
+    if (!selfWork?.pause || selfWork.status().state === "idle") return null;
+    return resume ? selfWork.resume(note) : selfWork.pause();
+  }
+  return null;
+}
+
 function registerBackgroundTasksRoutes(app, context = {}) {
   const sources = context.backgroundTaskSources || {};
   const { checkAdminAuth } = context;
@@ -428,6 +456,17 @@ function registerBackgroundTasksRoutes(app, context = {}) {
     if (!cancelled) return res.status(409).json({ error: "that task can't be cancelled now" });
     return res.json({ ok: true });
   });
+
+  for (const action of ["pause", "resume"]) {
+    app.post(`/background-tasks/:id/${action}`, backgroundTasksRateLimiter, (req, res) => {
+      if (!checkAdminAuth(req, res)) return;
+      const note = typeof req.body?.note === "string" ? req.body.note : undefined;
+      const done = pauseBackgroundTask(sources, req.params.id, { resume: action === "resume", note });
+      if (done === null) return res.status(404).json({ error: "no task by that id can be handed over" });
+      if (!done) return res.status(409).json({ error: `that task can't be ${action}d now` });
+      return res.json({ ok: true });
+    });
+  }
 }
 
 const backgroundTasksCapability = {
@@ -441,6 +480,7 @@ module.exports = {
   cancelBackgroundTask,
   etaSeconds,
   listBackgroundTasks,
+  pauseBackgroundTask,
   registerBackgroundTasksRoutes,
   researchSteps,
 };
