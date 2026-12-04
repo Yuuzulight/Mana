@@ -54,7 +54,10 @@ Project goal
      - Leave flash attention on (the build's default); turning it off costs VRAM. Don't pass `-ac`, which breaks turbo's transcripts. Don't set `GGML_CUDA_ENABLE_UNIFIED_MEMORY` (#801).
    - `LLAMA_BIN` should point to the Llama CLI executable you want to use.
    - `TTS_PROVIDER=kokoro` tells Mana to use the faster Kokoro ONNX service.
-   - `TTS_PROVIDER=fish` (the default) tells Mana to call a separately running Fish Speech server; see docs/fish_speech_tts.md.
+   - `TTS_PROVIDER=fish` tells Mana to use Fish.
+     - Mana's own voice is hosted Fish Audio. It needs `FISH_TTS_URL=https://api.fish.audio`, `FISH_TTS_API_KEY` and `FISH_TTS_REFERENCE_ID`, and the model defaults to `s3-pro-free`.
+     - For local Fish, leave `FISH_TTS_URL` unset and run a Fish Speech server.
+     - See docs/fish_speech_tts.md for both.
    - `FISH_TTS_FALLBACK_PROVIDER=kokoro` keeps Mana speaking through Kokoro if Fish Speech is unavailable (off by default; Kokoro is started on demand and stops after 10 idle minutes).
    - If `LLAMA_BIN` or `LLAMA_MODEL` is not set, the backend returns a placeholder reply so you can still test audio capture and transcription.
    - If the configured TTS service is not running, the UI still shows the text reply but will not play synthesized audio.
