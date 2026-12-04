@@ -398,13 +398,13 @@ def check_fish_adapter_cpu_mocked():
 def check_registry():
     assert PROVIDER_DEFAULTS == {
         "cosyvoice3": "fast_tts",
-        "qwen3tts": "faster_qwen3_tts",
+        "qwen3tts": "fast_tts",
         "fish": "compile",
     }
     assert resolve_backend("cosyvoice3", {}) == "fast_tts"
-    assert resolve_backend("qwen3tts", {}) == "faster_qwen3_tts"
+    assert resolve_backend("qwen3tts", {}) == "fast_tts"
     assert resolve_backend("fish", {}) == "compile"
-    assert resolve_backend("qwen3tts", {"QWEN3_TTS_FAST_BACKEND": "fast_tts"}) == "fast_tts"
+    assert resolve_backend("qwen3tts", {"QWEN3_TTS_FAST_BACKEND": "faster_qwen3_tts"}) == "faster_qwen3_tts"
     assert resolve_backend("fish", {"FISH_TTS_FAST_BACKEND": "FAST_TTS"}) == "fast_tts"
     assert resolve_backend("fish", {"FISH_TTS_FAST_BACKEND": "auto"}) == "compile"
     try:

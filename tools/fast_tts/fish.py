@@ -16,6 +16,56 @@ from .graph_cache import StaticStepGraph
 from .streaming import StreamingChunker, crossfade_chunks
 
 
+def _sample_fish_token(logits, temperature, top_p, repetition_penalty, previous_tokens):
+    logits = logits[0, -1]
+    if previous_tokens is not None:
+        previous_tokens = previous_tokens.long()
+        scores = logits.gather(-1, previous_tokens)
+        scores = torch.where(scores < 0, scores * repetition_penalty, scores / repetition_penalty)
+        logits = logits.scatter(-1, previous_tokens, scores)
+
+    sorted_logits, sorted_indices = torch.sort(logits, descending=True)
+    remove = sorted_logits.softmax(dim=-1).cumsum(dim=-1) > top_p
+    # The upstream Python scalar assignment synchronizes during CUDA capture on Windows.
+    remove[:1].zero_()
+    remove = remove.scatter(-1, sorted_indices, remove)
+    probs = (logits.masked_fill(remove, -torch.inf) / temperature.clamp_min(1e-5)).softmax(dim=-1)
+    noise = torch.empty_like(probs).exponential_(1)
+    return (probs / noise).argmax(dim=-1, keepdim=True).to(torch.int)
+
+
+def _decode_fish_graph_step(
+    model,
+    x,
+    input_pos,
+    temperature,
+    top_p,
+    repetition_penalty,
+    audio_masks,
+    audio_parts,
+    previous_tokens,
+):
+    """Fish S1-mini single-token decode with all scalar writes and positions created on-device."""
+    result = model.forward_generate(x, input_pos, audio_masks=audio_masks, audio_parts=audio_parts)
+    first_history = previous_tokens[:, 0] if previous_tokens is not None else None
+    first = _sample_fish_token(result.logits, temperature, top_p, repetition_penalty, first_history)
+    codebooks = [first, (first - model.tokenizer.semantic_begin_id).clamp_min(0)]
+
+    for layer in model.fast_layers:
+        layer.attention.kv_cache.k_cache.zero_()
+        layer.attention.kv_cache.v_cache.zero_()
+
+    fast_pos = torch.zeros(1, dtype=torch.long, device=x.device)
+    model.forward_generate_fast(result.hidden_states, fast_pos)
+    for codebook_idx in range(1, model.config.num_codebooks):
+        fast_pos.fill_(codebook_idx)
+        hidden = model.fast_embeddings(codebooks[-1])
+        logits = model.forward_generate_fast(hidden, fast_pos)
+        history = previous_tokens[codebook_idx + 1] if previous_tokens is not None else None
+        codebooks.append(_sample_fish_token(logits[..., :1024], temperature, top_p, repetition_penalty, history))
+    return torch.stack(codebooks, dim=1).T
+
+
 def _kv_cache_signature(model) -> tuple:
     """Cheap pointer/device fingerprint so park/unpark cache reallocations trigger re-capture."""
     sig = []
@@ -38,8 +88,12 @@ def wrap_decode_one_token(
 
     Prefill calls (`x.shape[-1] != 1`), CPU tensors, or failed graph captures fall back to eager execution.
     """
+    native_fish_decode = (
+        getattr(decode_one_token_fn, "__module__", None) == "fish_speech.models.text2semantic.inference"
+        and getattr(decode_one_token_fn, "__name__", None) == "decode_one_token_ar"
+    )
     step_graph = StaticStepGraph(
-        decode_one_token_fn,
+        _decode_fish_graph_step if native_fish_decode else decode_one_token_fn,
         static_inputs=None,
         warmup_runs=warmup_runs,
         device=device,
@@ -59,7 +113,9 @@ def wrap_decode_one_token(
         audio_parts: torch.Tensor | None = None,
         previous_tokens: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        if x.ndim >= 1 and x.shape[-1] != 1:
+        is_prefill = x.ndim >= 1 and x.shape[-1] != 1
+        needs_native_path = native_fish_decode and (not x.is_cuda or audio_parts is not None)
+        if is_prefill or needs_native_path:
             return decode_one_token_fn(
                 model=model,
                 x=x,

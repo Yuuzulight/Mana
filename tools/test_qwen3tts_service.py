@@ -94,9 +94,9 @@ def run():
     health = client.get("/health").json()
     assert health["ok"] is True
     assert health["emotion_mode"] == "rate" and health["emotion_refs"] == [], health
-    assert health["fast_backend"] == "faster_qwen3_tts", health
-    with mock.patch.dict(os.environ, {"QWEN3_TTS_FAST_BACKEND": "fast_tts"}):
-        assert client.get("/health").json()["fast_backend"] == "fast_tts"
+    assert health["fast_backend"] == "fast_tts", health
+    with mock.patch.dict(os.environ, {"QWEN3_TTS_FAST_BACKEND": "faster_qwen3_tts"}):
+        assert client.get("/health").json()["fast_backend"] == "faster_qwen3_tts"
 
     # #909: canonical allowlist, aliases, traversal rejection, and per-emotion clips with ICL (xvec_only=False).
     for emo in svc.CANONICAL_EMOTIONS:
