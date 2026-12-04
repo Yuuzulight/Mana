@@ -48,6 +48,7 @@ const { sanitizeBridgeOutput } = require("./bridge-output-sanitizer");
 const { describeUsage } = require("./api-spending");
 const { stripReplyToolMarkup } = require("./utils/reply-tool-markup");
 const { searchSymbols } = require("./utils/ast-symbol-index");
+const { createPauseGate, handoffMessage } = require("./utils/pause-gate");
 
 // The label that makes an issue hers to work on. I add it (or starting a
 // run from the launcher adds it for me).
@@ -531,8 +532,8 @@ function createSelfWork(options = {}) {
     const no = escalation?.unavailable();
     const fallback = escalation ? { escalation: { enabled: !no, text: no ? `Escalation: off -- ${no}.` : `Escalation: on (${escalation.tiers.map((t) => t.label).join(", then ")}), when my own attempts fail.` } } : {};
     if (!current) return { state: "idle", ...fallback };
-    const { done, stopRequested, lastTestPassed, halt, reviewedTree, ciFix, finalWords, ...shown } = current;
-    return { ...shown, ...fallback, log: [...current.log] };
+    const { done, stopRequested, lastTestPassed, halt, reviewedTree, ciFix, finalWords, gate, ...shown } = current;
+    return { ...shown, ...fallback, paused: Boolean(gate?.paused), log: [...current.log] };
   }
 
   // The worktree and branch she may use for issue n; anything that could
@@ -669,6 +670,7 @@ function createSelfWork(options = {}) {
       guardrailsNeeded: [],
       round: 0,
       maxRounds: MAX_ROUNDS,
+      gate: createPauseGate(), // #491
       ...fields,
     };
   }
@@ -748,7 +750,27 @@ function createSelfWork(options = {}) {
     ciWatch = null;
     if (current?.state !== "running") return watching;
     current.stopRequested = true;
+    current.gate?.release(); // a paused run wakes up to stop
     return true;
+  }
+
+  // #491: Yuuzulight takes over mid-task. Pause holds the run at its next
+  // round; she works in the worktree herself, then resume(note) lets Mana go
+  // on, told to reread what may have changed (or stop() ends it there).
+  function pause() {
+    if (current?.state !== "running" || current.stopRequested || !current.gate.pause()) return false;
+    log(current, `Paused for ${ownerName()} to take over; my worktree is ${current.worktree}.`);
+    return true;
+  }
+  function resume(note) {
+    if (current?.state !== "running" || !current.gate.resume(note)) return false;
+    log(current, `${ownerName()} handed back${note ? `: ${String(note).trim().slice(0, 200)}` : "."}`);
+    return true;
+  }
+  async function handoffPoint(r) {
+    const note = await r.gate.wait();
+    if (note === null || r.stopRequested) return null;
+    return handoffMessage(note, ownerName());
   }
 
   function end(r, state, text) {
@@ -978,6 +1000,7 @@ function createSelfWork(options = {}) {
       // #1124: how far into the round cap she is, for the Background tasks panel.
       onRound: (round) => {
         r.round = round;
+        return handoffPoint(r);
       },
       // #1406: her Stop, for a runner that can end its turn (Claude Code).
       cancelled: () => Boolean(r.stopRequested || r.halt),
@@ -1282,6 +1305,7 @@ function createSelfWork(options = {}) {
       maxRounds: MAX_ROUNDS,
       onRound: (round) => {
         r.round = round;
+        return handoffPoint(r);
       },
       maxMs: Infinity,
       maxTokens: Number(env.MANA_SELF_WORK_MAX_TOKENS) || 2048,
@@ -2174,7 +2198,7 @@ Before it can be a PR:
     };
   }
 
-  return { start, startIdle, refresh, stop, status, chatToolSource, bench, traces, lessons, escalation, _current: () => current };
+  return { start, startIdle, refresh, stop, pause, resume, status, chatToolSource, bench, traces, lessons, escalation, _current: () => current };
 }
 
 module.exports = { createSelfWork, roundBudget, slugify, stripAttribution, findSecret, testEnv, TASK_LABEL, systemRamPercent, MAX_RAM_PERCENT, DELETE_TOOL_NAME };

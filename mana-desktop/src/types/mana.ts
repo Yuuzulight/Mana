@@ -251,6 +251,9 @@ export interface BackgroundTask {
   currentAction?: string;
   steps?: TaskChecklistStep[];
   canCancel?: boolean;
+  // #491: self-work and research can be paused for a mid-task handoff.
+  canPause?: boolean;
+  paused?: boolean;
   sessionId?: string;
 }
 
