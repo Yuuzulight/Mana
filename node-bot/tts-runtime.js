@@ -171,7 +171,7 @@ function createTtsRuntime(options = {}) {
   const kokoroTtsUrl = env.KOKORO_TTS_URL || "http://127.0.0.1:5011";
   const fishTtsUrl = env.FISH_TTS_URL || "http://127.0.0.1:8080";
   const fishHosted = new URL(fishTtsUrl).origin === "https://api.fish.audio";
-  const fishHostedModel = env.FISH_TTS_MODEL || "s2.1-pro-free";
+  const fishHostedModel = env.FISH_TTS_MODEL || "s3-pro-free";
   // S1-mini can slow to a crawl (not fail outright) when the GPU is under
   // contention (e.g. a game holding VRAM) -- without a timeout, a slow
   // response never trips the fallback-to-Kokoro logic below, it just hangs.
