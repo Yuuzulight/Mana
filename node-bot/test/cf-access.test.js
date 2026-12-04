@@ -108,3 +108,20 @@ test("Doctor says whether Mana checks the Access login", () => {
   const half = checkRemoteExposure({ ...base, MANA_CF_ACCESS_TEAM: "yuuzu" });
   assert.equal(half.status, "fail");
 });
+
+test("a null header/payload token is refused without throwing", async () => {
+  const k = keypair("k1");
+  const { access } = setup([k]);
+  await access.refreshKeys();
+  const guard = createRequestGuard(ENV, { cfAccess: access });
+  const nullPart = Buffer.from("null").toString("base64url");
+  const tok = `${nullPart}.${nullPart}.x`;
+
+  assert.match(String(await access.blockReason(viaTunnel(tok))), /malformed/);
+  assert.match(String(access.blockReasonSync(viaTunnel(tok))), /malformed/);
+
+  const ends = [];
+  const socket = { end: (s) => ends.push(s) };
+  assert.equal(guard.rejectUpgrade({ ...viaTunnel(tok), url: "/ws/tray" }, socket), true);
+  assert.match(ends[0], /403/);
+});

@@ -62,6 +62,16 @@ https://mana.example.com/mobile/app/
 
 Do not expose unrelated local services through this tunnel.
 
+## Mana's own Access check (#470)
+
+To prevent a loosened dashboard policy (open signup, wrong email, or deleted Access app) from exposing Mana directly, configure Mana itself to verify `Cf-Access-Jwt-Assertion` on requests arriving via Cloudflare:
+
+- `MANA_CF_ACCESS_TEAM`: Your Cloudflare Zero Trust team name (or `<team>.cloudflareaccess.com`).
+- `MANA_CF_ACCESS_AUD`: The Access application's **Application Audience (AUD) Tag**.
+- `MANA_CF_ACCESS_EMAILS`: Comma-separated list of allowed identity emails.
+
+Set **all three** or **none**—a half-configured setup refuses every tunnel request fail-closed. Local requests from this PC carry no Cloudflare headers and are unaffected. Doctor's **Remote exposure** check reports whether this Access check is active or misconfigured.
+
 ## Phone install
 
 On iPhone Safari:
@@ -74,8 +84,9 @@ On iPhone Safari:
 ## Verification
 
 - Open the app on cellular data, not Wi-Fi.
-- Confirm Cloudflare Access blocks an unauthorized browser.
-- Confirm Mana passcode is still required after Cloudflare login.
+- Confirm an unauthorized browser gets Cloudflare's Access login page.
+- Confirm a request with faked `cf-ray` and a missing or invalid token gets `403` from Mana.
+- Confirm your own Cloudflare Access login returns `200`, and Mana's passcode is still required afterward.
 - Send a text chat.
 - Record a push-to-talk message.
 - Close and reopen the PWA and confirm chats remain.

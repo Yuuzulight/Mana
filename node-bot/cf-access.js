@@ -106,10 +106,18 @@ function createCfAccess({ env = process.env, fetchImpl = globalThis.fetch, now =
     } catch {
       return { why: "a malformed Cloudflare Access token" };
     }
+    if (!header || typeof header !== "object" || !payload || typeof payload !== "object") {
+      return { why: "a malformed Cloudflare Access token" };
+    }
     if (header.alg !== "RS256") return { why: "a Cloudflare Access token that isn't RS256" };
     const key = keys.get(header.kid);
     if (!key) return { why: "a Cloudflare Access token signed by a key I don't know", kid: header.kid };
-    const signed = crypto.verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], "base64url"));
+    let signed = false;
+    try {
+      signed = crypto.verify("RSA-SHA256", Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], "base64url"));
+    } catch {
+      return { why: "a Cloudflare Access token with a bad signature" };
+    }
     if (!signed) return { why: "a Cloudflare Access token with a bad signature" };
     const t = now() / 1000;
     const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
@@ -141,11 +149,15 @@ function createCfAccess({ env = process.env, fetchImpl = globalThis.fetch, now =
   // Sync, for WebSocket upgrades: the cached keys only (refreshed in the background).
   function blockReasonSync(req) {
     if (!viaCloudflare(req)) return null;
-    if (config.missing.length) return `Cloudflare Access check is half set up: set ${config.missing.join(", ")}`;
-    if (stale()) refreshKeys();
-    const fail = check(req.headers["cf-access-jwt-assertion"]);
-    if (fail?.kid && now() - lastTry > REFETCH_GAP_MS) refreshKeys();
-    return fail ? `Request through Cloudflare blocked (#470): ${fail.why}.` : null;
+    try {
+      if (config.missing.length) return `Cloudflare Access check is half set up: set ${config.missing.join(", ")}`;
+      if (stale()) refreshKeys();
+      const fail = check(req.headers["cf-access-jwt-assertion"]);
+      if (fail?.kid && now() - lastTry > REFETCH_GAP_MS) refreshKeys();
+      return fail ? `Request through Cloudflare blocked (#470): ${fail.why}.` : null;
+    } catch {
+      return "Request through Cloudflare blocked (#470): a malformed Cloudflare Access token.";
+    }
   }
 
   if (!config.missing.length) refreshKeys(); // warm the cache so the first WebSocket isn't refused
