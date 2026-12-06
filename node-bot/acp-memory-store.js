@@ -274,6 +274,20 @@ function normalizeCategory(value) {
   return FACT_CATEGORIES.includes(clean) ? clean : null;
 }
 
+// #1596: who a fact may be shown to. "private" facts never reach the prompt
+// while the memory gate (memory-gate.js) is in public (stream-safe) scope;
+// "public" ones always may. Facts written before this have no visibility
+// and count as private -- the safe reading for anything nobody marked.
+const FACT_VISIBILITIES = ["private", "public"];
+function normalizeVisibility(value) {
+  const clean = String(value || "").trim().toLowerCase();
+  return FACT_VISIBILITIES.includes(clean) ? clean : null;
+}
+
+function factVisibility(fact) {
+  return fact?.visibility === "public" ? "public" : "private";
+}
+
 // Issue #336: what kind of claim a fact is. Sits alongside unverifiedSource
 // (#317) rather than replacing it -- "not traceable to anything the user
 // said this turn" is a different statement from "this is an inference", and
@@ -539,6 +553,37 @@ function createAcpMemoryStore(options = {}) {
   // required dependency threaded through every existing construction site.
   const snapshotStore = options.snapshotStore || null;
   const getApprovalGate = typeof options.approvalGate === "function" ? options.approvalGate : () => options.approvalGate || null;
+  // #1596: optional, like snapshotStore -- the memory gate (memory-gate.js)
+  // or anything with isPublic()/engagedAt(). Absent means private scope
+  // always: every fact and turn reaches the prompt, as before.
+  const memoryScope = options.memoryScope || null;
+  function scopeIsPublic() {
+    try {
+      return Boolean(memoryScope?.isPublic?.());
+    } catch {
+      // A gate that can't answer fails closed: stream-safe.
+      return true;
+    }
+  }
+  function visibleInScope(fact) {
+    return !scopeIsPublic() || factVisibility(fact) === "public";
+  }
+  // Mid-session lock: in public scope only what was said since the gate
+  // engaged reaches the prompt. The rolling summary folds in every turn, so
+  // it goes too whenever the session has turns from before the lock. A turn
+  // without a timestamp can't be placed, so it counts as earlier.
+  function sessionInScope(session) {
+    if (!session || !scopeIsPublic()) return session;
+    const engagedMs = Date.parse(memoryScope?.engagedAt?.() || "");
+    const since = Number.isNaN(engagedMs) ? Infinity : engagedMs;
+    const isLater = (turn) => {
+      const at = Date.parse(turn?.at || "");
+      return !Number.isNaN(at) && at >= since;
+    };
+    const turns = (session.turns || []).filter(isLater);
+    const hadEarlier = turns.length < (session.turns || []).length;
+    return { ...session, turns, summary: hadEarlier ? "" : session.summary };
+  }
 
   if (snapshotStore) {
     snapshotStore.registerRestorer("memory-session", async (sessionId, session) => {
@@ -820,7 +865,7 @@ function createAcpMemoryStore(options = {}) {
   // one for a rephrased version of the same fact.
   function listFactKeys() {
     return loadFacts()
-      .filter((f) => isLiveFact(f) && !f.invalidatedAt && !isVaultPending(f))
+      .filter((f) => isLiveFact(f) && !f.invalidatedAt && !isVaultPending(f) && visibleInScope(f))
       .map((f) => ({
         key: f.key,
         preview: cleanText(f.text, 80),
@@ -990,6 +1035,7 @@ function createAcpMemoryStore(options = {}) {
     triggerUserWords,
     expiresAt,
     category,
+    visibility,
   } = {}) {
     const cleanKey = cleanText(key, 200);
     if (!cleanKey) {
@@ -1101,6 +1147,10 @@ function createAcpMemoryStore(options = {}) {
     const cleanExpiresAt = cleanText(expiresAt, 40);
     // #1426: only written when supplied, like epistemic.
     const cleanCategory = normalizeCategory(category);
+    // #1596: an update only changes visibility when one is supplied. A new
+    // fact without one takes the scope it was said in: anything said while
+    // stream-safe is on was said on stream.
+    const cleanVisibility = normalizeVisibility(visibility);
 
     // Issue #673: the write decision. "insert" on a key that already has a
     // live fact updates that fact instead of adding a second one with the
@@ -1118,7 +1168,8 @@ function createAcpMemoryStore(options = {}) {
         (cleanTriggerUserWords && cleanTriggerUserWords !== existing.triggerUserWords) ||
         (cleanExpiresAt && cleanExpiresAt !== existing.expiresAt);
       const categoryChanged = Boolean(cleanCategory && cleanCategory !== (existing.category || "other"));
-      if (sameText && !supersedes && !upgrades && !intentChanged && !categoryChanged) {
+      const visibilityChanged = Boolean(cleanVisibility && cleanVisibility !== factVisibility(existing));
+      if (sameText && !supersedes && !upgrades && !intentChanged && !categoryChanged && !visibilityChanged) {
         return { ok: true, action: "patch", decision: "none", key: cleanKey, text: cleanTextValue };
       }
       snapshot();
@@ -1170,6 +1221,7 @@ function createAcpMemoryStore(options = {}) {
       if (cleanTriggerUserWords) existing.triggerUserWords = cleanTriggerUserWords;
       if (cleanExpiresAt) existing.expiresAt = cleanExpiresAt;
       if (cleanCategory) existing.category = cleanCategory;
+      if (cleanVisibility) existing.visibility = cleanVisibility;
       const supersededPatch = applySupersedes(facts, cleanKey, supersedes, timestamp);
       saveFacts(facts, { op: "update", key: cleanKey, origin: cleanOrigin });
       return {
@@ -1204,6 +1256,7 @@ function createAcpMemoryStore(options = {}) {
       ...(cleanTrigger && cleanTriggerUserWords ? { triggerUserWords: cleanTriggerUserWords } : {}),
       ...(cleanExpiresAt ? { expiresAt: cleanExpiresAt } : {}),
       category: cleanCategory || "other",
+      visibility: cleanVisibility || (scopeIsPublic() ? "public" : "private"),
     });
     const supersededInsert = applySupersedes(facts, cleanKey, supersedes, timestamp);
     saveFacts(trimFacts(facts), { op: "add", key: cleanKey, origin: cleanOrigin });
@@ -1333,6 +1386,23 @@ function createAcpMemoryStore(options = {}) {
     return setFactFlag(key, "paused", paused, ["pause", "resume"]);
   }
 
+  // #1596: marks a live fact private or public (Settings, the vault, the
+  // scope API). Every version of the fact shares the one record, so its
+  // history goes with it.
+  function setFactVisibility(key, visibility) {
+    const cleanTargetKey = cleanText(key, 200);
+    const clean = normalizeVisibility(visibility);
+    if (!clean) throw new Error("visibility must be 'private' or 'public'");
+    const facts = loadFacts();
+    const target = liveFactByKey(facts, cleanTargetKey);
+    if (!cleanTargetKey || !target) return { key: cleanTargetKey, found: false };
+    if (target.visibility !== clean) {
+      target.visibility = clean;
+      saveFacts(facts, { op: "visibility", key: cleanTargetKey });
+    }
+    return { key: cleanTargetKey, found: true, visibility: clean };
+  }
+
   // Issue #698: starts each fired intent's cooldown. Re-reads the store so
   // a write made while this turn awaited the embedder isn't overwritten.
   function markIntentsFired(ids) {
@@ -1349,7 +1419,7 @@ function createAcpMemoryStore(options = {}) {
   // matcher chat uses. Doesn't start their cooldown: screen-intents.js
   // keeps its own, shorter one.
   async function matchIntents(text) {
-    const facts = loadFacts().filter((fact) => fact.trigger && isRecallable(fact));
+    const facts = loadFacts().filter((fact) => fact.trigger && isRecallable(fact) && visibleInScope(fact));
     if (!facts.length) return [];
     const similarityById = await factSimilarities(text, withUserWordsVariants(facts), {});
     return factRecallCandidates(facts, text, similarityById, Date.parse(now())).intents;
@@ -1429,7 +1499,7 @@ function createAcpMemoryStore(options = {}) {
     // factRecallCandidates) -- unsorted, the facts that survive a tight
     // budget are just whichever happened to be stored first.
     const { pinned, candidates, intents } = factRecallCandidates(
-      options.facts || loadFacts(),
+      (options.facts || loadFacts()).filter(visibleInScope),
       text,
       options.similarityById,
       Date.parse(now()),
@@ -1630,7 +1700,9 @@ function createAcpMemoryStore(options = {}) {
     };
     // Q27: scheduled jobs (cron, heartbeat) run with nobody to check an
     // unconfirmed fact with, so they only see confirmed ones.
-    const facts = options.confirmedOnly ? loadFacts().filter((fact) => fact.status === "active") : loadFacts();
+    const facts = (options.confirmedOnly ? loadFacts().filter((fact) => fact.status === "active") : loadFacts()).filter(
+      visibleInScope,
+    );
     const similarityById = await factSimilarities(
       text,
       withUserWordsVariants(facts.filter((fact) => isRecallable(fact) && (fact.trigger || !fact.pinned))),
@@ -2545,7 +2617,7 @@ function createAcpMemoryStore(options = {}) {
   }
 
   function buildPromptMemory(sessionId) {
-    const session = getSession(sessionId);
+    const session = sessionInScope(getSession(sessionId));
     if (!session || (!session.summary && !session.turns.length)) {
       return "";
     }
@@ -2593,7 +2665,7 @@ function createAcpMemoryStore(options = {}) {
   // early summary changed the prompt prefix every turn and stopped
   // llama-server reusing its prompt cache past the system message.
   function buildPromptMemoryEntries(sessionId, options = {}) {
-    const session = getSession(sessionId);
+    const session = sessionInScope(getSession(sessionId));
     if (!session || (!session.summary && !session.turns.length)) {
       return { entries: [], turnsDroppedByAge: 0 };
     }
@@ -2815,6 +2887,7 @@ function createAcpMemoryStore(options = {}) {
     archiveExpiredPendingFacts,
     setFactPinned,
     setFactPaused,
+    setFactVisibility,
     restoreFact,
     renameFact,
     onFactsChanged,
@@ -2834,7 +2907,10 @@ function createAcpMemoryStore(options = {}) {
 
 module.exports = {
   FACT_CATEGORIES,
+  FACT_VISIBILITIES,
   normalizeCategory,
+  normalizeVisibility,
+  factVisibility,
   createAcpMemoryStore,
   extractEntities,
   factRecallCandidates,

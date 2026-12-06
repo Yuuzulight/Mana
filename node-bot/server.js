@@ -212,6 +212,7 @@ const { PluginStore, pluginStore } = require("./plugin-store");
 const { createTtsRuntime, resolveTtsProvider } = require("./tts-runtime");
 const { createKokoroRuntime } = require("./kokoro-runtime");
 const { createAcpMemoryStore } = require("./acp-memory-store");
+const { createMemoryGate, gateIsPublic } = require("./memory-gate");
 const { createMemoryMaintenance } = require("./memory-maintenance");
 const { createSnapshotStore } = require("./snapshot-store");
 const { createSessionSearchIndex } = require("./session-search-index");
@@ -941,9 +942,18 @@ const snapshotStore = createSnapshotStore({});
 // #911: undoing a desktop__move_files moves the files back.
 registerFileMoveRestorer(snapshotStore, visionCaptureBridge);
 
+// #1596: the memory gate -- private vs public (stream-safe) memory scope.
+// Created once the store knows its data dir (the saved mode lives there);
+// the store asks it lazily, and fails closed (public) if it can't.
+let memoryGate = null;
+
 // ACP memory store (conversation/session memory)
 const acpMemoryStore = createAcpMemoryStore({
   snapshotStore,
+  memoryScope: {
+    isPublic: () => gateIsPublic(memoryGate),
+    engagedAt: () => (memoryGate ? memoryGate.engagedAt() : null),
+  },
   sessionSearchIndex,
   memoryGraph,
   // Issue #263 part 1: same computeEmbeddings the coding-mode/Deep Research
@@ -1029,6 +1039,14 @@ const acpMemoryStore = createAcpMemoryStore({
   },
 });
 
+memoryGate = createMemoryGate({
+  statePath: path.join(acpMemoryStore.dataDir, "memory-scope.json"),
+  // Tests require server.js without starting its background work; they
+  // drive the gate through setMode/setSignal instead.
+  pollMs: process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT ? 0 : undefined,
+});
+memoryGate.start();
+
 // #923/#925/#926: my saved speech words, mishearing fixes and language
 // (data/speech.json), from Settings > Voice or the speech__* tools.
 // #1107: a new mishearing fix also corrects my kept voice clips.
@@ -1059,7 +1077,8 @@ const mailCalendarSettings = createMailCalendarSettingsStore();
 // section is skipped while neither is set up.
 const briefing = createBriefing({
   filePath: path.join(acpMemoryStore.dataDir, "briefing.json"),
-  listFacts: () => acpMemoryStore.listFacts(),
+  // #1596: a briefing can be read out on stream, so only public facts then.
+  listFacts: () => memoryGate.filterFacts(acpMemoryStore.listFacts()),
   listJobs: () => cronSchedulerPlugin.getScheduler().listJobs(),
   searchWeb: (query, options) => {
     if (!isWebAccessEnabled()) throw new Error("web access is off");
@@ -2563,6 +2582,9 @@ function registerRoutes(app, upload, deps = {}) {
   app.post("/internal/foreground-report", (req, res) => {
     try {
       require("./foreground").reportForeground(req.body || {});
+      // #1596: a capture app coming to the front engages stream-safe now,
+      // not at the next poll.
+      memoryGate.reportForeground(req.body?.app);
       checkScreenIntents({});
       return res.json({ ok: true });
     } catch (e) {
@@ -2782,6 +2804,10 @@ function registerRoutes(app, upload, deps = {}) {
   activeApprovalGate.registerExecutor("memory-vault-pin", (payload) =>
     acpMemoryStore.setFactPinned(payload.key, payload.pinned === true),
   );
+  // #1596: a vault edit that makes a fact public (shown while stream-safe).
+  activeApprovalGate.registerExecutor("memory-vault-visibility", (payload) =>
+    acpMemoryStore.setFactVisibility(payload.key, payload.visibility === "public" ? "public" : "private"),
+  );
   let memoryVault = null;
   if (process.env.MANA_VAULT_DIR && process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
     try {
@@ -2858,6 +2884,8 @@ function registerRoutes(app, upload, deps = {}) {
     documentAccess,
     projectsStore: activeProjectsStore,
     acpMemoryStore: deps.acpMemoryStore || acpMemoryStore,
+    // #1596: private vs public (stream-safe) memory scope.
+    memoryGate: deps.memoryGate || memoryGate,
     jobs: researchJobs,
     onBackgroundTaskDone: backgroundTaskDone,
     // #1124: what GET /background-tasks lists. selfWork is built further
@@ -4189,7 +4217,10 @@ function registerRoutes(app, upload, deps = {}) {
     get activeToolCallLog() { return activeToolCallLog; },
     get activeToolPolicy() { return activeToolPolicy; },
     get agentActivity() { return agentActivity; },
-    get BACKGROUND_MEMORY_BLOCK() { return BACKGROUND_MEMORY_BLOCK; },
+    // #1596: the digest of every past session can't be filtered fact by
+    // fact, so stream-safe leaves it out of the prompt entirely.
+    get BACKGROUND_MEMORY_BLOCK() { return gateIsPublic(memoryGate) ? "" : BACKGROUND_MEMORY_BLOCK; },
+    get memoryGate() { return memoryGate; },
     get briefing() { return briefing; },
     get browserAutomationPlugin() { return browserAutomationPlugin; },
     get videoGenerationPlugin() { return videoGenerationPlugin; },

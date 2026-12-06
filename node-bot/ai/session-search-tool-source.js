@@ -40,6 +40,9 @@ const TOOL_SCHEMAS = [
   },
 ];
 
+const STREAM_SAFE_NOTE =
+  "Stream-safe mode is on: only this conversation since the stream started can be searched. Don't bring up anything private.";
+
 function isSessionSearchToolName(name) {
   return typeof name === "string" && name.startsWith(SESSION_SEARCH_TOOL_PREFIX);
 }
@@ -47,9 +50,13 @@ function isSessionSearchToolName(name) {
 // options.acpMemoryStore: required.
 // options.sessionId: bound at creation time, not trusted from model-supplied
 // args -- same principle memory-tool-source.js already follows.
+// options.memoryGate: optional (#1596). While stream-safe is on, only this
+// session since the gate engaged is searchable: past conversations carry no
+// visibility, and earlier turns of this one predate the stream.
 function createSessionSearchToolSource(options = {}) {
   const acpMemoryStore = options.acpMemoryStore;
   const sessionId = options.sessionId || null;
+  const memoryGate = options.memoryGate || null;
   if (!acpMemoryStore) {
     throw new Error("acpMemoryStore is required");
   }
@@ -62,6 +69,24 @@ function createSessionSearchToolSource(options = {}) {
     const action = qualifiedName.slice(SESSION_SEARCH_TOOL_PREFIX.length);
     if (action !== "query") {
       throw new Error(`unknown session_search tool: ${qualifiedName}`);
+    }
+    let streamSafe = false;
+    try {
+      streamSafe = Boolean(memoryGate?.isPublic());
+    } catch {
+      streamSafe = true;
+    }
+    if (streamSafe) {
+      const since = memoryGate?.engagedAt?.() || null;
+      if (!sessionId || !since) return JSON.stringify({ results: [], note: STREAM_SAFE_NOTE });
+      const results = await acpMemoryStore.searchSessions({
+        query: args?.query,
+        sort: args?.sort,
+        sessionId,
+        since,
+        limit: 20,
+      });
+      return JSON.stringify({ results, note: STREAM_SAFE_NOTE });
     }
     const scope = args?.scope === "all_sessions" ? "all_sessions" : "this_session";
     const results = await acpMemoryStore.searchSessions({

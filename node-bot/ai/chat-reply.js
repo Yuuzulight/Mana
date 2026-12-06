@@ -1,3 +1,4 @@
+const { gateIsPublic } = require("../memory-gate");
 const { thinkingForLevel } = require("./sampler-presets");
 // "Think harder" is High (1024); a level above it keeps its own budget.
 const THINK_HARDER_LEVEL_FLOOR = 1024;
@@ -11,6 +12,9 @@ const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
 const { hashStaticPrefix } = require("../prompt-composition-report");
 const { buildDeferredToolPolicy } = require("./tool-source");
 const { shouldRetrieve } = require("./retriever-runtime");
+
+const STREAM_SAFE_PROMPT =
+  "Stream-safe mode is on: the screen may be live-streamed or recorded. Don't mention private details about the user -- health, relationships, money, where they live, people in their life -- unless they bring them up themselves in this conversation.";
 
 function createChatReply(context) {
 function buildScreenAwarePrompt(transcript, screenText, marketText = "") {
@@ -370,6 +374,11 @@ async function buildAssistantReply(
     // (typed, voice, stream, mobile) builds its prompt here.
     const crisisNote = context.crisisInstruction(transcript, context.deps.env || process.env);
     if (crisisNote) selectedSystemPrompt = `${selectedSystemPrompt}\n\n${crisisNote}`;
+    // #1596: stream-safe is on -- the screen may be live or recorded. Memory
+    // is already filtered to public facts; this keeps her from volunteering
+    // anything private she can still infer. Last, like the notes above, so
+    // it only changes the prompt's tail when the scope flips.
+    if (gateIsPublic(context.memoryGate)) selectedSystemPrompt = `${selectedSystemPrompt}\n\n${STREAM_SAFE_PROMPT}`;
 
     // Issue #282: memory (session summary/recent-turns, cross-session
     // facts) becomes its own positionable system-role messages -- "early"
@@ -1021,7 +1030,7 @@ async function buildAssistantReply(
               runLocalReply: context.llamaServerRuntime.runLocalReplyIfSafelyLoaded,
               turnTools,
             }),
-            context.createSessionSearchToolSource({ acpMemoryStore: context.acpMemoryStore, sessionId }),
+            context.createSessionSearchToolSource({ acpMemoryStore: context.acpMemoryStore, sessionId, memoryGate: context.memoryGate }),
             ...(context.projectReferences ? [context.projectReferences.toolSource(sessionId)] : []),
             context.createSkillToolSource({ approvalGate: context.activeApprovalGate, skillsStore: context.activeSkillsStore }),
             ...(userChat ? [createAnalysisToolSource({

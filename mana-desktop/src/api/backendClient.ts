@@ -11,6 +11,9 @@ import type {
   McpServerAuthStatus,
   McpServerStatus,
   McpServerTransport,
+  MemoryScopeMode,
+  MemoryScopeStatus,
+  MemoryVisibility,
   PluginInstallResult,
   PluginStoreResponse,
   ReplyStreamEvent,
@@ -278,6 +281,26 @@ export class ManaBackendClient {
   async archiveMemoryFact(key: string): Promise<void> {
     await this.requestJson(`/admin/memory/facts/${encodeURIComponent(key)}/archive`, {
       method: "POST",
+    });
+  }
+
+  async setMemoryFactVisibility(key: string, visibility: MemoryVisibility): Promise<void> {
+    await this.requestJson(`/admin/memory/facts/${encodeURIComponent(key)}/visibility`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility }),
+    });
+  }
+
+  async getMemoryScope(): Promise<MemoryScopeStatus> {
+    return this.requestJson("/api/memory/scope");
+  }
+
+  async setMemoryScopeMode(mode: MemoryScopeMode): Promise<MemoryScopeStatus> {
+    return this.requestJson("/api/memory/scope", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
     });
   }
 

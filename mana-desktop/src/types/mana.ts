@@ -496,3 +496,20 @@ export interface PluginInstallResult {
   url?: string;
   error?: string;
 }
+
+/** #1596: who a remembered fact may be shown to. */
+export type MemoryVisibility = "private" | "public";
+
+/** #1596: auto follows capture apps; public/private are the user's override. */
+export type MemoryScopeMode = "auto" | "public" | "private";
+
+/** #1596: GET/POST /api/memory/scope -- the memory gate's state. */
+export interface MemoryScopeStatus {
+  scope: MemoryVisibility;
+  mode: MemoryScopeMode;
+  reasons: string[];
+  engagedAt: string | null;
+  detectedApps: string[];
+  signals: string[];
+  autoDetect: boolean;
+}
