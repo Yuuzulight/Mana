@@ -2,33 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getLive2DStatus, getSettings, saveSettings } from "../api/tauriBridge";
+import { mountLive2D } from "./live2dMount";
 import type { AvatarStateName, Live2DStatus, ManaSettings } from "../types/mana";
-
-declare global {
-  interface Window {
-    Live2DCubismCore?: unknown;
-  }
-}
-
-function loadScriptOnce(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (window.Live2DCubismCore) {
-      resolve();
-      return;
-    }
-    const existing = document.querySelector(`script[data-mana-cubism="1"]`);
-    if (existing) {
-      resolve();
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = src;
-    s.dataset.manaCubism = "1";
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error("Failed to load live2dcubismcore.min.js"));
-    document.head.appendChild(s);
-  });
-}
 
 export default function CompanionApp() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
@@ -66,7 +41,7 @@ export default function CompanionApp() {
     let cancelled = false;
     let destroyPixi: (() => void) | null = null;
 
-    async function mountLive2D() {
+    async function mount() {
       if (!live2dStatus?.webCoreInstalled || !live2dStatus.webCoreUrl) {
         setUsingWebGl(false);
         return;
@@ -80,36 +55,14 @@ export default function CompanionApp() {
       }
 
       try {
-        await loadScriptOnce(live2dStatus.webCoreUrl);
-        const PIXI = await import("pixi.js");
-        const { Live2DModel } = await import("pixi-live2d-display");
-        (Live2DModel as unknown as { registerTicker: (t: unknown) => void }).registerTicker(PIXI.Ticker);
-
-        if (cancelled || !canvasHostRef.current) return;
-        const app = new PIXI.Application({
-          width: 310,
-          height: 420,
-          transparent: true,
-          backgroundAlpha: 0,
-          antialias: true,
-          autoDensity: true,
-          resolution: window.devicePixelRatio || 1,
-        });
-        canvasHostRef.current.innerHTML = "";
-        canvasHostRef.current.appendChild(app.view as HTMLCanvasElement);
-
-        const model = await Live2DModel.from(active.model3Url, { autoInteract: true });
-        if (cancelled) {
-          app.destroy(true);
+        const mounted = await mountLive2D(canvasHostRef.current, live2dStatus, active.model3Url, 310, 420);
+        if (cancelled || !mounted) {
+          mounted?.destroy();
+          setUsingWebGl(false);
           return;
         }
-        const scale = Math.min(300 / model.width, 400 / model.height);
-        model.scale.set(scale);
-        model.x = (310 - model.width) / 2;
-        model.y = 420 - model.height;
-        app.stage.addChild(model);
-
-        app.ticker.add(() => {
+        const model = mounted.model;
+        mounted.ticker.add(() => {
           const core = (model.internalModel as { coreModel?: { setParameterValueById?: (id: string, v: number) => void } })?.coreModel;
           if (core?.setParameterValueById) {
             core.setParameterValueById("ParamMouthOpenY", mouthRef.current.open);
@@ -118,13 +71,13 @@ export default function CompanionApp() {
         });
 
         setUsingWebGl(true);
-        destroyPixi = () => app.destroy(true);
+        destroyPixi = mounted.destroy;
       } catch {
         setUsingWebGl(false);
       }
     }
 
-    void mountLive2D();
+    void mount();
     return () => {
       cancelled = true;
       destroyPixi?.();
