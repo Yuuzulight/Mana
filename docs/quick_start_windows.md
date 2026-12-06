@@ -8,6 +8,7 @@ Architecture
 - `node-bot` calls local `whisper.cpp` and `llama.cpp` binaries.
 - `node-bot` can call local Kokoro ONNX, Fish Speech, or GPT-SoVITS TTS services to synthesize reply audio.
 - The launcher records audio, splits it into turns, and uses the local backend for transcription and replies.
+- On first run, Mana auto-detects your GPU/RAM, existing `llama.cpp`/`whisper.cpp` installs, external `.gguf` models (LM Studio, Jan, Ollama, Downloads, user models folder), and local AI runtimes, and offers one-click SHA-256-verified downloads or model adoption via the **Setup Checklist** (`GET /setup/backends`; see [docs/first_run_setup.md](first_run_setup.md)).
 
 Project goal
 - This repository is for a local AI assistant running on your own machine.

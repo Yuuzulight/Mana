@@ -110,6 +110,8 @@ const { createCodingHub } = require("./coding-hub/coding-hub");
 const { createTeamCoordinator } = require("./coding-hub/team-coordinator");
 const { createWorktreePolicy } = require("./coding-hub/agent-adapters");
 const { registerCodingHubRoutes } = require("./routes/coding-hub");
+const { createFirstRunSetup } = require("./first-run-setup");
+const { registerSetupRoutes } = require("./routes/setup");
 	const { ADMIN_KEY_REQUIRED_ERROR, checkAdminSecret, requireAdminKeyByDefault } = require("./admin-key");
 	const { registerOpenAiCompatRoutes } = require("./openai-compat-routes");
 	const { registerAdminAccountsRoutes } = require("./admin-accounts-routes");
@@ -3114,6 +3116,20 @@ function registerRoutes(app, upload, deps = {}) {
     readGgufMetadata: deps.readGgufMetadata || readGgufMetadata,
     llamaBuilds: deps.llamaBuilds || llamaBuilds,
     checkAdminAuth,
+  });
+
+  const firstRunSetup =
+    deps.firstRunSetup ||
+    createFirstRunSetup({
+      rootDir: path.resolve(__dirname, ".."),
+      env: deps.env || process.env,
+      modelManagement,
+      llamaBuilds: deps.llamaBuilds || llamaBuilds,
+    });
+  registerSetupRoutes(app, {
+    firstRunSetup,
+    checkAdminAuth,
+    isLocalAdminRequest: deps.isLocalAdminRequest || isLocalAdminRequest,
   });
 
   require('./routes/projects').registerProjectRoutes(app, { projectsStore: activeProjectsStore, projectReferences, checkAdminAuth, isLocalAdminRequest: deps.isLocalAdminRequest || isLocalAdminRequest });
