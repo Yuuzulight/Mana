@@ -212,21 +212,29 @@ function createLlamaBuildManager(options = {}) {
     };
   }
 
-  async function check() {
-    const current = currentBuild();
+  async function checkVariant(variant) {
+    if (!variant || typeof variant !== "string") {
+      throw codedError("A llama.cpp release variant is required.", "invalid_variant");
+    }
     const response = await fetchImpl(RELEASES_URL, { headers: GITHUB_HEADERS });
     if (!response.ok) {
       throw new Error(`GitHub releases request failed: HTTP ${response.status}`);
     }
-    const latest = pickLatestRelease(await response.json(), current.variant);
+    const latest = pickLatestRelease(await response.json(), variant);
     if (!latest) {
-      throw new Error(`No recent llama.cpp release has a ${current.variant} build.`);
+      throw new Error(`No recent llama.cpp release has a ${variant} build.`);
     }
+    return { variant, latest };
+  }
+
+  async function check() {
+    const current = currentBuild();
+    const { latest } = await checkVariant(current.variant);
     return { current, latest, updateAvailable: latest.build > current.build };
   }
 
   // Streams to disk while hashing, so a ~400MB zip is never held in memory.
-  async function download(url, dest) {
+  async function download(url, dest, onProgress) {
     const response = await fetchImpl(url, { headers: { "User-Agent": GITHUB_HEADERS["User-Agent"] } });
     if (!response.ok || !response.body) {
       throw new Error(`Download failed: HTTP ${response.status} for ${url}`);
@@ -241,6 +249,9 @@ function createLlamaBuildManager(options = {}) {
         for await (const chunk of source) {
           hash.update(chunk);
           progress.done += chunk.length;
+          if (typeof onProgress === "function") {
+            onProgress({ ...progress, step: job?.step || null });
+          }
           yield chunk;
         }
       },
@@ -249,7 +260,7 @@ function createLlamaBuildManager(options = {}) {
     return `sha256:${hash.digest("hex")}`;
   }
 
-  async function install(current, latest, target) {
+  async function install(current, latest, target, onProgress) {
     const staging = path.join(toolsDir, ".staging");
     fs.rmSync(staging, { recursive: true, force: true });
     fs.mkdirSync(staging, { recursive: true });
@@ -259,8 +270,11 @@ function createLlamaBuildManager(options = {}) {
       const zips = [];
       for (const asset of latest.assets) {
         job.step = `Downloading ${asset.name}`;
+        if (typeof onProgress === "function") {
+          onProgress({ done: 0, total: asset.size || null, step: job.step });
+        }
         const zip = path.join(staging, asset.name);
-        const actual = await download(asset.url, zip);
+        const actual = await download(asset.url, zip, onProgress);
         if (asset.digest && actual !== asset.digest) {
           throw new Error(`Checksum mismatch for ${asset.name}: expected ${asset.digest}, got ${actual}. Nothing was installed.`);
         }
@@ -269,9 +283,15 @@ function createLlamaBuildManager(options = {}) {
       }
       for (const zip of zips) {
         job.step = `Extracting ${path.basename(zip)}`;
+        if (typeof onProgress === "function") {
+          onProgress({ done: null, total: null, step: job.step });
+        }
         await extractZip(zip, target);
       }
       job.step = "Testing llama-server --version";
+      if (typeof onProgress === "function") {
+        onProgress({ done: null, total: null, step: job.step });
+      }
       await runVersion(path.join(target, "llama-server.exe"));
     } catch (e) {
       fs.rmSync(target, { recursive: true, force: true });
@@ -283,9 +303,9 @@ function createLlamaBuildManager(options = {}) {
     const pointer = readActivePointer(toolsDir, fs);
     const next = {
       active: target,
-      previous: current.dir,
+      previous: current?.dir || pointer?.active || null,
       pendingVerification: true,
-      installed: [...(pointer?.installed || []), target],
+      installed: [...new Set([...(pointer?.installed || []), target])],
       lastRollback: null,
     };
     for (const dir of buildsToPrune(next, toolsDir, protectedDirs())) {
@@ -341,6 +361,51 @@ function createLlamaBuildManager(options = {}) {
     return { started: true, tag: latest.tag };
   }
 
+  async function installVariant(variant, { allowMissingDigest = false, onProgress } = {}) {
+    if (job?.state === "running") throw codedError("A llama.cpp install or update is already running.", "busy");
+    job = { state: "running", tag: null, step: "Checking for latest release", error: null };
+    let checked;
+    try {
+      checked = await checkVariant(variant);
+      if (!checked.latest.digestAvailable && !allowMissingDigest) {
+        throw codedError(
+          `${checked.latest.tag} has no published SHA-256 digest, so the download can't be verified.`,
+          "digest_missing",
+        );
+      }
+    } catch (e) {
+      job = null;
+      throw e;
+    }
+
+    const { latest } = checked;
+    const target = path.join(toolsDir, latest.folder);
+    job.tag = latest.tag;
+    let current = null;
+    try {
+      current = currentBuild();
+    } catch (e) {
+      current = null;
+    }
+
+    try {
+      await install(current, latest, target, onProgress);
+      job = { state: "done", tag: latest.tag, step: `Installed ${latest.tag}`, error: null };
+      return {
+        ok: true,
+        tag: latest.tag,
+        build: latest.build,
+        variant,
+        folder: latest.folder,
+        dir: target,
+        binPath: path.join(target, "llama-server.exe"),
+      };
+    } catch (e) {
+      job = { state: "failed", tag: latest.tag, step: null, error: e.message };
+      throw e;
+    }
+  }
+
   function rollback() {
     if (job?.state === "running") throw codedError("A llama.cpp update is still running.", "busy");
     const pointer = readActivePointer(toolsDir, fs);
@@ -353,10 +418,12 @@ function createLlamaBuildManager(options = {}) {
     return getStatus();
   }
 
-  return { getStatus, check, startUpdate, rollback };
+  return { getStatus, check, checkVariant, startUpdate, installVariant, rollback };
 }
 
 module.exports = {
+  GITHUB_HEADERS,
+  RELEASES_URL,
   buildsToPrune,
   createLlamaBuildManager,
   parseBuildFolder,

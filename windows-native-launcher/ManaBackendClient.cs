@@ -1030,6 +1030,231 @@ internal sealed class ManaBackendClient
             Code = root.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == JsonValueKind.String ? codeEl.GetString() : null,
         };
 
+    // #488: First-run local AI backend auto-detection, SHA-256 verified downloads, and adoption.
+    public async Task<ManaSetupBackendsReport> GetSetupBackendsAsync()
+    {
+        using var response = await http.GetAsync("/setup/backends");
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var document = await JsonDocument.ParseAsync(stream);
+        return ParseSetupBackendsReport(document.RootElement);
+    }
+
+    public async Task<ManaSetupInstallResult> InstallSetupBackendAsync(string target, string? tier = null, string? modelId = null, bool background = false)
+    {
+        var payload = JsonSerializer.Serialize(new { target, tier, modelId, background });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/setup/backends/install", content);
+        return await ParseSetupInstallResultAsync(response);
+    }
+
+    public async Task<ManaSetupInstallResult> ConfigureDetectedBackendAsync(string kind, string? path, string? provider = null, string? baseUrl = null, string? model = null)
+    {
+        var payload = JsonSerializer.Serialize(new { kind, path, provider, baseUrl, model });
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync("/setup/backends/configure-detected", content);
+        return await ParseSetupInstallResultAsync(response);
+    }
+
+    private static async Task<ManaSetupInstallResult> ParseSetupInstallResultAsync(HttpResponseMessage response)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        using var document = await JsonDocument.ParseAsync(stream);
+        var root = document.RootElement;
+        static string? Str(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String ? prop.GetString() : null;
+        static bool Bool(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.True;
+        static long? Long(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number ? prop.GetInt64() : null;
+
+        return new ManaSetupInstallResult
+        {
+            Ok = response.IsSuccessStatusCode && Bool(root, "ok"),
+            Started = Bool(root, "started"),
+            Target = Str(root, "target"),
+            Kind = Str(root, "kind"),
+            ModelId = Str(root, "modelId"),
+            Tier = Str(root, "tier"),
+            Path = Str(root, "path"),
+            Filename = Str(root, "filename"),
+            Sha256 = Str(root, "sha256"),
+            SizeBytes = Long(root, "sizeBytes"),
+            Tag = Str(root, "tag"),
+            Dir = Str(root, "dir"),
+            Code = Str(root, "code"),
+            Error = response.IsSuccessStatusCode ? Str(root, "error") : (Str(root, "error") ?? $"HTTP {(int)response.StatusCode}"),
+        };
+    }
+
+    private static ManaSetupBackendsReport ParseSetupBackendsReport(JsonElement root)
+    {
+        static string? Str(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String ? prop.GetString() : null;
+        static bool Bool(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.True;
+        static int? Int(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number ? prop.GetInt32() : null;
+        static long? Long(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number ? prop.GetInt64() : null;
+        static JsonElement Obj(JsonElement el, string name) =>
+            el.ValueKind == JsonValueKind.Object && el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Object ? prop : default;
+
+        static ManaSetupInstallOffer? ParseOffer(JsonElement el)
+        {
+            if (el.ValueKind != JsonValueKind.Object) return null;
+            return new ManaSetupInstallOffer
+            {
+                Target = Str(el, "target") ?? "",
+                Id = Str(el, "id") ?? "",
+                Kind = Str(el, "kind") ?? "",
+                Tier = Str(el, "tier") ?? "",
+                Label = Str(el, "label") ?? "",
+                Filename = Str(el, "filename") ?? "",
+                Url = Str(el, "url"),
+                SizeBytes = Long(el, "sizeBytes"),
+                Sha256 = Str(el, "sha256"),
+                DigestAvailable = Bool(el, "digestAvailable"),
+                Tag = Str(el, "tag"),
+                CheckError = Str(el, "checkError"),
+            };
+        }
+
+        static ManaSetupDetectedModel? ParseDetectedModel(JsonElement el)
+        {
+            if (el.ValueKind != JsonValueKind.Object) return null;
+            return new ManaSetupDetectedModel
+            {
+                Path = Str(el, "path") ?? "",
+                Name = Str(el, "name") ?? "",
+                SizeBytes = Long(el, "sizeBytes"),
+                Source = Str(el, "source") ?? "",
+                Fit = Str(el, "fit"),
+            };
+        }
+
+        static ManaSetupBackendItem ParseBackendItem(JsonElement el, string fallbackId)
+        {
+            if (el.ValueKind != JsonValueKind.Object)
+            {
+                return new ManaSetupBackendItem { Id = fallbackId };
+            }
+            return new ManaSetupBackendItem
+            {
+                Id = Str(el, "id") ?? fallbackId,
+                Label = Str(el, "label") ?? fallbackId,
+                Installed = Bool(el, "installed"),
+                Status = Str(el, "status") ?? "missing",
+                Path = Str(el, "path"),
+                ConfiguredPath = Str(el, "configuredPath"),
+                Variant = Str(el, "variant"),
+                RecommendedTier = Str(el, "recommendedTier"),
+                BinInstalled = Bool(el, "binInstalled"),
+                BinPath = Str(el, "binPath"),
+                ModelInstalled = Bool(el, "modelInstalled"),
+                ModelPath = Str(el, "modelPath"),
+                Offer = ParseOffer(Obj(el, "offer")),
+                BinOffer = ParseOffer(Obj(el, "binOffer")),
+                ModelOffer = ParseOffer(Obj(el, "modelOffer")),
+                BestDetected = ParseDetectedModel(Obj(el, "bestDetected")),
+            };
+        }
+
+        var hw = Obj(root, "hardware");
+        var gpu = Obj(hw, "gpu");
+        var backends = Obj(root, "backends");
+
+        var detectedModels = new List<ManaSetupDetectedModel>();
+        if (root.TryGetProperty("detectedModels", out var dmEl) && dmEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in dmEl.EnumerateArray())
+            {
+                if (ParseDetectedModel(item) is { } parsed)
+                {
+                    detectedModels.Add(parsed);
+                }
+            }
+        }
+
+        var externalBackends = new List<ManaSetupExternalBackend>();
+        if (root.TryGetProperty("externalBackends", out var extEl) && extEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in extEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var models = new List<string>();
+                if (item.TryGetProperty("models", out var mEl) && mEl.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var m in mEl.EnumerateArray())
+                    {
+                        if (m.ValueKind == JsonValueKind.String && m.GetString() is { } s) models.Add(s);
+                    }
+                }
+                externalBackends.Add(new ManaSetupExternalBackend
+                {
+                    Id = Str(item, "id") ?? "",
+                    Label = Str(item, "label") ?? "",
+                    Kind = Str(item, "kind") ?? "",
+                    BaseUrl = Str(item, "baseUrl"),
+                    Installed = Bool(item, "installed"),
+                    Running = Bool(item, "running"),
+                    DetectedPath = Str(item, "detectedPath"),
+                    Models = models,
+                });
+            }
+        }
+
+        var offers = new List<ManaSetupInstallOffer>();
+        if (root.TryGetProperty("offers", out var offersEl) && offersEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in offersEl.EnumerateArray())
+            {
+                if (ParseOffer(item) is { } parsed)
+                {
+                    offers.Add(parsed);
+                }
+            }
+        }
+
+        var activeInstalls = new Dictionary<string, ManaSetupInstallProgress>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("activeInstalls", out var activeEl) && activeEl.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in activeEl.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                activeInstalls[prop.Name] = new ManaSetupInstallProgress
+                {
+                    Target = Str(prop.Value, "target") ?? prop.Name,
+                    State = Str(prop.Value, "state") ?? "",
+                    Step = Str(prop.Value, "step"),
+                    DoneBytes = Long(prop.Value, "doneBytes") ?? 0,
+                    TotalBytes = Long(prop.Value, "totalBytes"),
+                    Percent = Int(prop.Value, "percent"),
+                    Error = Str(prop.Value, "error"),
+                };
+            }
+        }
+
+        return new ManaSetupBackendsReport
+        {
+            GpuName = Str(gpu, "name"),
+            GpuVendor = Str(gpu, "vendor"),
+            GpuVramMb = Int(gpu, "vramMb"),
+            GpuCuda = Bool(gpu, "cuda"),
+            RamMb = Int(hw, "ramMb"),
+            RecommendedTier = Str(hw, "recommendedTier") ?? "default",
+            RecommendedReason = Str(hw, "recommendedReason"),
+            RecommendedLlamaVariant = Str(hw, "recommendedLlamaVariant") ?? "cpu",
+            Llama = ParseBackendItem(Obj(backends, "llama"), "llama"),
+            Gguf = ParseBackendItem(Obj(backends, "gguf"), "gguf"),
+            Whisper = ParseBackendItem(Obj(backends, "whisper"), "whisper"),
+            DetectedModels = detectedModels,
+            ExternalBackends = externalBackends,
+            Offers = offers,
+            ActiveInstalls = activeInstalls,
+        };
+    }
+
     // #520: node-bot's ACP memory-store sessions -- see
     // capabilities/sessions-capability.js for the exact route shapes.
     public async Task<IReadOnlyList<ManaSession>> GetSessionsAsync()
@@ -4712,6 +4937,113 @@ internal sealed class ManaLlamaBuildCheck
 internal sealed class ManaLlamaBuildActionResult
 {
     public bool Ok { get; init; }
+    public string? Code { get; init; }
+    public string? Error { get; init; }
+}
+
+// #488: GET /setup/backends, POST /setup/backends/install, POST /setup/backends/configure-detected.
+internal sealed class ManaSetupBackendsReport
+{
+    public string? GpuName { get; init; }
+    public string? GpuVendor { get; init; }
+    public int? GpuVramMb { get; init; }
+    public bool GpuCuda { get; init; }
+    public int? RamMb { get; init; }
+    public string RecommendedTier { get; init; } = "default";
+    public string? RecommendedReason { get; init; }
+    public string RecommendedLlamaVariant { get; init; } = "cpu";
+    public ManaSetupBackendItem Llama { get; init; } = new();
+    public ManaSetupBackendItem Gguf { get; init; } = new();
+    public ManaSetupBackendItem Whisper { get; init; } = new();
+    public IReadOnlyList<ManaSetupDetectedModel> DetectedModels { get; init; } = Array.Empty<ManaSetupDetectedModel>();
+    public IReadOnlyList<ManaSetupExternalBackend> ExternalBackends { get; init; } = Array.Empty<ManaSetupExternalBackend>();
+    public IReadOnlyList<ManaSetupInstallOffer> Offers { get; init; } = Array.Empty<ManaSetupInstallOffer>();
+    public IReadOnlyDictionary<string, ManaSetupInstallProgress> ActiveInstalls { get; init; } =
+        new Dictionary<string, ManaSetupInstallProgress>();
+}
+
+internal sealed class ManaSetupBackendItem
+{
+    public string Id { get; init; } = "";
+    public string Label { get; init; } = "";
+    public bool Installed { get; init; }
+    public string Status { get; init; } = "missing";
+    public string? Path { get; init; }
+    public string? ConfiguredPath { get; init; }
+    public string? Variant { get; init; }
+    public string? RecommendedTier { get; init; }
+    public bool BinInstalled { get; init; }
+    public string? BinPath { get; init; }
+    public bool ModelInstalled { get; init; }
+    public string? ModelPath { get; init; }
+    public ManaSetupInstallOffer? Offer { get; init; }
+    public ManaSetupInstallOffer? BinOffer { get; init; }
+    public ManaSetupInstallOffer? ModelOffer { get; init; }
+    public ManaSetupDetectedModel? BestDetected { get; init; }
+}
+
+internal sealed class ManaSetupInstallOffer
+{
+    public string Target { get; init; } = "";
+    public string Id { get; init; } = "";
+    public string Kind { get; init; } = "";
+    public string Tier { get; init; } = "";
+    public string Label { get; init; } = "";
+    public string Filename { get; init; } = "";
+    public string? Url { get; init; }
+    public long? SizeBytes { get; init; }
+    public string? Sha256 { get; init; }
+    public bool DigestAvailable { get; init; }
+    public string? Tag { get; init; }
+    public string? CheckError { get; init; }
+}
+
+internal sealed class ManaSetupDetectedModel
+{
+    public string Path { get; init; } = "";
+    public string Name { get; init; } = "";
+    public long? SizeBytes { get; init; }
+    public string Source { get; init; } = "";
+    public string? Fit { get; init; }
+}
+
+internal sealed class ManaSetupExternalBackend
+{
+    public string Id { get; init; } = "";
+    public string Label { get; init; } = "";
+    public string Kind { get; init; } = "";
+    public string? BaseUrl { get; init; }
+    public bool Installed { get; init; }
+    public bool Running { get; init; }
+    public string? DetectedPath { get; init; }
+    public IReadOnlyList<string> Models { get; init; } = Array.Empty<string>();
+}
+
+internal sealed class ManaSetupInstallProgress
+{
+    public string Target { get; init; } = "";
+    public string State { get; init; } = "";
+    public string? Step { get; init; }
+    public long DoneBytes { get; init; }
+    public long? TotalBytes { get; init; }
+    public int? Percent { get; init; }
+    public string? Error { get; init; }
+}
+
+internal sealed class ManaSetupInstallResult
+{
+    public bool Ok { get; init; }
+    public bool Started { get; init; }
+    public string? Target { get; init; }
+    public string? Kind { get; init; }
+    public string? ModelId { get; init; }
+    public string? Tier { get; init; }
+    public string? Path { get; init; }
+    public string? Filename { get; init; }
+    public string? Sha256 { get; init; }
+    public long? SizeBytes { get; init; }
+    public string? Tag { get; init; }
+    public string? Dir { get; init; }
     public string? Code { get; init; }
     public string? Error { get; init; }
 }

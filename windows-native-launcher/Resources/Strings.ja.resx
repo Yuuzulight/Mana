@@ -806,6 +806,28 @@ TTS: {3}{4}
   <data name="Dialog_Wizard_VoiceStatusWithKokoroFormat" xml:space="preserve"><value>音声: Whisper = {0}, TTS = {1} ({2})</value></data>
   <data name="Dialog_Wizard_KokoroShortReady" xml:space="preserve"><value>Kokoro 準備完了</value></data>
   <data name="Dialog_Wizard_KokoroShortMissing" xml:space="preserve"><value>Kokoro 未導入</value></data>
+  <data name="Dialog_Wizard_HardwareChecking" xml:space="preserve"><value>ハードウェア: GPU と RAM を確認中...</value></data>
+  <data name="Dialog_Wizard_HardwareSummaryFormat" xml:space="preserve"><value>ハードウェア: {0} — 推奨ティア: {1} ({2})</value></data>
+  <data name="Dialog_Wizard_HardwareCpuOnly" xml:space="preserve"><value>CUDA GPU なし (CPU / RAM フォールバック)</value></data>
+  <data name="Dialog_Wizard_LlamaChecking" xml:space="preserve"><value>llama.cpp: 確認中...</value></data>
+  <data name="Dialog_Wizard_LlamaReadyFormat" xml:space="preserve"><value>llama.cpp: 準備完了 ({0})</value></data>
+  <data name="Dialog_Wizard_LlamaMissingFormat" xml:space="preserve"><value>llama.cpp: 未インストール (推奨: {0})</value></data>
+  <data name="Dialog_Wizard_ExternalDetectedFormat" xml:space="preserve"><value>PC 内で検出: {0}</value></data>
+  <data name="Dialog_Wizard_InstallLlama" xml:space="preserve"><value>llama.cpp をインストール</value></data>
+  <data name="Dialog_Wizard_DownloadModel" xml:space="preserve"><value>推奨モデルをダウンロード (SHA-256)</value></data>
+  <data name="Dialog_Wizard_DownloadModelFormat" xml:space="preserve"><value>{0} モデルをダウンロード (SHA-256)</value></data>
+  <data name="Dialog_Wizard_DownloadWhisper" xml:space="preserve"><value>Whisper をダウンロード</value></data>
+  <data name="Dialog_Wizard_UseDetectedModel" xml:space="preserve"><value>検出されたモデルを使用</value></data>
+  <data name="Dialog_Wizard_UseDetectedModelFormat" xml:space="preserve"><value>検出済みを使用: {0}</value></data>
+  <data name="Dialog_Wizard_InstallStartingFormat" xml:space="preserve"><value>{0} をインストール中 (SHA-256 検証付き)...</value></data>
+  <data name="Dialog_Wizard_InstallProgressFormat" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="Dialog_Wizard_InstallDoneFormat" xml:space="preserve"><value>{0} をインストールしました (SHA-256 検証済み)。</value></data>
+  <data name="Dialog_Wizard_InstallFailedFormat" xml:space="preserve"><value>インストールに失敗しました ({0}): {1}</value></data>
+  <data name="Dialog_Wizard_ConfigureDetectedDoneFormat" xml:space="preserve"><value>検出されたモデルを設定しました: {0}</value></data>
+  <data name="Dialog_Wizard_ConfigureDetectedFailedFormat" xml:space="preserve"><value>検出されたモデルを設定できませんでした: {0}</value></data>
+  <data name="Dialog_Wizard_WhisperReady" xml:space="preserve"><value>準備完了</value></data>
+  <data name="Dialog_Wizard_WhisperPartial" xml:space="preserve"><value>一部未導入</value></data>
+  <data name="Dialog_Wizard_WhisperMissing" xml:space="preserve"><value>未導入</value></data>
 
   <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana 診断</value></data>
   <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>状態</value></data>

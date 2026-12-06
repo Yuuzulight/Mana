@@ -806,6 +806,28 @@ Download and restart Mana to install the update now?</value></data>
   <data name="Dialog_Wizard_VoiceStatusWithKokoroFormat" xml:space="preserve"><value>Voice: Whisper = {0}, TTS = {1} ({2})</value></data>
   <data name="Dialog_Wizard_KokoroShortReady" xml:space="preserve"><value>Kokoro ready</value></data>
   <data name="Dialog_Wizard_KokoroShortMissing" xml:space="preserve"><value>Kokoro missing</value></data>
+  <data name="Dialog_Wizard_HardwareChecking" xml:space="preserve"><value>Hardware: Checking GPU &amp; RAM...</value></data>
+  <data name="Dialog_Wizard_HardwareSummaryFormat" xml:space="preserve"><value>Hardware: {0} — recommended tier: {1} ({2})</value></data>
+  <data name="Dialog_Wizard_HardwareCpuOnly" xml:space="preserve"><value>No CUDA GPU (CPU / RAM fallback)</value></data>
+  <data name="Dialog_Wizard_LlamaChecking" xml:space="preserve"><value>llama.cpp: Checking...</value></data>
+  <data name="Dialog_Wizard_LlamaReadyFormat" xml:space="preserve"><value>llama.cpp: Ready ({0})</value></data>
+  <data name="Dialog_Wizard_LlamaMissingFormat" xml:space="preserve"><value>llama.cpp: Not installed yet (recommended: {0})</value></data>
+  <data name="Dialog_Wizard_ExternalDetectedFormat" xml:space="preserve"><value>Detected on PC: {0}</value></data>
+  <data name="Dialog_Wizard_InstallLlama" xml:space="preserve"><value>Install llama.cpp</value></data>
+  <data name="Dialog_Wizard_DownloadModel" xml:space="preserve"><value>Download recommended model (SHA-256)</value></data>
+  <data name="Dialog_Wizard_DownloadModelFormat" xml:space="preserve"><value>Download {0} model (SHA-256)</value></data>
+  <data name="Dialog_Wizard_DownloadWhisper" xml:space="preserve"><value>Download Whisper</value></data>
+  <data name="Dialog_Wizard_UseDetectedModel" xml:space="preserve"><value>Use detected model</value></data>
+  <data name="Dialog_Wizard_UseDetectedModelFormat" xml:space="preserve"><value>Use detected: {0}</value></data>
+  <data name="Dialog_Wizard_InstallStartingFormat" xml:space="preserve"><value>Installing {0} (SHA-256 verified)...</value></data>
+  <data name="Dialog_Wizard_InstallProgressFormat" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="Dialog_Wizard_InstallDoneFormat" xml:space="preserve"><value>Installed {0} (SHA-256 verified).</value></data>
+  <data name="Dialog_Wizard_InstallFailedFormat" xml:space="preserve"><value>Install failed ({0}): {1}</value></data>
+  <data name="Dialog_Wizard_ConfigureDetectedDoneFormat" xml:space="preserve"><value>Configured detected model: {0}</value></data>
+  <data name="Dialog_Wizard_ConfigureDetectedFailedFormat" xml:space="preserve"><value>Could not configure detected model: {0}</value></data>
+  <data name="Dialog_Wizard_WhisperReady" xml:space="preserve"><value>ready</value></data>
+  <data name="Dialog_Wizard_WhisperPartial" xml:space="preserve"><value>partial</value></data>
+  <data name="Dialog_Wizard_WhisperMissing" xml:space="preserve"><value>missing</value></data>
 
   <data name="Dialog_Doctor_Title" xml:space="preserve"><value>Mana Doctor</value></data>
   <data name="Dialog_Doctor_ColStatus" xml:space="preserve"><value>Status</value></data>
