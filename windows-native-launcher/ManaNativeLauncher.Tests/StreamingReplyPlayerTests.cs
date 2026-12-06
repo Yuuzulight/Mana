@@ -103,6 +103,65 @@ public class StreamingReplyPlayerTests
         Assert.Equal(new[] { true, false }, talkingStates);
     }
 
+    private sealed class GatedPcm : MemoryStream
+    {
+        public TaskCompletionSource Finish { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0)
+            {
+                buffer.Span[0] = 42;
+                buffer.Span[1] = 0;
+                Position = 2;
+                return 2;
+            }
+            await Finish.Task.WaitAsync(cancellationToken);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task StreamedPcmReachesPlaybackBeforeSynthesisEnds()
+    {
+        using var pcm = new GatedPcm();
+        using var handler = new FakeHttpMessageHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/reply/stream")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("{\"type\":\"sentence\",\"text\":\"Hello.\"}\n" +
+                        "{\"type\":\"final\",\"reply\":\"Hello.\"}\n"),
+                };
+            }
+            using var payload = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            Assert.True(payload.RootElement.GetProperty("stream").GetBoolean());
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(pcm) };
+            response.Content.Headers.ContentType = new("audio/pcm");
+            response.Headers.Add("X-Mana-Sample-Rate", "44100");
+            return response;
+        });
+        var firstAudio = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var player = new StreamingReplyPlayer(new ManaBackendClient(handler),
+            _ => throw new InvalidOperationException("Expected PCM playback"), _ => { },
+            playPcmAsync: async (stream, rate, token) =>
+            {
+                Assert.Equal(44100, rate);
+                var bytes = new byte[2];
+                Assert.Equal(2, await stream.ReadAsync(bytes.AsMemory(), token));
+                Assert.Equal(42, bytes[0]);
+                firstAudio.SetResult();
+                Assert.Equal(0, await stream.ReadAsync(bytes.AsMemory(), token));
+                return true;
+            });
+        var playback = player.StreamReplyAndPlayAsync("Test PCM");
+        await firstAudio.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(playback.IsCompleted);
+        pcm.Finish.SetResult();
+        Assert.False((await playback.WaitAsync(TimeSpan.FromSeconds(5))).Interrupted);
+    }
+
     [Theory]
     [InlineData("Hello, I am Mana!", "")]
     [InlineData("Hello, I am Mana! Ready to go?", "Ready to go?")]

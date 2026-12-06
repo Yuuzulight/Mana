@@ -1,50 +1,65 @@
-# Auto-Update (desktop-client)
+# Auto-Update
 
-`desktop-client` checks GitHub Releases for a newer version on startup and
-whenever you click **Check for Updates** in Settings. See
-[issue #120](https://github.com/Yuuzulight/Mana/issues/120).
+## v1: Windows native launcher (Velopack)
 
-## What it does (and doesn't do)
+An installed launcher (packaged with Velopack, see
+[BUILD_DESKTOP.md](../BUILD_DESKTOP.md)) checks this repo's GitHub Releases
+when you click **Check for updates** in its tray menu (#692).
 
-- On startup (packaged builds only -- disabled when running `npm start` in
-  dev), it silently checks for an update. If one exists, you get a dialog:
-  **Download** or **Not now**. Nothing downloads without that click.
-- After a download finishes, a second dialog asks **Restart now** or
-  **Later** before anything is installed. `autoDownload` and
-  `autoInstallOnAppQuit` are both off in `update-manager.js` specifically so
-  neither step can happen without you clicking through it.
-- A startup check failing (offline, GitHub hiccup) fails silently -- no
-  error dialog. Clicking **Check for Updates** manually always shows the
-  result, including failures.
-- Set `MANA_AUTO_UPDATE_ENABLED=0` to disable update checks entirely.
+- **If there's a newer version,** it asks before downloading anything.
+- **When you accept,** it stops Mana's child services cleanly, swaps in the
+  new version and relaunches.
+- **Settings:**
+  - `MANA_AUTO_UPDATE_ENABLED=0` turns update checks off.
+  - `MANA_UPDATE_PRERELEASE=1` includes pre-releases.
+  - `MANA_UPDATE_REPO_URL` points it at another repo (default
+    `https://github.com/Yuuzulight/Mana`).
+- **From a repo checkout,** Velopack is inactive. The tray offers **Update
+  now** instead (#995). It runs `windows-native-launcher/update-mana.ps1`,
+  which pulls and rebuilds.
 
-## Cutting a release that the updater can actually find
+The installer is unsigned, so installs and updates still show a SmartScreen
+"Unknown Publisher" warning. See [code_signing_setup.md](code_signing_setup.md).
 
-`npm run dist` (in `desktop-client`) now also writes `dist/latest.yml`
-alongside the installer -- this is the feed file electron-updater fetches
-from the release to know a new version exists and where to get it.
-**Both files need to go on the GitHub Release**, not just the installer:
+## v2: Tauri app (`mana-desktop/`)
 
-```powershell
-cd desktop-client
-npm run dist
-gh release create vX.Y.Z "dist/Mana-Setup-X.Y.Z.exe" "dist/latest.yml" --title "..." --notes "..."
-```
+The app checks a signed feed and installs from it (#1610).
 
-If you only upload the `.exe`, existing installs will never detect the
-update -- there's nothing for them to check against.
+**In the app**
+- **Settings > General > Check for Updates.** When a check finds an update,
+  the button becomes **Install … and restart**: it downloads (with progress),
+  installs and relaunches.
+- **The tray's Check for Updates** opens Settings and runs the same check.
+- **At startup**, with `autoCheckUpdates` on (the default), it checks and opens
+  Settings only if there's something to install.
+- **`MANA_AUTO_UPDATE_ENABLED=0`** turns checks off.
 
-`artifactName` is pinned to `Mana-Setup-${version}.${ext}` in
-`package.json`'s `build` config specifically so the file electron-builder
-writes to `dist/` always matches the filename `latest.yml` expects
-(electron-builder's un-pinned default artifact name has spaces, e.g. `Mana
-Setup 0.2.1.exe`, which doesn't match what `latest.yml` writes as the
-expected download URL -- verified by building both ways).
+**The feed**
+- The updater reads
+  `https://github.com/Yuuzulight/Mana/releases/download/v2-updates/latest.json`.
+  It doesn't use the repo's Latest release, which is v1's Velopack release.
+- `v2-release.yml` (run by hand with a tag) packages every platform, then:
+  - fails if the tag doesn't match `mana-desktop/package.json`'s version (the
+    app's only version source);
+  - builds `latest.json` from the `.sig` files with
+    `scripts/make-updater-manifest.mjs`;
+  - publishes the release as a pre-release, so v1's Latest stays put;
+  - uploads `latest.json` to the `v2-updates` release, creating it the first
+    time. Don't delete that release.
+- To ship an update, bump `mana-desktop/package.json`'s version and run the
+  workflow with the matching tag (e.g. `v2.0.0-rc.2`). The app offers it only
+  when that version is newer than the installed one.
 
-## Known caveat until issue #119 lands
+**Signing.** Every update bundle must be signed; the app refuses anything
+that doesn't match the public key in `tauri.conf.json` (`plugins.updater.pubkey`).
+- The private key and its password are the `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets. Keep a backup of both.
+- If the key or password is lost, installed apps can't update again. You'd
+  have to ship a new key in a release people install by hand.
+- This isn't code signing, so it doesn't remove SmartScreen warnings; see
+  [code_signing_setup.md](code_signing_setup.md).
 
-The installer is currently unsigned, so both the initial install *and*
-every downloaded update still trigger the same SmartScreen "Unknown
-Publisher" warning. Auto-update still works mechanically without signing on
-Windows/NSIS, but the warning won't go away until code signing is set up
-(see [docs/code_signing_setup.md](code_signing_setup.md)).
+## Electron client (removed)
+
+The old `desktop-client` updater (electron-updater, issue #120) went away with
+the Electron client in #479. See [legacy_launcher.md](legacy_launcher.md).

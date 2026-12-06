@@ -54,7 +54,10 @@ Project goal
      - Leave flash attention on (the build's default); turning it off costs VRAM. Don't pass `-ac`, which breaks turbo's transcripts. Don't set `GGML_CUDA_ENABLE_UNIFIED_MEMORY` (#801).
    - `LLAMA_BIN` should point to the Llama CLI executable you want to use.
    - `TTS_PROVIDER=kokoro` tells Mana to use the faster Kokoro ONNX service.
-   - `TTS_PROVIDER=fish` (the default) tells Mana to call a separately running Fish Speech server; see docs/fish_speech_tts.md.
+   - `TTS_PROVIDER=fish` tells Mana to use Fish.
+     - Mana's own voice is hosted Fish Audio. It needs `FISH_TTS_URL=https://api.fish.audio`, `FISH_TTS_API_KEY` and `FISH_TTS_REFERENCE_ID`, and the model defaults to `s3-pro-free`.
+     - For local Fish, leave `FISH_TTS_URL` unset and run a Fish Speech server.
+     - See docs/fish_speech_tts.md for both.
    - `FISH_TTS_FALLBACK_PROVIDER=kokoro` keeps Mana speaking through Kokoro if Fish Speech is unavailable (off by default; Kokoro is started on demand and stops after 10 idle minutes).
    - If `LLAMA_BIN` or `LLAMA_MODEL` is not set, the backend returns a placeholder reply so you can still test audio capture and transcription.
    - If the configured TTS service is not running, the UI still shows the text reply but will not play synthesized audio.
@@ -128,7 +131,7 @@ Performance notes
   - Unset, nothing changes: a game start only drops the vision mmproj and stops the memory embedder and reranker, as before.
 
 Speech recognition debugging
-- In the Electron dev console, run `localStorage.manaSpeechDebug = "1"` to log audio stats and skip reasons.
+- Set `$env:MANA_SPEECH_DEBUG = "1"` before launching to have the native launcher log one line per heard speech segment (kept, or why it was dropped) to `%LOCALAPPDATA%\Mana\logs\`.
 - Set `$env:SPEECH_DEBUG = "1"` before launching Mana to include backend Whisper debug metadata.
 - With `manaSpeechDebug` on, transcription events (audio stats, skip/reject reasons, gain applied, wake-word matches, hallucination filtering) are also written to a per-session log file so you can review a "why didn't Mana hear me" report after the fact, not just live in devtools: `%APPDATA%\local-voice-bot-launcher\logs\speech-debug.log` (JSON lines, next to the existing `voice-crash.log`).
 - Use short `.wav` samples for testing your voice. Mono 16-bit PCM at 16kHz or 48kHz is preferred.

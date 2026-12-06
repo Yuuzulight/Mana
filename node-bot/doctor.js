@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const { accessConfig } = require("./cf-access");
 const { createEditorIntegrations } = require("./zed-integration");
 const { assertLocalAiPolicy } = require("./mana-acp-agent");
 const { isMcpServerEnabled } = require("./mcp-server");
@@ -618,11 +619,24 @@ function checkRemoteExposure(env) {
     );
   }
 
+  // #470: Mana's own check of the Cloudflare Access login (cf-access.js).
+  const access = accessConfig(env);
+  if (access?.missing.length) {
+    return makeCheck(
+      "remote-exposure",
+      "Remote exposure",
+      "fail",
+      `The Cloudflare Access check is half set up, so every request through the tunnel is refused. Set ${access.missing.join(", ")}. ${lanWarning}`.trim(),
+    );
+  }
+  const accessNote = access
+    ? `Mana also checks each request's Cloudflare Access login is one of: ${access.emails.join(", ")}.`
+    : "Mana doesn't check the Cloudflare Access login itself: set MANA_CF_ACCESS_TEAM, MANA_CF_ACCESS_AUD and MANA_CF_ACCESS_EMAILS so a loose Access policy can't let anyone else in.";
   return makeCheck(
     "remote-exposure",
     "Remote exposure",
     "warn",
-    `A remote tunnel is configured -- Mana's backend may be reachable from the internet through it. Mobile passcode auth is configured, but double-check docs/mobile_pwa_cloudflare.md's hardening steps. ${lanWarning}`.trim(),
+    `A remote tunnel is configured -- Mana's backend may be reachable from the internet through it. Mobile passcode auth is configured, but double-check docs/mobile_pwa_cloudflare.md's hardening steps. ${accessNote} ${lanWarning}`.trim(),
   );
 }
 
@@ -1152,6 +1166,7 @@ module.exports = {
   DEFAULT_BIND_HOST,
   buildDoctorResult,
   checkCodingSession,
+  checkRemoteExposure,
   checkSelfWorkSandbox,
   checkVramBudgets,
   getBindHost,

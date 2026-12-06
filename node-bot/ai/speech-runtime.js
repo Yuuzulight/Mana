@@ -63,8 +63,10 @@ async function synthesizeReply(text, opts = {}) {
         return audio;
       }
 
-      // fallback: synthesize audio and estimate timings locally
-      const audio = await context.ttsRuntime.synthesizeReply(text, opts.emotion);
+      const stream = opts.onPcm && await context.ttsRuntime.openFishStream?.(text, opts.signal);
+      if (stream) await opts.onPcm(stream);
+      // Keep the synthesis lease until the last chunk is transmitted.
+      const audio = stream ? null : await context.ttsRuntime.synthesizeReply(text, opts.emotion);
       if (
         captionServer &&
         typeof captionServer.broadcastCaption === "function"

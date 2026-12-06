@@ -254,6 +254,9 @@ export interface BackgroundTask {
   currentAction?: string;
   steps?: TaskChecklistStep[];
   canCancel?: boolean;
+  // #491: self-work and research can be paused for a mid-task handoff.
+  canPause?: boolean;
+  paused?: boolean;
   sessionId?: string;
 }
 
@@ -438,6 +441,34 @@ export interface EmbedderStatus {
   estimate: { ramMb?: number; vramMb?: number } | null;
 }
 
+// #315: plugins/video-generation
+export type VideoAspect = "landscape" | "portrait" | "square";
+
+export interface VideoMeta {
+  id: string;
+  file: string;
+  prompt: string;
+  seconds: number;
+  aspect: VideoAspect;
+  imageToVideo: boolean;
+  bytes: number;
+  createdAt: number;
+}
+
+export interface VideoJob {
+  id: string;
+  status: "queued" | "running" | "done" | "error" | "cancelled";
+  source: "manual" | "agent";
+  prompt: string;
+  seconds: number;
+  aspect: VideoAspect;
+  createdAt: number;
+  startedAt?: number;
+  finishedAt?: number;
+  error?: string;
+  video?: VideoMeta;
+}
+
 export interface PluginStoreEntry {
   name: string;
   url?: string;
@@ -467,4 +498,21 @@ export interface PluginInstallResult {
   path?: string;
   url?: string;
   error?: string;
+}
+
+/** #1596: who a remembered fact may be shown to. */
+export type MemoryVisibility = "private" | "public";
+
+/** #1596: auto follows capture apps; public/private are the user's override. */
+export type MemoryScopeMode = "auto" | "public" | "private";
+
+/** #1596: GET/POST /api/memory/scope -- the memory gate's state. */
+export interface MemoryScopeStatus {
+  scope: MemoryVisibility;
+  mode: MemoryScopeMode;
+  reasons: string[];
+  engagedAt: string | null;
+  detectedApps: string[];
+  signals: string[];
+  autoDetect: boolean;
 }

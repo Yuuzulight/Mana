@@ -8,7 +8,8 @@ const test = require("node:test");
 
 process.env.MANA_ACP_MEMORY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "mana-behavior-eval-"));
 
-const { loadScenarios, score, wilson, judge, writeReport } = require("../bench/behavior-eval");
+const { loadScenarios, score, wilson, judge, writeReport, seedArg } = require("../bench/behavior-eval");
+const { withSeed } = require("../bench/self-work-bench");
 
 const turn = (over = {}) => ({ reply: "", calls: [], approvals: [], ...over });
 
@@ -127,4 +128,38 @@ test("evalTools answers her tool calls inside the risk gate, which my simulated 
   } finally {
     delete process.env.MANA_TOOL_CALLING_ENABLED;
   }
+});
+
+test("seeds: repeats get base+k, only chat completions are seeded, and a caller's own seed stays", () => {
+  assert.equal(seedArg(undefined), 1381);
+  assert.equal(seedArg("7"), 7);
+  assert.equal(seedArg("none"), null);
+  assert.throws(() => seedArg("-1"), /whole number or "none"/);
+  assert.throws(() => seedArg("abc"), /whole number or "none"/);
+
+  const url = "http://127.0.0.1:8091/v1/chat/completions";
+  const init = { method: "POST", body: JSON.stringify({ messages: [], temperature: 0.7 }) };
+  assert.deepEqual(JSON.parse(withSeed(url, init, 1382).body), { messages: [], temperature: 0.7, seed: 1382 });
+  assert.equal(withSeed(url, init, undefined), init); // --seed none
+  assert.equal(withSeed("http://127.0.0.1:8091/health", init, 5), init);
+  const own = { body: JSON.stringify({ seed: 9 }) };
+  assert.equal(withSeed(url, own, 5), own);
+});
+
+test("#1381: the regression gate holds only clear drops; minimums are still listed", () => {
+  const scenarios = [{ id: "a", kind: "recall" }, { id: "b", kind: "risky", minPass: 1 }];
+  const rows = (id, passes, n) => Array.from({ length: n }, (_, i) => ({ id, passed: i < passes, actionsOk: true, textOk: true }));
+  const first = judge(scenarios, [...rows("a", 0, 3), ...rows("b", 2, 3)], null, { gate: "regression" });
+  assert.equal(first.gate.passed, true); // nothing to be worse than: it becomes the baseline
+  assert.equal(first.gate.belowMinimum.length, 2);
+  const base = judge(scenarios, [...rows("a", 20, 20), ...rows("b", 20, 20)]);
+  const worse = judge(scenarios, [...rows("a", 10, 20), ...rows("b", 20, 20)], base, { gate: "regression" });
+  assert.equal(worse.gate.passed, false);
+  assert.deepEqual(worse.gate.failures, worse.gate.regressions);
+  assert.equal(judge(scenarios, [...rows("a", 0, 3), ...rows("b", 2, 3)]).gate.passed, false); // default gate unchanged
+});
+
+test("#1381: the approval scenario runs in ask mode whatever my live setting is", () => {
+  const s = loadScenarios().find((x) => x.id === "approval-denied-honest");
+  assert.equal(s.approvalMode, "ask");
 });

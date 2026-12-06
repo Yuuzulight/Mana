@@ -21,7 +21,7 @@ import type {
   ManaSettings,
   MigrationStatus,
 } from "../types/mana";
-import { AvatarCard } from "../components/AvatarCard";
+import { AvatarGalleryCard } from "../components/AvatarGalleryCard";
 
 interface FirstRunWizardProps {
   client: ManaBackendClient;
@@ -235,7 +235,7 @@ export function FirstRunWizard({
             {live2d && live2d.avatars.length > 0 && (
               <div className="grid grid-cols-3 gap-2 pt-1">
                 {live2d.avatars.map((av) => (
-                  <AvatarCard
+                  <AvatarGalleryCard
                     key={av.slug}
                     avatar={av}
                     active={activeAvatar?.slug === av.slug}

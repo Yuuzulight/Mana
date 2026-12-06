@@ -1,49 +1,41 @@
-# Local Data Storage And Uninstalling (desktop-client)
+# Local Data Storage And Uninstalling
 
-Where Mana's local data lives, and what happens to it when you uninstall.
-See [issue #121](https://github.com/Yuuzulight/Mana/issues/121) for the
-full investigation.
+Where Mana's local data lives, and what to do with it before uninstalling.
 
 ## Where data lives
 
-Packaged `desktop-client` installs store local data (chat/session memory,
-saved sign-in, presets, the job-application tracker, paired mobile devices,
-pending file-write approvals, talk budget) under:
+**Installed Windows launcher** (Velopack, see
+[BUILD_DESKTOP.md](../BUILD_DESKTOP.md)): user state goes under
+`%LOCALAPPDATA%\Mana\` (#692):
 
 ```text
-%APPDATA%\Mana\node-bot-data\
+%LOCALAPPDATA%\Mana\node-bot-data\   chat/session memory, sign-in, presets, trackers, paired devices, approvals
+%LOCALAPPDATA%\Mana\mana.env         settings
+%LOCALAPPDATA%\Mana\logs\            launcher and backend logs
+%LOCALAPPDATA%\Mana\models\          downloaded models
+%LOCALAPPDATA%\Mana\venvs\           Python environments for the voice services
 ```
 
-This is the standard per-user Electron data directory
-(`app.getPath('userData')`), not inside the app's own install directory --
-deliberately, so it survives reinstalls and updates, and so a normal
-uninstall doesn't wipe it out from under you.
+- `MANA_USER_DATA_DIR` moves all of this somewhere else.
+- See `windows-native-launcher/ManaPaths.cs`.
 
-Running node-bot directly from the source tree (the native launcher from
-a repo checkout, or a dev `desktop-client`) is unaffected -- it still uses
-`node-bot/data/` in the repo, same as always. The relocation only applies
-to packaged builds (`app.isPackaged`), wired from `desktop-client/main.js`.
+**Repo checkout:** running from source (a folder with `.git`) keeps using
+`node-bot/data/` and `node-bot/.env` in the repo.
+`MANA_FORCE_REPO_LAYOUT=1` forces that layout.
 
-## Why this changed
-
-Previously, every node-bot data store defaulted to writing inside its own
-directory (`node-bot/data/`), which for a packaged app is bundled inside
-the install directory via `extraResources`. A normal NSIS uninstall deletes
-the entire install directory -- meaning uninstalling Mana used to silently
-delete all local data, every time, with no prompt and no way to keep it.
-
-## Migrating existing data
-
-The first time a packaged build starts after this change, if
-`%APPDATA%\Mana\node-bot-data\` doesn't exist yet but the old
-in-install-dir location does, its contents are copied (not moved) into the
-new location automatically -- see `desktop-client/data-dir-manager.js`. The
-old copy is left in place as a safety net; it just stops being read/written
-once the new location has data.
+**Tauri app (`mana-desktop/`):** its migrator can import and export
+`node-bot-data`, settings and avatars from an older install
+(`mana-desktop/src-tauri/src/migration/`).
 
 ## Uninstalling
 
-The uninstaller now has an extra page: "Also delete my Mana data" (a
-checkbox, unchecked by default). Leave it unchecked to keep your data for
-next time; check it to have `%APPDATA%\Mana\node-bot-data\` removed as part
-of the uninstall. See `desktop-client/build/installer.nsh`.
+Velopack installs the app into the same `%LOCALAPPDATA%\Mana\` folder
+(pack ID `Mana`). Before uninstalling, copy `node-bot-data\` and `mana.env`
+somewhere safe if you want to keep them. Don't rely on the uninstaller to
+leave them in place.
+
+## Electron client (removed)
+
+The old `desktop-client` kept data in `%APPDATA%\Mana\node-bot-data\` and
+had a "keep my data" uninstall checkbox (#121). It was removed in #479. If
+you used it, your data may still be in that folder.

@@ -67,7 +67,7 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
 
     await loadScriptOnce(this.webCoreUrl);
     const PIXI = await import("pixi.js");
-    const { Live2DModel } = await import("pixi-live2d-display");
+    const { Live2DModel } = await import("pixi-live2d-display-lipsyncpatch/cubism4");
     (Live2DModel as unknown as { registerTicker: (t: unknown) => void }).registerTicker(
       PIXI.Ticker
     );
@@ -78,7 +78,6 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
     const app = new PIXI.Application({
       width,
       height,
-      transparent: true,
       backgroundAlpha: 0,
       antialias: true,
       autoDensity: true,

@@ -50,6 +50,18 @@ test("Host check allows loopback, IP literals and configured hosts only", () => 
   assert.equal(guard.isAllowedHost(fakeReq({})), true);
 });
 
+test("Origin check allows the desktop app's own origins alongside MANA_ALLOWED_ORIGINS", () => {
+  const guard = createRequestGuard({
+    MANA_ALLOWED_ORIGINS: "app://obsidian.md",
+    MANA_DESKTOP_ORIGINS: "http://tauri.localhost,tauri://localhost",
+  });
+  const host = "127.0.0.1:5005";
+  for (const origin of ["http://tauri.localhost", "tauri://localhost", "app://obsidian.md"]) {
+    assert.equal(guard.isAllowedOrigin(fakeReq({ host, origin })), true, origin);
+  }
+  assert.equal(guard.isAllowedOrigin(fakeReq({ host, origin: "http://localhost:1420" })), false);
+});
+
 test("Origin check allows same-origin, file://, extensions and configured origins only", () => {
   const guard = createRequestGuard({ MANA_ALLOWED_ORIGINS: "app://obsidian.md" });
   const host = "127.0.0.1:5005";

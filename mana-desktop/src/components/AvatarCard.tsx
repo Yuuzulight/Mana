@@ -1,86 +1,49 @@
-import { useState } from "react";
-import { Check, Sparkles } from "lucide-react";
-import type { InstalledAvatarInfo } from "../types/mana";
+import { useEffect, useRef, useState } from "react";
+import { mountLive2D } from "../companion/live2dMount";
+import type { InstalledAvatarInfo, Live2DStatus } from "../types/mana";
 
-export interface AvatarCardProps {
+/** The live Live2D model, framed bust/waist/full; the preview PNG until (or unless) it loads. */
+export function AvatarCard({
+  status,
+  avatar,
+  framing,
+  fallbackClassName,
+}: {
+  status: Live2DStatus | null;
   avatar: InstalledAvatarInfo;
-  active?: boolean;
-  onSelect?: (slug: string) => void;
-}
+  framing: string;
+  fallbackClassName: string;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [live, setLive] = useState(false);
 
-const FORMAT_LABELS: Record<string, string> = {
-  mana2d: "Mana 2.5D",
-  live2d: "Live2D",
-  png: "PNGTuber",
-};
-
-/**
- * Zero-WebGL avatar gallery card (inspired by livliv.ai/discover):
- * renders a lazy static poster at rest and mounts an animated WebP overlay
- * only while hovered or keyboard-focused, keeping GPU/WebGL overhead at zero.
- */
-export function AvatarCard({ avatar, active = false, onSelect }: AvatarCardProps) {
-  const [hovering, setHovering] = useState(false);
-  const poster = avatar.posterUrl ?? avatar.previewImageUrl ?? null;
-  const animatedPreview = avatar.previewWebpUrl ?? null;
-  const formatLabel = FORMAT_LABELS[avatar.format ?? "live2d"] ?? "Live2D";
-
-  const activatePreview = () => {
-    if (animatedPreview) setHovering(true);
-  };
-  const deactivatePreview = () => setHovering(false);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!status || !host) return;
+    let cancelled = false;
+    let destroy: (() => void) | null = null;
+    mountLive2D(host, status, avatar.model3Url, host.clientWidth, host.clientHeight, framing)
+      .then((m) => {
+        if (cancelled) m?.destroy();
+        else if (m) {
+          destroy = m.destroy;
+          setLive(true);
+        }
+      })
+      .catch(() => setLive(false));
+    return () => {
+      cancelled = true;
+      destroy?.();
+      setLive(false);
+    };
+  }, [status, avatar.model3Url, framing]);
 
   return (
-    <button
-      type="button"
-      onClick={() => onSelect?.(avatar.slug)}
-      onMouseEnter={activatePreview}
-      onMouseLeave={deactivatePreview}
-      onFocus={activatePreview}
-      onBlur={deactivatePreview}
-      aria-pressed={active}
-      data-testid={`avatar-card-${avatar.slug}`}
-      className={`group relative flex flex-col text-left rounded-xl border transition-all overflow-hidden bg-[var(--mana-panel2)] ${
-        active
-          ? "border-[var(--mana-accent)] ring-2 ring-[var(--mana-accent)]/40"
-          : "border-[var(--mana-border)] hover:border-[var(--mana-accent)]/60"
-      }`}
-    >
-      <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#181722] flex items-center justify-center">
-        {poster ? (
-          <img
-            src={poster}
-            alt={avatar.slug}
-            loading="lazy"
-            decoding="async"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-          />
-        ) : (
-          <Sparkles className="w-7 h-7 text-[var(--mana-accent)]/70" />
-        )}
-        {hovering && animatedPreview && (
-          <img
-            src={animatedPreview}
-            alt=""
-            data-testid={`avatar-preview-${avatar.slug}`}
-            className="absolute inset-0 h-full w-full scale-[1.04] object-cover"
-          />
-        )}
-        <span className="absolute left-2 top-2 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
-          {formatLabel}
-        </span>
-        {active && (
-          <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--mana-accent)] text-white">
-            <Check className="w-3 h-3" />
-          </span>
-        )}
-      </div>
-      <div className="px-2.5 py-2">
-        <p className="truncate text-xs font-semibold text-[var(--mana-fg)]">{avatar.slug}</p>
-        <p className="text-[10px] text-[var(--mana-muted)]">
-          {avatar.hasPreset ? "Expression preset ready" : formatLabel}
-        </p>
-      </div>
-    </button>
+    <>
+      <div ref={hostRef} className="absolute inset-0" />
+      {!live && avatar.previewImageUrl && (
+        <img src={avatar.previewImageUrl} alt={avatar.slug} className={fallbackClassName} />
+      )}
+    </>
   );
 }

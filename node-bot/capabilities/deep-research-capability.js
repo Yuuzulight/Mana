@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const { createPauseGate } = require("../utils/pause-gate");
 const {
   ValidationError,
   optionalInteger,
@@ -41,7 +42,17 @@ function cancelResearchJob(job) {
   if (job.status === "running" && !job.cancelRequested) {
     job.cancelRequested = true;
     job.progress = { step: "cancelling", label: "Cancelling..." };
+    job.gate?.release(); // a paused job wakes up to stop
   }
+}
+
+// #491: hold a running job at its next stage so the user can step in, then
+// let it go on; a note given on resume is taken into account in the report.
+function pauseResearchJob(job) {
+  return Boolean(job.status === "running" && !job.cancelRequested && job.gate?.pause());
+}
+function resumeResearchJob(job, note) {
+  return Boolean(job.status === "running" && job.gate?.resume(note));
 }
 
 function registerDeepResearchRoutes(app, context = {}) {
@@ -172,6 +183,7 @@ function registerDeepResearchRoutes(app, context = {}) {
         question,
         status: "running",
         cancelRequested: false,
+        gate: createPauseGate(),
         progress: { step: "starting", label: "Starting research..." },
         result: null,
         error: null,
@@ -196,6 +208,7 @@ function registerDeepResearchRoutes(app, context = {}) {
         reflect,
         compress,
         isCancelled: () => job.cancelRequested,
+        pauseGate: job.gate,
         onProgress: (progress) => {
           job.progress = progress;
         },
@@ -245,6 +258,7 @@ function registerDeepResearchRoutes(app, context = {}) {
       id: job.id,
       status: job.status,
       cancelRequested: job.cancelRequested,
+      paused: Boolean(job.gate?.paused),
       progress: job.progress,
       result: job.result,
       error: job.error,
@@ -289,6 +303,8 @@ module.exports = {
   DEFAULT_JOB_TTL_MS,
   cancelResearchJob,
   createResearchJobStore,
+  pauseResearchJob,
+  resumeResearchJob,
   deepResearchCapability,
   registerDeepResearchRoutes,
 };

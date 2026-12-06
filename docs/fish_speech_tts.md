@@ -1,14 +1,38 @@
 Fish Speech TTS
 
-Fish Speech (S1-mini) is Mana's default TTS provider on an NVIDIA GPU with
-about 5 GB of free VRAM. Without a CUDA GPU, or with less free VRAM than
-that at startup, Mana defaults to Kokoro (CPU) instead; setting
-`TTS_PROVIDER` explicitly always overrides this. Kokoro and GPT-SoVITS
-are secondary choices, available by setting `TTS_PROVIDER` explicitly. Kokoro
-also runs as S1-mini's automatic fallback voice so Mana never goes silent if
-S1-mini is unreachable or errors.
+Mana's voice: hosted Fish Audio (s3-pro-free)
 
-Recommended checkpoint: S1-mini
+Mana speaks through Fish Audio's cloud API, using the `s3-pro-free` model and
+her registered voice. In `node-bot/.env`:
+
+- `TTS_PROVIDER=fish`. Set this explicitly: without it, Mana only picks Fish
+  when there's a GPU with about 5 GB of free VRAM, which the cloud doesn't need.
+- `FISH_TTS_URL=https://api.fish.audio`
+- `FISH_TTS_API_KEY`: your Fish Audio API key.
+- `FISH_TTS_REFERENCE_ID`: the voice model's ID on Fish Audio.
+- `FISH_TTS_MODEL`: optional, defaults to `s3-pro-free`.
+
+`s3-pro-free` replaced `s2.1-pro-free`. On the same five sentences it held
+pitch within 3.4 semitones against 9.6 for `s2.1-pro-free`, so her voice no
+longer drifts between sentences. Each sentence's emotion goes along as a
+delivery direction; see "Voice delivery" below.
+
+Things to know about the hosted model:
+- It needs internet. A request takes about 1-2 s per sentence.
+- It's free under fair use, with no uptime guarantee.
+- Fish says requests may be used to improve its models.
+
+No fallback by default: if Fish fails, the reply shows as text and the error
+surfaces, instead of switching to a different voice. To fall back to Kokoro
+(CPU), set `FISH_TTS_FALLBACK_PROVIDER=kokoro`.
+
+Without `TTS_PROVIDER`, Mana picks a provider herself:
+- local Fish (S1-mini, below) on an NVIDIA GPU with about 5 GB of free VRAM;
+- otherwise Kokoro.
+Kokoro, GPT-SoVITS, Qwen3-TTS and CosyVoice3 are also available by setting
+`TTS_PROVIDER` explicitly.
+
+Offline option: local S1-mini
 - Model: https://huggingface.co/fishaudio/s1-mini
 - 0.5B parameters (a distilled version of Fish Audio's larger S1 model) —
   small enough to run comfortably on an 8GB-VRAM GPU, unlike Fish Audio's
@@ -56,6 +80,26 @@ Important notes
   batch-style, not a live conversational voice, and keep Kokoro as the
   default fast provider for actual voice interaction -- but a short reply
   after warmup is now closer to a second than minutes.
+  - **Universal `fast_tts` opt-in (`FISH_TTS_FAST_BACKEND=fast_tts`)**: skips
+    `--compile` and wraps `decode_one_token_ar` via `tools/fast_tts/fish.py`
+    (`StaticStepGraph`, see [fast_tts.md](fast_tts.md)). `compile` remains
+    the default because it delivers first audio sooner and has a lower real-time factor after warm-up.
+
+  | Metric (RTX 5080, 2026-12-04) | `compile` (default) | `fast_tts` |
+  |---|---|---|
+  | Startup | 39.60 s | 10.24 s |
+  | Mean time to first audio | 0.922 s | 3.630 s |
+  | Total synthesis time | 2.766 s | 10.890 s |
+  | Generated audio | 17.00 s | 16.81 s |
+  | Real-time factor | 0.163 | 0.648 |
+  | VRAM resident / peak | 4398 / 5310 MiB | 4414 / 5323 MiB |
+
+  Both backends used whole-utterance decoding for the same three prompts and the Mitsuki reference. The `compile` run used a warm Inductor disk cache. See [the full RTX 5080 comparison](fast_tts.md#rtx-5080-results-2026-12-04-singapore-time).
+
+  The benchmark also includes a compiled decoder with shared waveform streaming. The tuned experiment reached first audio in 0.273 s and measured 0.179 RTF, compared with 1.026 s and 0.173 RTF for the paired compiled baseline. See [compiled Fish with shared streaming](fast_tts.md#compiled-fish-with-shared-streaming).
+
+  The Windows native launcher uses this streaming path for conversational replies when local compiled Fish is selected. It receives PCM as Fish produces each audio window and plays the sentence through one audio output. Older Fish servers fall back to the buffered WAV path. Set `FISH_TTS_STREAMING=0` in Mana's environment to use buffered synthesis for these replies.
+
 - **VRAM headroom is thin.** With the model loaded and idle, an 8GB card
   has only a few hundred MB free. This has been reliable for the verified
   Mitsuki reference clip below, but see the known issue further down.
@@ -217,11 +261,24 @@ teasing anime little sister" personality in wording — see the base and
 `CASUAL_SYSTEM_PROMPT` system prompts). Tags observed/documented on the
 model card include `(angry)`, `(sad)`, `(whispering)`, `(shouting)`,
 `(laughing)`, `(sobbing)` — use them sparingly, inline, e.g.
-`"(shy) U-um... welcome home."` This is a manual text convention (there is
-no automatic mapping from Mana's detected reply sentiment to a tag today);
-treat it as an optional layer for future work if fine-grained emotional
-delivery becomes worth the added prompt/text engineering, not something
-Mana's replies do automatically yet.
+`"(shy) U-um... welcome home."` With local S1-mini this is a manual text
+convention: Mana doesn't add these tags herself.
+
+Hosted Fish Audio (`FISH_TTS_URL=https://api.fish.audio`, with
+`FISH_TTS_API_KEY`, `FISH_TTS_REFERENCE_ID`, and `FISH_TTS_MODEL`, which
+defaults to `s3-pro-free`) does this automatically (#1601). Each spoken
+sentence's emotion tag (#623) goes in front as an S3 Pro bracket
+direction, such as `"[sad] Oh no, your cat is sick?"`, so the same voice
+changes emotion per sentence:
+
+- happy, excited, surprised, sad, disappointed, angry, disgusted and
+  embarrassed keep their names;
+- thinking becomes `[thoughtful]`, questioning becomes `[curious]`, and
+  wink becomes `[playful]`;
+- neutral sends no direction.
+
+S3 Pro reads the direction as delivery, not words. The old parenthesis
+style is S1-only and isn't converted on S3, so it isn't used there.
 
 Expected Fish Speech server
 - Mana calls `POST /v1/tts` on `FISH_TTS_URL`.

@@ -20,6 +20,7 @@ Never open raw port `5005` directly to the public internet.
 1. Configure a Cloudflare Tunnel (or authenticated HTTPS reverse proxy) pointing to `http://127.0.0.1:5005` on the desktop.
 2. Set `CLOUDFLARE_TUNNEL_URL=https://mana.example.com` (or `MANA_TUNNEL_URL` / `MANA_ALLOWED_HOSTS`) in the desktop's `node-bot/.env` so `request-guard.js` allows the tunnel hostname while continuing to block arbitrary Host headers and public IP access.
 3. On the **satellite**, enter the `https://` tunnel URL. `SatelliteUrlPolicy` rejects plaintext `http://` for public non-LAN/non-Tailscale hosts.
+4. Note: if Cloudflare Access (and Mana's `#470` Access check) protects the tunnel hostname, the native satellite launcher cannot sign in through it, so use Tailscale for satellites away from home.
 
 ## Pairing & Device-Token Scoping
 

@@ -15,6 +15,7 @@ import type {
 import {
   checkForUpdates,
   exportPortableBackup,
+  installUpdate,
   openUserFolder,
   restartBackend,
   restorePortableBackup,
@@ -54,6 +55,9 @@ interface SettingsViewProps {
   migrationStatus: MigrationStatus | null;
   onUpdateSettings: (next: ManaSettings) => Promise<void>;
   onOpenWizard: () => void;
+  // Bumped by the tray's "Check for Updates" and the startup check: opens
+  // General and runs a check.
+  checkUpdatesNonce?: number;
 }
 
 export function SettingsView({
@@ -64,6 +68,7 @@ export function SettingsView({
   migrationStatus,
   onUpdateSettings,
   onOpenWizard,
+  checkUpdatesNonce = 0,
 }: SettingsViewProps) {
   const [activeGroup, setActiveGroup] = useState<GroupId>(
     (GROUPS.some((g) => g.id === settings.settingsGroup) ? settings.settingsGroup : "general") as GroupId
@@ -72,6 +77,32 @@ export function SettingsView({
   const [undoStack, setUndoStack] = useState<ManaSettings[]>([]);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [updateReport, setUpdateReport] = useState<UpdateCheckReport | null>(null);
+  const [updateBusy, setUpdateBusy] = useState<string | null>(null);
+
+  const runUpdateCheck = async () => {
+    setUpdateBusy("Checking...");
+    try {
+      setUpdateReport(await checkForUpdates());
+    } finally {
+      setUpdateBusy(null);
+    }
+  };
+
+  const runUpdateInstall = async () => {
+    setUpdateBusy("Downloading...");
+    try {
+      await installUpdate((f) => setUpdateBusy(`Downloading ${Math.round(f * 100)}%`));
+    } catch (e) {
+      setUpdateReport((r) => r && { ...r, updateAvailable: false, error: String(e) });
+      setUpdateBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    if (checkUpdatesNonce === 0) return;
+    setActiveGroup("general");
+    void runUpdateCheck();
+  }, [checkUpdatesNonce]);
   const [embedderStatus, setEmbedderStatus] = useState<EmbedderStatus | null>(null);
   const [embedderBusy, setEmbedderBusy] = useState(false);
   const [embedderError, setEmbedderError] = useState<string | null>(null);
@@ -245,21 +276,34 @@ export function SettingsView({
               </Row>
               <Row label="Application Updates" desc="Check signed Tauri updater feed">
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const rep = await checkForUpdates();
-                      setUpdateReport(rep);
-                    }}
-                    className="px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
-                  >
-                    Check for Updates
-                  </button>
-                  {updateReport && (
-                    <span className="text-[11px] text-[var(--mana-muted)]">
-                      {updateReport.updateAvailable
-                        ? `Update ${updateReport.version} available`
-                        : updateReport.error || "Up to date"}
+                  {updateReport?.updateAvailable ? (
+                    <button
+                      type="button"
+                      disabled={updateBusy !== null}
+                      onClick={() => void runUpdateInstall()}
+                      className="px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white disabled:opacity-60"
+                    >
+                      Install {updateReport.version} and restart
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={updateBusy !== null}
+                      onClick={() => void runUpdateCheck()}
+                      className="px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white disabled:opacity-60"
+                    >
+                      Check for Updates
+                    </button>
+                  )}
+                  {(updateBusy || updateReport) && (
+                    <span
+                      className="text-[11px] text-[var(--mana-muted)]"
+                      title={updateReport?.updateAvailable ? updateReport.notes ?? undefined : undefined}
+                    >
+                      {updateBusy ??
+                        (updateReport!.updateAvailable
+                          ? `Version ${updateReport!.version} is ready`
+                          : updateReport!.error || "Up to date")}
                     </span>
                   )}
                 </div>

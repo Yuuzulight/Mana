@@ -25,9 +25,11 @@ import {
   Paperclip,
   PanelRightClose,
   Maximize2,
+  Clapperboard,
 } from "lucide-react";
 import { ManaBackendClient } from "./api/backendClient";
 import {
+  checkForUpdates,
   emitCompanionState,
   getAudioDevices,
   getBackendConnection,
@@ -48,10 +50,12 @@ import { StreamingTtsQueue } from "./voice/voicePipeline";
 import { StartupOverlay } from "./components/StartupOverlay";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { BrowserToolPanel } from "./components/BrowserToolPanel";
+import { VideosPanel } from "./components/VideosPanel";
 import { MemoryAndResearchPanel } from "./components/MemoryAndResearchPanel";
 import { TasksAndProposalsPanel } from "./components/TasksAndProposalsPanel";
 import { DoctorPanel } from "./components/DoctorPanel";
 import { SettingsView } from "./components/SettingsView";
+import { AvatarCard } from "./components/AvatarCard";
 import { TaskProgressCard, normalizeChecklistSteps } from "./components/TaskProgressCard";
 import { PinnedTaskCard } from "./components/LiveTaskCard";
 import { DesktopControlBar } from "./components/DesktopControlBar";
@@ -76,7 +80,7 @@ import type {
   TaskChecklistStep,
 } from "./types/mana";
 
-type RailTab = "artifacts" | "browser" | "memory" | "research" | "tasks" | "doctor" | "settings";
+type RailTab = "artifacts" | "browser" | "videos" | "memory" | "research" | "tasks" | "doctor" | "settings";
 
 export default function App() {
   const clientRef = useRef(new ManaBackendClient());
@@ -117,6 +121,8 @@ export default function App() {
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
+  // Bumped to open Settings > General and run an update check there.
+  const [updateCheckNonce, setUpdateCheckNonce] = useState(0);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -145,6 +151,17 @@ export default function App() {
           }
           if (!s.value.firstRunWizardDismissed) {
             setShowWizard(true);
+          }
+          // Startup check: only surfaces Settings when there is something to install.
+          if (s.value.autoCheckUpdates) {
+            void checkForUpdates()
+              .then((r) => {
+                if (active && r.updateAvailable) {
+                  setRailTab("settings");
+                  setUpdateCheckNonce((n) => n + 1);
+                }
+              })
+              .catch(() => {});
           }
         } else {
           applyThemePreset("mana");
@@ -183,6 +200,10 @@ export default function App() {
       if (act === "setup_wizard") setShowWizard(true);
       else if (act === "open_doctor") setRailTab("doctor");
       else if (act === "open_settings") setRailTab("settings");
+      else if (act === "check_updates") {
+        setRailTab("settings");
+        setUpdateCheckNonce((n) => n + 1);
+      }
     });
     const u3 = listen<{ text?: string }>("quick-entry-submit", (ev) => {
       if (ev.payload?.text) void handleSend(ev.payload.text);
@@ -549,11 +570,12 @@ export default function App() {
         <div className="p-2.5 border-b border-[var(--mana-border)]">
           <div className="rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel2)]/50 overflow-hidden">
             <div className="h-44 relative flex items-end justify-center overflow-hidden bg-gradient-to-b from-[var(--mana-accent)]/15 to-[var(--mana-panel2)]">
-              {activeAvatarPreviewUrl ? (
-                <img
-                  src={activeAvatarPreviewUrl}
-                  alt={activeAvatar?.slug || "Mana avatar"}
-                  className={sidebarAvatarImgClass}
+              {activeAvatar ? (
+                <AvatarCard
+                  status={live2dStatus}
+                  avatar={activeAvatar}
+                  framing={framing}
+                  fallbackClassName={sidebarAvatarImgClass}
                 />
               ) : (
                 <div className="w-16 h-16 mb-12 rounded-full bg-[var(--mana-accent)]/20 border border-[var(--mana-accent)] flex items-center justify-center">
@@ -670,7 +692,7 @@ export default function App() {
       </aside>
 
       {/* Center Chat Workspace */}
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className={`flex-1 flex-col min-w-0 ${railTab === "settings" ? "hidden" : "flex"}`}>
         <header className="h-12 px-4 border-b border-[var(--mana-border)] bg-[var(--mana-panel)] flex items-center justify-between gap-3">
           <div className="font-semibold text-sm truncate">
             {activeSessionId ? `Chat · ${activeSessionId}` : `Mana Local Companion`}
@@ -967,7 +989,7 @@ export default function App() {
       {railTab && (
         <section
           className={`${
-            railTab === "settings" ? "w-[680px]" : "w-96"
+            railTab === "settings" ? "flex-1 min-w-0" : "w-96"
           } shrink-0 border-l border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col transition-all`}
         >
           <div className="h-9 px-3 border-b border-[var(--mana-border)] flex items-center justify-between">
@@ -990,6 +1012,7 @@ export default function App() {
               />
             )}
             {railTab === "browser" && <BrowserToolPanel client={clientRef.current} />}
+            {railTab === "videos" && <VideosPanel client={clientRef.current} />}
             {railTab === "memory" && <MemoryAndResearchPanel client={clientRef.current} mode="memory" />}
             {railTab === "research" && <MemoryAndResearchPanel client={clientRef.current} mode="research" />}
             {railTab === "tasks" && <TasksAndProposalsPanel client={clientRef.current} />}
@@ -1002,6 +1025,7 @@ export default function App() {
                 audioDevices={audioDevices}
                 migrationStatus={migrationStatus}
                 onUpdateSettings={handleUpdateSettings}
+                checkUpdatesNonce={updateCheckNonce}
                 onOpenWizard={() => setShowWizard(true)}
               />
             )}
@@ -1016,11 +1040,12 @@ export default function App() {
       >
         {(
           [
+            { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
             { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
             { id: "browser", label: "Browser (Arcana)", icon: Globe },
+            { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
             { id: "memory", label: "Memory & Dream Mode", icon: Brain },
             { id: "research", label: "Deep Research", icon: Telescope },
-            { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
             { id: "doctor", label: "Doctor & Diagnostics", icon: Stethoscope },
             { id: "settings", label: "Settings", icon: SettingsIcon },
           ] as const

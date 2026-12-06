@@ -78,3 +78,19 @@ test("an eval that can't run is retried a few times, then I'm told", async () =>
   assert.equal(s.life.get(42).state, "merged");
   assert.match(s.notes[0], /couldn't run my behaviour evals after deploying #900 \(3 tries\)/);
 });
+
+test("#1381: the baseline is the newest complete run without a regression, even one under its minimums", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-baseline-"));
+  const put = (name, report, ageMs) => {
+    fs.mkdirSync(path.join(dir, name));
+    const file = path.join(dir, name, "report.json");
+    fs.writeFileSync(file, JSON.stringify(report));
+    const t = new Date(Date.now() - ageMs);
+    fs.utimesSync(file, t, t);
+  };
+  put("first", { gate: { passed: false }, scenarios: [{ id: "a", baseline: null }] }, 3000); // under its minimums
+  assert.match(latestBaseline(dir), /first[\\/]report\.json$/);
+  put("worse", { gate: { passed: false }, scenarios: [{ id: "a", baseline: { regressed: true } }] }, 2000);
+  put("cut-short", { aborted: true, gate: { passed: true }, scenarios: [] }, 1000);
+  assert.match(latestBaseline(dir), /first[\\/]report\.json$/); // neither replaces it
+});

@@ -22,9 +22,12 @@ Development helper notes
   cd node-bot
   npm start
 
-- Desktop (electron):
-  cd desktop-client
-  npm start
+- Desktop (native launcher, Windows):
+  dotnet run --project windows-native-launcher
+
+- Desktop (Tauri v2):
+  cd mana-desktop
+  npx tauri dev
 
 5) Enabling advanced llama options (only if your llama binary supports them)
 - Example (PowerShell):

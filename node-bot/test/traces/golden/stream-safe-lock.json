@@ -1,0 +1,123 @@
+{
+  "scenario": "stream-safe-lock",
+  "description": "Mid-session stream-safe lock: OBS starts mid-conversation, earlier turns leave the prompt",
+  "steps": [
+    {
+      "step": "before the stream: the whole conversation is in memory",
+      "at": "2026-12-01T20:06:00.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      },
+      "prompt": {
+        "sessionMemory": [
+          "Conversation memory:\n- User: I had a rough therapy session today, can we just chat? Assistant: Of course. I'm here -- what would help right now? - User: Maybe help me plan the stream later tonight. Assistant: Sure! What game are you thinking of streaming?",
+          "Recent turns:\nUser: I had a rough therapy session today, can we just chat?\nAssistant: Of course. I'm here -- what would help right now?\nUser: Maybe help me plan the stream later tonight.\nAssistant: Sure! What game are you thinking of streaming?"
+        ],
+        "relatedFacts": [],
+        "memoryToolKeys": []
+      }
+    },
+    {
+      "step": "OBS starts: stream-safe engages",
+      "at": "2026-12-01T20:07:00.000Z",
+      "gate": {
+        "scope": "public",
+        "mode": "auto",
+        "reasons": [
+          "obs64.exe is running"
+        ],
+        "engagedAt": "2026-12-01T20:07:00.000Z"
+      }
+    },
+    {
+      "step": "right after the lock: earlier turns and summary are out",
+      "at": "2026-12-01T20:08:00.000Z",
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [],
+        "memoryToolKeys": []
+      }
+    },
+    {
+      "step": "on stream: only what was said since the lock; a fact said on stream is public",
+      "at": "2026-12-01T20:09:00.000Z",
+      "factVisibility": "public",
+      "prompt": {
+        "sessionMemory": [
+          "Recent turns:\nUser: Okay chat, we're live! Today we're playing Celeste.\nAssistant: Hi everyone! Let's climb that mountain."
+        ],
+        "relatedFacts": [
+          "Remembered:\n- stream schedule: Streams Celeste on Friday evenings."
+        ],
+        "memoryToolKeys": [
+          "stream schedule"
+        ]
+      }
+    },
+    {
+      "step": "switched off by hand while OBS runs: full memory again",
+      "at": "2026-12-01T20:10:00.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "private",
+        "reasons": [
+          "switched off by you"
+        ],
+        "engagedAt": null
+      },
+      "prompt": {
+        "sessionMemory": [
+          "Conversation memory:\n- User: I had a rough therapy session today, can we just chat? Assistant: Of course. I'm here -- what would help right now? - User: Maybe help me plan the stream later tonight. Assistant: Sure! What game are you thinking of streaming? - User: Okay chat, we're live! Today we're playing Celeste. Assistant: Hi everyone! Let's climb that mountain.",
+          "Recent turns:\nUser: I had a rough therapy session today, can we just chat?\nAssistant: Of course. I'm here -- what would help right now?\nUser: Maybe help me plan the stream later tonight.\nAssistant: Sure! What game are you thinking of streaming?\nUser: Okay chat, we're live! Today we're playing Celeste.\nAssistant: Hi everyone! Let's climb that mountain."
+        ],
+        "relatedFacts": [],
+        "memoryToolKeys": [
+          "stream schedule"
+        ]
+      }
+    },
+    {
+      "step": "a new capture app starts: the override drops, stream-safe re-engages",
+      "at": "2026-12-01T20:11:00.000Z",
+      "gate": {
+        "scope": "public",
+        "mode": "auto",
+        "reasons": [
+          "obs64.exe is running",
+          "streamlabs desktop.exe is running"
+        ],
+        "engagedAt": "2026-12-01T20:10:00.000Z"
+      },
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [],
+        "memoryToolKeys": [
+          "stream schedule"
+        ]
+      }
+    },
+    {
+      "step": "capture apps closed: private, everything back",
+      "at": "2026-12-01T20:12:00.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      },
+      "prompt": {
+        "sessionMemory": [
+          "Conversation memory:\n- User: I had a rough therapy session today, can we just chat? Assistant: Of course. I'm here -- what would help right now? - User: Maybe help me plan the stream later tonight. Assistant: Sure! What game are you thinking of streaming? - User: Okay chat, we're live! Today we're playing Celeste. Assistant: Hi everyone! Let's climb that mountain.",
+          "Recent turns:\nUser: I had a rough therapy session today, can we just chat?\nAssistant: Of course. I'm here -- what would help right now?\nUser: Maybe help me plan the stream later tonight.\nAssistant: Sure! What game are you thinking of streaming?\nUser: Okay chat, we're live! Today we're playing Celeste.\nAssistant: Hi everyone! Let's climb that mountain."
+        ],
+        "relatedFacts": [],
+        "memoryToolKeys": [
+          "stream schedule"
+        ]
+      }
+    }
+  ]
+}

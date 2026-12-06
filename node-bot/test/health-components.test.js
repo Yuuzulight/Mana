@@ -59,6 +59,7 @@ test("health includes component readiness while preserving top-level fields", as
       "telegramBridge",
       "toolCallLog",
       "tts",
+      "videoGeneration",
       "videoWatch",
       "vtubeStudio",
       "webAccess",

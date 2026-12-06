@@ -22,7 +22,7 @@ never fights Mana over the same files.
   to every other entity it co-occurred with in the same conversation, plus a Connections note
   (default folder `Mana/`). The Key Facts note is skipped.
 
-See [docs/API_KEYS.md](../docs/API_KEYS.md) for the server side.
+See [docs/API_KEYS.md](../../docs/API_KEYS.md) for the server side.
 
 ## Install (manual, not yet on the community store)
 

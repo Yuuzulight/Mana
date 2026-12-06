@@ -1,0 +1,69 @@
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { MemoryAndResearchPanel } from "../components/MemoryAndResearchPanel";
+import type { ManaBackendClient } from "../api/backendClient";
+import type { MemoryScopeStatus } from "../types/mana";
+
+// #1596: the memory panel's stream-safe indicator and per-fact visibility.
+const PRIVATE: MemoryScopeStatus = {
+  scope: "private",
+  mode: "auto",
+  reasons: [],
+  engagedAt: null,
+  detectedApps: [],
+  signals: [],
+  autoDetect: true,
+};
+const STREAM_SAFE: MemoryScopeStatus = {
+  ...PRIVATE,
+  scope: "public",
+  reasons: ["obs64.exe is running"],
+  engagedAt: "2026-12-01T20:00:00.000Z",
+  detectedApps: ["obs64.exe"],
+};
+
+const FACTS = [
+  { key: "therapist", text: "Sees Dr. Mori on Tuesdays", visibility: "private" },
+  { key: "favorite game", text: "Plays Celeste", visibility: "public" },
+];
+
+function makeClient(scope: MemoryScopeStatus) {
+  return {
+    getMemoryFacts: vi.fn().mockResolvedValue({ facts: FACTS }),
+    getMemoryGraph: vi.fn().mockResolvedValue({ nodes: [], edges: [] }),
+    getMemoryScope: vi.fn().mockResolvedValue(scope),
+    setMemoryScopeMode: vi.fn().mockResolvedValue({ ...PRIVATE, scope: "public", mode: "public", reasons: ["switched on by you"] }),
+    setMemoryFactVisibility: vi.fn().mockResolvedValue({ ok: true }),
+  } as unknown as ManaBackendClient;
+}
+
+describe("memory scope in the memory panel", () => {
+  it("shows every fact in private scope and lets a fact be made public", async () => {
+    const client = makeClient(PRIVATE);
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    expect(await screen.findByText("Private: all memory")).toBeTruthy();
+    expect(await screen.findByText("Sees Dr. Mori on Tuesdays")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Make fact public"));
+    await waitFor(() => expect(client.setMemoryFactVisibility).toHaveBeenCalledWith("therapist", "public"));
+  });
+
+  it("masks private facts while stream-safe is on and says why", async () => {
+    render(<MemoryAndResearchPanel client={makeClient(STREAM_SAFE)} mode="memory" />);
+    expect(await screen.findByText("Stream-safe: public memory only")).toBeTruthy();
+    expect(screen.getByText("obs64.exe is running")).toBeTruthy();
+    expect(await screen.findByText("Plays Celeste")).toBeTruthy();
+    expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+    expect(screen.queryByText("therapist")).toBeNull();
+    expect(screen.getByText(/Private fact, hidden while stream-safe is on/)).toBeTruthy();
+  });
+
+  it("switches the mode from the indicator", async () => {
+    const client = makeClient(PRIVATE);
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    await screen.findByText("Private: all memory");
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    await waitFor(() => expect(client.setMemoryScopeMode).toHaveBeenCalledWith("public"));
+    expect(await screen.findByText("Stream-safe: public memory only")).toBeTruthy();
+  });
+});

@@ -11,10 +11,16 @@ import type {
   McpServerAuthStatus,
   McpServerStatus,
   McpServerTransport,
+  MemoryScopeMode,
+  MemoryScopeStatus,
+  MemoryVisibility,
   PluginInstallResult,
   PluginStoreResponse,
   ReplyStreamEvent,
   TaskChecklistStep,
+  VideoAspect,
+  VideoJob,
+  VideoMeta,
 } from "../types/mana";
 
 export class ManaBackendClient {
@@ -55,6 +61,35 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  // #315: MiniMax H3 video clips (plugins/video-generation).
+  async generateVideo(req: { prompt: string; seconds?: number; aspect?: VideoAspect; firstFrameBase64?: string }): Promise<VideoJob> {
+    const body = await this.requestJson<{ job: VideoJob }>("/video/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    });
+    return body.job;
+  }
+
+  async listVideoJobs(): Promise<VideoJob[]> {
+    return (await this.requestJson<{ jobs: VideoJob[] }>("/video/jobs")).jobs;
+  }
+
+  async cancelVideoJob(id: string): Promise<void> {
+    await this.requestJson(`/video/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+
+  async listVideos(): Promise<VideoMeta[]> {
+    return (await this.requestJson<{ videos: VideoMeta[] }>("/videos")).videos;
+  }
+
+  // Fetched with the admin header (a bare <video src> can't send it); the caller makes an object URL.
+  async getVideoBlob(id: string): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}/videos/${encodeURIComponent(id)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    return res.blob();
   }
 
   async getHealth(): Promise<{ ok: boolean; ttsProvider?: string; model?: string }> {
@@ -249,6 +284,26 @@ export class ManaBackendClient {
     });
   }
 
+  async setMemoryFactVisibility(key: string, visibility: MemoryVisibility): Promise<void> {
+    await this.requestJson(`/admin/memory/facts/${encodeURIComponent(key)}/visibility`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility }),
+    });
+  }
+
+  async getMemoryScope(): Promise<MemoryScopeStatus> {
+    return this.requestJson("/api/memory/scope");
+  }
+
+  async setMemoryScopeMode(mode: MemoryScopeMode): Promise<MemoryScopeStatus> {
+    return this.requestJson("/api/memory/scope", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode }),
+    });
+  }
+
   async getMemoryGraph(): Promise<{ nodes: unknown[]; edges: unknown[] }> {
     return this.requestJson("/admin/memory/graph");
   }
@@ -315,6 +370,19 @@ export class ManaBackendClient {
 
   async cancelBackgroundTask(id: string): Promise<void> {
     await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+  }
+
+  // #491: hold a run at its next step so I can take over, then hand it back.
+  async pauseBackgroundTask(id: string): Promise<void> {
+    await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/pause`, { method: "POST" });
+  }
+
+  async resumeBackgroundTask(id: string, note?: string): Promise<void> {
+    await this.requestJson(`/background-tasks/${encodeURIComponent(id)}/resume`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note }),
+    });
   }
 
   async getEditorProposals(): Promise<{ proposals: Record<string, unknown>[] }> {

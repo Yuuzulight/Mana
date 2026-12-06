@@ -14,7 +14,7 @@ flowchart LR
     Folio["Folio Opaque Sandbox (iframe sandbox='allow-scripts', CSP connect-src 'none')"]
     NodeBot["node-bot/ (Loopback 127.0.0.1:5005, x-admin-token)"]
     Llama["llama.cpp (CUDA / Metal / ROCm / Vulkan / CPU)"]
-    Voice["whisper.cpp + Qwen3-TTS 0.6B / Kokoro"]
+    Voice["whisper.cpp + Fish Audio s3-pro-free (hosted) / local TTS"]
     Arcana["Arcana Browser Automation (Edge / Chrome / Chromium)"]
 
     UI -->|"Validated IPC"| Rust

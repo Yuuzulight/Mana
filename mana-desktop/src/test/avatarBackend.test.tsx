@@ -20,7 +20,7 @@ import {
   type NormalizedCheek,
 } from "../avatar";
 import { AvatarStateArbiter } from "../companion/avatarState";
-import { AvatarCard } from "../components/AvatarCard";
+import { AvatarGalleryCard } from "../components/AvatarGalleryCard";
 
 describe("Mana softParts physics & anti-fold guards", () => {
   it("evaluates elliptical cheek field with cuts and bilinear base64 mask", () => {
@@ -161,11 +161,11 @@ describe("TouchReactionController & AvatarStateArbiter", () => {
   });
 });
 
-describe("AvatarCard zero-WebGL hover preview", () => {
+describe("AvatarGalleryCard zero-WebGL hover preview", () => {
   it("mounts animated WebP only while hovered or focused and unmounts on leave", () => {
     const onSelect = vi.fn();
     render(
-      <AvatarCard
+      <AvatarGalleryCard
         avatar={{
           slug: "nana",
           format: "mana2d",
