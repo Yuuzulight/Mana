@@ -108,9 +108,12 @@ export interface ManaSettings {
 
 export interface InstalledAvatarInfo {
   slug: string;
+  format?: "mana2d" | "live2d" | "png";
   model3RelativePath: string;
   model3Url: string;
   previewImageUrl?: string | null;
+  posterUrl?: string | null;
+  previewWebpUrl?: string | null;
   hasPreset: boolean;
 }
 

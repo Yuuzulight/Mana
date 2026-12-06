@@ -21,6 +21,7 @@ import type {
   ManaSettings,
   MigrationStatus,
 } from "../types/mana";
+import { AvatarGalleryCard } from "../components/AvatarGalleryCard";
 
 interface FirstRunWizardProps {
   client: ManaBackendClient;
@@ -231,6 +232,20 @@ export function FirstRunWizard({
                 DeepSeek-chan (大肥鱼) — Art: 神宫凉子, Live2D Rig: 霓虹猫_NeonNeko. Download from the creator&apos;s page and import the ZIP; UTF-8 expression presets (IDLE, 爱心眼, 流泪, 黑脸, 屑屑眼, EyeSmile) are wired automatically.
               </p>
             </div>
+            {live2d && live2d.avatars.length > 0 && (
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                {live2d.avatars.map((av) => (
+                  <AvatarGalleryCard
+                    key={av.slug}
+                    avatar={av}
+                    active={activeAvatar?.slug === av.slug}
+                    onSelect={(slug) =>
+                      void onUpdateSettings({ ...settings, activeAvatarSlug: slug })
+                    }
+                  />
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
