@@ -4,13 +4,19 @@
 // Save it, which applies the same changes as my own words. Like every memory
 // write, it's my OK that saves it.
 const { FACT_CATEGORIES } = require("./acp-memory-store");
+const { gateIsPublic } = require("./memory-gate");
 
 const ACTIONS = ["add", "change", "archive", "forget"];
 const MAX_CHANGES = 5;
 const MAX_REQUEST_CHARS = 500;
 const MAX_TEXT_CHARS = 500;
 
-const liveFacts = (store) => store.listFacts().filter((f) => f.status === "active" || f.status === "pending");
+// #1596: gate (optional, memory-gate.js): while stream-safe is on she only
+// reads, and so only suggests changes to, the public facts.
+const liveFacts = (store, gate = null) => {
+  const facts = store.listFacts().filter((f) => f.status === "active" || f.status === "pending");
+  return gate ? gate.filterFacts(facts) : facts;
+};
 
 function buildPrompt(facts, request, rawExcerpts = []) {
   const known = facts.length
@@ -77,12 +83,13 @@ function cleanChanges(changes, facts) {
 
 // runModel(prompt, maxTokens) -> reply text, or null when no model is
 // loaded. Returns {reply, changes}, or {error, status}.
-async function askMemory({ store, searchIndex = null, runModel, request }) {
+async function askMemory({ store, searchIndex = null, runModel, request, gate = null }) {
   const said = String(request || "").trim().slice(0, MAX_REQUEST_CHARS);
   if (!said) return { status: 400, error: "Tell her what to remember or change first" };
-  const facts = liveFacts(store);
+  const facts = liveFacts(store, gate);
   let rawExcerpts = [];
-  if (searchIndex) {
+  // Past conversations carry no visibility, so stream-safe leaves them out.
+  if (searchIndex && !gateIsPublic(gate)) {
     try {
       const words = said.toLowerCase().match(/[a-z0-9_]{3,}/g) || [];
       if (words.length) {
@@ -107,8 +114,8 @@ async function askMemory({ store, searchIndex = null, runModel, request }) {
 
 // Save it: the same changes, checked again against what she knows now, as
 // the user's own words.
-function applyMemoryChanges({ store, changes }) {
-  const clean = cleanChanges(changes, liveFacts(store));
+function applyMemoryChanges({ store, changes, gate = null }) {
+  const clean = cleanChanges(changes, liveFacts(store, gate));
   const origin = { kind: "user_stated" };
   for (const change of clean) {
     if (change.action === "archive" || change.action === "forget") {

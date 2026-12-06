@@ -1,0 +1,87 @@
+{
+  "scenario": "barge-in",
+  "description": "Voice barge-in: interruptions classified, recorded as turns, and kept across the stream-safe lock",
+  "steps": [
+    {
+      "step": "interruptions classified",
+      "at": "2026-12-01T20:00:00.000Z",
+      "classified": [
+        {
+          "text": "no wait, the other file",
+          "category": "amend",
+          "reason": "matched_amend_keyword (the other)"
+        },
+        {
+          "text": "uh huh",
+          "category": "backchannel",
+          "reason": "matched_backchannel_keyword (uh huh)"
+        },
+        {
+          "text": "mm-hmm",
+          "category": "unclassified",
+          "reason": "default_fallback_short"
+        },
+        {
+          "text": "stop, that's wrong",
+          "category": "correction",
+          "reason": "matched_correction_keyword (stop)"
+        },
+        {
+          "text": "what time is it?",
+          "category": "new_question",
+          "reason": "question_shape"
+        },
+        {
+          "text": "",
+          "category": "unclassified",
+          "reason": "empty_or_invalid_input"
+        }
+      ]
+    },
+    {
+      "step": "an amend barge-in is the next turn in session memory",
+      "at": "2026-12-01T20:01:02.000Z",
+      "prompt": {
+        "sessionMemory": [
+          "Conversation memory:\n- User: Read me the build log from the first file. Assistant: The first file's build log says the compile step took 41 seconds, then the tests - User: no wait, the other file Assistant: Got it -- the second file's log says the build passed in 12 seconds.",
+          "Recent turns:\nUser: Read me the build log from the first file.\nAssistant: The first file's build log says the compile step took 41 seconds, then the tests\nUser: no wait, the other file\nAssistant: Got it -- the second file's log says the build passed in 12 seconds."
+        ],
+        "relatedFacts": [],
+        "memoryToolKeys": []
+      }
+    },
+    {
+      "step": "a barge-in after the stream-safe lock is kept, earlier turns are not",
+      "at": "2026-12-01T20:03:02.000Z",
+      "gate": {
+        "scope": "public",
+        "mode": "auto",
+        "reasons": [
+          "screen share is active"
+        ],
+        "engagedAt": "2026-12-01T20:01:02.000Z"
+      },
+      "classified": {
+        "category": "correction",
+        "reason": "matched_correction_keyword (stop)"
+      },
+      "prompt": {
+        "sessionMemory": [
+          "Recent turns:\nUser: stop, that's wrong\nAssistant: Sorry -- stopping there."
+        ],
+        "relatedFacts": [],
+        "memoryToolKeys": []
+      }
+    },
+    {
+      "step": "screen share ended: private again",
+      "at": "2026-12-01T20:03:02.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      }
+    }
+  ]
+}

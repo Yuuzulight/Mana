@@ -1,0 +1,95 @@
+{
+  "scenario": "private-recall",
+  "description": "Private recall: private facts recalled when private, withheld when stream-safe; public facts always",
+  "steps": [
+    {
+      "step": "remembered three facts",
+      "at": "2026-12-01T20:00:00.000Z",
+      "visibility": {
+        "sister": "private",
+        "home city": "private",
+        "favourite game": "public"
+      },
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      }
+    },
+    {
+      "step": "private scope: asks about her sister",
+      "at": "2026-12-01T20:01:00.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      },
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [
+          "Remembered:\n- home city: Lives in Osaka.\n- sister: Her sister Aiko is recovering from surgery."
+        ],
+        "memoryToolKeys": [
+          "sister",
+          "home city",
+          "favourite game"
+        ]
+      }
+    },
+    {
+      "step": "stream-safe switched on: same question",
+      "at": "2026-12-01T20:02:00.000Z",
+      "gate": {
+        "scope": "public",
+        "mode": "public",
+        "reasons": [
+          "switched on by you"
+        ],
+        "engagedAt": "2026-12-01T20:01:00.000Z"
+      },
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [],
+        "memoryToolKeys": [
+          "favourite game"
+        ]
+      }
+    },
+    {
+      "step": "stream-safe: asks about the public fact",
+      "at": "2026-12-01T20:02:00.000Z",
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [
+          "Remembered:\n- favourite game: Favourite game is Celeste."
+        ],
+        "memoryToolKeys": [
+          "favourite game"
+        ]
+      }
+    },
+    {
+      "step": "back to auto with nothing capturing: private again",
+      "at": "2026-12-01T20:03:00.000Z",
+      "gate": {
+        "scope": "private",
+        "mode": "auto",
+        "reasons": [],
+        "engagedAt": null
+      },
+      "prompt": {
+        "sessionMemory": [],
+        "relatedFacts": [
+          "Remembered:\n- home city: Lives in Osaka.\n- sister: Her sister Aiko is recovering from surgery."
+        ],
+        "memoryToolKeys": [
+          "sister",
+          "home city",
+          "favourite game"
+        ]
+      }
+    }
+  ]
+}

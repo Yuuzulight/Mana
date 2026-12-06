@@ -7,7 +7,8 @@
 //   Facts/Pending/<key>.md   waiting for the user's OK (approved only in Mana)
 //   Facts/Archived/<key>.md  archived or superseded
 // A YAML header (status, pinned, category -- #1426, what it's about;
-// trigger/paused for intents; since/source are informational) and the fact
+// visibility -- #1596, private or public (stream-safe); trigger/paused for
+// intents; since/source are informational) and the fact
 // text as the body. Forgotten ("stale")
 // facts have no note.
 //
@@ -21,7 +22,7 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { FACT_CATEGORIES } = require("./acp-memory-store");
+const { FACT_CATEGORIES, factVisibility, normalizeVisibility } = require("./acp-memory-store");
 
 const FOLDERS = { active: "Facts", pending: "Facts/Pending", archived: "Facts/Archived" };
 const FOLDER_STATUS = { facts: "active", "facts/pending": "pending", "facts/archived": "archived" };
@@ -39,7 +40,7 @@ const WAIT = "wait";
 // it's down, and a catch-up for events it missed.
 const POLL_MS = 60 * 1000;
 // The header fields Mana writes (renderNote); any other key is the user's.
-const OWN_FIELDS = new Set(["status", "pinned", "category", "trigger", "paused", "since", "source"]);
+const OWN_FIELDS = new Set(["status", "pinned", "category", "visibility", "trigger", "paused", "since", "source"]);
 // An archived note the user deleted: kept deleted, not written again.
 const DELETED = "deleted";
 // Views/ and Journal/: Mana writes these, the user only reads them.
@@ -129,7 +130,13 @@ function statusOf(fact) {
 // lines that aren't Mana's stay, and so does its body's layout while the
 // body still says the same as the fact (the fact's text has single spaces).
 function renderNote(fact, kept = {}) {
-  const lines = ["---", `status: ${statusOf(fact)}`, `pinned: ${Boolean(fact.pinned)}`, `category: ${fact.category || "other"}`];
+  const lines = [
+    "---",
+    `status: ${statusOf(fact)}`,
+    `pinned: ${Boolean(fact.pinned)}`,
+    `category: ${fact.category || "other"}`,
+    `visibility: ${factVisibility(fact)}`,
+  ];
   if (fact.trigger) lines.push(`trigger: ${JSON.stringify(fact.trigger)}`, `paused: ${Boolean(fact.paused)}`);
   lines.push(`since: ${localDate(fact.validFrom || fact.createdAt)}`);
   const source = SOURCE_LABELS[fact.origin?.kind];
@@ -334,6 +341,10 @@ function createMemoryVault(options = {}) {
         origin,
         ...(trigger ? { trigger, triggerUserWords: trigger } : {}),
         ...(typeof header.category === "string" ? { category: header.category } : {}),
+        // #1596: a note from the vault wasn't said on stream, so it starts
+        // private whatever scope is on; making it public is asked about
+        // once it's a fact (below).
+        visibility: "private",
       });
       log(`new note "${note.rel}" is waiting for your OK in Mana.`);
       requestOk(key, body);
@@ -398,6 +409,20 @@ function createMemoryVault(options = {}) {
     }
     if (fact.trigger && typeof header.paused === "boolean" && header.paused !== Boolean(fact.paused)) {
       store.setFactPaused(fact.key, header.paused);
+    }
+    // #1596: a public fact can be shown while stream-safe is on, and anything
+    // that can write the vault can edit this line, so making a fact public
+    // is asked about like pinning. Making it private only hides it: applied
+    // directly. Anything else on the line is left (the next write fixes it).
+    const visibility = normalizeVisibility(header.visibility);
+    if (visibility === "private" && factVisibility(fact) === "public") {
+      store.setFactVisibility(fact.key, "private");
+    } else if (visibility === "public" && factVisibility(fact) === "private") {
+      ask("memory-vault-visibility", fact.key, {
+        summary: `Make "${fact.key}" public (shown while stream-safe is on) from your vault: ${fact.text}`,
+        payload: { key: fact.key, visibility: "public" },
+      });
+      log(`making "${note.rel}" public is waiting for your OK in Mana.`);
     }
     if (wanted === "archived" && current === "active") {
       store.rememberFact({ key: fact.key, action: "archive", source: "vault", origin });

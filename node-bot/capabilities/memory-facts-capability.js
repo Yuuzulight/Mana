@@ -1,5 +1,5 @@
 const rateLimit = require("express-rate-limit");
-const { factTrust } = require("../acp-memory-store");
+const { factTrust, factVisibility } = require("../acp-memory-store");
 const { askMemory, applyMemoryChanges } = require("../memory-ask");
 
 const KEY = "memoryFacts";
@@ -37,7 +37,8 @@ function registerMemoryFactsRoutes(app, context = {}) {
       const facts = acpMemoryStore
         .listFacts()
         .filter((fact) => fact.status !== "stale")
-        .map((fact) => ({ ...fact, trust: factTrust(fact) }));
+        // #1596: visibility is shown resolved -- an old fact without one is private.
+        .map((fact) => ({ ...fact, trust: factTrust(fact), visibility: factVisibility(fact) }));
       return res.json({ ok: true, facts });
     } catch (e) {
       return res.status(500).json({ ok: false, error: String(e) });
@@ -174,7 +175,7 @@ function registerMemoryFactsRoutes(app, context = {}) {
   app.post("/admin/memory/ask", adminMemoryRateLimiter, async (req, res) => {
     if (!checkAdminAuth(req, res)) return;
     try {
-      const answer = await askMemory({ store: acpMemoryStore, runModel: context.runLocalReply, request: req.body?.text });
+      const answer = await askMemory({ store: acpMemoryStore, runModel: context.runLocalReply, request: req.body?.text, gate: context.memoryGate });
       if (answer.error) return res.status(answer.status).json({ ok: false, error: answer.error });
       return res.json({ ok: true, ...answer });
     } catch (e) {
@@ -185,7 +186,7 @@ function registerMemoryFactsRoutes(app, context = {}) {
   app.post("/admin/memory/ask/apply", adminMemoryRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
     try {
-      return res.json({ ok: true, ...applyMemoryChanges({ store: acpMemoryStore, changes: req.body?.changes }) });
+      return res.json({ ok: true, ...applyMemoryChanges({ store: acpMemoryStore, changes: req.body?.changes, gate: context.memoryGate }) });
     } catch (e) {
       return res.status(500).json({ ok: false, error: String(e) });
     }
@@ -301,6 +302,52 @@ function registerMemoryFactsRoutes(app, context = {}) {
       return res.status(500).json({ ok: false, error: String(e) });
     }
   });
+
+  // #1596: mark a fact private or public. Body {visibility: "private" |
+  // "public"}. A public fact can reach the prompt while stream-safe is on.
+  app.post("/admin/memory/facts/:key/visibility", adminMemoryRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    const visibility = req.body?.visibility;
+    if (visibility !== "private" && visibility !== "public") {
+      return res.status(400).json({ ok: false, error: "visibility must be 'private' or 'public'" });
+    }
+    try {
+      const result = acpMemoryStore.setFactVisibility(req.params.key, visibility);
+      return res.status(result.found ? 200 : 404).json({ ok: result.found, ...result });
+    } catch (e) {
+      return res.status(500).json({ ok: false, error: String(e) });
+    }
+  });
+
+  // #1596: the memory scope -- private, or public (stream-safe) -- and why.
+  // GET: {scope, mode, reasons, engagedAt, detectedApps, signals, autoDetect}.
+  // POST {mode: "auto" | "public" | "private"} picks the mode; POST {signal,
+  // active} is another part of Mana reporting a capture of its own (a
+  // screen share, a recording) starting or ending.
+  const memoryGate = () => context.memoryGate || null;
+  app.get("/api/memory/scope", adminMemoryRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    const gate = memoryGate();
+    if (!gate) return res.status(503).json({ ok: false, error: "memory gate is not running" });
+    return res.json({ ok: true, ...gate.getStatus() });
+  });
+
+  app.post("/api/memory/scope", adminMemoryRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    const gate = memoryGate();
+    if (!gate) return res.status(503).json({ ok: false, error: "memory gate is not running" });
+    try {
+      if (typeof req.body?.signal === "string") {
+        return res.json({ ok: true, ...gate.setSignal(req.body.signal, req.body.active === true) });
+      }
+      if (typeof req.body?.mode === "string") {
+        return res.json({ ok: true, ...gate.setMode(req.body.mode) });
+      }
+      return res.status(400).json({ ok: false, error: "send {mode} or {signal, active}" });
+    } catch (e) {
+      return res.status(400).json({ ok: false, error: e?.message || String(e) });
+    }
+  });
 }
 
 const memoryFactsCapability = {
@@ -309,7 +356,7 @@ const memoryFactsCapability = {
   getHealth: () => ({
     status: "configured",
     configured: true,
-    message: "Memory facts admin routes are available (list, history, edit, archive, confirm, pin, pause).",
+    message: "Memory facts admin routes are available (list, history, edit, archive, confirm, pin, pause, visibility, scope).",
   }),
 };
 
