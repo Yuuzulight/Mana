@@ -16,7 +16,9 @@ const { createModelManagement } = require("../model-management");
 const { createModelSettingsStore } = require("../model-settings-store");
 const { MobileDeviceStore } = require("../mobile-device-store");
 const { createApp } = require("../server");
-const { withServer } = require("./helpers");
+const { useTempDir, withServer } = require("./helpers");
+
+useTempDir("MANA_MODEL_SETTINGS_DIR");
 
 function sha256Hex(content) {
   return crypto.createHash("sha256").update(content).digest("hex");
@@ -26,14 +28,15 @@ function makeTempWorkspace() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-first-run-"));
   const rootDir = path.join(dir, "mana");
   const homeDir = path.join(dir, "home");
-  const settingsPath = path.join(dir, "model-settings.json");
+  const settingsDir = path.join(dir, "settings");
   fs.mkdirSync(rootDir, { recursive: true });
   fs.mkdirSync(homeDir, { recursive: true });
+  fs.mkdirSync(settingsDir, { recursive: true });
   return {
     dir,
     rootDir,
     homeDir,
-    settingsPath,
+    settingsDir,
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true }),
   };
 }
@@ -157,7 +160,7 @@ test("downloadAndVerifyArtifact fails closed before fetching when expectedSha256
 test("detectLocalBackends detects missing backends, external GGUFs, and installed backends accurately", async () => {
   const ws = makeTempWorkspace();
   try {
-    const store = createModelSettingsStore({ filePath: ws.settingsPath });
+    const store = createModelSettingsStore({ dataDir: ws.settingsDir });
     const modelManagement = createModelManagement({
       env: {},
       searchDir: path.join(ws.rootDir, "tools", "llama"),
@@ -261,7 +264,7 @@ test("detectLocalBackends detects missing backends, external GGUFs, and installe
 test("createFirstRunSetup installs llama via llamaBuilds delegation, guards concurrent duplicate targets, and configures GGUF", async () => {
   const ws = makeTempWorkspace();
   try {
-    const store = createModelSettingsStore({ filePath: ws.settingsPath });
+    const store = createModelSettingsStore({ dataDir: ws.settingsDir });
     const modelManagement = createModelManagement({
       env: {},
       searchDir: path.join(ws.rootDir, "tools", "llama"),
@@ -416,7 +419,7 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
   const deviceStore = new MobileDeviceStore(deviceFile);
 
   try {
-    const store = createModelSettingsStore({ filePath: ws.settingsPath });
+    const store = createModelSettingsStore({ dataDir: ws.settingsDir });
     const modelManagement = createModelManagement({
       env: {},
       searchDir: path.join(ws.rootDir, "tools", "llama"),
