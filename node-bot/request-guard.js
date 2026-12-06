@@ -104,7 +104,13 @@ function createRequestGuard(env = process.env, options = {}) {
       // not a URL -- nothing to allow
     }
   }
-  const allowedOrigins = new Set(["file://", ...splitList(env.MANA_ALLOWED_ORIGINS)]);
+  // MANA_DESKTOP_ORIGINS is set by the v2 desktop app for its own webview, so
+  // it never overwrites the user's MANA_ALLOWED_ORIGINS.
+  const allowedOrigins = new Set([
+    "file://",
+    ...splitList(env.MANA_ALLOWED_ORIGINS),
+    ...splitList(env.MANA_DESKTOP_ORIGINS),
+  ]);
   const warned = new Set();
 
   function setDeviceStore(store) {

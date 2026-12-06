@@ -8,6 +8,14 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+
+/// Origins the Tauri webview loads from: Windows serves http(s)://tauri.localhost,
+/// macOS/Linux tauri://localhost, and `tauri dev` the vite server.
+const DESKTOP_ORIGINS: &str = if cfg!(debug_assertions) {
+    "http://tauri.localhost,https://tauri.localhost,tauri://localhost,http://localhost:1420"
+} else {
+    "http://tauri.localhost,https://tauri.localhost,tauri://localhost"
+};
 use tauri::{AppHandle, Emitter};
 
 const MAX_LOG_LINES: usize = 500;
@@ -191,7 +199,9 @@ impl ServiceManager {
             .env("MANA_LAUNCHER_KEY", &self.launcher_key)
             .env("MANA_ENV_FILE", self.paths.env_file_path())
             .env("MANA_LOCAL_ONLY", if settings.local_only { "1" } else { "0" })
-            .env("MANA_CHECK_INS", if settings.no_check_ins { "0" } else { "1" });
+            .env("MANA_CHECK_INS", if settings.no_check_ins { "0" } else { "1" })
+            // The webview's own origins, so the backend accepts its POSTs and WebSockets.
+            .env("MANA_DESKTOP_ORIGINS", DESKTOP_ORIGINS);
 
         if let Some(backend) = &settings.inference_backend_override {
             cmd.env("MANA_INFERENCE_BACKEND", backend);
