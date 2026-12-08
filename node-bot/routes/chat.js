@@ -4,6 +4,8 @@ const { ADMIN_KEY_REQUIRED_ERROR, isLocalRestartRequest, presentsAdminKey } = re
 const { DocumentApprovalError } = require('../document-access');
 const { AudioAttachmentError } = require('../chat-audio-attachment');
 const { renderSpeakerTranscript } = require('../audio-diarization');
+const { createLocalVoiceProfile } = require('../local-voice-profile');
+const { registerVoiceProfileRoutes } = require('./voice-profile');
 const { parseDesktopDocuments, prepareDesktopFile } = require('../desktop-attachments');
 const { runPluginInputHooks } = require('../capabilities/registry');
 const { verifyAndFilterCitations } = require('../utils/citation-check');
@@ -22,6 +24,10 @@ const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC
 function registerChatRoutes(context) {
 const attachmentPreviews = createAttachmentPreviews();
 registerAttachmentPreviewRoute(context, attachmentPreviews);
+const localVoiceProfile = createLocalVoiceProfile({ env: context.env });
+if (context.documentAccess) {
+  registerVoiceProfileRoutes(context.app, { profile: localVoiceProfile, documentAccess: context.documentAccess, env: context.env });
+}
 
 let messageNumber = 0;
 
@@ -148,7 +154,9 @@ async function prepareDesktopFiles(documents, files, { runWhisper, signal, env, 
     const approvedAudio = [];
     for (const [index, file] of files.entries()) {
       const filePath = documents[index];
-      const { audio, document } = await prepareDesktopFile(filePath, file, { runWhisper, signal, env, includePreview: true, labelAudioSpeakers });
+      const { audio, document } = await prepareDesktopFile(filePath, file, {
+        runWhisper, signal, env, includePreview: true, labelAudioSpeakers, identifySpeaker: localVoiceProfile.identify,
+      });
       if (audio) {
         // Only the transcript and source metadata can reach chat or tools.
         approvedAudio.push(audio);

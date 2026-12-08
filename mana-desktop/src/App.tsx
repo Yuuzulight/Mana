@@ -1050,7 +1050,7 @@ export default function App() {
                 disabled={isReplying || isCheckingAttachments}
                 onChange={(event) => setLabelAudioSpeakers(event.target.checked)}
               />
-              Label speakers locally in this recording
+              Label speakers locally in attached audio
             </label>
           )}
           {(awaitingDocumentApproval || awaitingBatchApproval) && (

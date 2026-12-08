@@ -4,6 +4,7 @@ import { THEME_PRESETS } from "../theme/presets";
 import type { ManaBackendClient } from "../api/backendClient";
 import { McpServersPanel } from "./McpServersPanel";
 import { PluginStorePanel } from "./PluginStorePanel";
+import { OwnVoiceProfile } from "./OwnVoiceProfile";
 import type {
   AudioDevicesReport,
   EmbedderStatus,
@@ -357,6 +358,7 @@ export function SettingsView({
               <Row label="Hold speech during media/calls" desc="Pause spoken remarks when another app plays audio">
                 <Toggle checked={settings.holdSpeechDuringAudio} onChange={(v) => void commit({ holdSpeechDuringAudio: v })} />
               </Row>
+              {client && <OwnVoiceProfile client={client} />}
               <Row label="Captions overlay" desc="Show spoken subtitles near the companion">
                 <Toggle checked={settings.captions ?? !settings.chatBubbles} onChange={(v) => void commit({ captions: v })} />
               </Row>

@@ -509,6 +509,22 @@ export class ManaBackendClient {
     return this.requestJson("/approvals/pending");
   }
 
+  async getOwnVoiceProfile(): Promise<{ enrolled: boolean }> {
+    return this.requestJson("/voice-profile");
+  }
+
+  async enrollOwnVoice(filePath: string): Promise<{ status: "pending"; requestIds: string[] } | { status: "enrolled" }> {
+    return this.requestJson("/voice-profile/enroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath }),
+    });
+  }
+
+  async clearOwnVoiceProfile(): Promise<{ enrolled: boolean }> {
+    return this.requestJson("/voice-profile", { method: "DELETE" });
+  }
+
   async decideApproval(id: string, approved: boolean): Promise<void> {
     await this.requestJson(`/approvals/${encodeURIComponent(id)}/decide`, {
       method: "POST",
