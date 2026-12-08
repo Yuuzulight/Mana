@@ -4483,6 +4483,7 @@ function registerRoutes(app, upload, deps = {}) {
   registerVTubeRoutes(app, { vtubeRuntime });
 
   registerMobileRoutes(app, {
+    backgroundTaskSources: capabilityContext.backgroundTaskSources,
     mobileAuth:
       deps.mobileAuth ||
       createMobileAuth({

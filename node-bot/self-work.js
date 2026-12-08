@@ -2198,7 +2198,7 @@ Before it can be a PR:
     };
   }
 
-  return { start, startIdle, refresh, stop, pause, resume, status, chatToolSource, bench, traces, lessons, escalation, _current: () => current };
+  return { start, startIdle, refresh, stop, pause, resume, status, chatToolSource, bench, traces, lessons, escalation, getPauseId: () => current?.gate?.pauseId, _current: () => current };
 }
 
 module.exports = { createSelfWork, roundBudget, slugify, stripAttribution, findSecret, testEnv, TASK_LABEL, systemRamPercent, MAX_RAM_PERCENT, DELETE_TOOL_NAME };
