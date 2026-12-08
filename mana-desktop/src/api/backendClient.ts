@@ -4,6 +4,8 @@ import type {
   BackgroundTask,
   BrowserAutomationActivity,
   BrowserManualFrame,
+  BrowserPreviewFrame,
+  BrowserPreviewTabs,
   ChatTurn,
   ConnectorItem,
   DesktopControlStatus,
@@ -519,6 +521,15 @@ export class ManaBackendClient {
 
   async getBrowserActivity(): Promise<BrowserAutomationActivity> {
     return this.requestJson("/browser-automation/activity");
+  }
+
+  async getBrowserPreviewTabs(): Promise<BrowserPreviewTabs> {
+    return this.requestJson("/browser/preview-tabs");
+  }
+
+  async getBrowserPreviewFrame(sessionId: string, tabId: string, signal?: AbortSignal): Promise<BrowserPreviewFrame> {
+    const query = new URLSearchParams({ sessionId, tabId });
+    return this.requestJson(`/browser/preview-frame?${query}`, { signal });
   }
 
   async getBrowserSiteTest(): Promise<Record<string, unknown>> {

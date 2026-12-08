@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, Hand, Square, FileText, ExternalLink, ArrowLeft } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
-import type { BrowserAutomationActivity, BrowserManualFrame } from "../types/mana";
+import type { BrowserAutomationActivity, BrowserManualFrame, BrowserPreviewTabs } from "../types/mana";
 import { arcanaImageSource, type PreviewPoint } from "../utils/arcanaPreview";
+import type { ArcanaSnipHistory } from "../utils/arcanaSnipHistory";
 import { ArcanaPreview } from "./ArcanaPreview";
+import { ArcanaSnipList } from "./ArcanaSnipList";
 
 interface BrowserToolPanelProps {
   client: ManaBackendClient;
-  onAttachImage?: (file: File) => void;
+  snipHistory: ArcanaSnipHistory;
+  onAttachImages: (files: File[]) => void;
+  attachmentSlots: number;
   attachmentDisabled?: boolean;
 }
 
-export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = false }: BrowserToolPanelProps) {
+export function BrowserToolPanel({ client, snipHistory, onAttachImages, attachmentSlots, attachmentDisabled = false }: BrowserToolPanelProps) {
   const [activity, setActivity] = useState<BrowserAutomationActivity | null>(null);
+  const [previewTabs, setPreviewTabs] = useState<BrowserPreviewTabs | null>(null);
+  const [tabSelection, setTabSelection] = useState<{ sessionId: string; tabId: string } | null>(null);
   const [manualToken, setManualToken] = useState<string | null>(null);
   const [manualFrame, setManualFrame] = useState<BrowserManualFrame | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -21,6 +27,7 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
   const [actionError, setActionError] = useState<string | null>(null);
   const ownedToken = useRef<string | null>(null);
   const mounted = useRef(false);
+  const setSnipSession = snipHistory.setSession;
 
   useEffect(() => {
     mounted.current = true;
@@ -37,14 +44,19 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const [status, frame] = await Promise.all([
+        const [status, frame, tabs] = await Promise.all([
           client.getBrowserActivity(),
           manualToken ? client.getBrowserManualFrame(manualToken) : null,
+          client.getBrowserPreviewTabs().catch(() => null),
         ]);
         if (active) {
           setActivity(status);
           setManualFrame(frame);
           setPollError(null);
+          if (tabs) {
+            setPreviewTabs(tabs);
+            setSnipSession(tabs.sessionId);
+          }
         }
       } catch (e) {
         if (active) {
@@ -65,7 +77,7 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
       active = false;
       clearTimeout(timer);
     };
-  }, [client, manualToken]);
+  }, [client, manualToken, setSnipSession]);
 
   const handleToggleTakeOver = async () => {
     setSwitching(true);
@@ -111,6 +123,8 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
       ownedToken.current = null;
       setManualToken(null);
       setManualFrame(null);
+      setPreviewTabs(null);
+      setSnipSession(null);
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Could not stop Arcana.");
     } finally {
@@ -150,6 +164,18 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
   const source = arcanaImageSource(manualToken ? manualFrame?.image : activity?.screenshot?.base64);
   const externallyControlled = !manualToken && activity?.takeOver.active;
   const error = actionError ?? pollError;
+  const snipSessionId = previewTabs?.sessionId ?? null;
+  const activeTabId = previewTabs?.activeTabId;
+  const openTabs = previewTabs?.tabs ?? [];
+  const sessionSnips = snipHistory.sessionId === snipSessionId ? snipHistory.snips : [];
+  const closedTabs = new Map(sessionSnips
+    .filter((snip) => !openTabs.some((tab) => tab.id === snip.tabId))
+    .map((snip) => [snip.tabId, { id: snip.tabId, number: snip.tabNumber, open: false }]));
+  const choices = [...openTabs.map((tab) => ({ ...tab, open: true })), ...closedTabs.values()];
+  const selectedTab = choices.find((tab) => tabSelection?.sessionId === snipSessionId && tab.id === tabSelection?.tabId);
+  const showingTab = selectedTab ?? choices.find((tab) => tab.id === activeTabId) ?? choices[0];
+  const showingCurrent = !showingTab || showingTab.id === activeTabId;
+  const tabKey = JSON.stringify([snipSessionId, showingTab?.id]);
 
   return (
     <div className="flex flex-col h-full p-3 space-y-3 text-xs">
@@ -167,19 +193,68 @@ export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = f
 
       <div className="space-y-1">
         <div className="font-medium truncate text-[var(--mana-text)]">
-          {activity?.page?.title || "No active browser session"}
+          {showingCurrent ? activity?.page?.title || "No active browser session" : `Tab ${showingTab.number}`}
         </div>
-        <div className="truncate text-[11px] text-[var(--mana-muted)]">
-          {manualFrame?.url || activity?.page?.url || "about:blank"}
-        </div>
+        {showingCurrent && (
+          <div className="truncate text-[11px] text-[var(--mana-muted)]">
+            {manualFrame?.url || activity?.page?.url || "about:blank"}
+          </div>
+        )}
       </div>
 
+      {snipSessionId && choices.length > 1 && (
+        <label className="flex items-center gap-1.5">
+          <span className="text-[var(--mana-muted)]">Preview tab</span>
+          <select
+            className="min-w-0 flex-1 rounded border border-[var(--mana-border)] bg-[var(--mana-panel2)] p-1"
+            value={selectedTab?.id ?? ""}
+            onChange={(event) => {
+              const tabId = event.target.value;
+              setTabSelection(tabId ? { sessionId: snipSessionId, tabId } : null);
+            }}
+          >
+            <option value="">Follow Arcana’s current tab</option>
+            {choices.map((tab) => (
+              <option key={tab.id} value={tab.id}>
+                Tab {tab.number}{tab.id === activeTabId ? " (current)" : tab.open ? "" : " (closed)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       <ArcanaPreview
-        source={source}
-        onPageClick={manualToken && manualFrame && !switching ? (point, button) => void handlePageClick(point, button) : undefined}
-        onAttachImage={onAttachImage}
-        disabled={attachmentDisabled}
+        key={`preview:${tabKey}`}
+        source={showingCurrent ? source : null}
+        emptyText={showingCurrent ? undefined : showingTab.open
+          ? "Capture a still from this tab to start snipping."
+          : "This Arcana tab has closed."}
+        onPageClick={showingCurrent && manualToken && manualFrame && !switching ? (point, button) => void handlePageClick(point, button) : undefined}
+        loadSnipFrame={snipSessionId && showingTab?.open ? async (signal) => {
+          const frame = await client.getBrowserPreviewFrame(snipSessionId, showingTab.id, signal);
+          const still = arcanaImageSource(frame.image);
+          if (!still || frame.sessionId !== snipSessionId || frame.tabId !== showingTab.id) {
+            throw new Error("Could not load a still from the selected Arcana tab.");
+          }
+          return { source: still, title: frame.title };
+        } : undefined}
+        onSaveSnip={snipSessionId && showingTab?.open ? (file, title) => {
+          snipHistory.add(snipSessionId, { tabId: showingTab.id, tabNumber: showingTab.number, file, title });
+        } : undefined}
+        disabled={switching}
       />
+
+      {showingTab && (
+        <ArcanaSnipList
+          key={`history:${tabKey}`}
+          snips={sessionSnips.filter((snip) => snip.tabId === showingTab.id)}
+          slots={attachmentSlots}
+          disabled={attachmentDisabled}
+          onAttachImages={onAttachImages}
+          onRename={snipHistory.rename}
+          onRemove={snipHistory.remove}
+        />
+      )}
 
       {activity?.blocked && (
         <div className="flex items-center justify-between p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]">

@@ -70,6 +70,9 @@ test("every route rejects a non-loopback forwarded request without touching the 
       assert.equal(response.status, 403, `${route} should reject`);
       assert.deepEqual(payload, { error: "this endpoint is only available from this PC" });
     }
+    for (const route of ["preview-tabs", "preview-frame"]) {
+      assert.equal((await fetch(`${baseUrl}/browser/${route}`)).status, 403);
+    }
   });
   assert.equal(sessionCalls, 0);
 });
@@ -81,7 +84,9 @@ test('#704: authenticated UI is required for manual input and personal-browser c
       const { response } = await postJson(`${baseUrl}/browser/${route}`, { sessionId: 'chat' });
       assert.equal(response.status, 401);
     }
-    for (const route of ['manual/frame', 'personal/status']) assert.equal((await fetch(`${baseUrl}/browser/${route}`)).status, 401);
+    for (const route of ['manual/frame', 'personal/status', 'preview-tabs', 'preview-frame']) {
+      assert.equal((await fetch(`${baseUrl}/browser/${route}`)).status, 401);
+    }
   });
 });
 
@@ -564,6 +569,8 @@ function createFakeTabs() {
       async evaluate(fn) { return fn.name === "extractTextInPage" ? `page ${n}` : null; },
       async title() { return `Page ${n}`; },
       async url() { return this._url; },
+      isClosed() { return this.closed; },
+      async screenshot() { return Buffer.from(`page ${n} screenshot`); },
       async close() { this.closed = true; },
     };
   }
@@ -614,6 +621,52 @@ test("#1159: she opens, lists, switches and closes up to three tabs, and extra o
   await assert.rejects(() => session.tab({ do: "open", url: "https://e.test/" }), /browser stays closed while RAM is at 86%/);
   await assert.rejects(() => session.snapshot(), /session has closed/);
   await browserAutomationPlugin.closeSession();
+});
+
+test("read-only previews keep stable tab identities without switching or reusing closed tabs", async () => {
+  const { chromium } = createFakeTabs();
+  const deps = { env: FAKE_ENV, chromium, ramPercent: () => 50, isLocalRestartRequest: () => true };
+  const app = buildApp(deps);
+  try {
+    const session = await browserAutomationPlugin.getSession(deps);
+    await session.navigate("https://same.test/");
+    await session.tab({ do: "open", url: "https://same.test/" });
+
+    await withServer(app, async (baseUrl) => {
+      const browser = `${baseUrl}/browser`;
+      const list = async () => (await fetch(`${browser}/preview-tabs`)).json();
+      const { sessionId, tabs, activeTabId } = await list();
+      const [first, second] = tabs;
+      assert.notEqual(first.id, second.id);
+      assert.equal(activeTabId, second.id);
+
+      const request = (tabId) => fetch(`${browser}/preview-frame?${new URLSearchParams({ sessionId, tabId })}`);
+      const stillResponse = await request(first.id);
+      assert.equal(stillResponse.status, 200);
+      assert.equal(stillResponse.headers.get("Cache-Control"), "no-store");
+      const still = await stillResponse.json();
+      assert.equal(still.tabId, first.id);
+      assert.equal(Buffer.from(still.image, "base64").toString(), "page 1 screenshot");
+      assert.equal((await list()).activeTabId, second.id);
+
+      await session.tab({ do: "switch", number: 1 });
+      assert.equal((await list()).activeTabId, first.id);
+      await session.tab({ do: "close", number: 2 });
+      await session.tab({ do: "open", url: "https://same.test/" });
+      const replaced = await list();
+      assert.equal(replaced.tabs[0].id, first.id);
+      assert.equal(replaced.tabs[1].number, second.number);
+      assert.notEqual(replaced.tabs[1].id, second.id);
+      assert.equal((await request(second.id)).status, 409);
+
+      await browserAutomationPlugin.closeSession();
+      await browserAutomationPlugin.getSession({ ...deps, ...createFakeTabs() });
+      assert.notEqual((await list()).sessionId, sessionId);
+      assert.equal((await request(first.id)).status, 409);
+    });
+  } finally {
+    await browserAutomationPlugin.closeSession();
+  }
 });
 
 test("#1159: a tab that fails to open closes again, and MANA_BROWSER_MAX_TABS sets the limit", async () => {

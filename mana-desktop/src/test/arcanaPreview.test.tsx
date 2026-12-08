@@ -1,11 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { ManaBackendClient, MAX_REPLY_IMAGES } from "../api/backendClient";
 import { ArcanaPreview } from "../components/ArcanaPreview";
 import { BrowserToolPanel } from "../components/BrowserToolPanel";
 import { ChatAttachmentStrip, useChatAttachments } from "../components/ChatAttachments";
-import type { BrowserAutomationActivity } from "../types/mana";
+import type { BrowserAutomationActivity, BrowserPreviewTabs } from "../types/mana";
 import { arcanaImageSource, containedPreview, previewCropPixels, toPreviewPoint } from "../utils/arcanaPreview";
+import { MAX_SNIPS_PER_TAB, useArcanaSnipHistory } from "../utils/arcanaSnipHistory";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ZkAAAAASUVORK5CYII=";
 const jpeg = "/9j/4AAQSkZJRg==";
@@ -16,6 +18,7 @@ vi.mock("../utils/chatAttachmentImage", () => ({
 }));
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -46,71 +49,108 @@ function mockLoadedImage() {
     .mockReturnValue(new DOMRect(100, 50, 200, 200));
 }
 
-it("freezes the visible frame, crops locally, and passes just a PNG file to the draft", async () => {
-  mockLoadedImage();
+function mockCanvas() {
   const drawImage = vi.fn();
   vi.spyOn(HTMLCanvasElement.prototype, "getContext")
     .mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
     callback(new Blob(["only the selection"], { type: "image/png" }));
   });
+  return drawImage;
+}
 
-  const onAttachImage = vi.fn();
+it("freezes one tab still and saves repeated local crops without forwarding page clicks", async () => {
+  mockLoadedImage();
+  const drawImage = mockCanvas();
+
+  const onSaveSnip = vi.fn();
   const onPageClick = vi.fn();
+  const loadSnipFrame = vi.fn(async () => ({ source, title: "Frozen tab" }));
   const { rerender } = render(
-    <ArcanaPreview source={source} onAttachImage={onAttachImage} onPageClick={onPageClick} disabled={false} />,
+    <ArcanaPreview source={source} loadSnipFrame={loadSnipFrame} onSaveSnip={onSaveSnip} onPageClick={onPageClick} disabled={false} />,
   );
   const frame = screen.getByRole("img", { name: "Arcana browser view" });
-  fireEvent.click(screen.getByRole("button", { name: "Snip region" }));
+  fireEvent.click(screen.getByRole("button", { name: "Snip regions" }));
+  await screen.findByRole("button", { name: "Finish snipping" });
   pointer("pointerdown", frame, 120, 120);
   const freshSource = arcanaImageSource(jpeg);
-  rerender(<ArcanaPreview source={freshSource} onAttachImage={onAttachImage} onPageClick={onPageClick} disabled={false} />);
+  rerender(<ArcanaPreview source={freshSource} loadSnipFrame={loadSnipFrame} onSaveSnip={onSaveSnip} onPageClick={onPageClick} disabled={false} />);
   expect(frame).toHaveAttribute("src", source);
 
   pointer("pointermove", frame, 260, 180);
   pointer("pointerup", frame, 260, 180);
   fireEvent.click(frame, { clientX: 260, clientY: 180 });
-  await waitFor(() => expect(onAttachImage).toHaveBeenCalledOnce());
+  await waitFor(() => expect(onSaveSnip).toHaveBeenCalledOnce());
   expect(drawImage).toHaveBeenCalledWith(frame, 100, 100, 700, 300, 0, 0, 700, 300);
-  expect(onAttachImage.mock.calls[0]).toHaveLength(1);
-  expect(onAttachImage.mock.calls[0][0]).toMatchObject({
+  expect(onSaveSnip.mock.calls[0][0]).toMatchObject({
     name: "Arcana selection.png", type: "image/png",
   });
+  expect(onSaveSnip.mock.calls[0][1]).toBe("Frozen tab");
+  expect(frame).toHaveAttribute("src", source);
+
+  pointer("pointerdown", frame, 125, 130);
+  pointer("pointerup", frame, 220, 165);
+  await waitFor(() => expect(onSaveSnip).toHaveBeenCalledTimes(2));
+  expect(loadSnipFrame).toHaveBeenCalledOnce();
   expect(onPageClick).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Finish snipping" }));
   expect(frame).toHaveAttribute("src", freshSource);
 });
 
-it("leaves the draft untouched if the user cancels a snip or starts in the padding", () => {
+it("leaves history untouched if the user exits or starts in the padding", async () => {
   mockLoadedImage();
-  const onAttachImage = vi.fn();
-  render(<ArcanaPreview source={source} onAttachImage={onAttachImage} disabled={false} />);
+  const onSaveSnip = vi.fn();
+  render(<ArcanaPreview source={source} loadSnipFrame={async () => ({ source, title: "" })} onSaveSnip={onSaveSnip} disabled={false} />);
   const frame = screen.getByRole("img", { name: "Arcana browser view" });
-  fireEvent.click(screen.getByRole("button", { name: "Snip region" }));
+  fireEvent.click(screen.getByRole("button", { name: "Snip regions" }));
+  await screen.findByRole("button", { name: "Finish snipping" });
   pointer("pointerdown", frame, 120, 75);
   pointer("pointerup", frame, 250, 170);
-  expect(onAttachImage).not.toHaveBeenCalled();
+  expect(onSaveSnip).not.toHaveBeenCalled();
   fireEvent.keyDown(frame, { key: "Escape" });
-  expect(screen.getByRole("button", { name: "Snip region" })).toBeEnabled();
-  expect(onAttachImage).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Snip regions" })).toBeEnabled();
+  expect(onSaveSnip).not.toHaveBeenCalled();
 });
 
-it("adds the crop to the same removable image strip used by the composer", async () => {
+const activity: BrowserAutomationActivity = {
+  page: { title: "Demo page", url: "https://example.invalid" },
+  screenshot: { base64: png },
+  log: [{ at: "recently", summary: "Reading the current page" }],
+  blocked: null,
+  takeOver: { active: false, needsYou: null },
+};
+
+it("reviews, renames, reuses and removes selected snips from the correct tab while honoring the draft limit", async () => {
   mockLoadedImage();
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext")
-    .mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
-    callback(new Blob(["only the selection"], { type: "image/png" }));
+  mockCanvas();
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL() { return "blob:arcana-crop"; }
+    static revokeObjectURL = revoke;
   });
+  let tabs: BrowserPreviewTabs = {
+    sessionId: "arcana-session", activeTabId: "tab-a", tabs: [{ id: "tab-a", number: 1 }, { id: "tab-b", number: 2 }],
+  };
+  const getBrowserPreviewFrame = vi.fn(async (sessionId: string, tabId: string, _signal: AbortSignal) => ({
+    sessionId, tabId, image: png, title: tabId === "tab-a" ? "First page" : "Second page",
+  }));
+  const client = {
+    getBrowserActivity: async () => activity,
+    getBrowserPreviewTabs: async () => tabs,
+    getBrowserPreviewFrame,
+  } as unknown as ManaBackendClient;
 
   function Draft() {
     const attachments = useChatAttachments();
+    const history = useArcanaSnipHistory();
+    const [showArcana, setShowArcana] = useState(true);
     return (
       <>
-        <ArcanaPreview
-          source={source}
-          onAttachImage={(file) => attachments.addImages([file])}
-          disabled={attachments.images.length >= MAX_REPLY_IMAGES}
-        />
+        <button type="button" onClick={() => setShowArcana(!showArcana)}>Toggle Arcana</button>
+        {showArcana && (
+          <BrowserToolPanel client={client} snipHistory={history} onAttachImages={attachments.addImages}
+            attachmentSlots={MAX_REPLY_IMAGES - attachments.images.length} />
+        )}
         <ChatAttachmentStrip
           images={attachments.images}
           files={attachments.files}
@@ -123,32 +163,104 @@ it("adds the crop to the same removable image strip used by the composer", async
   }
 
   render(<Draft />);
-  const frame = screen.getByRole("img", { name: "Arcana browser view" });
-  for (let i = 0; i < MAX_REPLY_IMAGES; i++) {
-    fireEvent.click(screen.getByRole("button", { name: "Snip region" }));
+  const snipOne = () => {
+    const frame = screen.getByRole("img", { name: "Arcana browser view" });
     pointer("pointerdown", frame, 120, 120);
     pointer("pointerup", frame, 260, 180);
-    await waitFor(() => expect(screen.getAllByText("Arcana selection.png")).toHaveLength(i + 1));
-  }
-  expect(screen.getByRole("button", { name: "Snip region" })).toBeDisabled();
-  fireEvent.click(screen.getAllByRole("button", { name: "Remove image Arcana selection.png" })[0]);
-  expect(screen.getAllByText("Arcana selection.png")).toHaveLength(MAX_REPLY_IMAGES - 1);
-  expect(screen.getByRole("button", { name: "Snip region" })).toBeEnabled();
+  };
+  fireEvent.click(await screen.findByRole("button", { name: "Snip regions" }));
+  await screen.findByRole("button", { name: "Finish snipping" });
+  snipOne();
+  await screen.findByRole("textbox", { name: "Name selection 1" });
+  snipOne();
+  await screen.findByRole("textbox", { name: "Name selection 2" });
+  fireEvent.click(screen.getByRole("button", { name: "Finish snipping" }));
+  expect(screen.queryByRole("list", { name: "Draft attachments" })).toBeNull();
+  fireEvent.change(screen.getByRole("textbox", { name: "Name selection 1" }), { target: { value: "Toolbar" } });
+  fireEvent.click(screen.getAllByText("Review crop")[0]);
+  expect(screen.getByRole("img", { name: "Selection 2" })).toHaveAttribute("src", "blob:arcana-crop");
+  const attachBoth = () => {
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Toolbar" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Selection 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add selected to draft" }));
+  };
+  attachBoth();
+  await screen.findByText("Toolbar.png");
+  await screen.findByText("Selection 2.png");
+  attachBoth();
+  await waitFor(() => expect(screen.getAllByText("Toolbar.png")).toHaveLength(2));
+
+  const tabPicker = screen.getByRole("combobox", { name: "Preview tab" });
+  fireEvent.change(tabPicker, { target: { value: "tab-b" } });
+  expect(screen.queryByRole("textbox", { name: "Name selection 1" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Snip regions" }));
+  await screen.findByRole("button", { name: "Finish snipping" });
+  snipOne();
+  await screen.findByRole("textbox", { name: "Name selection 3" });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Selection 3" }));
+  expect(screen.getByRole("button", { name: "Add selected to draft" })).toBeDisabled();
+  fireEvent.click(screen.getAllByRole("button", { name: "Remove image Toolbar.png" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Add selected to draft" }));
+  await screen.findByText("Selection 3.png");
+  expect(getBrowserPreviewFrame.mock.calls.map(([sessionId, tabId]) => [sessionId, tabId])).toEqual([
+    ["arcana-session", "tab-a"], ["arcana-session", "tab-b"],
+  ]);
+
+  fireEvent.change(tabPicker, { target: { value: "tab-a" } });
+  expect(screen.getByRole("textbox", { name: "Name selection 1" })).toHaveValue("Toolbar");
+  expect(screen.queryByRole("textbox", { name: "Name selection 3" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Delete Toolbar" }));
+  expect(screen.queryByRole("textbox", { name: "Name selection 1" })).toBeNull();
+  expect(screen.getByText("Toolbar.png")).toBeVisible();
+  expect(revoke).toHaveBeenCalled();
+
+  const toggle = screen.getByRole("button", { name: "Toggle Arcana" });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  await screen.findByRole("textbox", { name: "Name selection 2" });
+  tabs = { ...tabs, sessionId: "new-arcana-session" };
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  await screen.findByText("Draw regions on this tab to save them here.");
+  expect(screen.queryByRole("textbox", { name: "Name selection 2" })).toBeNull();
+});
+
+it("keeps the most recent regions within the per-tab and session bounds", () => {
+  const { result } = renderHook(useArcanaSnipHistory);
+  const file = new File(["region"], "region.png", { type: "image/png" });
+  act(() => result.current.setSession("browser-1"));
+  act(() => {
+    for (let i = 0; i < MAX_SNIPS_PER_TAB + 2; i++) {
+      result.current.add("browser-1", { tabId: "overflow", tabNumber: 1, title: "", file });
+    }
+  });
+  expect(result.current.snips).toHaveLength(MAX_SNIPS_PER_TAB);
+  expect(result.current.snips[0].name).toBe("Selection 3");
+  act(() => {
+    for (const id of ["two", "three", "four"]) {
+      for (let i = 0; i < MAX_SNIPS_PER_TAB; i++) {
+        result.current.add("browser-1", { tabId: id, tabNumber: 2, title: "", file });
+      }
+    }
+  });
+  expect(result.current.snips).toHaveLength(24);
+  expect(result.current.snips.some(({ tabId }) => tabId === "overflow")).toBe(false);
+  act(() => result.current.setSession("browser-2"));
+  act(() => result.current.add("browser-1", { tabId: "tab-a", tabNumber: 1, title: "", file }));
+  expect(result.current.snips).toEqual([]);
 });
 
 it("shows the real passive navigation feed without requesting manual control", async () => {
-  const activity: BrowserAutomationActivity = {
-    page: { title: "Demo page", url: "https://example.invalid" },
-    screenshot: { base64: png },
-    log: [{ at: "recently", summary: "Reading the current page" }],
-    blocked: null,
-    takeOver: { active: false, needsYou: null },
-  };
   const getBrowserActivity = vi.fn(async () => activity);
+  const getBrowserPreviewTabs = vi.fn(async () => ({ sessionId: null, activeTabId: null, tabs: [] }));
   const takeOverBrowser = vi.fn();
   const getBrowserManualFrame = vi.fn();
-  const client = { getBrowserActivity, takeOverBrowser, getBrowserManualFrame } as unknown as ManaBackendClient;
-  render(<BrowserToolPanel client={client} onAttachImage={vi.fn()} />);
+  const client = { getBrowserActivity, getBrowserPreviewTabs, takeOverBrowser, getBrowserManualFrame } as unknown as ManaBackendClient;
+  function Panel() {
+    const history = useArcanaSnipHistory();
+    return <BrowserToolPanel client={client} snipHistory={history} onAttachImages={vi.fn()} attachmentSlots={MAX_REPLY_IMAGES} />;
+  }
+  render(<Panel />);
   expect(await screen.findByRole("img", { name: "Arcana browser view" })).toHaveAttribute("src", source);
   expect(screen.getByText("Demo page")).toBeVisible();
   expect(screen.getByText("Reading the current page")).toBeVisible();

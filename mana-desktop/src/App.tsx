@@ -68,6 +68,7 @@ import {
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
 import { ChatAttachmentPicker, ChatAttachmentStrip, isAudioAttachment, useChatAttachments } from "./components/ChatAttachments";
 import { clipboardImageFiles } from "./utils/chatAttachmentImage";
+import { useArcanaSnipHistory } from "./utils/arcanaSnipHistory";
 import type { AttachmentCitation } from "./types/attachmentCitation";
 import type {
   AudioDevicesReport,
@@ -121,6 +122,7 @@ export default function App() {
   const [moodSummary, setMoodSummary] = useState<string>("calm, attentive");
   const [micActive, setMicActive] = useState(false);
   const attachments = useChatAttachments();
+  const arcanaSnips = useArcanaSnipHistory();
   const [awaitingDocumentApproval, setAwaitingDocumentApproval] = useState(false);
   const [attachmentSendError, setAttachmentSendError] = useState("");
   const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
@@ -1106,10 +1108,10 @@ export default function App() {
             {railTab === "browser" && (
               <BrowserToolPanel
                 client={clientRef.current}
-                onAttachImage={(file) => attachments.addImages([file])}
-                attachmentDisabled={
-                  isReplying || isCheckingAttachments || attachments.images.length >= MAX_REPLY_IMAGES
-                }
+                snipHistory={arcanaSnips}
+                onAttachImages={attachments.addImages}
+                attachmentSlots={MAX_REPLY_IMAGES - attachments.images.length}
+                attachmentDisabled={isReplying || isCheckingAttachments}
               />
             )}
             {railTab === "videos" && <VideosPanel client={clientRef.current} />}

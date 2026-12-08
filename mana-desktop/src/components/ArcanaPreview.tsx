@@ -10,8 +10,10 @@ import {
 
 interface ArcanaPreviewProps {
   source: string | null;
+  emptyText?: string;
   onPageClick?: (point: PreviewPoint, button: "left" | "right") => void;
-  onAttachImage?: (file: File) => void;
+  loadSnipFrame?: (signal: AbortSignal) => Promise<{ source: string; title: string }>;
+  onSaveSnip?: (file: File, title: string) => void;
   disabled: boolean;
 }
 
@@ -21,42 +23,59 @@ interface Selection {
   end: PreviewPoint;
 }
 
-export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: ArcanaPreviewProps) {
+export function ArcanaPreview({ source, emptyText = "Waiting for Arcana frame…", onPageClick, loadSnipFrame, onSaveSnip, disabled }: ArcanaPreviewProps) {
   const image = useRef<HTMLImageElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const drag = useRef<Selection | null>(null);
   const suppressClick = useRef(false);
   const generation = useRef(0);
-  const attachDisabled = useRef(disabled);
-  attachDisabled.current = disabled;
-  const [frozenSource, setFrozenSource] = useState<string | null>(null);
+  const pendingFrame = useRef<AbortController | null>(null);
+  const [frozenFrame, setFrozenFrame] = useState<{ source: string; title: string } | null>(null);
+  const [loading, setLoading] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const selecting = frozenSource !== null;
-  const displayedSource = frozenSource ?? source;
+  const selecting = frozenFrame !== null;
+  const displayedSource = frozenFrame?.source ?? source;
 
-  useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => () => {
+    generation.current++;
+    pendingFrame.current?.abort();
+  }, []);
 
   const cancel = () => {
     generation.current++;
+    pendingFrame.current?.abort();
+    pendingFrame.current = null;
     drag.current = null;
     setSelection(null);
-    setFrozenSource(null);
+    setFrozenFrame(null);
+    setLoading(false);
     setSaving(false);
+    setNotice("");
   };
 
-  const startSnip = () => {
-    const frame = image.current;
-    if (!frame?.complete || !frame.naturalWidth || !frame.naturalHeight) {
-      setError("Wait for the Arcana preview to finish loading.");
-      return;
-    }
+  const startSnip = async () => {
+    if (!loadSnipFrame || pendingFrame.current) return;
     setError("");
     setNotice("");
-    setFrozenSource(frame.currentSrc || frame.src);
-    preview.current?.focus();
+    const request = new AbortController();
+    pendingFrame.current = request;
+    setLoading(true);
+    try {
+      const frame = await loadSnipFrame(request.signal);
+      if (request.signal.aborted) return;
+      setFrozenFrame(frame);
+      preview.current?.focus();
+    } catch (cause) {
+      if (!request.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (pendingFrame.current === request) {
+        pendingFrame.current = null;
+        setLoading(false);
+      }
+    }
   };
 
   const pointOf = (event: MouseEvent<HTMLImageElement>, clamp = false) => {
@@ -69,6 +88,11 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
     suppressClick.current = selecting;
     if (!selecting || saving || disabled || event.button !== 0 || drag.current) return;
     event.preventDefault();
+    const frame = event.currentTarget;
+    if (!frame.complete || (frame.currentSrc || frame.src) !== frozenFrame.source) {
+      setError("Wait for the captured tab to finish loading.");
+      return;
+    }
     const start = pointOf(event);
     if (!start) return;
     drag.current = { pointer: event.pointerId, start, end: start };
@@ -89,8 +113,8 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
     if (!current || current.pointer !== event.pointerId) return;
     drag.current = null;
     const end = pointOf(event, true);
-    if (!end || disabled || !onAttachImage) {
-      cancel();
+    if (!end || !frozenFrame || !onSaveSnip) {
+      setSelection(null);
       return;
     }
     const ticket = ++generation.current;
@@ -98,13 +122,17 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
     setSaving(true);
     try {
       const file = await cropArcanaPreview(event.currentTarget, current.start, end);
-      if (generation.current !== ticket || attachDisabled.current) return;
-      onAttachImage(file);
-      setNotice("Arcana selection added to your draft.");
+      if (generation.current !== ticket) return;
+      onSaveSnip(file, frozenFrame.title);
+      setError("");
+      setNotice("Region saved. You can draw another region.");
     } catch (cause) {
       if (generation.current === ticket) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (generation.current === ticket) cancel();
+      if (generation.current === ticket) {
+        setSelection(null);
+        setSaving(false);
+      }
     }
   };
 
@@ -132,7 +160,7 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
         tabIndex={-1}
         className="relative flex h-44 items-center justify-center overflow-hidden rounded-lg border border-[var(--mana-border)] bg-[var(--mana-bg)]"
         onKeyDown={(event) => {
-          if (event.key === "Escape" && selecting) {
+          if (event.key === "Escape" && (selecting || loading)) {
             event.stopPropagation();
             cancel();
           }
@@ -148,7 +176,11 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
             onPointerDown={startDrag}
             onPointerMove={continueDrag}
             onPointerUp={(event) => void finishDrag(event)}
-            onPointerCancel={(event) => { if (drag.current?.pointer === event.pointerId) cancel(); }}
+            onPointerCancel={(event) => {
+              if (drag.current?.pointer !== event.pointerId) return;
+              drag.current = null;
+              setSelection(null);
+            }}
             onClick={(event) => clickPage(event, "left")}
             onContextMenu={(event) => {
               if (selecting || onPageClick) event.preventDefault();
@@ -156,7 +188,7 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
             }}
           />
         ) : (
-          <span className="text-[var(--mana-muted)]">Waiting for Arcana frame…</span>
+          <span className="text-[var(--mana-muted)]">{emptyText}</span>
         )}
         {region && (
           <div
@@ -166,20 +198,20 @@ export function ArcanaPreview({ source, onPageClick, onAttachImage, disabled }: 
           />
         )}
       </div>
-      {onAttachImage && (
+      {onSaveSnip && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             className="flex items-center gap-1 rounded border border-[var(--mana-border)] bg-[var(--mana-panel2)] px-2 py-1 hover:border-[var(--mana-accent)] disabled:opacity-50"
-            disabled={!selecting && (disabled || !displayedSource)}
-            onClick={selecting ? cancel : startSnip}
+            disabled={!selecting && !loading && (disabled || !loadSnipFrame)}
+            onClick={selecting || loading ? cancel : () => void startSnip()}
           >
             <Crop className="h-3.5 w-3.5" />
-            {selecting ? "Cancel snip" : "Snip region"}
+            {selecting ? "Finish snipping" : loading ? "Cancel capture" : "Snip regions"}
           </button>
           {selecting && (
             <span className="text-[var(--mana-muted)]" role="status">
-              {saving ? "Preparing selection…" : "Drag over an area to add it to your draft."}
+              {saving ? "Preparing selection…" : "Drag over each area you want to save."}
             </span>
           )}
         </div>

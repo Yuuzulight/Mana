@@ -348,6 +348,19 @@ export interface BrowserManualFrame {
   url: string;
 }
 
+export interface BrowserPreviewTabs {
+  sessionId: string | null;
+  activeTabId: string | null;
+  tabs: { id: string; number: number }[];
+}
+
+export interface BrowserPreviewFrame {
+  sessionId: string;
+  tabId: string;
+  image: string;
+  title: string;
+}
+
 export interface DesktopControlActionLog {
   at: string;
   app: string | null;
