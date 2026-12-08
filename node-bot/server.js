@@ -2809,6 +2809,13 @@ function registerRoutes(app, upload, deps = {}) {
   activeApprovalGate.registerExecutor("memory-vault-visibility", (payload) =>
     acpMemoryStore.setFactVisibility(payload.key, payload.visibility === "public" ? "public" : "private"),
   );
+  const memoryWorkspace = (deps.env || process.env).MANA_MEMORY_WORKSPACE === '1'
+    ? require('./memory-workspace').createMemoryWorkspace({
+        store: deps.acpMemoryStore || acpMemoryStore,
+        skillsStore: activeSkillsStore,
+        gate: deps.memoryGate || memoryGate,
+      })
+    : null;
   let memoryVault = null;
   if (process.env.MANA_VAULT_DIR && process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
     try {
@@ -2816,7 +2823,10 @@ function registerRoutes(app, upload, deps = {}) {
         store: acpMemoryStore,
         vaultDir: process.env.MANA_VAULT_DIR,
         approvalGate: activeApprovalGate,
-        buildViews: () => buildVaultViews(activeMoodStore.get()),
+        buildViews: () => [
+          ...buildVaultViews(activeMoodStore.get()),
+          ...(memoryWorkspace ? [memoryWorkspace.vaultView()] : []),
+        ],
         runModel: (prompt, maxTokens) => llamaServerRuntime.runLocalReplyIfSafelyLoaded(prompt, maxTokens),
         isGaming: () => gamingWatch.isGaming(),
       });
@@ -3040,6 +3050,7 @@ function registerRoutes(app, upload, deps = {}) {
     wikiLookup: deps.wikiLookup || wikiLookup,
     checkAdminAuth,
     getMemoryVault: () => memoryVault,
+    memoryWorkspace,
     getMemoryMaintenance: () => memoryMaintenance,
     runBackgroundReviewerPublic: deps.runBackgroundReviewerPublic || runBackgroundReviewerPublic,
     runSkillProposalPublic: deps.runSkillProposalPublic || runSkillProposalPublic,

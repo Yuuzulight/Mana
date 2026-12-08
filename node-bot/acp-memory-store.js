@@ -329,6 +329,8 @@ function normalizeOrigin(origin, sessionId, at) {
   ]
     .filter(Boolean)
     .slice(0, 10);
+  const evidenceFactIds = origin.kind === "user_stated" && origin.inferenceRule === "location-containment" &&
+    Array.isArray(origin.evidenceFactIds) ? [...new Set(origin.evidenceFactIds.map(id => cleanText(id, 80)).filter(Boolean))] : [];
   // turnAt: when the turn happened (the caller's), which for an approved
   // write can be well before it's applied (`at`).
   return {
@@ -336,6 +338,7 @@ function normalizeOrigin(origin, sessionId, at) {
     sessionId: cleanText(sessionId || "default", 240),
     turnAt: cleanText(origin.turnAt, 40) || at,
     tools,
+    ...(evidenceFactIds.length === 2 ? { inferenceRule: origin.inferenceRule, evidenceFactIds } : {}),
   };
 }
 

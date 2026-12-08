@@ -1,4 +1,5 @@
 import type { CodingAgent, CodingPiecePlan, CodingTeam } from "../types/codingTeams";
+import type { MemoryWorkspace } from "../types/memoryWorkspace";
 import type { DetectedSetup, SetupInstalls, SetupOffer, SetupReport } from "../types/setup";
 import type {
   AttachmentBatchReport,
@@ -416,6 +417,18 @@ export class ManaBackendClient {
 
   async getMemoryFacts(): Promise<{ facts: Record<string, unknown>[] }> {
     return this.requestJson("/admin/memory/facts");
+  }
+
+  async getMemoryWorkspace(): Promise<MemoryWorkspace> {
+    return this.requestJson("/admin/memory/workspace");
+  }
+
+  async getMemoryWorkspaceSkill(name: string): Promise<{ name: string; body: string }> {
+    return this.requestJson(`/admin/memory/workspace/skills/${encodeURIComponent(name)}`);
+  }
+
+  async confirmMemoryInference(id: string): Promise<void> {
+    await this.requestJson(`/admin/memory/workspace/${encodeURIComponent(id)}/confirm`, { method: "POST" });
   }
 
   async archiveMemoryFact(key: string): Promise<void> {

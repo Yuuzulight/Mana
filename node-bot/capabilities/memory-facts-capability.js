@@ -28,6 +28,26 @@ const adminMemoryRateLimiter = rateLimit({
 function registerMemoryFactsRoutes(app, context = {}) {
   const checkAdminAuth = context.checkAdminAuth;
   const acpMemoryStore = context.acpMemoryStore;
+  const workspace = context.memoryWorkspace;
+
+  if (workspace) {
+    const localWorkspace = (req, res, next) => {
+      if (!checkAdminAuth(req, res)) return;
+      if (!context.isLocalAdminRequest?.(req)) return res.status(403).json({ error: 'Memory workspace is available only on this PC.' });
+      res.set('Cache-Control', 'no-store');
+      next();
+    };
+    app.get('/admin/memory/workspace', adminMemoryRateLimiter, localWorkspace, (_req, res) => res.json(workspace.inspect()));
+    app.get('/admin/memory/workspace/skills/:name', adminMemoryRateLimiter, localWorkspace, (req, res) => {
+      const skill = workspace.openSkill(req.params.name);
+      return skill ? res.json(skill) : res.status(404).json({ error: 'This skill is unavailable in the current memory scope.' });
+    });
+    app.post('/admin/memory/workspace/:id/confirm', adminMemoryRateLimiter, localWorkspace, (req, res) => {
+      const result = workspace.confirm(req.params.id);
+      if (!result) return res.status(409).json({ error: 'This suggestion or its evidence has changed. Refresh memory to review it again.' });
+      return res.json(result);
+    });
+  }
 
   app.get("/admin/memory/facts", adminMemoryRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
