@@ -64,7 +64,7 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
           - label: macOS Intel
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
           - label: Linux x64 (WebKitGTK)
             os: ubuntu-22.04
@@ -103,9 +103,36 @@ jobs:
             cargo test --target ${{ matrix.target }}
           fi
       - name: Verify Tauri release binary compiles
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         working-directory: ./mana-desktop
         run: npx tauri build --no-bundle --target ${{ matrix.target }}
+      - name: Build the native macOS test package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/build-v2-macos-test-app.sh "$RUNNER_TEMP/mana-v2-macos-test"
+      - name: Launch packaged Mana and check the bundled backend
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -- "$RUNNER_TEMP/mana-v2-macos-test"/Mana-macos-*-test.zip
+          test "$#" -eq 1 && test -f "$1"
+          bash scripts/smoke-v2-macos-app.sh "$1" "$RUNNER_TEMP/mana-v2-macos-smoke-logs"
+      - name: Upload the macOS test package
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-macos-test-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-macos-test/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep macOS smoke failure diagnostics
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-macos-smoke-logs-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-macos-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7
 
   windows-portable-smoke:
     name: Windows x64 portable and Whisper smoke

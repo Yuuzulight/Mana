@@ -233,6 +233,19 @@ impl ManaPaths {
         insert(&mut map, "MANA_PROJECTS_DIR", data_root.join("projects"));
         insert(&mut map, "MANA_MODEL_SETTINGS_DIR", data_root.clone());
         insert(&mut map, "MANA_USER_DATA_DIR", self.user_data_dir.clone());
+        #[cfg(target_os = "macos")]
+        {
+            // An installed .app can be read-only, and changing its Resources
+            // would invalidate its signature. Keep mutable backend state outside it.
+            insert(&mut map, "MANA_SKILLS_DIR", data_root.join("skills"));
+            insert(&mut map, "MANA_SNAPSHOTS_DIR", data_root.join("snapshots"));
+            insert(&mut map, "MANA_UPLOAD_TMP_DIR", data_root.join("tmp"));
+            insert(
+                &mut map,
+                "SCREEN_OCR_CACHE_PATH",
+                data_root.join("tmp").join("tesseract"),
+            );
+        }
         map
     }
 }
@@ -313,7 +326,23 @@ fn default_logs_root(user_data_dir: &Path) -> PathBuf {
     user_data_dir.join("logs")
 }
 
-/// Walks upward from the executable/current dir to locate the Mana root checkout or bundle root.
+#[cfg(any(target_os = "macos", test))]
+fn macos_bundle_resources(exe: &Path) -> Option<PathBuf> {
+    let bin_dir = exe.parent()?;
+    let contents = bin_dir.parent()?;
+    if bin_dir.file_name()? != "MacOS"
+        || contents.file_name()? != "Contents"
+        || contents.parent()?.extension()? != "app"
+    {
+        return None;
+    }
+    let resources = contents.join("Resources");
+    (resources.join(INSTALLED_MARKER_FILE).is_file()
+        && resources.join("node-bot").join("server.js").is_file())
+        .then_some(resources)
+}
+
+/// Finds the packaged resource root or walks up to a dev checkout or portable root.
 pub fn discover_root_directory() -> PathBuf {
     if let Ok(explicit) = std::env::var("MANA_ROOT_DIR") {
         let p = PathBuf::from(explicit);
@@ -324,6 +353,10 @@ pub fn discover_root_directory() -> PathBuf {
 
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
+        #[cfg(target_os = "macos")]
+        if let Some(resources) = macos_bundle_resources(&exe) {
+            return resources;
+        }
         if let Some(dir) = exe.parent() {
             candidates.push(dir.to_path_buf());
         }
@@ -412,5 +445,20 @@ mod tests {
         assert_eq!(parse_node_major("v22.23.4\n"), Some(22));
         assert_eq!(parse_node_major("v18.18.0"), Some(18));
         assert_eq!(parse_node_major("invalid"), None);
+    }
+
+    #[test]
+    fn macos_bundle_root_is_the_marked_resources_with_the_backend() {
+        let tmp = TempDir::new().unwrap();
+        let app = tmp.path().join("Mana.app").join("Contents");
+        let resources = app.join("Resources");
+        let backend = resources.join("node-bot");
+        let exe = app.join("MacOS").join("mana-desktop");
+        std::fs::create_dir_all(&backend).unwrap();
+        std::fs::write(resources.join(INSTALLED_MARKER_FILE), "2.0.0").unwrap();
+        assert_eq!(macos_bundle_resources(&exe), None);
+        std::fs::write(backend.join("server.js"), "").unwrap();
+        assert_eq!(macos_bundle_resources(&exe), Some(resources));
+        assert_eq!(macos_bundle_resources(&app.join("mana-desktop")), None);
     }
 }
