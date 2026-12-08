@@ -2861,6 +2861,21 @@ function registerRoutes(app, upload, deps = {}) {
   const deepThinking = createDeepThinkingState();
   // Deep research's job list, shared with the Background tasks panel.
   const researchJobs = createResearchJobStore();
+  const attachmentBatches = require("./attachment-batches").createAttachmentBatches({
+    documentAccess,
+    env: deps.env || process.env,
+    localModelEnabled: () => Boolean(deps.runAttachmentBatchReply) || llamaServerRuntime.isEnabled(),
+    // Use a single local completion per step; no chat actions, provider
+    // selection, tools, or cloud fallback are part of an attachment batch.
+    localReply: deps.runAttachmentBatchReply || ((prompt, system, signal, maxTokens) =>
+      llamaServerRuntime.runLocalAssistantReply(prompt, maxTokens, modelManagement.getActiveProfile(), system, { signal }, null, false)),
+    runWhisper: deps.runWhisperAttachment || ((...args) => speechRuntime.runWhisperAttachment(...args)),
+    runOcr: async image => {
+      const worker = await (deps.getScreenOcrWorker || getScreenOcrWorker)();
+      const result = await worker.recognize(image);
+      return result?.data?.text || "";
+    },
+  });
   const isGamingNow = deps.isGaming || gamingWatch.isGaming;
   // #1337: a background task started from a chat has ended: a line in that
   // chat's history (her next reply sees it) and on /ws/tray for the open chat.
@@ -2888,6 +2903,7 @@ function registerRoutes(app, upload, deps = {}) {
     // #1596: private vs public (stream-safe) memory scope.
     memoryGate: deps.memoryGate || memoryGate,
     jobs: researchJobs,
+    attachmentBatchEnv: deps.env || process.env,
     onBackgroundTaskDone: backgroundTaskDone,
     // #1124: what GET /background-tasks lists. selfWork is built further
     // down, hence the getter.
@@ -2897,6 +2913,7 @@ function registerRoutes(app, upload, deps = {}) {
       heartbeatEnabled: () => isPluginEnabled(cronSchedulerPlugin, activePluginSettingsStore),
       isGaming: isGamingNow,
       proactive: require("./proactive"),
+      attachmentBatches,
       briefing,
       dreamMode: () => DREAM_MODE,
       embeddings: { status: () => require("./tools/embedding-worker").status() },

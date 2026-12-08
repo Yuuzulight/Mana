@@ -16,6 +16,7 @@ const STATUS: Record<string, { label: string; tone: string; border: string }> = 
   done: { label: "Done", tone: "text-emerald-500", border: "border-l-emerald-500" },
   paused: { label: "Paused", tone: "text-[var(--mana-muted)]", border: "border-l-[var(--mana-border)]" },
   scheduled: { label: "Scheduled", tone: "text-[var(--mana-muted)]", border: "border-l-[var(--mana-border)]" },
+  cancelled: { label: "Cancelled", tone: "text-[var(--mana-muted)]", border: "border-l-[var(--mana-border)]" },
 };
 
 const KIND: Record<string, string> = {
@@ -26,6 +27,7 @@ const KIND: Record<string, string> = {
   reminder: "Reminder",
   cron: "Scheduled job",
   embeddings: "Memory index",
+  "attachment-batch": "Local file analysis",
 };
 
 // "45s", "12m 03s", "2h 05m"

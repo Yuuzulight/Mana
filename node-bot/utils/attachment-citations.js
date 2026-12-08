@@ -3,6 +3,7 @@ const { redactSensitive } = require("./sensitive-text");
 const MAX_PASSAGES = 32;
 const MAX_SOURCE_CHARS = 12000;
 const MAX_EXCERPT_CHARS = 1000;
+const MAX_PAGE_TEXT_CHARS = 12000;
 const MAX_CITATIONS = 12;
 const MARKER = /\[\[attachment:([a-z0-9_-]+)\]\]/gi;
 
@@ -27,16 +28,20 @@ function audioRange(segment) {
   return { startMs: segment.startMs, endMs: segment.endMs };
 }
 
-function createAttachmentSources() {
+function createAttachmentSources({ registerPreview } = {}) {
   const passages = [];
+  const previews = new Map();
+  const registered = new Map();
   let remainingChars = MAX_SOURCE_CHARS;
 
-  function add(filename, excerpt, location) {
+  function add(filename, excerpt, location, asset) {
     if (passages.length >= MAX_PASSAGES || remainingChars <= 0) return false;
     const name = attachmentName(filename);
     const text = excerptOf(excerpt, Math.min(MAX_EXCERPT_CHARS, remainingChars));
     if (!name || !text) return true;
-    passages.push({ id: `A${passages.length + 1}`, filename: name, excerpt: text, ...location });
+    const id = `A${passages.length + 1}`;
+    passages.push({ id, filename: name, excerpt: text, ...location });
+    if (asset || location.kind === "pdf") previews.set(id, { asset, pageText: location.kind === "pdf" ? excerpt : null });
     remainingChars -= text.length;
     return true;
   }
@@ -48,12 +53,30 @@ function createAttachmentSources() {
     }
   }
 
-  function addAudio(filename, segments) {
+  function addAudio(filename, segments, buffer) {
     if (!Array.isArray(segments)) return;
+    const asset = Buffer.isBuffer(buffer) ? { kind: "audio", buffer } : null;
     for (const segment of segments) {
       const range = audioRange(segment);
-      if (range && !add(filename, segment.text, { kind: "audio", ...range })) break;
+      if (range && !add(filename, segment.text, { kind: "audio", ...range }, asset)) break;
     }
+  }
+
+  function decorate(passage) {
+    // The durable citation contains only the approved, redacted excerpt and
+    // its location. Local preview data exists on this reply only.
+    if (typeof registerPreview !== "function") return passage;
+    const preview = previews.get(passage.id);
+    if (!preview) return passage;
+    const { asset } = preview;
+    if (asset && !registered.has(asset)) registered.set(asset, registerPreview(asset.kind, asset.buffer));
+    const previewId = registered.get(asset);
+    const pageText = preview.pageText ? excerptOf(preview.pageText, MAX_PAGE_TEXT_CHARS) : "";
+    return {
+      ...passage,
+      ...(previewId ? { previewId } : {}),
+      ...(pageText && pageText !== passage.excerpt ? { pageText } : {}),
+    };
   }
 
   function prompt() {
@@ -75,7 +98,7 @@ function createAttachmentSources() {
     const cleanReply = reply.replace(MARKER, (_, marker) => {
       const id = marker.toUpperCase();
       if (!indices.has(id) && citations.length < MAX_CITATIONS && byId.has(id)) {
-        citations.push(byId.get(id));
+        citations.push(decorate(byId.get(id)));
         indices.set(id, citations.length);
       }
       return indices.has(id) ? `[Attachment ${indices.get(id)}]` : "";

@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { createAttachmentSources, normalizeAttachmentCitations, stripAttachmentMarkers } = require("../utils/attachment-citations");
+const { createAttachmentPreviews, registerAttachmentPreviewRoute } = require("../utils/attachment-previews");
 
 test("citation sources preserve PDF page numbers and exact Whisper timestamps", () => {
   const sources = createAttachmentSources();
@@ -43,10 +44,79 @@ test("persisted citation metadata excludes unsafe locations, paths, and secrets"
   const valid = { id: "A1", filename: "/private/report.pdf", excerpt: "password: keep-it-secret", kind: "pdf", page: 4 };
   assert.deepEqual(normalizeAttachmentCitations([
     { ...valid, page: "2" },
-    valid,
+    { ...valid, pageText: "larger private body", previewId: "preview-token" },
     valid,
     { ...valid, id: "A2", kind: "audio", startMs: 500, endMs: 200 },
   ]), [{ ...valid, filename: "report.pdf", excerpt: "password: [redacted]" }]);
+});
+
+test("preview snapshots are opaque, expire, and are limited to their own session and memory budget", () => {
+  let now = 10;
+  const previews = createAttachmentPreviews({ now: () => now, ttlMs: 300, maxEntries: 2, maxBytes: 8 });
+  const pdf = Buffer.from("%PDF");
+  const wav = Buffer.from("WAVE");
+  const first = previews.register("private-a", "audio", wav);
+  assert.match(first, /^[a-f0-9]{32}$/);
+  assert.equal(previews.read("private-b", first), null);
+  assert.deepEqual(previews.read("private-a", first), wav);
+  assert.equal(previews.register("private-a", "pdf", pdf), null);
+  assert.equal(previews.register("private-a", "audio", Buffer.alloc(9)), null);
+  const second = previews.register("private-a", "audio", wav);
+  const third = previews.register("private-b", "audio", wav);
+  assert.equal(previews.read("private-a", first), null);
+  assert.deepEqual(previews.read("private-a", second), wav);
+  now += 300;
+  assert.equal(previews.read("private-b", third), null);
+});
+
+test("preview snapshots get removed by the expiry timer without a read", () => {
+  let expire;
+  const timer = {};
+  let cleared = false;
+  const previews = createAttachmentPreviews({
+    now: () => 10,
+    ttlMs: 300,
+    setTimer: (callback, delay) => {
+      assert.equal(delay, 300);
+      expire = callback;
+      return timer;
+    },
+    clearTimer: (handle) => {
+      assert.equal(handle, timer);
+      cleared = true;
+    },
+  });
+  const ref = previews.register("private-a", "audio", Buffer.from("WAVE"));
+  expire();
+  assert.ok(cleared);
+  assert.equal(previews.read("private-a", ref), null);
+});
+
+test("audio preview HTTP rejects missing auth, forwarding, cross-session access, forged IDs, and expiry", async () => {
+  const express = require("express");
+  const { withServer } = require("./helpers");
+  const app = express();
+  const adminToken = "preview-test-admin";
+  let now = 10;
+  const wav = Buffer.from("RIFF preview WAV fixture");
+  const previews = createAttachmentPreviews({ now: () => now, ttlMs: 300 });
+  const ref = previews.register("private-a", "audio", wav);
+  registerAttachmentPreviewRoute({ app, env: { ADMIN_TOKEN: adminToken } }, previews);
+  await withServer(app, async (base) => {
+    const get = (sessionId, id = ref, headers = { "x-admin-token": adminToken }) =>
+      fetch(`${base}/documents/citation-preview/${id}?sessionId=${sessionId}`, { headers });
+    assert.equal((await get("private-a", ref, {})).status, 403);
+    assert.equal((await get("private-a", ref, { "x-admin-token": adminToken, "x-forwarded-for": "192.0.2.10" })).status, 403);
+    assert.equal((await get("private-b")).status, 404);
+    assert.equal((await get("private-a", "ef".repeat(16))).status, 404);
+    const preview = await get("private-a");
+    assert.equal(preview.status, 200);
+    assert.equal(preview.headers.get("content-type"), "audio/wav");
+    assert.equal(preview.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()), wav);
+    now += 300;
+    assert.equal((await get("private-a")).status, 404);
+  });
 });
 
 test("reopening a chat restores the citations for the selected reply version", async (t) => {
@@ -111,5 +181,6 @@ test("an approved PDF emits a real page citation and keeps marker syntax out of 
     assert.equal(final.attachmentCitations[0].filename, "meeting.pdf");
     assert.equal(final.attachmentCitations[0].page, 1);
     assert.match(final.attachmentCitations[0].excerpt, /^Mana Reading Test/);
+    assert.equal(final.attachmentCitations[0].previewId, undefined);
   });
 });

@@ -2,12 +2,13 @@ const { ValidationError, optionalString, requireFile, requireString, sendValidat
 const { isRestartCommand } = require('../admin-restart');
 const { ADMIN_KEY_REQUIRED_ERROR, isLocalRestartRequest, presentsAdminKey } = require('../admin-key');
 const { DocumentApprovalError } = require('../document-access');
-const { AudioAttachmentError, detectAudioContainer, transcribeAudioAttachment } = require('../chat-audio-attachment');
-const path = require('node:path');
-const attachmentFormats = require('../../plugins/document-reader/attachment-formats.json');
+const { AudioAttachmentError } = require('../chat-audio-attachment');
+const { renderSpeakerTranscript } = require('../audio-diarization');
+const { parseDesktopDocuments, prepareDesktopFile } = require('../desktop-attachments');
 const { runPluginInputHooks } = require('../capabilities/registry');
 const { verifyAndFilterCitations } = require('../utils/citation-check');
 const { createAttachmentSources, stripAttachmentMarkers } = require('../utils/attachment-citations');
+const { createAttachmentPreviews, registerAttachmentPreviewRoute } = require('../utils/attachment-previews');
 const joinPromptParts = (...parts) => parts.filter(Boolean).join("\n\n");
 const IMAGE_DESCRIBE_SYSTEM_PROMPT =
   "You describe images for another assistant that cannot see them. Be factual and specific.";
@@ -18,40 +19,10 @@ const IMAGE_DESCRIBE_PROMPT =
   "focus on what it needs, but don't answer it.";
 const DESKTOP_DOCUMENT_PURPOSE = 'desktop chat';
 const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC.';
-const MAX_DESKTOP_DOCUMENTS = 8;
-const desktopAudioExtensions = new Set(attachmentFormats.audioExtensions);
-const desktopDocumentExtensions = new Set([
-  ...attachmentFormats.documentExtensions,
-  ...attachmentFormats.utf8TextExtensions,
-]);
-
-const extensionOf = filePath => path.extname(filePath).slice(1).toLowerCase();
-
-function parseDesktopDocuments(body) {
-  const sessionId = requireString(body?.sessionId, 'sessionId');
-  if (sessionId.length > 256) throw new ValidationError('Invalid document approval scope');
-  if (!Array.isArray(body?.documents) || !body.documents.length || body.documents.length > MAX_DESKTOP_DOCUMENTS) {
-    throw new ValidationError(`Attach between 1 and ${MAX_DESKTOP_DOCUMENTS} documents.`);
-  }
-  const documents = body.documents.map((value) => {
-    const filePath = requireString(value, 'Document path');
-    if (filePath.length > 32768 || filePath.includes('\0') || !path.isAbsolute(filePath)) {
-      throw new ValidationError('An absolute document path is required.');
-    }
-    const extension = extensionOf(filePath);
-    if (!desktopDocumentExtensions.has(extension) && !desktopAudioExtensions.has(extension)) {
-      throw new ValidationError('This attachment type is not supported.');
-    }
-    return path.resolve(filePath);
-  });
-  const unique = [...new Set(documents)];
-  if (unique.filter(filePath => desktopAudioExtensions.has(extensionOf(filePath))).length > 2) {
-    throw new ValidationError('Attach at most two audio files per message.');
-  }
-  return { documents: unique, sessionId };
-}
-
 function registerChatRoutes(context) {
+const attachmentPreviews = createAttachmentPreviews();
+registerAttachmentPreviewRoute(context, attachmentPreviews);
+
 let messageNumber = 0;
 
 let lastSpeakerId = null;
@@ -171,25 +142,19 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, ap
     return joinPromptParts(...notes, userPrompt);
   }
 
-async function prepareDesktopFiles(documents, files, runWhisper, signal, env) {
+async function prepareDesktopFiles(documents, files, { runWhisper, signal, env, labelAudioSpeakers }) {
     const documentPaths = [];
     const approvedDocuments = [];
     const approvedAudio = [];
     for (const [index, file] of files.entries()) {
       const filePath = documents[index];
-      const extension = extensionOf(filePath);
-      if (desktopAudioExtensions.has(extension)) {
-        const { filename, sourceLabel } = file;
-        if (extensionOf(filename) !== extension) throw new AudioAttachmentError('The attached audio file does not match its format.');
-        const result = await transcribeAudioAttachment(file, { runWhisper, signal, env });
+      const { audio, document } = await prepareDesktopFile(filePath, file, { runWhisper, signal, env, includePreview: true, labelAudioSpeakers });
+      if (audio) {
         // Only the transcript and source metadata can reach chat or tools.
-        approvedAudio.push({ filename, sourceLabel, ...result });
+        approvedAudio.push(audio);
       } else {
-        if (desktopAudioExtensions.has(extensionOf(file.filename)) || detectAudioContainer(file.buffer)) {
-          throw new AudioAttachmentError('Use a WAV, MP3, or M4A extension for audio attachments.');
-        }
         documentPaths.push(filePath);
-        approvedDocuments.push(file);
+        approvedDocuments.push(document);
       }
     }
     return { documentPaths, approvedDocuments, approvedAudio };
@@ -455,7 +420,12 @@ context.app.post("/reply/stream", async (req, res) => {
         approvedFiles = await context.documentAccess.readApproved(
           documents,
           { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE },
-          files => prepareDesktopFiles(documents, files, context.runWhisperAttachment, turnCancellation.signal, context.env),
+          files => prepareDesktopFiles(documents, files, {
+            runWhisper: context.runWhisperAttachment,
+            signal: turnCancellation.signal,
+            env: context.env,
+            labelAudioSpeakers: req.body?.labelAudioSpeakers === true,
+          }),
         );
         if (turnCancellation.signal.aborted) return;
       }
@@ -484,14 +454,16 @@ context.app.post("/reply/stream", async (req, res) => {
       }
 
       const analysisFiles = [];
-      const attachmentSources = desktopDocuments ? createAttachmentSources() : null;
+      const attachmentSources = desktopDocuments ? createAttachmentSources({
+        registerPreview: (kind, buffer) => attachmentPreviews.register(sessionId, kind, buffer),
+      }) : null;
       if (documentPaths.length > 0) {
         input.text = await prepareDocumentTurn(input.text, documentPaths, sessionId, analysisFiles, approvedFiles?.approvedDocuments, attachmentSources);
       }
       if (approvedAudio.length) {
-        const notes = approvedAudio.map(({ filename, text, segments }) => {
-          attachmentSources?.addAudio(filename, segments);
-          return `[Transcript from attached audio ${JSON.stringify(filename)}]\n${text}`;
+        const notes = approvedAudio.map(({ filename, text, segments, previewBuffer }) => {
+          attachmentSources?.addAudio(filename, segments, previewBuffer);
+          return `[Transcript from attached audio ${JSON.stringify(filename)}]\n${renderSpeakerTranscript(text, segments)}`;
         });
         input.text = joinPromptParts(...notes, input.text);
       }

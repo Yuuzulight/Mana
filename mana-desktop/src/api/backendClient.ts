@@ -1,6 +1,7 @@
 import type { CodingAgent, CodingPiecePlan, CodingTeam } from "../types/codingTeams";
 import type { DetectedSetup, SetupInstalls, SetupOffer, SetupReport } from "../types/setup";
 import type {
+  AttachmentBatchReport,
   BackgroundTask,
   BrowserAutomationActivity,
   BrowserManualFrame,
@@ -74,6 +75,13 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  async getAttachmentCitationPreview(sessionId: string, previewId: string, signal?: AbortSignal): Promise<Blob> {
+    const url = `${this.baseUrl}/documents/citation-preview/${encodeURIComponent(previewId)}?sessionId=${encodeURIComponent(sessionId)}`;
+    const res = await fetch(url, { headers: this.headers(), signal, cache: "no-store", redirect: "error" });
+    if (!res.ok) throw new Error("The original attachment preview is unavailable.");
+    return res.blob();
   }
 
   async getSetupReport(): Promise<SetupReport> {
@@ -279,6 +287,7 @@ export class ManaBackendClient {
       imageBase64?: string;
       images?: string[];
       documents?: string[];
+      labelAudioSpeakers?: boolean;
     },
     onEvent: (ev: ReplyStreamEvent) => void,
     signal?: AbortSignal
@@ -298,6 +307,7 @@ export class ManaBackendClient {
       ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
       ...(images?.length ? { images } : imageBase64 ? { image: imageBase64 } : {}),
       ...(documents?.length ? { documents, requireDocumentApproval: true } : {}),
+      ...(documents?.length && payload.labelAudioSpeakers ? { labelAudioSpeakers: true } : {}),
       source: "typed",
     });
     // Match Express's JSON limit so callers can keep the draft and remove attachments.
@@ -496,6 +506,22 @@ export class ManaBackendClient {
 
   async getBackgroundTasks(): Promise<{ tasks: BackgroundTask[] }> {
     return this.requestJson("/background-tasks");
+  }
+
+  async startAttachmentBatch(
+    payload: { documents: string[]; sessionId: string; requestId: string; prompt: string },
+    signal?: AbortSignal,
+  ): Promise<{ status: "pending"; requestIds: string[] } | { status: "started"; taskId: string }> {
+    return this.requestJson("/background-tasks/attachment-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  async getAttachmentBatchReport(id: string): Promise<AttachmentBatchReport> {
+    return this.requestJson(`/background-tasks/${encodeURIComponent(id)}/report`);
   }
 
   async cancelBackgroundTask(id: string): Promise<void> {

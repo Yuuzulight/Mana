@@ -27,6 +27,7 @@ import {
   Clapperboard,
 } from "lucide-react";
 import { ManaBackendClient, MAX_REPLY_IMAGES } from "./api/backendClient";
+import { refreshBackgroundTasks } from "./api/backgroundTasks";
 import {
   checkForUpdates,
   emitCompanionState,
@@ -47,7 +48,7 @@ import { detectArtifactsInMarkdown } from "./utils/artifactDetector";
 import { detectEmotionFromText } from "./companion/avatarState";
 import { StreamingTtsQueue } from "./voice/voicePipeline";
 import { StartupOverlay } from "./components/StartupOverlay";
-import { AttachmentCitations } from "./components/AttachmentCitations";
+import { AttachmentCitationReply } from "./components/AttachmentCitations";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { BrowserToolPanel } from "./components/BrowserToolPanel";
 import { VideosPanel } from "./components/VideosPanel";
@@ -91,6 +92,7 @@ export default function App() {
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
   const unsavedSessionRef = useRef<string | null>(null);
+  const attachmentBatchRequestRef = useRef<{ draftKey: string; requestId: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -124,6 +126,8 @@ export default function App() {
   const attachments = useChatAttachments();
   const arcanaSnips = useArcanaSnipHistory();
   const [awaitingDocumentApproval, setAwaitingDocumentApproval] = useState(false);
+  const [labelAudioSpeakers, setLabelAudioSpeakers] = useState(false);
+  const [awaitingBatchApproval, setAwaitingBatchApproval] = useState(false);
   const [attachmentSendError, setAttachmentSendError] = useState("");
   const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
   const [activeTurnIndex, setActiveTurnIndex] = useState(0);
@@ -361,6 +365,7 @@ export default function App() {
           thinkingLevel,
           ...(images.length ? { images } : {}),
           ...(draftFiles.length ? { documents: draftFiles } : {}),
+          ...(labelAudioSpeakers && draftFiles.some(isAudioAttachment) ? { labelAudioSpeakers: true } : {}),
         },
         (ev) => {
           if (ev.sessionId) resolvedSession = ev.sessionId;
@@ -456,6 +461,7 @@ export default function App() {
       )));
       if (fromDraft && hasAttachments) {
         attachments.removeSent(draftImages, draftFiles);
+        setLabelAudioSpeakers(false);
         setInputText((current) => current === inputText ? "" : current);
       }
       if (resolvedSession !== activeSessionId) {
@@ -485,6 +491,40 @@ export default function App() {
       setStreamingToolSteps([]);
       abortRef.current = null;
       messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+    }
+  };
+
+  const handleAttachmentBatch = async () => {
+    const documents = attachments.files;
+    if (documents.length === 0 || abortRef.current) return;
+    const prompt = inputText.trim();
+    const sessionId = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
+    const draftKey = JSON.stringify([sessionId, documents, prompt]);
+    const previous = attachmentBatchRequestRef.current;
+    const requestId = previous?.draftKey === draftKey ? previous.requestId : crypto.randomUUID();
+    attachmentBatchRequestRef.current = { draftKey, requestId };
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setIsCheckingAttachments(true);
+    setAttachmentSendError("");
+    setAwaitingDocumentApproval(false);
+    setAwaitingBatchApproval(false);
+    try {
+      const result = await clientRef.current.startAttachmentBatch({ documents, prompt, sessionId, requestId }, ctrl.signal);
+      if (result.status === "pending") {
+        setAwaitingBatchApproval(true);
+        return;
+      }
+      attachments.removeSent([], documents);
+      if (attachments.images.length === 0) setInputText(current => current === inputText ? "" : current);
+      attachmentBatchRequestRef.current = null;
+      setRailTab("tasks");
+      void refreshBackgroundTasks();
+    } catch (error) {
+      if (!ctrl.signal.aborted) setAttachmentSendError(error instanceof Error ? error.message : String(error));
+    } finally {
+      abortRef.current = null;
+      setIsCheckingAttachments(false);
     }
   };
 
@@ -679,6 +719,8 @@ export default function App() {
             onClick={() => {
               if (abortRef.current) return;
               unsavedSessionRef.current = null;
+              attachmentBatchRequestRef.current = null;
+              setAwaitingBatchApproval(false);
               setAwaitingDocumentApproval(false);
               setActiveSessionId(undefined);
               setTurns([]);
@@ -862,15 +904,15 @@ export default function App() {
                     {(replyText || (isLast && isReplying)) && (
                       <div className="group max-w-[82%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-[var(--mana-bubble)] text-[var(--mana-text)] shadow-sm space-y-2">
                       {replyText ? (
-                        <div
-                          className="prose prose-sm max-w-none break-words"
-                          dangerouslySetInnerHTML={{ __html: html }}
+                        <AttachmentCitationReply
+                          html={html}
+                          citations={turn.attachmentCitations}
+                          client={clientRef.current}
+                          sessionId={activeSessionId}
                         />
                       ) : (
                         <span className="text-[var(--mana-muted)] animate-pulse">Thinking...</span>
                       )}
-
-                      <AttachmentCitations citations={turn.attachmentCitations} />
 
                       {turnArtifacts.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -992,14 +1034,31 @@ export default function App() {
             onRemoveImage={attachments.removeImage}
             onRemoveFile={(path) => {
               attachments.removeFile(path);
+              if (!attachments.files.some((file) => file !== path && isAudioAttachment(file))) {
+                setLabelAudioSpeakers(false);
+              }
               setAwaitingDocumentApproval(false);
+              setAwaitingBatchApproval(false);
             }}
             disabled={isReplying || isCheckingAttachments}
           />
-          {awaitingDocumentApproval && (
+          {attachments.files.some(isAudioAttachment) && (
+            <label className="mb-2 flex items-center gap-2 text-xs text-[var(--mana-muted)]">
+              <input
+                type="checkbox"
+                checked={labelAudioSpeakers}
+                disabled={isReplying || isCheckingAttachments}
+                onChange={(event) => setLabelAudioSpeakers(event.target.checked)}
+              />
+              Label speakers locally in this recording
+            </label>
+          )}
+          {(awaitingDocumentApproval || awaitingBatchApproval) && (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
               <p role="status">
-                Approve {attachments.files.some(isAudioAttachment) ? "file" : "document"} access in Tasks, then send this draft again.
+                {awaitingDocumentApproval
+                  ? `Approve ${attachments.files.some(isAudioAttachment) ? "file" : "document"} access in Tasks, then send this draft again.`
+                  : "Approve file access in Tasks, then start the background analysis again."}
               </p>
               <button
                 type="button"
@@ -1013,12 +1072,24 @@ export default function App() {
           )}
           {attachments.error && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachments.error}</p>}
           {attachmentSendError && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachmentSendError}</p>}
+          {attachments.files.length > 0 && (
+            <button
+              type="button"
+              disabled={isReplying || isCheckingAttachments}
+              onClick={() => void handleAttachmentBatch()}
+              title="Use the attached files and draft instructions for a local report in Tasks"
+              className="mb-2 flex items-center gap-1.5 rounded border border-[var(--mana-border)] px-2 py-1.5 text-[11px] text-[var(--mana-accent)] hover:border-[var(--mana-accent)] disabled:opacity-50"
+            >
+              <ListTodo className="w-3.5 h-3.5" /> Analyze files in background
+            </button>
+          )}
           <div className="flex items-end gap-2">
             <ChatAttachmentPicker
               onImages={attachments.addImages}
               onFiles={(paths) => {
                 attachments.addFiles(paths);
                 setAwaitingDocumentApproval(false);
+                setAwaitingBatchApproval(false);
               }}
               disabled={isReplying || isCheckingAttachments}
             />

@@ -86,6 +86,20 @@ test('attachment decoding uses local input flags and consumes only sanitized PCM
   await assert.rejects(fs.stat(path.dirname(wavPath)), { code: 'ENOENT' });
 });
 
+test('authorized audio preview retains only normalized PCM after temporary files are cleaned', async () => {
+  const { execute, env } = fakeDecoder();
+  let wavPath;
+  const result = await transcribeAudioAttachment({ buffer: m4a(), filename: 'clip.m4a' }, {
+    execute, env, includePreview: true,
+    runWhisper: async input => {
+      wavPath = input;
+      return { text: 'hello', segments: [{ text: 'hello', startMs: 0, endMs: 500 }] };
+    },
+  });
+  assert.deepEqual(result.previewBuffer, wave());
+  await assert.rejects(fs.stat(path.dirname(wavPath)), { code: 'ENOENT' });
+});
+
 test('attachments reject video streams and decoded audio exceeding its advertised duration', async () => {
   for (const [config, expected] of [
     [{ additionalStreams: [{ codec_type: 'video' }] }, /audio-only/],

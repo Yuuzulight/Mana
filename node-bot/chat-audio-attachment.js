@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
+const { DiarizationError, diarizeAttachmentAudio, labelTranscriptSegments } = require('./audio-diarization');
 
 const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
 const MAX_AUDIO_SECONDS = 120;
@@ -99,11 +100,12 @@ async function convertToPcm(buffer, extension, directory, env, signal, execute) 
       '-fs', String((MAX_AUDIO_SECONDS + 1) * PCM_BYTES_PER_SECOND + 65536),
       output,
     ], execOptions);
-    const dataLength = pcmDataLength(await fs.readFile(output, { signal }));
+    const pcmBuffer = await fs.readFile(output, { signal });
+    const dataLength = pcmDataLength(pcmBuffer);
     if (dataLength > MAX_AUDIO_SECONDS * PCM_BYTES_PER_SECOND) {
       throw new AudioAttachmentError('Audio attachments must be 2 minutes or shorter.');
     }
-    return { wavPath: output, durationMs: Math.ceil(dataLength * 1000 / PCM_BYTES_PER_SECOND) };
+    return { wavPath: output, pcmBuffer, durationMs: Math.ceil(dataLength * 1000 / PCM_BYTES_PER_SECOND) };
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof AudioAttachmentError) throw error;
@@ -114,7 +116,7 @@ async function convertToPcm(buffer, extension, directory, env, signal, execute) 
   }
 }
 
-async function transcribeAudioAttachment({ buffer, filename }, { runWhisper, signal, env = process.env, execute = runFile } = {}) {
+async function withAudioAttachmentPcm({ buffer, filename }, { signal, env = process.env, execute = runFile } = {}, usePcm) {
   if (!Buffer.isBuffer(buffer) || !buffer.length || buffer.length > MAX_AUDIO_BYTES) {
     throw new AudioAttachmentError('Audio attachments must be nonempty and no larger than 16 MB each.');
   }
@@ -122,14 +124,24 @@ async function transcribeAudioAttachment({ buffer, filename }, { runWhisper, sig
   if (!Object.hasOwn(FORMATS, extension) || detectAudioContainer(buffer) !== extension) {
     throw new AudioAttachmentError('The audio contents do not match the file extension.');
   }
-  if (typeof runWhisper !== 'function') {
-    throw new AudioAttachmentError('Local Whisper is required for audio attachments.');
-  }
-
   signal?.throwIfAborted();
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mana-chat-audio-'));
   try {
-    const { wavPath, durationMs } = await convertToPcm(buffer, extension, directory, env, signal, execute);
+    const pcm = await convertToPcm(buffer, extension, directory, env, signal, execute);
+    return await usePcm(pcm);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+async function transcribeAudioAttachment(file, {
+  runWhisper, signal, env = process.env, execute = runFile, includePreview = false,
+  labelAudioSpeakers = false, runDiarization = diarizeAttachmentAudio, identifySpeaker,
+} = {}) {
+  if (typeof runWhisper !== 'function') {
+    throw new AudioAttachmentError('Local Whisper is required for audio attachments.');
+  }
+  return withAudioAttachmentPcm(file, { signal, env, execute }, async ({ wavPath, pcmBuffer, durationMs }) => {
     const deadline = AbortSignal.timeout(120000);
     const whisperSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
     let transcript;
@@ -148,7 +160,7 @@ async function transcribeAudioAttachment({ buffer, filename }, { runWhisper, sig
     const text = typeof rawText === 'string' ? rawText.trim() : '';
     if (!text) throw new AudioAttachmentError('Local Whisper found no speech in the audio attachment.');
     if (text.length > 12000) throw new AudioAttachmentError('The audio transcript is too large for a chat attachment.');
-    const segments = Array.isArray(transcript?.segments) ? transcript.segments.filter(segment =>
+    let segments = Array.isArray(transcript?.segments) ? transcript.segments.filter(segment =>
       typeof segment?.text === 'string' && segment.text.trim() &&
       Number.isSafeInteger(segment.startMs) && Number.isSafeInteger(segment.endMs) &&
       segment.startMs >= 0 && segment.startMs < segment.endMs && segment.startMs < durationMs
@@ -157,10 +169,24 @@ async function transcribeAudioAttachment({ buffer, filename }, { runWhisper, sig
       startMs: segment.startMs,
       endMs: Math.min(segment.endMs, durationMs),
     })) : [];
-    return { text, segments };
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
-  }
+    if (labelAudioSpeakers) {
+      try {
+        const turns = await runDiarization(wavPath, durationMs, { env, signal });
+        signal?.throwIfAborted();
+        segments = labelTranscriptSegments(segments, turns);
+        const ownSpeaker = await identifySpeaker?.(wavPath, turns, signal);
+        if (ownSpeaker !== null && ownSpeaker !== undefined) {
+          segments = segments.map(segment => segment.speaker === ownSpeaker ? { ...segment, speaker: 'You' } : segment);
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw new AudioAttachmentError(error instanceof DiarizationError
+          ? error.message
+          : 'Local speaker diarization failed. Check the speaker models, or turn off speaker labels and try again.');
+      }
+    }
+    return { text, segments, ...(includePreview && segments.length ? { previewBuffer: pcmBuffer } : {}) };
+  });
 }
 
-module.exports = { AudioAttachmentError, MAX_AUDIO_BYTES, detectAudioContainer, transcribeAudioAttachment };
+module.exports = { AudioAttachmentError, MAX_AUDIO_BYTES, detectAudioContainer, transcribeAudioAttachment, withAudioAttachmentPcm };

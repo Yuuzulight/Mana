@@ -240,7 +240,7 @@ export interface TaskChecklistStep {
 // #1541: one entry of GET /background-tasks (node-bot's
 // background-tasks-capability.js). progress and etaSeconds are only set where
 // the backend really measures them; steps is a checklist where it has one.
-export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed";
+export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed" | "cancelled";
 
 export interface BackgroundTask {
   id: string;
@@ -256,10 +256,17 @@ export interface BackgroundTask {
   currentAction?: string;
   steps?: TaskChecklistStep[];
   canCancel?: boolean;
+  reportAvailable?: boolean;
   // #491: self-work and research can be paused for a mid-task handoff.
   canPause?: boolean;
   paused?: boolean;
   sessionId?: string;
+}
+
+export interface AttachmentBatchReport {
+  title: string;
+  text: string;
+  sources: { name: string; status: "analyzed" | "partial" | "unreadable" }[];
 }
 
 export interface ReplyStreamEvent {

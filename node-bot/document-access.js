@@ -79,21 +79,28 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
     return record.pendingResult;
   }
 
-  async function readGrant(grant) {
+  async function readGrant(grant, signal) {
     // Validate the opened file, not just its name, so replacing an approved
     // path or symlink cannot redirect the grant to different content.
+    signal?.throwIfAborted();
     const handle = await fileSystem.open(grant.canonical, 'r');
+    let buffer;
     try {
       if (fingerprint(await handle.stat()) !== grant.identity) throw new Error('Document changed; approval is required again');
-      const buffer = Buffer.alloc(grant.size);
+      buffer = Buffer.alloc(grant.size);
       let offset = 0;
       while (offset < buffer.length) {
+        signal?.throwIfAborted();
         const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
         if (!bytesRead) throw new Error('Document changed while reading');
         offset += bytesRead;
       }
       if (fingerprint(await handle.stat()) !== grant.identity) throw new Error('Document changed while reading');
+      signal?.throwIfAborted();
       return { status: 'approved', buffer, filename: path.basename(grant.canonical), sourceLabel: grant.canonical };
+    } catch (error) {
+      buffer?.fill(0);
+      throw error;
     } finally {
       await handle.close();
     }
@@ -137,7 +144,7 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
     return { status: requestIds.size ? 'pending' : 'approved', requestIds: [...requestIds] };
   }
 
-  async function readApproved(filePaths, options, prepare) {
+  function claimApproved(filePaths, options) {
     const scopes = filePaths.map(filePath => scopeFor(filePath, options));
     pruneRequests();
     const records = [...new Set(scopes.map(scope => byKey.get(scope.key)))];
@@ -146,6 +153,11 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
       throw new DocumentApprovalError('Documents must total no more than 64 MB per message.');
     }
     for (const record of records) record.reading = true;
+    return records;
+  }
+
+  async function readApproved(filePaths, options, prepare) {
+    const records = claimApproved(filePaths, options);
     try {
       const files = [];
       // Leave the other grants intact if an attachment is replaced after
@@ -171,7 +183,67 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
     }
   }
 
-  return { authorize, preflight, readApproved };
+  // A background run checks and reserves the same grants as a chat turn,
+  // then consumes one file at a time. Unopened files still expire and are
+  // released when the run ends, without reading or spending their approval.
+  async function reserveApproved(filePaths, options) {
+    const records = claimApproved(filePaths, options);
+    const releaseRecords = () => {
+      for (const record of records) record.reading = false;
+    };
+    try {
+      for (const record of records) {
+        if (record.approved.expires <= now() || !await isCurrentFile(record)) {
+          forget(record);
+          throw new DocumentApprovalError();
+        }
+      }
+    } catch (error) {
+      releaseRecords();
+      throw error;
+    }
+
+    let cursor = 0;
+    let reading = false;
+    let released = false;
+    return {
+      async readNext(signal) {
+        signal?.throwIfAborted();
+        if (released || reading) throw new DocumentApprovalError();
+        const record = records[cursor];
+        if (!record) return null;
+        reading = true;
+        let file;
+        try {
+          if (record.approved.expires <= now() || !await isCurrentFile(record)) throw new DocumentApprovalError();
+          signal?.throwIfAborted();
+          if (released || record.approved.expires <= now()) throw new DocumentApprovalError();
+          file = await readGrant(record.approved, signal);
+          if (!await isCurrentFile(record)) throw new DocumentApprovalError();
+          signal?.throwIfAborted();
+          if (released) throw new DocumentApprovalError();
+          forget(record);
+          cursor++;
+          return file;
+        } catch (error) {
+          file?.buffer.fill(0);
+          if (signal?.aborted || released) throw error;
+          forget(record);
+          throw new DocumentApprovalError();
+        } finally {
+          reading = false;
+          if (released) releaseRecords();
+        }
+      },
+      release() {
+        if (released) return;
+        released = true;
+        if (!reading) releaseRecords();
+      },
+    };
+  }
+
+  return { authorize, preflight, readApproved, reserveApproved };
 }
 
 module.exports = { createDocumentAccess, DocumentApprovalError };
