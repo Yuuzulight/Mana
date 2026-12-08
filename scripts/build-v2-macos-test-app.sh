@@ -21,27 +21,13 @@ if [[ "$(node -p 'process.arch + ":" + process.versions.node.split(".")[0]')" !=
   echo "Install the native Node.js 22 distribution for this Mac first." >&2
   exit 1
 fi
-node_binary="$(node -p 'require("node:fs").realpathSync(process.execPath)')"
-node_license="$(dirname "$node_binary")/../LICENSE"
-
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/mana-test-package.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
 
 resources="$scratch/resources"
-mkdir -p "$resources/node_bin"
-# Use the checked-out commit for backend files, excluding local credentials,
-# user data, and any binaries or assets from the working directory.
-git -C "$REPO_ROOT" archive HEAD LICENSE node-bot plugins | tar -xf - -C "$resources"
-rm -rf -- "$resources/node-bot/test" "$resources/plugins/tools/searxng"
-(
-  cd "$resources/node-bot"
-  npm ci --omit=dev --no-audit --no-fund
-)
-install -m 0755 "$node_binary" "$resources/node_bin/node"
-install -m 0644 "$node_license" "$resources/node_bin/LICENSE"
-printf '%s\n' "$(node -p 'require(process.argv[1]).version' "$DESKTOP_DIR/package.json")" > "$resources/.installed"
+bash "$REPO_ROOT/scripts/stage-v2-test-backend.sh" "$resources"
 
 (
   cd "$DESKTOP_DIR"

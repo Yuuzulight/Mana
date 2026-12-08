@@ -86,7 +86,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsecret-1-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsecret-1-dev xvfb xauth xdotool x11-utils dbus lsof
       - name: Install frontend dependencies & run Vitest + build
         working-directory: ./mana-desktop
         run: |
@@ -102,10 +102,34 @@ jobs:
           else
             cargo test --target ${{ matrix.target }}
           fi
-      - name: Verify Tauri release binary compiles
+      - name: Build the Linux Debian test package
         if: runner.os == 'Linux'
-        working-directory: ./mana-desktop
-        run: npx tauri build --no-bundle --target ${{ matrix.target }}
+        shell: bash
+        run: bash scripts/build-v2-linux-test-deb.sh "$RUNNER_TEMP/mana-v2-linux-test"
+      - name: Launch the Linux package and check the bundled backend
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -- "$RUNNER_TEMP/mana-v2-linux-test/"*.deb
+          test "$#" -eq 1 && test -f "$1"
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24' dbus-run-session -- \
+            bash scripts/smoke-v2-linux-deb.sh "$1" "$RUNNER_TEMP/mana-v2-linux-smoke-logs"
+      - name: Upload the Linux test package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-linux-test-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-linux-test/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep Linux smoke failure diagnostics
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-linux-smoke-logs-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-linux-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Build the native macOS test package
         if: runner.os == 'macOS'
         shell: bash
