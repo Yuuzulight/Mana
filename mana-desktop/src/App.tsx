@@ -223,7 +223,10 @@ export default function App() {
       if (ev.payload?.text) void handleSend(ev.payload.text);
     });
     const u4 = listen("live2d-updated", () => {
-      void getLive2DStatus().then(setLive2dStatus).catch(() => {});
+      void getLive2DStatus().then((status) => {
+        setLive2dStatus(status);
+        setSettings((current) => current && { ...current, activeAvatarSlug: status.activeAvatarSlug });
+      }).catch(() => {});
     });
     const u5 = listen<{ reason?: string }>("mana://desktop-control-interrupt", (ev) => {
       const reason = ev.payload?.reason || "user_input";

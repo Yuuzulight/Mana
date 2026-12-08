@@ -11,15 +11,34 @@ TARGET="${1:-}"
 
 mkdir -p "$OUT_DIR"
 
+TAURI_ARGS=(build)
+if [[ -n "$TARGET" ]]; then
+  TAURI_ARGS+=(--target "$TARGET")
+fi
+if [[ -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  SYLPHIRA_CONFIG_DIR="$(mktemp -d)"
+  SYLPHIRA_CONFIG="$SYLPHIRA_CONFIG_DIR/tauri.json"
+  trap 'rm -f "$SYLPHIRA_CONFIG"; rmdir "$SYLPHIRA_CONFIG_DIR"' EXIT
+  node -e '
+    const { createHash } = require("node:crypto");
+    const { readFileSync, realpathSync, writeFileSync } = require("node:fs");
+    const expected = process.env.MANA_SYLPHIRA_SHA256 || "";
+    if (!process.env.MANA_SYLPHIRA_BINARY || !/^[a-f0-9]{64}$/i.test(expected)) {
+      throw new Error("Set MANA_SYLPHIRA_BINARY and its matching MANA_SYLPHIRA_SHA256.");
+    }
+    const binary = realpathSync(process.env.MANA_SYLPHIRA_BINARY);
+    if (createHash("sha256").update(readFileSync(binary)).digest("hex") !== expected.toLowerCase()) {
+      throw new Error("The Sylphira binary does not match MANA_SYLPHIRA_SHA256.");
+    }
+    writeFileSync(process.argv[1], JSON.stringify({ bundle: { resources: { [binary]: "sylphira/sylphira-embed" } } }));
+  ' "$SYLPHIRA_CONFIG"
+  TAURI_ARGS+=(--config "$SYLPHIRA_CONFIG")
+fi
+
 echo "[build-v2-release] Installing frontend deps & building Tauri 2.x bundle..."
 cd "$DESKTOP_DIR"
 npm ci --no-audit --no-fund
-
-if [[ -n "$TARGET" ]]; then
-  npx tauri build --target "$TARGET"
-else
-  npx tauri build
-fi
+npx tauri "${TAURI_ARGS[@]}"
 
 BUNDLE_DIR="$DESKTOP_DIR/src-tauri/target"
 find "$BUNDLE_DIR" -maxdepth 5 -type f \( -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" -o -name "*.tar.gz" -o -name "*.sig" \) -exec cp -f {} "$OUT_DIR/" \;

@@ -11,6 +11,7 @@ import {
   scanLocalGgufs,
   validateGgufModel,
   importAvatarZip,
+  importVrmAvatar,
   importCubismCore,
 } from "../api/tauriBridge";
 import type { ManaBackendClient } from "../api/backendClient";
@@ -44,6 +45,7 @@ export function FirstRunWizard({
   const [live2d, setLive2d] = useState<Live2DStatus | null>(null);
   const [migration, setMigration] = useState<MigrationStatus | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [importingAvatar, setImportingAvatar] = useState(false);
   const [voiceReady, setVoiceReady] = useState<string>("Checking...");
   const [localScanRevision, setLocalScanRevision] = useState(0);
 
@@ -102,15 +104,27 @@ export function FirstRunWizard({
   };
 
   const handleImportAvatar = async () => {
-    const picked = await openDialog({ filters: [{ name: "Live2D Avatar ZIP", extensions: ["zip"] }] });
-    if (typeof picked !== "string") return;
-    const res = await importAvatarZip(picked);
-    setFeedback(
-      res.success
-        ? `Imported avatar "${res.avatarName}"${res.presetWritten ? " with DeepSeek-chan UTF-8 expression preset!" : "."}`
-        : res.error || "Could not import avatar ZIP."
-    );
-    await refresh();
+    setImportingAvatar(true);
+    try {
+      const picked = await openDialog({ filters: [{ name: "Live2D ZIP or VRM avatar", extensions: ["zip", "vrm"] }] });
+      if (typeof picked !== "string") return;
+      if (/\.vrm$/i.test(picked)) {
+        const slug = await importVrmAvatar(picked);
+        setFeedback(`Imported VRM avatar "${slug}".`);
+      } else {
+        const res = await importAvatarZip(picked);
+        setFeedback(
+          res.success
+            ? `Imported avatar "${res.avatarName}"${res.presetWritten ? " with DeepSeek-chan UTF-8 expression preset!" : "."}`
+            : res.error || "Could not import avatar ZIP."
+        );
+      }
+      await refresh();
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : String(error));
+    } finally {
+      setImportingAvatar(false);
+    }
   };
 
   const activeAvatar =
@@ -189,29 +203,29 @@ export function FirstRunWizard({
           <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-sm">3. Live2D Runtime (Cubism Core)</span>
-              {live2d?.webCoreInstalled || live2d?.nativeCoreInstalled ? (
-                <span className="flex items-center gap-1 text-[var(--mana-green)]"><CheckCircle2 className="w-3.5 h-3.5" /> Installed</span>
+              {live2d?.nativeCoreInstalled ? (
+                <span className="flex items-center gap-1 text-[var(--mana-green)]"><CheckCircle2 className="w-3.5 h-3.5" /> Native Core installed</span>
               ) : (
-                <span className="flex items-center gap-1 text-[var(--mana-warn)]"><AlertTriangle className="w-3.5 h-3.5" /> PNG fallback active</span>
+                <span className="flex items-center gap-1 text-[var(--mana-warn)]"><AlertTriangle className="w-3.5 h-3.5" /> Native Core needed for playback</span>
               )}
             </div>
             <p className="text-[11px] text-[var(--mana-muted)]">
-              Live2D Cubism Core is proprietary (not bundled). Download the Cubism SDK for Web (or Native) under Live2D&apos;s terms and import the ZIP or <code>live2dcubismcore.min.js</code> below.
+              Sylphira uses the Cubism SDK for Native. Download it for your operating system, then import the ZIP or native Core library. Live2D avatars show a static preview while Native Core is missing.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => void openUrl("https://www.live2d.com/en/sdk/download/web/")}
+                onClick={() => void openUrl("https://www.live2d.com/en/sdk/download/native/")}
                 className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
               >
-                Open Live2D SDK Page
+                Open Native SDK Page
               </button>
               <button
                 type="button"
                 onClick={() => void handleImportCubism()}
                 className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
               >
-                <Upload className="w-3.5 h-3.5" /> Import Cubism SDK ZIP / JS...
+                <Upload className="w-3.5 h-3.5" /> Import Cubism SDK or Core…
               </button>
             </div>
           </div>
@@ -221,10 +235,10 @@ export function FirstRunWizard({
             <div className="flex items-center justify-between">
               <span className="font-semibold text-sm flex items-center gap-1.5">
                 <Sparkles className="w-4 h-4 text-[var(--mana-accent)]" />
-                4. Desktop Avatar (Guided DeepSeek-chan ZIP Import)
+                4. Desktop Avatar
               </span>
               <span className="text-[11px] text-[var(--mana-muted)]">
-                {live2d?.avatars.length ? `${live2d.avatars.length} avatar(s)` : "No Live2D ZIP yet"}
+                {live2d?.avatars.length ? `${live2d.avatars.length} avatar(s)` : "No avatars imported"}
               </span>
             </div>
             <div className="flex items-start gap-3">
@@ -264,9 +278,10 @@ export function FirstRunWizard({
               <button
                 type="button"
                 onClick={() => void handleImportAvatar()}
-                className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white"
+                disabled={importingAvatar}
+                className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white disabled:opacity-50"
               >
-                <Upload className="w-3.5 h-3.5" /> Import Avatar ZIP...
+                <Upload className="w-3.5 h-3.5" /> {importingAvatar ? "Importing avatar…" : "Import Live2D ZIP or VRM…"}
               </button>
             </div>
           </div>

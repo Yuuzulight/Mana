@@ -3,11 +3,12 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getLive2DStatus, getSettings, saveSettings } from "../api/tauriBridge";
 import {
-  createAvatarBackend,
   defaultManaPuppetDef,
+  ManaPuppet2DBackend,
   type ManaAvatarBackend,
   type TouchReactionEvent,
 } from "../avatar";
+import { mountSylphira, sylphiraIssue, type MountedSylphira } from "../avatar/sylphiraMount";
 import { AvatarStateArbiter } from "./avatarState";
 import type { AvatarStateName, Live2DStatus, ManaSettings } from "../types/mana";
 
@@ -20,13 +21,16 @@ function mapReactionToAvatarState(ev: TouchReactionEvent): AvatarStateName {
 export default function CompanionApp() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const backendRef = useRef<ManaAvatarBackend | null>(null);
+  const sylphiraRef = useRef<MountedSylphira | null>(null);
+  const inputRef = useRef({ state: "idle" as AvatarStateName, open: 0, form: 0 });
   const heldPointerRef = useRef<number | null>(null);
   const arbiterRef = useRef(new AvatarStateArbiter());
 
   const [live2dStatus, setLive2dStatus] = useState<Live2DStatus | null>(null);
   const [avatarState, setAvatarState] = useState<AvatarStateName>("idle");
   const [mouthOpen, setMouthOpen] = useState(0);
-  const [usingWebGl, setUsingWebGl] = useState(false);
+  const [usingAvatarCanvas, setUsingAvatarCanvas] = useState(false);
+  const [rendererIssue, setRendererIssue] = useState<string | null>(null);
   const [settings, setSettings] = useState<ManaSettings | null>(null);
 
   useEffect(() => {
@@ -36,11 +40,16 @@ export default function CompanionApp() {
     const u1 = listen<{ state?: AvatarStateName }>("companion-state", (ev) => {
       if (ev.payload?.state) {
         arbiterRef.current.setSpeech(ev.payload.state);
-        setAvatarState(arbiterRef.current.resolve());
+        const state = arbiterRef.current.resolve();
+        setAvatarState(state);
+        inputRef.current.state = state;
+        sylphiraRef.current?.setInput({ state });
       }
     });
     const u2 = listen<{ open: number; form: number }>("lip-sync", (ev) => {
       setMouthOpen(ev.payload.open);
+      Object.assign(inputRef.current, ev.payload);
+      sylphiraRef.current?.setInput(ev.payload);
       backendRef.current?.setParams({
         mouthOpen: ev.payload.open,
         vowel: ev.payload.form,
@@ -60,43 +69,23 @@ export default function CompanionApp() {
   useEffect(() => {
     let cancelled = false;
     let activeBackend: ManaAvatarBackend | null = null;
+    let sylphira: MountedSylphira | null = null;
     let unsubTouch: (() => void) | null = null;
+    const host = canvasHostRef.current;
+    if (!host) return;
+    const surface = document.createElement("div");
+    surface.className = "absolute inset-0";
+    host.append(surface);
+    const active =
+      live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
+      live2dStatus?.avatars[0] ??
+      null;
 
-    async function mountBackend() {
-      const host = canvasHostRef.current;
-      if (!host) return;
-
-      const active =
-        live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
-        live2dStatus?.avatars[0] ??
-        null;
-
-      const wantLive2d =
-        !!active &&
-        (active.format ?? "live2d") === "live2d" &&
-        !!live2dStatus?.webCoreInstalled &&
-        !!live2dStatus?.webCoreUrl;
-
-      const wantPng = !!active && active.format === "png";
-
+    async function mountPuppet() {
       try {
-        if (wantLive2d && active) {
-          activeBackend = createAvatarBackend("live2d", { webCoreUrl: live2dStatus?.webCoreUrl });
-          activeBackend.mount(host);
-          await activeBackend.load(active.model3Url);
-        } else if (wantPng && active) {
-          activeBackend = createAvatarBackend("png");
-          activeBackend.mount(host);
-          await activeBackend.load(active.posterUrl ?? active.previewImageUrl ?? active.model3Url);
-        } else {
-          // Default zero-dependency WebGL2 Mana 2.5D layered-mesh puppet
-          activeBackend = createAvatarBackend("mana2d");
-          activeBackend.mount(host);
-          const source =
-            active && active.format === "mana2d" ? active.model3Url : defaultManaPuppetDef();
-          await activeBackend.load(source);
-        }
-
+        activeBackend = new ManaPuppet2DBackend();
+        activeBackend.mount(surface);
+        await activeBackend.load(active?.model3Url ?? defaultManaPuppetDef());
         if (cancelled) {
           activeBackend.dispose();
           return;
@@ -108,20 +97,54 @@ export default function CompanionApp() {
             setAvatarState(arbiterRef.current.resolve());
             void emit("companion-touch-reaction", ev).catch(() => {});
           }) ?? null;
-        setUsingWebGl(true);
+        setUsingAvatarCanvas(true);
       } catch {
         activeBackend?.dispose();
-        backendRef.current = null;
-        setUsingWebGl(false);
+        if (cancelled) return;
+        if (backendRef.current === activeBackend) backendRef.current = null;
+        setUsingAvatarCanvas(false);
       }
     }
 
+    function fallback(error: unknown) {
+      if (cancelled) return;
+      if (sylphiraRef.current === sylphira) sylphiraRef.current = null;
+      setUsingAvatarCanvas(false);
+      setRendererIssue(sylphiraIssue(error));
+    }
+
+    async function mountBackend() {
+      if (!active || active.format === "mana2d") {
+        await mountPuppet();
+      } else {
+        const mounted = await mountSylphira(surface, active, "full", fallback).catch((error) => {
+          fallback(error);
+          return null;
+        });
+        if (mounted) {
+          if (cancelled) mounted.destroy();
+          else {
+            sylphira = mounted;
+            sylphiraRef.current = mounted;
+            mounted.setInput(inputRef.current);
+            setUsingAvatarCanvas(true);
+          }
+        }
+      }
+    }
+
+    setUsingAvatarCanvas(false);
+    setRendererIssue(null);
     void mountBackend();
     return () => {
       cancelled = true;
       unsubTouch?.();
+      heldPointerRef.current = null;
+      sylphira?.destroy();
+      if (sylphiraRef.current === sylphira) sylphiraRef.current = null;
       activeBackend?.dispose();
       if (backendRef.current === activeBackend) backendRef.current = null;
+      surface.remove();
     };
   }, [live2dStatus]);
 
@@ -187,6 +210,7 @@ export default function CompanionApp() {
     live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
     live2dStatus?.avatars[0] ??
     null;
+  const poster = activeAvatar?.previewImageUrl ?? activeAvatar?.posterUrl;
 
   return (
     <div
@@ -196,12 +220,12 @@ export default function CompanionApp() {
       onPointerCancel={(e) => handlePointerEnd(e, "cancel")}
       className="w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
     >
-      <div ref={canvasHostRef} className={usingWebGl ? "w-full h-full" : "hidden"} />
-      {!usingWebGl && activeAvatar?.previewImageUrl && (
+      <div ref={canvasHostRef} className={usingAvatarCanvas ? "absolute inset-0" : "absolute inset-0 invisible"} />
+      {!usingAvatarCanvas && poster && (
         <div className="flex flex-col items-center pb-2 pointer-events-none">
           <img
-            src={activeAvatar.previewImageUrl}
-            alt={activeAvatar.slug}
+            src={poster}
+            alt={activeAvatar?.slug ?? "Avatar"}
             className="w-72 h-72 object-contain drop-shadow-2xl select-none pointer-events-none transition-transform duration-75"
             style={{
               transform: mouthOpen > 0.08 ? "scale(1.02) translateY(-2px)" : "scale(1)",
@@ -209,7 +233,7 @@ export default function CompanionApp() {
           />
         </div>
       )}
-      {!usingWebGl && !activeAvatar?.previewImageUrl && (
+      {!usingAvatarCanvas && !poster && (
         <div className="flex flex-col items-center pb-3 pointer-events-none">
           <div className="w-36 h-48 rounded-3xl bg-gradient-to-b from-[#6a5fb8]/90 to-[#221f33]/90 border-2 border-[#a99ef0]/70 shadow-2xl flex flex-col items-center justify-center gap-3 backdrop-blur-md">
             <div className="flex gap-5">
@@ -225,6 +249,11 @@ export default function CompanionApp() {
             </span>
           </div>
         </div>
+      )}
+      {rendererIssue && (
+        <p role="status" className="absolute bottom-1 left-1 right-1 rounded bg-black/80 px-2 py-1 text-center text-[10px] text-white">
+          {rendererIssue}
+        </p>
       )}
     </div>
   );

@@ -12,6 +12,7 @@ const FORMAT_LABELS: Record<string, string> = {
   mana2d: "Mana 2.5D",
   live2d: "Live2D",
   png: "PNGTuber",
+  vrm: "VRM",
 };
 
 /**

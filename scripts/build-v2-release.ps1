@@ -13,11 +13,23 @@ $desktopDir = Join-Path $repoRoot 'mana-desktop'
 if (-not $OutDir) { $OutDir = Join-Path $repoRoot 'release-artifacts-v2' }
 $archSlug = if ($Target -like 'aarch64*') { 'arm64' } else { 'x64' }
 $stageDir = Join-Path $repoRoot "tmp\v2-stage-win-$archSlug"
+$sylphiraPath = $null
+if ($env:MANA_SYLPHIRA_BINARY -or $env:MANA_SYLPHIRA_SHA256) {
+    if (-not $env:MANA_SYLPHIRA_BINARY -or $env:MANA_SYLPHIRA_SHA256 -notmatch '^[a-f0-9]{64}$') {
+        throw 'Set MANA_SYLPHIRA_BINARY and its matching MANA_SYLPHIRA_SHA256.'
+    }
+    $sylphiraPath = (Get-Item -LiteralPath $env:MANA_SYLPHIRA_BINARY).FullName
+    $actualHash = (Get-FileHash -LiteralPath $sylphiraPath -Algorithm SHA256).Hash
+    if ($actualHash -ne $env:MANA_SYLPHIRA_SHA256) {
+        throw 'The Sylphira binary does not match MANA_SYLPHIRA_SHA256.'
+    }
+}
 
 if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $stageDir, $OutDir -Force | Out-Null
 
 # 1. Build Tauri release binary / installers
+$sylphiraConfig = $null
 Push-Location $desktopDir
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $desktopDir 'node_modules'))) {
@@ -25,10 +37,20 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "mana-desktop npm ci failed." }
     }
     if (-not $SkipTauriBuild) {
-        npx tauri build --target $Target
+        $tauriArgs = @('build', '--target', $Target)
+        if ($sylphiraPath) {
+            $sylphiraConfig = Join-Path $repoRoot "tmp\v2-sylphira-$archSlug.json"
+            $resources = @{}
+            $resources[$sylphiraPath] = 'sylphira/sylphira-embed.exe'
+            $configJson = @{ bundle = @{ resources = $resources } } | ConvertTo-Json -Depth 4
+            [System.IO.File]::WriteAllText($sylphiraConfig, $configJson)
+            $tauriArgs += @('--config', $sylphiraConfig)
+        }
+        npx tauri @tauriArgs
         if ($LASTEXITCODE -ne 0) { throw "tauri build failed." }
     }
 } finally {
+    if ($sylphiraConfig) { Remove-Item -LiteralPath $sylphiraConfig -ErrorAction SilentlyContinue }
     Pop-Location
 }
 
@@ -105,8 +127,15 @@ if (Test-Path -LiteralPath $tauriExe) {
     throw "Expected built binary not found at $tauriExe"
 }
 
+if ($sylphiraPath) {
+    $rendererDir = Join-Path $stageDir 'sylphira'
+    New-Item -ItemType Directory -Path $rendererDir | Out-Null
+    Copy-Item -LiteralPath $sylphiraPath -Destination (Join-Path $rendererDir 'sylphira-embed.exe')
+}
+
 $bundleRoot = Join-Path $desktopDir "src-tauri\target\$Target\release\bundle"
-if (Test-Path -LiteralPath $bundleRoot) {
+# An existing installer may predate the requested Sylphira build.
+if ((Test-Path -LiteralPath $bundleRoot) -and -not ($SkipTauriBuild -and $sylphiraPath)) {
     Get-ChildItem -LiteralPath $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi', '.sig', '.json') } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $OutDir $_.Name) -Force
     }

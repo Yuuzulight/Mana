@@ -81,6 +81,7 @@ pub fn run() {
             services: Arc::clone(&services),
             desktop_guard: DesktopInputGuard::new(),
         })
+        .manage(live2d::sylphira::Sessions::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             if let Err(e) = build_system_tray(&handle) {
@@ -125,6 +126,10 @@ pub fn run() {
             commands::get_live2d_status_cmd,
             commands::import_avatar_zip_cmd,
             commands::import_cubism_core_cmd,
+            live2d::sylphira::open_sylphira_avatar,
+            live2d::sylphira::update_sylphira_avatar,
+            live2d::sylphira::close_sylphira_avatar,
+            live2d::sylphira::import_vrm_avatar,
             commands::get_migration_status_cmd,
             commands::run_v1_migration_cmd,
             commands::export_portable_backup_cmd,
