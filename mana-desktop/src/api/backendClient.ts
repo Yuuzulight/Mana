@@ -202,8 +202,15 @@ export class ManaBackendClient {
 
   async listSessions(query = ""): Promise<ManaSessionSummary[]> {
     const q = query ? `?q=${encodeURIComponent(query)}` : "";
-    const data = await this.requestJson<{ sessions?: ManaSessionSummary[] }>(`/sessions${q}`);
-    return data.sessions ?? [];
+    const data = await this.requestJson<{
+      sessions?: { sessionId: string; name?: string | null; updatedAt?: string | null; turnCount?: number }[];
+    }>(`/sessions${q}`);
+    return (data.sessions ?? []).map(({ sessionId, name, updatedAt, turnCount }) => ({
+      id: sessionId,
+      title: name || sessionId,
+      updatedAt: updatedAt ?? undefined,
+      turnCount,
+    }));
   }
 
   async getSessionDetail(sessionId: string, limit = 60): Promise<{

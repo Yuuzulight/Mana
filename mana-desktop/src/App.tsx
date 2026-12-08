@@ -89,7 +89,7 @@ export default function App() {
   const clientRef = useRef(new ManaBackendClient());
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
-  const unsavedDocumentSessionRef = useRef<string | null>(null);
+  const unsavedSessionRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -321,7 +321,7 @@ export default function App() {
     let streamError: string | undefined;
     let receivedFinal = false;
     let fullReply = "";
-    let resolvedSession = activeSessionId;
+    let resolvedSession = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
     let chosenExpression: string | undefined;
     let latestPlanSteps: TaskChecklistStep[] = [];
     let latestToolSteps: TaskChecklistStep[] = [];
@@ -331,13 +331,11 @@ export default function App() {
     try {
       if (draftFiles.length > 0) {
         setIsCheckingAttachments(true);
-        const sessionId = activeSessionId ?? (unsavedDocumentSessionRef.current ??= crypto.randomUUID());
-        const preflight = await clientRef.current.preflightDocumentAttachments(draftFiles, sessionId, ctrl.signal);
+        const preflight = await clientRef.current.preflightDocumentAttachments(draftFiles, resolvedSession, ctrl.signal);
         if (preflight.status === "pending") {
           setAwaitingDocumentApproval(true);
           return;
         }
-        resolvedSession = sessionId;
         setIsCheckingAttachments(false);
       }
       if (ctrl.signal.aborted) return;
@@ -455,8 +453,8 @@ export default function App() {
         attachments.removeSent(draftImages, draftFiles);
         setInputText((current) => current === inputText ? "" : current);
       }
-      if (resolvedSession && resolvedSession !== activeSessionId) {
-        unsavedDocumentSessionRef.current = null;
+      if (resolvedSession !== activeSessionId) {
+        unsavedSessionRef.current = null;
         setActiveSessionId(resolvedSession);
       }
       const mood = detectEmotionFromText(fullReply);
@@ -675,7 +673,7 @@ export default function App() {
             type="button"
             onClick={() => {
               if (abortRef.current) return;
-              unsavedDocumentSessionRef.current = null;
+              unsavedSessionRef.current = null;
               setAwaitingDocumentApproval(false);
               setActiveSessionId(undefined);
               setTurns([]);

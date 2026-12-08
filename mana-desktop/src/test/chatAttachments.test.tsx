@@ -28,6 +28,7 @@ afterEach(() => {
   cleanup();
   resetBackgroundTasksForTests();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const messageInput = () => screen.getByPlaceholderText(/Message Mana/);
@@ -46,6 +47,46 @@ function pasteImage(file: File, text = "") {
   fireEvent(messageInput(), event);
   return event.defaultPrevented;
 }
+
+it.each([false, true])("saves and reopens a new chat when the first message includes an image: %s", async (withImage) => {
+  vi.mocked(ManaBackendClient.prototype.listSessions).mockRestore();
+  let savedSessionId: string | undefined;
+  const savedTurn = { user: "Original message", assistant: "Saved reply." };
+  const stream = vi.spyOn(ManaBackendClient.prototype, "streamReply")
+    .mockImplementation(async ({ sessionId }, onEvent) => {
+      savedSessionId = sessionId;
+      onEvent({ type: "final", reply: savedTurn.assistant });
+    });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === "/sessions") {
+      return Response.json({ sessions: savedSessionId ? [{ sessionId: savedSessionId, name: "Saved conversation" }] : [] });
+    }
+    if (path === `/sessions/${savedSessionId}/turns`) return Response.json({ turns: [savedTurn] });
+    return new Response(null, { status: 404 });
+  }));
+
+  render(<App />);
+  if (withImage) {
+    pasteImage(png("new-chat.png"));
+    await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
+  }
+  fireEvent.change(messageInput(), { target: { value: savedTurn.user } });
+  send();
+  expect(await screen.findByText(savedTurn.assistant)).toBeVisible();
+  expect(savedSessionId).toEqual(expect.any(String));
+  expect(stream.mock.calls[0][0].images?.length ?? 0).toBe(withImage ? 1 : 0);
+  const conversation = await screen.findByText("Saved conversation");
+  fireEvent.click(screen.getByRole("button", { name: "New Chat" }));
+  expect(screen.queryByText(savedTurn.assistant)).not.toBeInTheDocument();
+
+  fireEvent.click(conversation);
+  expect(await screen.findByText(savedTurn.assistant)).toBeVisible();
+  fireEvent.change(messageInput(), { target: { value: "Follow-up message" } });
+  send();
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+  expect(stream.mock.calls[1][0].sessionId).toBe(savedSessionId);
+});
 
 it("keeps a mixed draft pending approval, then sends it once with the same session on explicit retry", async () => {
   let approved = false;
