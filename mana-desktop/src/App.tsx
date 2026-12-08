@@ -26,7 +26,7 @@ import {
   Maximize2,
   Clapperboard,
 } from "lucide-react";
-import { ManaBackendClient, MAX_REPLY_IMAGES } from "./api/backendClient";
+import { ManaBackendClient, MAX_ATTACHMENT_BATCH_FILES, MAX_REPLY_IMAGES } from "./api/backendClient";
 import { refreshBackgroundTasks } from "./api/backgroundTasks";
 import {
   checkForUpdates,
@@ -499,7 +499,7 @@ export default function App() {
 
   const handleAttachmentBatch = async () => {
     const documents = attachments.files;
-    if (documents.length === 0 || abortRef.current) return;
+    if (documents.length === 0 || documents.length > MAX_ATTACHMENT_BATCH_FILES || abortRef.current) return;
     const prompt = inputText.trim();
     const sessionId = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
     const draftKey = JSON.stringify([sessionId, documents, prompt]);
@@ -1075,7 +1075,11 @@ export default function App() {
           )}
           {attachments.error && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachments.error}</p>}
           {attachmentSendError && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachmentSendError}</p>}
-          {attachments.files.length > 0 && (
+          {attachments.files.length > MAX_ATTACHMENT_BATCH_FILES ? (
+            <p className="mb-2 text-[11px] text-[var(--mana-muted)]">
+              Background analysis accepts up to {MAX_ATTACHMENT_BATCH_FILES} files.
+            </p>
+          ) : attachments.files.length > 0 && (
             <button
               type="button"
               disabled={isReplying || isCheckingAttachments}

@@ -127,7 +127,7 @@ test('authenticated document API requires approval before returning content', as
   });
 });
 
-test('desktop preflight requires local auth, never reads contents, and spends approvals once on a mixed turn', async t => {
+test('desktop preflight requires local auth and spends approvals once for ten files and ten images', async t => {
   let reads = 0;
   let calls = 0;
   const fileSystem = { ...fsp, async open(...args) {
@@ -136,6 +136,9 @@ test('desktop preflight requires local auth, never reads contents, and spends ap
   } };
   const { file, gate, access } = setup(t, { fileSystem });
   const secondFile = path.join(path.dirname(file), 'replacement.txt');
+  const extraFiles = Array.from({ length: 8 }, (_, index) => path.join(path.dirname(file), `extra-${index}.txt`));
+  extraFiles.forEach((filePath, index) => fs.writeFileSync(filePath, `extra document ${index}`));
+  const images = Array.from({ length: 10 }, (_, index) => `data:image/png;base64,${Buffer.from(`image ${index}`).toString('base64')}`);
   const { MobileDeviceStore } = require('../mobile-device-store');
   const deviceStore = new MobileDeviceStore(path.join(path.dirname(file), 'devices.json'));
   const deviceToken = 'test-desktop-satellite';
@@ -156,12 +159,13 @@ test('desktop preflight requires local auth, never reads contents, and spends ap
       assert.match(prompt, /approved notes/);
       assert.match(prompt, /replacement document text/);
       assert.doesNotMatch(prompt, /initial second document/);
-      assert.deepEqual(meta.images, ['data:image/png;base64,YQ==']);
-      return 'Both approved documents and the image arrived.';
+      assert.deepEqual([...prompt.matchAll(/extra document (\d)/g)].map(match => Number(match[1])), [0, 1, 2, 3, 4, 5, 6, 7]);
+      assert.deepEqual(meta.images, images);
+      return 'All approved documents and images arrived.';
     },
   });
   await withServer(app, async baseUrl => {
-    const request = { sessionId: 'desktop-thread', documents: [file, secondFile] };
+    const request = { sessionId: 'desktop-thread', documents: [file, secondFile, ...extraFiles] };
     const post = (endpoint, { client = fetch, headers = {}, body = request } = {}) =>
       client(baseUrl + endpoint, {
         method: 'POST',
@@ -173,24 +177,30 @@ test('desktop preflight requires local auth, never reads contents, and spends ap
       const response = await post(`/approvals/${id}/decide`, { body: { decision: 'allow-once' } });
       assert.equal(response.status, 200);
     };
-    const stream = async (headers = {}, client = fetch) => {
+    const stream = async (headers = {}, client = fetch, attachments = {}) => {
       const response = await post('/reply/stream', {
         client,
         headers,
-        body: { ...request, requireDocumentApproval: true, images: ['data:image/png;base64,YQ=='] },
+        body: { ...request, requireDocumentApproval: true, images, ...attachments },
       });
       return (await response.text()).trim().split('\n').map(line => JSON.parse(line)).at(-1);
     };
     const forwarded = { 'x-forwarded-for': '203.0.113.10' };
     assert.equal((await post('/documents/preflight', { client: globalThis.fetch })).status, 401);
     assert.equal((await post('/documents/preflight', { headers: forwarded })).status, 403);
+    const documents = [...request.documents, path.join(path.dirname(file), 'overflow.txt')];
+    const overflow = await post('/documents/preflight', { body: { ...request, documents } });
+    assert.equal(overflow.status, 400);
+    assert.match((await overflow.json()).error, /between 1 and 10 files/);
+    assert.match((await stream({}, fetch, { documents })).error, /between 1 and 10 files/);
+    assert.match((await stream({}, fetch, { images: [...images, images[0]] })).error, /up to 10 images/);
     assert.deepEqual(gate.listPending(), []);
     assert.match((await stream()).error, /approval is required/i);
     assert.equal(calls, 0);
 
     const initial = await preflight();
     assert.equal(initial.status, 'pending');
-    assert.equal(initial.requestIds.length, 2);
+    assert.equal(initial.requestIds.length, 10);
     assert.deepEqual(await preflight(), initial);
     for (const id of initial.requestIds) await approve(id);
     assert.deepEqual(await preflight(), { status: 'approved', requestIds: [] });
@@ -209,7 +219,7 @@ test('desktop preflight requires local auth, never reads contents, and spends ap
     await approve(refreshed.requestIds[0]);
 
     const replies = await Promise.all([stream(), stream()]);
-    assert.equal(replies.filter(reply => reply.reply === 'Both approved documents and the image arrived.').length, 1);
+    assert.equal(replies.filter(reply => reply.reply === 'All approved documents and images arrived.').length, 1);
     assert.equal(replies.filter(reply => /approval is required/i.test(reply.error)).length, 1);
     assert.equal(calls, 1);
   });

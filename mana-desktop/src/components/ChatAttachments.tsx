@@ -2,10 +2,9 @@ import { useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FileAudio, FileText, ImagePlus, Paperclip, X } from "lucide-react";
 import formats from "../../../plugins/document-reader/attachment-formats.json";
-import { MAX_REPLY_IMAGES } from "../api/backendClient";
+import { MAX_REPLY_FILES, MAX_REPLY_IMAGES } from "../api/backendClient";
 import { encodeChatImage } from "../utils/chatAttachmentImage";
 
-const MAX_FILES = 4;
 const MAX_AUDIO_FILES = 2;
 const documentExtensions = [...formats.documentExtensions, ...formats.utf8TextExtensions];
 const audioExtensions = formats.audioExtensions;
@@ -83,7 +82,7 @@ export function useChatAttachments() {
         exceededAudio = true;
         continue;
       }
-      if (filePaths.current.size >= MAX_FILES) {
+      if (filePaths.current.size >= MAX_REPLY_FILES) {
         exceededFiles = true;
         continue;
       }
@@ -92,7 +91,7 @@ export function useChatAttachments() {
     }
     setError([
       exceededAudio ? `You can attach up to ${MAX_AUDIO_FILES} audio files per message.` : "",
-      exceededFiles ? `Documents and audio share ${MAX_FILES} attachment slots per message.` : "",
+      exceededFiles ? `Documents and audio share ${MAX_REPLY_FILES} attachment slots per message.` : "",
       candidates.length !== paths.length ? "Some files were skipped because their format is unsupported." : "",
     ].filter(Boolean).join(" "));
     setFiles([...filePaths.current]);
@@ -141,12 +140,12 @@ export function ChatAttachmentPicker({ onImages, onFiles, disabled }: {
   return (
     <div className="relative flex gap-1">
       <button type="button" className={attachmentButton} onClick={() => void pickFiles()}
-        aria-label="Attach documents or audio" title="Attach documents or audio" disabled={disabled || pickerOpening}
+        aria-label="Attach documents or audio" title={`Attach up to ${MAX_REPLY_FILES} documents or audio files`} disabled={disabled || pickerOpening}
       >
         <Paperclip className="w-4 h-4" />
       </button>
       <label className={`${attachmentButton} ${disabled ? "opacity-50" : "cursor-pointer focus-within:border-[var(--mana-accent)]"}`}
-        title="Attach images"
+        title={`Attach up to ${MAX_REPLY_IMAGES} images`}
       >
         <ImagePlus className="w-4 h-4" />
         <input
@@ -178,7 +177,7 @@ export function ChatAttachmentStrip({ images, files, onRemoveImage, onRemoveFile
   const chip = "flex max-w-[250px] items-center gap-2 rounded-lg border border-[var(--mana-border)] bg-[var(--mana-panel2)] p-1.5";
   const remover = "shrink-0 rounded p-1 hover:text-red-400 focus-visible:outline focus-visible:outline-[var(--mana-accent)] disabled:opacity-50";
   return (
-    <ul aria-label="Draft attachments" className="mb-2 flex flex-wrap gap-2 text-[11px]">
+    <ul aria-label="Draft attachments" className="mb-2 flex max-h-32 flex-wrap gap-2 overflow-y-auto text-[11px]">
       {images.map((image) => (
         <li key={image.id} className={chip}>
           {image.dataUrl ? <img src={image.dataUrl} alt="" className="h-8 w-8 shrink-0 rounded object-cover" /> : <ImagePlus className="w-4 h-4" />}

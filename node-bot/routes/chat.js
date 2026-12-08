@@ -20,6 +20,7 @@ const IMAGE_DESCRIBE_PROMPT =
   "and anything that looks wrong or notable. If a message from the person who sent it follows, " +
   "focus on what it needs, but don't answer it.";
 const DESKTOP_DOCUMENT_PURPOSE = 'desktop chat';
+const DESKTOP_CHAT_ATTACHMENT_LIMIT = 10;
 const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC.';
 function registerChatRoutes(context) {
 const attachmentPreviews = createAttachmentPreviews();
@@ -172,7 +173,7 @@ context.app.post("/documents/preflight", async (req, res) => {
     if (!isLocalRestartRequest(req)) return res.status(403).json({ error: LOCAL_DOCUMENT_ERROR });
     if (!presentsAdminKey(req, context.env)) return res.status(403).json({ error: ADMIN_KEY_REQUIRED_ERROR });
     try {
-      const { documents, sessionId } = parseDesktopDocuments(req.body);
+      const { documents, sessionId } = parseDesktopDocuments(req.body, { maxFiles: DESKTOP_CHAT_ATTACHMENT_LIMIT });
       if (!context.documentAccess) throw new Error('Document approval is unavailable');
       return res.json(await context.documentAccess.preflight(documents, { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE }));
     } catch (e) {
@@ -389,7 +390,12 @@ context.app.post("/reply/stream", async (req, res) => {
         writeEvent({ type: "final", error: ADMIN_KEY_REQUIRED_ERROR });
         return res.end();
       }
-      const desktopDocuments = strictApproval ? parseDesktopDocuments(req.body) : null;
+      if (strictApproval && images.length > DESKTOP_CHAT_ATTACHMENT_LIMIT) {
+        throw new ValidationError(`Attach up to ${DESKTOP_CHAT_ATTACHMENT_LIMIT} images per message.`);
+      }
+      const desktopDocuments = strictApproval
+        ? parseDesktopDocuments(req.body, { maxFiles: DESKTOP_CHAT_ATTACHMENT_LIMIT })
+        : null;
       const rawDocuments = Array.isArray(req.body?.documents)
         ? req.body.documents
         : typeof req.body?.document === "string"

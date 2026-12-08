@@ -187,8 +187,10 @@ it("reviews, renames, reuses and removes selected snips from the correct tab whi
   attachBoth();
   await screen.findByText("Toolbar.png");
   await screen.findByText("Selection 2.png");
-  attachBoth();
-  await waitFor(() => expect(screen.getAllByText("Toolbar.png")).toHaveLength(2));
+  for (let count = 2; count < MAX_REPLY_IMAGES; count += 2) {
+    attachBoth();
+    await waitFor(() => expect(screen.getAllByText("Toolbar.png")).toHaveLength((count + 2) / 2));
+  }
 
   const tabPicker = screen.getByRole("combobox", { name: "Preview tab" });
   fireEvent.change(tabPicker, { target: { value: "tab-b" } });
@@ -211,7 +213,7 @@ it("reviews, renames, reuses and removes selected snips from the correct tab whi
   expect(screen.queryByRole("textbox", { name: "Name selection 3" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Delete Toolbar" }));
   expect(screen.queryByRole("textbox", { name: "Name selection 1" })).toBeNull();
-  expect(screen.getByText("Toolbar.png")).toBeVisible();
+  expect(screen.getAllByText("Toolbar.png")).toHaveLength(MAX_REPLY_IMAGES / 2 - 1);
   expect(revoke).toHaveBeenCalled();
 
   const toggle = screen.getByRole("button", { name: "Toggle Arcana" });

@@ -115,10 +115,10 @@ it("branches through the saved timestamp of a freshly streamed reply", async () 
   }));
 });
 
-it("keeps a mixed draft pending approval, then sends it once with the same session on explicit retry", async () => {
+it("keeps ten files and ten images pending approval, then sends them once on explicit retry", async () => {
   let approved = false;
-  const documents = ["/work/budget.xlsx", "/work/example.tsx"];
-  const image = png("preview.png");
+  const documents = ["/work/budget.xlsx", "/work/example.tsx", ...Array.from({ length: 8 }, (_, i) => `/work/notes-${i}.md`)];
+  const images = Array.from({ length: 10 }, (_, i) => png(`preview-${i}.png`));
   openDialog.mockResolvedValue(documents);
   const preflight = vi.spyOn(ManaBackendClient.prototype, "preflightDocumentAttachments")
     .mockImplementation(async () => ({ status: approved ? "approved" : "pending", requestIds: approved ? [] : ["review-1"] }));
@@ -138,15 +138,15 @@ it("keeps a mixed draft pending approval, then sends it once with the same sessi
       extensions: expect.arrayContaining(["pdf", "docx", "xlsx", "pptx", "csv", "txt", "md", "tsx", "html", "wav", "mp3", "m4a"]),
     })]),
   }));
-  expect(pasteImage(image)).toBe(true);
-  await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
+  fireEvent.change(screen.getByLabelText("Attach images"), { target: { files: images } });
+  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(10));
   fireEvent.change(messageInput(), { target: { value: "Summarize these attachments" } });
 
   send();
   expect(await screen.findByText("Approve document access in Tasks, then send this draft again.")).toBeVisible();
   expect(stream).not.toHaveBeenCalled();
   expect(messageInput()).toHaveValue("Summarize these attachments");
-  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(20);
 
   fireEvent.click(screen.getByRole("button", { name: "Review approvals" }));
   fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
@@ -170,7 +170,7 @@ it("keeps a mixed draft pending approval, then sends it once with the same sessi
     sessionId,
     message: "Summarize these attachments",
     documents,
-    images: [`data:image/jpeg;base64,${btoa(image.name)}`],
+    images: images.map(({ name }) => `data:image/jpeg;base64,${btoa(name)}`),
   }));
   expect(screen.queryByRole("list", { name: "Draft attachments" })).not.toBeInTheDocument();
   expect(messageInput()).toHaveValue("");
@@ -214,31 +214,33 @@ it("keeps mixed attachment drafts when the backend rejects a stream or the strea
 
 it("combines multi-select and sequential image pastes, with individual removal and text paste preserved", async () => {
   render(<App />);
-  fireEvent.change(screen.getByLabelText("Attach images"), { target: { files: [png("first.png"), png("second.png")] } });
-  expect(pasteImage(png("third.png"))).toBe(true);
-  expect(pasteImage(png("fourth.png"))).toBe(true);
+  const files = Array.from({ length: 8 }, (_, i) => png(`image-${i}.png`));
+  fireEvent.change(screen.getByLabelText("Attach images"), { target: { files } });
+  expect(pasteImage(png("ninth.png"))).toBe(true);
+  expect(pasteImage(png("tenth.png"))).toBe(true);
   expect(pasteImage(png("over-limit.png"))).toBe(true);
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("You can attach up to 4 images per message.");
-  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(4));
+  expect(await screen.findByRole("alert")).toHaveTextContent("You can attach up to 10 images per message.");
+  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(10));
   expect(screen.queryByText("over-limit.png")).not.toBeInTheDocument();
-  expect(encodeImage).toHaveBeenCalledTimes(4);
+  expect(encodeImage).toHaveBeenCalledTimes(10);
 
   expect(pasteImage(png("text-paste-image.png"), "Normal text paste")).toBe(false);
   expect(screen.queryByText("text-paste-image.png")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Remove image second.png" }));
-  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Remove image image-1.png" }));
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(9);
   expect(pasteImage(png("replacement.png"))).toBe(true);
   expect(await screen.findByText("replacement.png")).toBeInTheDocument();
-  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(4));
+  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(10));
 });
 
 it("shares file slots between audio and documents and sends audio only after approval", async () => {
+  const textFiles = ["/work/brief.pdf", "/work/outline.md", ...Array.from({ length: 6 }, (_, i) => `/work/notes-${i}.md`)];
   openDialog
     .mockResolvedValueOnce([
       "/work/interview.WAV", "/work/notes.mp3", "/work/followup.m4a",
-      "/work/brief.pdf", "/work/outline.md", "/work/overflow.txt",
+      ...textFiles, "/work/overflow.txt",
     ])
     .mockResolvedValueOnce(["/work/followup.m4a"]);
   const preflight = vi.spyOn(ManaBackendClient.prototype, "preflightDocumentAttachments")
@@ -251,26 +253,28 @@ it("shares file slots between audio and documents and sends audio only after app
   fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
   expect(await screen.findByText("interview.WAV")).toBeInTheDocument();
   expect(screen.getByRole("alert")).toHaveTextContent("You can attach up to 2 audio files per message.");
-  expect(screen.getByRole("alert")).toHaveTextContent("Documents and audio share 4 attachment slots per message.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Documents and audio share 10 attachment slots per message.");
   expect(within(draftStrip()).getAllByText("Transcribe locally")).toHaveLength(2);
-  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(10);
+  expect(screen.getByText("Background analysis accepts up to 4 files.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Analyze files in background" })).not.toBeInTheDocument();
   expect(screen.queryByText("followup.m4a")).not.toBeInTheDocument();
   expect(screen.queryByText("overflow.txt")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Remove audio notes.mp3" }));
   fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
   expect(await screen.findByText("followup.m4a")).toBeInTheDocument();
-  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(10);
   expect(screen.queryByText("notes.mp3")).not.toBeInTheDocument();
 
   send();
   expect(await screen.findByText("Approve file access in Tasks, then send this draft again.")).toBeVisible();
   expect(stream).not.toHaveBeenCalled();
-  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(10);
 
   send();
   expect(await screen.findByText("Audio and documents summarized.")).toBeVisible();
-  const documents = ["/work/interview.WAV", "/work/brief.pdf", "/work/outline.md", "/work/followup.m4a"];
+  const documents = ["/work/interview.WAV", ...textFiles, "/work/followup.m4a"];
   const sessionId = preflight.mock.calls[0][1];
   expect(preflight.mock.calls.map(([files, session]) => [files, session])).toEqual([
     [documents, sessionId], [documents, sessionId],

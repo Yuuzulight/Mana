@@ -57,11 +57,11 @@ describe("Tauri attachment transport", () => {
     });
   });
 
-  it("sends all four images exactly once while preserving the legacy single-image payload", async () => {
+  it("sends all ten images in order while preserving the legacy single-image payload", async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('{"type":"final"}')));
     vi.stubGlobal("fetch", fetch);
     const client = new ManaBackendClient();
-    const images = ["AA==", "AQ==", "Ag==", "Aw=="].map((image) => `data:image/png;base64,${image}`);
+    const images = Array.from({ length: 10 }, (_, index) => `data:image/png;base64,${btoa(String(index))}`);
     const legacyImage = "data:image/png;base64,/w==";
 
     await client.streamReply({ message: "Compare these", images, imageBase64: legacyImage }, vi.fn());
@@ -73,13 +73,17 @@ describe("Tauri attachment transport", () => {
     expect(singular).toEqual({ text: "Describe this", image: legacyImage, source: "typed" });
   });
 
-  it("rejects too many images or a request over the JSON byte limit before sending", async () => {
+  it("rejects too many images or files and requests over the JSON byte limit before sending", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     const client = new ManaBackendClient();
 
-    await expect(client.streamReply({ message: "", images: Array(5).fill("AA==") }, vi.fn()))
-      .rejects.toThrow("up to 4 images");
+    await expect(client.streamReply({ message: "", images: Array(11).fill("AA==") }, vi.fn()))
+      .rejects.toThrow("up to 10 images");
+    const oversizedFiles = Array.from({ length: 11 }, (_, index) => `/documents/notes-${index}.md`);
+    await expect(client.preflightDocumentAttachments(oversizedFiles, sessionId)).rejects.toThrow("up to 10 files");
+    await expect(client.streamReply({ message: "", sessionId, documents: oversizedFiles }, vi.fn()))
+      .rejects.toThrow("up to 10 files");
     const image = `data:image/png;base64,${"A".repeat(4 * 1024 * 1024)}`;
     await expect(client.streamReply({ message: "", images: Array(4).fill(image) }, vi.fn()))
       .rejects.toThrow("too large");

@@ -30,7 +30,9 @@ import type {
   VideoMeta,
 } from "../types/mana";
 
-export const MAX_REPLY_IMAGES = 4;
+export const MAX_REPLY_IMAGES = 10;
+export const MAX_REPLY_FILES = 10;
+export const MAX_ATTACHMENT_BATCH_FILES = 4;
 const REPLY_BODY_LIMIT_BYTES = 15 * 1024 * 1024;
 
 export interface DocumentPreflight {
@@ -271,6 +273,9 @@ export class ManaBackendClient {
     sessionId: string,
     signal?: AbortSignal
   ): Promise<DocumentPreflight> {
+    if (documents.length > MAX_REPLY_FILES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_FILES} files per message.`);
+    }
     return this.requestJson("/documents/preflight", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -296,6 +301,9 @@ export class ManaBackendClient {
     const { documents, imageBase64, images } = payload;
     if (images && images.length > MAX_REPLY_IMAGES) {
       throw new Error(`You can attach up to ${MAX_REPLY_IMAGES} images per message.`);
+    }
+    if (documents && documents.length > MAX_REPLY_FILES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_FILES} files per message.`);
     }
     if (documents?.length && !payload.sessionId?.trim()) {
       throw new Error("Document attachments need a chat session.");
