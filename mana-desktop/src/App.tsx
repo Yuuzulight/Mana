@@ -1200,6 +1200,7 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 checkUpdatesNonce={updateCheckNonce}
                 onOpenWizard={() => setShowWizard(true)}
+                playPerformance={(performance, signal) => ttsQueueRef.current.playPerformance(performance, signal)}
               />
             )}
           </div>
