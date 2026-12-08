@@ -204,11 +204,12 @@ function registerSessionsRoutes(app, context = {}) {
     }
   });
 
-  // #1322: branch from an existing session (optionally up to a specific turnIndex)
+  // #1322: branch from an existing session, optionally through a saved turn.
   app.post("/sessions/:id/fork", (req, res) => {
     try {
       const sessionId = requireString(req.params?.id, "sessionId");
       const turnIndex = req.body?.turnIndex !== undefined ? Number(req.body.turnIndex) : undefined;
+      const turnAt = req.body?.turnAt === undefined ? undefined : requireString(req.body.turnAt, "turnAt");
       const name = optionalString(req.body?.name, "name");
       const targetSessionId = optionalString(
         req.body?.targetSessionId || req.body?.sessionId,
@@ -216,11 +217,12 @@ function registerSessionsRoutes(app, context = {}) {
       );
       const forked = acpMemoryStore.forkSession(sessionId, {
         turnIndex: isNaN(turnIndex) ? undefined : turnIndex,
+        ...(turnAt ? { turnAt } : {}),
         name: name || undefined,
         sessionId: targetSessionId || undefined,
       });
       if (!forked) {
-        return res.status(404).json({ error: "session not found" });
+        return res.status(404).json({ error: turnAt ? "session or branch turn not found" : "session not found" });
       }
       return res.json(forked);
     } catch (e) {

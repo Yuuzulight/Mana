@@ -35,6 +35,36 @@ async function postNdjson(baseUrl, path, body) {
   return { response, events };
 }
 
+test("a streamed reply includes the timestamp of its persisted chat turn", async (t) => {
+  const fs = require("node:fs/promises");
+  const os = require("node:os");
+  const path = require("node:path");
+  const { createAcpMemoryStore } = require("../acp-memory-store");
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "mana-branch-stream-"));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const store = createAcpMemoryStore({ dataDir });
+  const app = createApp({
+    acpMemoryStore: store,
+    llamaServerRuntime: {
+      isEnabled: () => true,
+      streamLocalAssistantReply: async (_prompt, { onSentence }) => {
+        await onSentence("The selected answer.");
+        return "The selected answer.";
+      },
+      runToolAwareReply: async () => ({ content: "", toolCalls: [], rounds: 0 }),
+      runBestOfNReply: async () => ({ content: "" }),
+    },
+  });
+  await withServer(app, async (baseUrl) => {
+    const sessionId = "stream-branch";
+    const { response, events } = await postNdjson(baseUrl, "/reply/stream", { sessionId, text: "Hi there" });
+    assert.equal(response.status, 200);
+    const saved = store.getSession(sessionId).turns[0];
+    assert.equal(saved.assistant, "The selected answer.");
+    assert.equal(events.find(event => event.type === "final").turnAt, saved.at);
+  });
+});
+
 test("disconnecting a reply stream cancels its pending model work", async () => {
   const entered = Promise.withResolvers();
   const cancelled = Promise.withResolvers();

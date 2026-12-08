@@ -264,6 +264,7 @@ export interface BackgroundTask {
 
 export interface ReplyStreamEvent {
   type: string;
+  turnAt?: string;
   attachmentCitations?: AttachmentCitation[];
   taskId?: string;
   taskWidgets?: string[];

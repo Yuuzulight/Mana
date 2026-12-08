@@ -322,6 +322,7 @@ export default function App() {
     let receivedFinal = false;
     let fullReply = "";
     let resolvedSession = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
+    let savedTurnAt: string | undefined;
     let chosenExpression: string | undefined;
     let latestPlanSteps: TaskChecklistStep[] = [];
     let latestToolSteps: TaskChecklistStep[] = [];
@@ -398,6 +399,7 @@ export default function App() {
               streamError = ev.error;
               return;
             }
+            if (ev.turnAt) savedTurnAt = ev.turnAt;
             if (ev.attachmentCitations?.length) latestAttachmentCitations = ev.attachmentCitations;
             if (Array.isArray(ev.taskWidgets) && ev.taskWidgets.length > 0) {
               latestTaskWidgets = ev.taskWidgets;
@@ -444,6 +446,7 @@ export default function App() {
           user: displayPrompt,
           assistant: fullReply,
           expression: chosenExpression,
+          ...(savedTurnAt ? { at: savedTurnAt } : {}),
           ...(finalizedSteps ? { planSteps: finalizedSteps } : {}),
           ...(latestTaskWidgets.length > 0 ? { taskWidgets: latestTaskWidgets } : {}),
           ...(latestAttachmentCitations ? { attachmentCitations: latestAttachmentCitations } : {}),
@@ -809,6 +812,7 @@ export default function App() {
             )}
 
             {turns.map((turn, idx) => {
+              const { at } = turn;
               const isLast = idx === turns.length - 1;
               const replyText = resolveVisibleTurnReply(
                 turn,
@@ -901,13 +905,19 @@ export default function App() {
                         >
                           <RotateCcw className="w-3 h-3" /> Regenerate
                         </button>
-                        {activeSessionId && (
+                        {activeSessionId && at && (
                           <button
                             type="button"
+                            disabled={isReplying}
                             onClick={async () => {
-                              const forked = await clientRef.current.forkSession(activeSessionId, idx + 1);
-                              await loadSessions();
-                              await selectSession(forked.sessionId);
+                              try {
+                                const forked = await clientRef.current.forkSession(activeSessionId, at);
+                                await loadSessions();
+                                await selectSession(forked.sessionId);
+                              } catch (error) {
+                                const message = error instanceof Error ? error.message : String(error);
+                                setAttachmentSendError(`Couldn't branch this chat. ${message}`);
+                              }
                             }}
                             className="flex items-center gap-0.5 hover:text-[var(--mana-text)]"
                           >

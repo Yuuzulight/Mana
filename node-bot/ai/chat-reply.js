@@ -1868,6 +1868,7 @@ async function buildAssistantReply(
             cloudFallback: replyMeta?.cloudFallback,
             analysisOutputs,
             attachmentCitations: replyMeta?.attachmentCitations,
+            ...(replyMeta ? { onSaved: ({ at }) => { replyMeta.turnAt = at; } } : {}),
           })
           .catch((memErr) =>
             console.warn(

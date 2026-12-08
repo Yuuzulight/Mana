@@ -85,7 +85,7 @@ function warnIfSessionless(sessionId) {
     );
   }
 
-async function runInputHooks(text, source, sessionId, hasImages) {
+async function runInputHooks(text, source, sessionId, hasImages, onSaved) {
     warnIfSessionless(sessionId);
     const input = await runPluginInputHooks(
       context.capabilities,
@@ -93,7 +93,7 @@ async function runInputHooks(text, source, sessionId, hasImages) {
       { pluginSettingsStore: context.pluginSettingsStore },
     );
     if (input.reply && sessionId && typeof context.recordChatTurn === "function") {
-      context.recordChatTurn(sessionId, input.text || "(shared an image)", input.reply);
+      context.recordChatTurn(sessionId, input.text || "(shared an image)", input.reply, onSaved);
     }
     return input;
   }
@@ -462,17 +462,20 @@ context.app.post("/reply/stream", async (req, res) => {
       const approvedAudio = approvedFiles?.approvedAudio ?? [];
       const documentPaths = approvedFiles?.documentPaths ?? documents;
       const requestText = transcript || (approvedAudio.length ? "(shared attached audio)" : "");
+      let turnAt;
       const input = await runInputHooks(
         requestText,
         optionalString(req.body?.source, "source", "typed"),
         sessionId,
         images.length > 0,
+        (turn) => { turnAt = turn.at; },
       );
       if (input.reply) {
         const active = context.characters?.active?.();
         writeEvent({
           type: "final",
           reply: input.reply,
+          ...(turnAt ? { turnAt } : {}),
           ttsConfigured: context.TTS_PROVIDER !== "none",
           changed: true,
           ...(active ? { character: active.id, characterName: active.name } : {}),
@@ -630,6 +633,7 @@ context.app.post("/reply/stream", async (req, res) => {
       writeEvent({
         type: "final",
         reply: finalReply,
+        ...(replyMeta.turnAt ? { turnAt: replyMeta.turnAt } : {}),
         ...(attachmentCitations?.length ? { attachmentCitations } : {}),
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
@@ -666,10 +670,14 @@ context.app.post("/reply/stream", async (req, res) => {
           if (reaction && thisMessage === messageNumber) {
             lastSpeakerId = group.second.id;
             // Her own turn in the history, with no user line.
-            speakAs(group.second, () => context.recordChatTurn(sessionId, "", reaction));
+            let reactionAt;
+            speakAs(group.second, () => context.recordChatTurn(sessionId, "", reaction, ({ at }) => { reactionAt = at; }));
             const theirs = { character: group.second.id, characterName: group.second.name };
             writeEvent({ type: "sentence", text: reaction, ...theirs });
-            writeEvent({ type: "final", reply: reaction, ttsConfigured: context.TTS_PROVIDER !== "none", changed: false, ...theirs });
+            writeEvent({
+              type: "final", reply: reaction, ttsConfigured: context.TTS_PROVIDER !== "none", changed: false,
+              ...(reactionAt ? { turnAt: reactionAt } : {}), ...theirs,
+            });
           }
         }
       }

@@ -88,6 +88,33 @@ it.each([false, true])("saves and reopens a new chat when the first message incl
   expect(stream.mock.calls[1][0].sessionId).toBe(savedSessionId);
 });
 
+it("branches through the saved timestamp of a freshly streamed reply", async () => {
+  const turnAt = "2026-12-08T04:00:00.000Z";
+  const turn = { at: turnAt, user: "Branch from this question", assistant: "Saved answer." };
+  let sourceSession: string | undefined;
+  vi.spyOn(ManaBackendClient.prototype, "streamReply").mockImplementation(async ({ sessionId }, onEvent) => {
+    sourceSession = sessionId;
+    onEvent({ type: "final", reply: turn.assistant, turnAt });
+  });
+  const fetch = vi.fn(async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === `/sessions/${sourceSession}/fork`) return Response.json({ sessionId: "branch" });
+    if (path === "/sessions/branch/turns") return Response.json({ turns: [turn] });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  render(<App />);
+  fireEvent.change(messageInput(), { target: { value: turn.user } });
+  send();
+  fireEvent.click(await screen.findByRole("button", { name: "Branch" }));
+  expect(await screen.findByText("Chat · branch")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:5005/sessions/${sourceSession}/fork`, expect.objectContaining({
+    body: JSON.stringify({ turnAt }),
+    method: "POST",
+  }));
+});
+
 it("keeps a mixed draft pending approval, then sends it once with the same session on explicit retry", async () => {
   let approved = false;
   const documents = ["/work/budget.xlsx", "/work/example.tsx"];

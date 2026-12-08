@@ -239,11 +239,11 @@ export class ManaBackendClient {
     await this.requestJson(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
   }
 
-  async forkSession(sessionId: string, upToTurn: number): Promise<{ sessionId: string }> {
+  async forkSession(sessionId: string, turnAt: string): Promise<{ sessionId: string }> {
     return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}/fork`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ upToTurn }),
+      body: JSON.stringify({ turnAt }),
     });
   }
 

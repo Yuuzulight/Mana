@@ -4410,7 +4410,7 @@ function registerRoutes(app, upload, deps = {}) {
     getScreenOcrWorker: deps.getScreenOcrWorker || getScreenOcrWorker,
     recordChatTurn:
       deps.recordChatTurn ||
-      ((sessionId, userText, assistantText) => {
+      ((sessionId, userText, assistantText, onSaved) => {
         try {
           if (
             sessionId &&
@@ -4423,6 +4423,7 @@ function registerRoutes(app, upload, deps = {}) {
                 user: userText,
                 assistant: assistantText,
                 speaker: characterStore.active().name,
+                onSaved,
               })
               .catch((memErr) =>
                 console.warn(

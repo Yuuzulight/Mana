@@ -2011,10 +2011,14 @@ function createAcpMemoryStore(options = {}) {
       throw new Error("fork target session already exists");
     }
 
-    const branchIndex =
+    let branchIndex =
       typeof input.turnIndex === "number" && !isNaN(input.turnIndex)
         ? Math.max(0, Math.min((source.turns?.length || 1) - 1, input.turnIndex))
         : null;
+    if (input.turnAt) {
+      branchIndex = source.turns?.findIndex(turn => turn.at === input.turnAt && typeof turn.user === "string") ?? -1;
+      if (branchIndex < 0) return null;
+    }
 
     const turns =
       branchIndex !== null
@@ -2435,6 +2439,7 @@ function createAcpMemoryStore(options = {}) {
       turns,
       updatedAt: timestamp,
     });
+    input.onSaved?.(turn);
 
     // If summary is long (by token estimate) and a summarizer was provided, compact in background
     try {
