@@ -65,7 +65,7 @@ import {
   resolveVisibleTurnSteps,
 } from "./components/ChatMinimap";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
-import { ChatAttachmentPicker, ChatAttachmentStrip, useChatAttachments } from "./components/ChatAttachments";
+import { ChatAttachmentPicker, ChatAttachmentStrip, isAudioAttachment, useChatAttachments } from "./components/ChatAttachments";
 import { clipboardImageFiles } from "./utils/chatAttachmentImage";
 import type {
   AudioDevicesReport,
@@ -299,17 +299,18 @@ export default function App() {
     const fromDraft = overrideText === undefined;
     const prompt = (overrideText ?? inputText).trim();
     const draftImages = fromDraft ? attachments.images : [];
-    const draftDocuments = fromDraft ? attachments.documents : [];
-    const hasAttachments = draftImages.length > 0 || draftDocuments.length > 0;
+    const draftFiles = fromDraft ? attachments.files : [];
+    const hasAttachments = draftImages.length > 0 || draftFiles.length > 0;
     if ((!prompt && !hasAttachments) || abortRef.current) return;
     if (draftImages.some((image) => !image.dataUrl)) {
       setAttachmentSendError("Please wait for the images to finish preparing.");
       return;
     }
     const images = draftImages.flatMap((image) => image.dataUrl ? [image.dataUrl] : []);
-    const displayPrompt = prompt || (draftDocuments.length && images.length
-      ? "Shared documents and images"
-      : draftDocuments.length ? "Shared documents" : "Shared images");
+    const fileGroup = draftFiles.every(isAudioAttachment) ? "audio"
+      : draftFiles.some(isAudioAttachment) ? "files" : "documents";
+    const sharedGroups = [draftFiles.length ? fileGroup : "", images.length ? "images" : ""].filter(Boolean);
+    const displayPrompt = prompt || `Shared ${sharedGroups.join(" and ")}`;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setAttachmentSendError("");
@@ -325,10 +326,10 @@ export default function App() {
     let latestTaskWidgets: string[] = [];
 
     try {
-      if (draftDocuments.length > 0) {
+      if (draftFiles.length > 0) {
         setIsCheckingAttachments(true);
         const sessionId = activeSessionId ?? (unsavedDocumentSessionRef.current ??= crypto.randomUUID());
-        const preflight = await clientRef.current.preflightDocumentAttachments(draftDocuments, sessionId, ctrl.signal);
+        const preflight = await clientRef.current.preflightDocumentAttachments(draftFiles, sessionId, ctrl.signal);
         if (preflight.status === "pending") {
           setAwaitingDocumentApproval(true);
           return;
@@ -355,7 +356,7 @@ export default function App() {
           presetId: settings?.activePresetId ?? null,
           thinkingLevel,
           ...(images.length ? { images } : {}),
-          ...(draftDocuments.length ? { documents: draftDocuments } : {}),
+          ...(draftFiles.length ? { documents: draftFiles } : {}),
         },
         (ev) => {
           if (ev.sessionId) resolvedSession = ev.sessionId;
@@ -446,7 +447,7 @@ export default function App() {
         } : previous
       )));
       if (fromDraft && hasAttachments) {
-        attachments.removeSent(draftImages, draftDocuments);
+        attachments.removeSent(draftImages, draftFiles);
         setInputText((current) => current === inputText ? "" : current);
       }
       if (resolvedSession && resolvedSession !== activeSessionId) {
@@ -970,17 +971,19 @@ export default function App() {
         <div className="p-3 border-t border-[var(--mana-border)] bg-[var(--mana-panel)]">
           <ChatAttachmentStrip
             images={attachments.images}
-            documents={attachments.documents}
+            files={attachments.files}
             onRemoveImage={attachments.removeImage}
-            onRemoveDocument={(path) => {
-              attachments.removeDocument(path);
+            onRemoveFile={(path) => {
+              attachments.removeFile(path);
               setAwaitingDocumentApproval(false);
             }}
             disabled={isReplying || isCheckingAttachments}
           />
           {awaitingDocumentApproval && (
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
-              <p role="status">Approve document access in Tasks, then send this draft again.</p>
+              <p role="status">
+                Approve {attachments.files.some(isAudioAttachment) ? "file" : "document"} access in Tasks, then send this draft again.
+              </p>
               <button
                 type="button"
                 className="rounded border border-[var(--mana-border)] px-2 py-1 text-[var(--mana-accent)]"
@@ -996,8 +999,8 @@ export default function App() {
           <div className="flex items-end gap-2">
             <ChatAttachmentPicker
               onImages={attachments.addImages}
-              onDocuments={(paths) => {
-                attachments.addDocuments(paths);
+              onFiles={(paths) => {
+                attachments.addFiles(paths);
                 setAwaitingDocumentApproval(false);
               }}
               disabled={isReplying || isCheckingAttachments}
@@ -1048,8 +1051,8 @@ export default function App() {
                 type="button"
                 onClick={() => void handleSend()}
                 className="p-2.5 rounded-xl bg-[var(--mana-accent)] text-white hover:opacity-90 disabled:opacity-50"
-                aria-label={isCheckingAttachments ? "Checking document access" : "Send"}
-                title={isCheckingAttachments ? "Checking document access" : "Send"}
+                aria-label={isCheckingAttachments ? "Checking file access" : "Send"}
+                title={isCheckingAttachments ? "Checking file access" : "Send"}
                 disabled={isCheckingAttachments}
               >
                 <Send className="w-4 h-4" />

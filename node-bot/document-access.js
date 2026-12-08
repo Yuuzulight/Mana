@@ -137,7 +137,7 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
     return { status: requestIds.size ? 'pending' : 'approved', requestIds: [...requestIds] };
   }
 
-  async function readApproved(filePaths, options) {
+  async function readApproved(filePaths, options, prepare) {
     const scopes = filePaths.map(filePath => scopeFor(filePath, options));
     pruneRequests();
     const records = [...new Set(scopes.map(scope => byKey.get(scope.key)))];
@@ -161,8 +161,11 @@ function createDocumentAccess({ approvalGate, fileSystem = fs, now = Date.now } 
           throw new DocumentApprovalError();
         }
       }
+      // If local preparation fails, release the reservation for a retry
+      // without spending any of the approvals for unchanged attachments.
+      const prepared = prepare ? await prepare(files) : files;
       for (const record of records) forget(record);
-      return files;
+      return prepared;
     } finally {
       for (const record of records) record.reading = false;
     }

@@ -4456,6 +4456,7 @@ function registerRoutes(app, upload, deps = {}) {
     runWhisper: deps.runWhisper || runWhisper,
     runWhisperHeard: deps.runWhisperHeard || runWhisperHeard,
     runWhisperPartial: deps.runWhisperPartial || runWhisperPartial,
+    runWhisperAttachment: deps.runWhisperAttachment || speechRuntime.runWhisperAttachment,
     normalizeUploadedAudioAsync:
       deps.normalizeUploadedAudioAsync || normalizeUploadedAudioAsync,
     synthesizeReply: deps.synthesizeReply || synthesizeReply,

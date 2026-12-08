@@ -79,6 +79,30 @@ test('approval queue is bounded and invalid scopes are rejected', async t => {
   await assert.rejects(access.authorize(file, { sessionId: 'overflow' }), /Too many/);
 });
 
+test('failed attachment preparation releases an unchanged grant for one retry', async t => {
+  const { gate, access, file } = setup(t);
+  const scope = { sessionId: 'retry', purpose: 'desktop chat' };
+  const approval = await access.preflight([file], scope);
+  await gate.decide(approval.requestIds[0], 'allow-once');
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const first = access.readApproved([file], scope, async ([attachment]) => {
+    assert.equal(attachment.buffer.toString(), 'approved notes');
+    entered.resolve();
+    await finish.promise;
+    throw new Error('local transcription failed');
+  });
+  await entered.promise;
+  await assert.rejects(access.readApproved([file], scope), /approval is required/i);
+  finish.resolve();
+  await assert.rejects(first, /local transcription failed/);
+  assert.deepEqual(await access.preflight([file], scope), { status: 'approved', requestIds: [] });
+
+  const prepared = await access.readApproved([file], scope, ([attachment]) => attachment.filename);
+  assert.equal(prepared, 'notes.txt');
+  assert.equal((await access.preflight([file], scope)).status, 'pending');
+});
+
 test('authenticated document API requires approval before returning content', async t => {
   const { file, gate } = setup(t);
   const { withServer, useTestAdminToken } = require('./helpers');

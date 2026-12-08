@@ -1,4 +1,5 @@
 {
   "documentExtensions": ["pdf", "docx", "xlsx", "pptx", "csv", "txt", "text", "md", "markdown"],
-  "utf8TextExtensions": ["json", "jsonl", "tsv", "yaml", "yml", "xml", "log", "html", "htm", "css", "js", "jsx", "ts", "tsx", "py", "rs", "cs"]
+  "utf8TextExtensions": ["json", "jsonl", "tsv", "yaml", "yml", "xml", "log", "html", "htm", "css", "js", "jsx", "ts", "tsx", "py", "rs", "cs"],
+  "audioExtensions": ["wav", "mp3", "m4a"]
 }

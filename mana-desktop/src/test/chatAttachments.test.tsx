@@ -62,13 +62,13 @@ it("keeps a mixed draft pending approval, then sends it once with the same sessi
   const decide = vi.spyOn(ManaBackendClient.prototype, "decideApproval").mockImplementation(async () => { approved = true; });
 
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Attach documents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
   expect(await screen.findByText("example.tsx")).toBeInTheDocument();
   expect(openDialog).toHaveBeenCalledWith(expect.objectContaining({
     multiple: true,
-    filters: [expect.objectContaining({
-      extensions: expect.arrayContaining(["pdf", "docx", "xlsx", "pptx", "csv", "txt", "md", "tsx", "html"]),
-    })],
+    filters: expect.arrayContaining([expect.objectContaining({
+      extensions: expect.arrayContaining(["pdf", "docx", "xlsx", "pptx", "csv", "txt", "md", "tsx", "html", "wav", "mp3", "m4a"]),
+    })]),
   }));
   expect(pasteImage(image)).toBe(true);
   await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
@@ -127,7 +127,7 @@ it("keeps mixed attachment drafts when the backend rejects a stream or the strea
     }))
     .mockResolvedValueOnce(undefined);
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "Attach documents" }));
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
   await screen.findByText("review.pdf");
   pasteImage(png("capture.png"));
   await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
@@ -164,4 +164,50 @@ it("combines multi-select and sequential image pastes, with individual removal a
   expect(pasteImage(png("replacement.png"))).toBe(true);
   expect(await screen.findByText("replacement.png")).toBeInTheDocument();
   await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(4));
+});
+
+it("shares file slots between audio and documents and sends audio only after approval", async () => {
+  openDialog
+    .mockResolvedValueOnce([
+      "/work/interview.WAV", "/work/notes.mp3", "/work/followup.m4a",
+      "/work/brief.pdf", "/work/outline.md", "/work/overflow.txt",
+    ])
+    .mockResolvedValueOnce(["/work/followup.m4a"]);
+  const preflight = vi.spyOn(ManaBackendClient.prototype, "preflightDocumentAttachments")
+    .mockResolvedValueOnce({ status: "pending", requestIds: ["audio-approval"] })
+    .mockResolvedValueOnce({ status: "approved", requestIds: [] });
+  const stream = vi.spyOn(ManaBackendClient.prototype, "streamReply")
+    .mockImplementation(async (_draft, onEvent) => onEvent({ type: "final", reply: "Audio and documents summarized." }));
+
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
+  expect(await screen.findByText("interview.WAV")).toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent("You can attach up to 2 audio files per message.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Documents and audio share 4 attachment slots per message.");
+  expect(within(draftStrip()).getAllByText("Transcribe locally")).toHaveLength(2);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.queryByText("followup.m4a")).not.toBeInTheDocument();
+  expect(screen.queryByText("overflow.txt")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove audio notes.mp3" }));
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents or audio" }));
+  expect(await screen.findByText("followup.m4a")).toBeInTheDocument();
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+  expect(screen.queryByText("notes.mp3")).not.toBeInTheDocument();
+
+  send();
+  expect(await screen.findByText("Approve file access in Tasks, then send this draft again.")).toBeVisible();
+  expect(stream).not.toHaveBeenCalled();
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(4);
+
+  send();
+  expect(await screen.findByText("Audio and documents summarized.")).toBeVisible();
+  const documents = ["/work/interview.WAV", "/work/brief.pdf", "/work/outline.md", "/work/followup.m4a"];
+  const sessionId = preflight.mock.calls[0][1];
+  expect(preflight.mock.calls.map(([files, session]) => [files, session])).toEqual([
+    [documents, sessionId], [documents, sessionId],
+  ]);
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(stream.mock.calls[0][0]).toEqual(expect.objectContaining({ message: "", documents, sessionId }));
+  expect(screen.queryByRole("list", { name: "Draft attachments" })).not.toBeInTheDocument();
 });

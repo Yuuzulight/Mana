@@ -2,6 +2,7 @@ const { ValidationError, optionalString, requireFile, requireString, sendValidat
 const { isRestartCommand } = require('../admin-restart');
 const { ADMIN_KEY_REQUIRED_ERROR, isLocalRestartRequest, presentsAdminKey } = require('../admin-key');
 const { DocumentApprovalError } = require('../document-access');
+const { AudioAttachmentError, detectAudioContainer, transcribeAudioAttachment } = require('../chat-audio-attachment');
 const path = require('node:path');
 const attachmentFormats = require('../../plugins/document-reader/attachment-formats.json');
 const { runPluginInputHooks } = require('../capabilities/registry');
@@ -17,10 +18,13 @@ const IMAGE_DESCRIBE_PROMPT =
 const DESKTOP_DOCUMENT_PURPOSE = 'desktop chat';
 const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC.';
 const MAX_DESKTOP_DOCUMENTS = 8;
+const desktopAudioExtensions = new Set(attachmentFormats.audioExtensions);
 const desktopDocumentExtensions = new Set([
   ...attachmentFormats.documentExtensions,
   ...attachmentFormats.utf8TextExtensions,
 ]);
+
+const extensionOf = filePath => path.extname(filePath).slice(1).toLowerCase();
 
 function parseDesktopDocuments(body) {
   const sessionId = requireString(body?.sessionId, 'sessionId');
@@ -33,12 +37,17 @@ function parseDesktopDocuments(body) {
     if (filePath.length > 32768 || filePath.includes('\0') || !path.isAbsolute(filePath)) {
       throw new ValidationError('An absolute document path is required.');
     }
-    if (!desktopDocumentExtensions.has(path.extname(filePath).slice(1).toLowerCase())) {
+    const extension = extensionOf(filePath);
+    if (!desktopDocumentExtensions.has(extension) && !desktopAudioExtensions.has(extension)) {
       throw new ValidationError('This attachment type is not supported.');
     }
     return path.resolve(filePath);
   });
-  return { documents: [...new Set(documents)], sessionId };
+  const unique = [...new Set(documents)];
+  if (unique.filter(filePath => desktopAudioExtensions.has(extensionOf(filePath))).length > 2) {
+    throw new ValidationError('Attach at most two audio files per message.');
+  }
+  return { documents: unique, sessionId };
 }
 
 function registerChatRoutes(context) {
@@ -153,6 +162,30 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, ap
 
     const userPrompt = text ? text : "(shared attached document(s))";
     return joinPromptParts(...notes, userPrompt);
+  }
+
+async function prepareDesktopFiles(documents, files, runWhisper, signal, env) {
+    const documentPaths = [];
+    const approvedDocuments = [];
+    const approvedAudio = [];
+    for (const [index, file] of files.entries()) {
+      const filePath = documents[index];
+      const extension = extensionOf(filePath);
+      if (desktopAudioExtensions.has(extension)) {
+        const { filename, sourceLabel } = file;
+        if (extensionOf(filename) !== extension) throw new AudioAttachmentError('The attached audio file does not match its format.');
+        const result = await transcribeAudioAttachment(file, { runWhisper, signal, env });
+        // Only the transcript and source metadata can reach chat or tools.
+        approvedAudio.push({ filename, sourceLabel, ...result });
+      } else {
+        if (desktopAudioExtensions.has(extensionOf(file.filename)) || detectAudioContainer(file.buffer)) {
+          throw new AudioAttachmentError('Use a WAV, MP3, or M4A extension for audio attachments.');
+        }
+        documentPaths.push(filePath);
+        approvedDocuments.push(file);
+      }
+    }
+    return { documentPaths, approvedDocuments, approvedAudio };
   }
 
 context.app.post("/documents/preflight", async (req, res) => {
@@ -391,7 +424,7 @@ context.app.post("/reply/stream", async (req, res) => {
         ? optionalString(req.body?.text, "text", "")
         : requireString(req.body?.text, "text");
 
-      if (isRestartCommand(transcript)) {
+      if (!desktopDocuments && isRestartCommand(transcript)) {
         if (!context.hasRestartController(context.restartController)) {
           writeEvent({ type: "final", error: "restart controller is not configured" });
           return res.end();
@@ -409,14 +442,21 @@ context.app.post("/reply/stream", async (req, res) => {
       }
 
       const sessionId = desktopDocuments?.sessionId ?? optionalString(req.body?.sessionId, "sessionId", null);
-      let approvedDocuments;
+      let approvedFiles;
       if (desktopDocuments) {
         if (!context.documentAccess) throw new Error('Document approval is unavailable');
-        approvedDocuments = await context.documentAccess.readApproved(documents, { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE });
+        approvedFiles = await context.documentAccess.readApproved(
+          documents,
+          { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE },
+          files => prepareDesktopFiles(documents, files, context.runWhisperAttachment, turnCancellation.signal, context.env),
+        );
         if (turnCancellation.signal.aborted) return;
       }
+      const approvedAudio = approvedFiles?.approvedAudio ?? [];
+      const documentPaths = approvedFiles?.documentPaths ?? documents;
+      const requestText = transcript || (approvedAudio.length ? "(shared attached audio)" : "");
       const input = await runInputHooks(
-        transcript,
+        requestText,
         optionalString(req.body?.source, "source", "typed"),
         sessionId,
         images.length > 0,
@@ -434,8 +474,14 @@ context.app.post("/reply/stream", async (req, res) => {
       }
 
       const analysisFiles = [];
-      if (documents.length > 0) {
-        input.text = await prepareDocumentTurn(input.text, documents, sessionId, analysisFiles, approvedDocuments);
+      if (documentPaths.length > 0) {
+        input.text = await prepareDocumentTurn(input.text, documentPaths, sessionId, analysisFiles, approvedFiles?.approvedDocuments);
+      }
+      if (approvedAudio.length) {
+        const notes = approvedAudio.map(({ filename, text }) =>
+          `[Transcript from attached audio ${JSON.stringify(filename)}]\n${text}`
+        );
+        input.text = joinPromptParts(...notes, input.text);
       }
 
       if (images.length) {
@@ -493,7 +539,7 @@ context.app.post("/reply/stream", async (req, res) => {
       // #661: tool start/end events, so the native avatar can show she's
       // working while a tool runs.
       const replyMeta = {
-        analysisUserMessage: transcript,
+        analysisUserMessage: requestText,
         analysisFiles,
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
@@ -610,7 +656,7 @@ context.app.post("/reply/stream", async (req, res) => {
       return res.end();
     } catch (e) {
       if (turnCancellation.signal.aborted) return;
-      if (e instanceof ValidationError || e instanceof DocumentApprovalError) {
+      if (e instanceof ValidationError || e instanceof DocumentApprovalError || e instanceof AudioAttachmentError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();
       }

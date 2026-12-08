@@ -1,14 +1,21 @@
 import { useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { FileText, ImagePlus, Paperclip, X } from "lucide-react";
+import { FileAudio, FileText, ImagePlus, Paperclip, X } from "lucide-react";
 import formats from "../../../plugins/document-reader/attachment-formats.json";
 import { MAX_REPLY_IMAGES } from "../api/backendClient";
 import { encodeChatImage } from "../utils/chatAttachmentImage";
 
-const MAX_DOCUMENTS = 4;
+const MAX_FILES = 4;
+const MAX_AUDIO_FILES = 2;
 const documentExtensions = [...formats.documentExtensions, ...formats.utf8TextExtensions];
-const documentExtensionSet = new Set(documentExtensions);
+const audioExtensions = formats.audioExtensions;
+const fileExtensions = [...documentExtensions, ...audioExtensions];
+const fileExtensionSet = new Set(fileExtensions);
+const audioExtensionSet = new Set(audioExtensions);
 const nameOf = (path: string) => path.split(/[/\\]/).pop() || path;
+const extensionOf = (path: string) => /\.([^.]+)$/.exec(nameOf(path).toLowerCase())?.[1] ?? "";
+
+export const isAudioAttachment = (path: string) => audioExtensionSet.has(extensionOf(path));
 
 interface DraftImage {
   id: number;
@@ -18,21 +25,21 @@ interface DraftImage {
 
 export function useChatAttachments() {
   const [images, setImages] = useState<DraftImage[]>([]);
-  const [documents, setDocuments] = useState<string[]>([]);
+  const [files, setFiles] = useState<string[]>([]);
   const [error, setError] = useState("");
   const imageQueue = useRef(Promise.resolve());
   const imageIds = useRef(new Set<number>());
   const nextImageId = useRef(0);
-  const documentPaths = useRef(new Set<string>());
+  const filePaths = useRef(new Set<string>());
 
   const removeImage = (id: number) => {
     imageIds.current.delete(id);
     setImages((items) => items.filter((item) => item.id !== id));
   };
 
-  const removeDocument = (path: string) => {
-    documentPaths.current.delete(path);
-    setDocuments([...documentPaths.current]);
+  const removeFile = (path: string) => {
+    filePaths.current.delete(path);
+    setFiles([...filePaths.current]);
   };
 
   const addImages = (files: File[]) => {
@@ -64,48 +71,68 @@ export function useChatAttachments() {
     }
   };
 
-  const addDocuments = (paths: string[]) => {
-    const candidates = paths.filter((path) => documentExtensionSet.has(/\.([^.]+)$/.exec(nameOf(path).toLowerCase())?.[1] ?? ""));
-    const newPaths = [...new Set(candidates)].filter((path) => !documentPaths.current.has(path));
-    const remaining = MAX_DOCUMENTS - documentPaths.current.size;
-    setError(newPaths.length > remaining ? `You can attach up to ${MAX_DOCUMENTS} documents per message.`
-      : candidates.length !== paths.length ? "Some files were skipped because their format is unsupported." : "");
-    for (const path of newPaths.slice(0, remaining)) documentPaths.current.add(path);
-    setDocuments([...documentPaths.current]);
+  const addFiles = (paths: string[]) => {
+    const candidates = paths.filter((path) => fileExtensionSet.has(extensionOf(path)));
+    let exceededFiles = false;
+    let exceededAudio = false;
+    let numAudio = [...filePaths.current].filter(isAudioAttachment).length;
+    for (const path of candidates) {
+      if (filePaths.current.has(path)) continue;
+      const audio = isAudioAttachment(path);
+      if (audio && numAudio >= MAX_AUDIO_FILES) {
+        exceededAudio = true;
+        continue;
+      }
+      if (filePaths.current.size >= MAX_FILES) {
+        exceededFiles = true;
+        continue;
+      }
+      filePaths.current.add(path);
+      if (audio) numAudio++;
+    }
+    setError([
+      exceededAudio ? `You can attach up to ${MAX_AUDIO_FILES} audio files per message.` : "",
+      exceededFiles ? `Documents and audio share ${MAX_FILES} attachment slots per message.` : "",
+      candidates.length !== paths.length ? "Some files were skipped because their format is unsupported." : "",
+    ].filter(Boolean).join(" "));
+    setFiles([...filePaths.current]);
   };
 
-  const removeSent = (sentImages: DraftImage[], sentDocuments: string[]) => {
+  const removeSent = (sentImages: DraftImage[], sentFiles: string[]) => {
     for (const image of sentImages) imageIds.current.delete(image.id);
-    for (const path of sentDocuments) documentPaths.current.delete(path);
+    for (const path of sentFiles) filePaths.current.delete(path);
     setImages((items) => items.filter((item) => imageIds.current.has(item.id)));
-    setDocuments([...documentPaths.current]);
+    setFiles([...filePaths.current]);
   };
 
-  return { images, documents, error, addImages, addDocuments, removeImage, removeDocument, removeSent };
+  return { images, files, error, addImages, addFiles, removeImage, removeFile, removeSent };
 }
 
 const attachmentButton = "flex items-center rounded-lg border border-[var(--mana-border)] bg-[var(--mana-panel2)] p-2 hover:border-[var(--mana-accent)] disabled:opacity-50";
 
-export function ChatAttachmentPicker({ onImages, onDocuments, disabled }: {
+export function ChatAttachmentPicker({ onImages, onFiles, disabled }: {
   onImages: (files: File[]) => void;
-  onDocuments: (paths: string[]) => void;
+  onFiles: (paths: string[]) => void;
   disabled: boolean;
 }) {
   const [pickerOpening, setPickerOpening] = useState(false);
   const [pickerError, setPickerError] = useState("");
 
-  const pickDocuments = async () => {
+  const pickFiles = async () => {
     setPickerOpening(true);
     setPickerError("");
     try {
       const paths = await open({
         multiple: true,
         directory: false,
-        filters: [{ name: "Supported documents and text", extensions: documentExtensions }],
+        filters: [
+          { name: "Supported documents, text, and audio", extensions: fileExtensions },
+          { name: "Audio", extensions: audioExtensions },
+        ],
       });
-      if (paths) onDocuments(Array.isArray(paths) ? paths : [paths]);
+      if (paths) onFiles(Array.isArray(paths) ? paths : [paths]);
     } catch {
-      setPickerError("Could not open the document picker.");
+      setPickerError("Could not open the file picker.");
     } finally {
       setPickerOpening(false);
     }
@@ -113,8 +140,8 @@ export function ChatAttachmentPicker({ onImages, onDocuments, disabled }: {
 
   return (
     <div className="relative flex gap-1">
-      <button type="button" className={attachmentButton} onClick={() => void pickDocuments()}
-        aria-label="Attach documents" title="Attach documents" disabled={disabled || pickerOpening}
+      <button type="button" className={attachmentButton} onClick={() => void pickFiles()}
+        aria-label="Attach documents or audio" title="Attach documents or audio" disabled={disabled || pickerOpening}
       >
         <Paperclip className="w-4 h-4" />
       </button>
@@ -140,14 +167,14 @@ export function ChatAttachmentPicker({ onImages, onDocuments, disabled }: {
   );
 }
 
-export function ChatAttachmentStrip({ images, documents, onRemoveImage, onRemoveDocument, disabled }: {
+export function ChatAttachmentStrip({ images, files, onRemoveImage, onRemoveFile, disabled }: {
   images: DraftImage[];
-  documents: string[];
+  files: string[];
   onRemoveImage: (id: number) => void;
-  onRemoveDocument: (path: string) => void;
+  onRemoveFile: (path: string) => void;
   disabled: boolean;
 }) {
-  if (images.length === 0 && documents.length === 0) return null;
+  if (images.length === 0 && files.length === 0) return null;
   const chip = "flex max-w-[250px] items-center gap-2 rounded-lg border border-[var(--mana-border)] bg-[var(--mana-panel2)] p-1.5";
   const remover = "shrink-0 rounded p-1 hover:text-red-400 focus-visible:outline focus-visible:outline-[var(--mana-accent)] disabled:opacity-50";
   return (
@@ -163,14 +190,21 @@ export function ChatAttachmentStrip({ images, documents, onRemoveImage, onRemove
           </button>
         </li>
       ))}
-      {documents.map((path) => {
+      {files.map((path) => {
         const name = nameOf(path);
+        const audio = isAudioAttachment(path);
+        const Icon = audio ? FileAudio : FileText;
         return (
           <li key={path} className={chip}>
-            <FileText className="w-4 h-4 shrink-0" />
-            <span className="truncate" title={path}>{name}</span>
-            <button type="button" className={remover} aria-label={`Remove document ${name}`}
-              disabled={disabled} onClick={() => onRemoveDocument(path)}
+            <Icon className="w-4 h-4 shrink-0" />
+            <div className="min-w-0">
+              <div className="truncate" title={path}>{name}</div>
+              {audio && <div className="text-[var(--mana-muted)]" title="Up to 2 minutes and 16 MB per file">
+                Transcribe locally
+              </div>}
+            </div>
+            <button type="button" className={remover} aria-label={`Remove ${audio ? "audio" : "document"} ${name}`}
+              disabled={disabled} onClick={() => onRemoveFile(path)}
             >
               <X className="w-3.5 h-3.5" />
             </button>
