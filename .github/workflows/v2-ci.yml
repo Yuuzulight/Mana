@@ -5,6 +5,10 @@ on:
     branches: [feat/v2-tauri-migration, main]
   pull_request:
     branches: [feat/v2-tauri-migration, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   node-cross-platform-and-frontier:
@@ -99,5 +103,55 @@ jobs:
             cargo test --target ${{ matrix.target }}
           fi
       - name: Verify Tauri release binary compiles
+        if: runner.os != 'Windows'
         working-directory: ./mana-desktop
         run: npx tauri build --no-bundle --target ${{ matrix.target }}
+
+  windows-portable-smoke:
+    name: Windows x64 portable smoke
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            mana-desktop/package-lock.json
+            node-bot/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: mana-desktop/src-tauri
+          key: windows-portable-smoke
+      - name: Build the Tauri release executable
+        working-directory: ./mana-desktop
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build --no-bundle --target x86_64-pc-windows-msvc
+      - name: Stage the Windows portable zip
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'mana-v2-portable'
+          & './scripts/build-v2-release.ps1' -Target 'x86_64-pc-windows-msvc' -SkipTauriBuild -OutDir $output
+      - name: Launch the extracted application and check its backend
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mana-v2-portable/Mana-2.0.0-win-x64-portable.zip'
+          $logs = Join-Path $env:RUNNER_TEMP 'mana-v2-windows-smoke-logs'
+          & './scripts/smoke-v2-windows-portable.ps1' -Archive $archive -LogDirectory $logs
+      - name: Keep smoke failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-v2-windows-portable-smoke-logs
+          path: ${{ runner.temp }}/mana-v2-windows-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7
