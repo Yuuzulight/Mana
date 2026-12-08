@@ -18,20 +18,26 @@ fi
 if [[ -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
   SYLPHIRA_CONFIG_DIR="$(mktemp -d)"
   SYLPHIRA_CONFIG="$SYLPHIRA_CONFIG_DIR/tauri.json"
-  trap 'rm -f "$SYLPHIRA_CONFIG"; rmdir "$SYLPHIRA_CONFIG_DIR"' EXIT
+  SYLPHIRA_STAGED_BINARY="$SYLPHIRA_CONFIG_DIR/sylphira-embed"
+  trap 'rm -f "$SYLPHIRA_CONFIG" "$SYLPHIRA_STAGED_BINARY"; rmdir "$SYLPHIRA_CONFIG_DIR"' EXIT
   node -e '
     const { createHash } = require("node:crypto");
-    const { readFileSync, realpathSync, writeFileSync } = require("node:fs");
+    const { chmodSync, readFileSync, writeFileSync } = require("node:fs");
     const expected = process.env.MANA_SYLPHIRA_SHA256 || "";
     if (!process.env.MANA_SYLPHIRA_BINARY || !/^[a-f0-9]{64}$/i.test(expected)) {
       throw new Error("Set MANA_SYLPHIRA_BINARY and its matching MANA_SYLPHIRA_SHA256.");
     }
-    const binary = realpathSync(process.env.MANA_SYLPHIRA_BINARY);
-    if (createHash("sha256").update(readFileSync(binary)).digest("hex") !== expected.toLowerCase()) {
+    const bytes = readFileSync(process.env.MANA_SYLPHIRA_BINARY);
+    if (createHash("sha256").update(bytes).digest("hex") !== expected.toLowerCase()) {
       throw new Error("The Sylphira binary does not match MANA_SYLPHIRA_SHA256.");
     }
-    writeFileSync(process.argv[1], JSON.stringify({ bundle: { resources: { [binary]: "sylphira/sylphira-embed" } } }));
-  ' "$SYLPHIRA_CONFIG"
+    const [config, stagedBinary] = process.argv.slice(1);
+    // Bundle the verified bytes and make the installed, root-owned resource
+    // executable by the desktop user, even if the build input was mode 0700.
+    writeFileSync(stagedBinary, bytes, { mode: 0o755 });
+    chmodSync(stagedBinary, 0o755);
+    writeFileSync(config, JSON.stringify({ bundle: { resources: { [stagedBinary]: "sylphira/sylphira-embed" } } }));
+  ' "$SYLPHIRA_CONFIG" "$SYLPHIRA_STAGED_BINARY"
   TAURI_ARGS+=(--config "$SYLPHIRA_CONFIG")
 fi
 
