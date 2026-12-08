@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][string]$Archive,
     [Parameter(Mandatory)][string]$LogDirectory,
-    [ValidateRange(10, 120)][int]$StartupTimeoutSeconds = 60
+    [ValidateRange(10, 120)][int]$StartupTimeoutSeconds = 60,
+    [switch]$VerifyWhisper
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,7 +75,7 @@ try {
     $baseUrl = "http://127.0.0.1:$port"
     @{
         backendBaseUrl = $baseUrl
-        localOnly = $true
+        localOnly = !$VerifyWhisper.IsPresent
         noCheckIns = $true
         autoCheckUpdates = $false
         firstRunWizardDismissed = $true
@@ -88,6 +89,9 @@ try {
         MANA_ENV_FILE = $envFile
         MANA_LOCAL_ONLY = '1'
         MANA_ALLOW_REMOTE_AI = '0'
+        OPENAI_API_KEY = $null
+        OPENAI_BASE_URL = $null
+        OPENAI_MODEL = $null
         RETRIEVER_REQUIRED = '0'
         TTS_PROVIDER = 'none'
         WEBVIEW2_USER_DATA_FOLDER = Join-Path $data 'webview'
@@ -97,6 +101,16 @@ try {
         MANA_FORCE_REPO_LAYOUT = $null
         NODE_ENV = $null
         NODE_TEST_CONTEXT = $null
+    }
+    if ($VerifyWhisper) {
+        # The loopback completion fixture uses the same compatible-provider
+        # route as desktop chat. Public AI stays disabled and the profile is new.
+        $childEnvironment['MANA_LOCAL_ONLY'] = '0'
+        $childEnvironment['ADMIN_TOKEN'] = [Guid]::NewGuid().ToString('N')
+        $speechRuntime = & (Join-Path $PSScriptRoot 'prepare-v2-windows-whisper.ps1') `
+            -Directory (Join-Path $scratch 'speech-runtime')
+        foreach ($name in $speechRuntime.Keys) { $childEnvironment[$name] = $speechRuntime[$name] }
+        $audioDirectory = (New-Item -ItemType Directory -Path (Join-Path $scratch 'audio-fixtures')).FullName
     }
 
     $app = Start-Process -FilePath $manaExe -WorkingDirectory $portable -Environment $childEnvironment `
@@ -138,6 +152,27 @@ try {
     $privateRoute = Invoke-WebRequest -Uri "$baseUrl/sessions" -Headers @{ Origin = $origin } -NoProxy `
         -ConnectionTimeoutSeconds 2 -OperationTimeoutSeconds 2 -SkipHttpErrorCheck
     if ($privateRoute.StatusCode -ne 401) { throw 'The packaged backend accepted a chat listing without authentication.' }
+    if ($VerifyWhisper) {
+        $driver = Join-Path $PSScriptRoot 'smoke-v2-whisper-attachments.cjs'
+        $speechCheck = Start-Process -FilePath $nodeExe -ArgumentList ('"{0}"' -f $driver) -WorkingDirectory $scratch `
+            -Environment @{
+                ADMIN_TOKEN = $childEnvironment['ADMIN_TOKEN']
+                MANA_SMOKE_BACKEND_URL = $baseUrl
+                MANA_SMOKE_AUDIO_DIR = $audioDirectory
+                MANA_FFMPEG_PATH = $childEnvironment['MANA_FFMPEG_PATH']
+            } -RedirectStandardOutput (Join-Path $logs 'whisper.stdout.log') `
+            -RedirectStandardError (Join-Path $logs 'whisper.stderr.log') -PassThru
+        try {
+            if (!$speechCheck.WaitForExit(570000)) { throw 'The packaged Whisper attachment smoke timed out.' }
+            Get-Content -LiteralPath (Join-Path $logs 'whisper.stdout.log') | Write-Host
+            if ($speechCheck.ExitCode -ne 0) {
+                Get-Content -LiteralPath (Join-Path $logs 'whisper.stderr.log') | Write-Host
+                throw "The packaged Whisper attachment smoke failed with exit code $($speechCheck.ExitCode)."
+            }
+        } finally {
+            Stop-TestProcess $speechCheck
+        }
+    }
     if ($app.HasExited) { throw "Packaged Mana.exe exited after backend readiness with code $($app.ExitCode)." }
     Write-Host "Portable smoke passed. Mana.exe stayed alive, its bundled Node child (PID $backendProcessId) served /health, and /sessions required authentication."
 } catch {

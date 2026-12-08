@@ -108,9 +108,9 @@ jobs:
         run: npx tauri build --no-bundle --target ${{ matrix.target }}
 
   windows-portable-smoke:
-    name: Windows x64 portable smoke
+    name: Windows x64 portable and Whisper smoke
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -141,12 +141,12 @@ jobs:
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'mana-v2-portable'
           & './scripts/build-v2-release.ps1' -Target 'x86_64-pc-windows-msvc' -SkipTauriBuild -OutDir $output
-      - name: Launch the extracted application and check its backend
+      - name: Launch the portable application and transcribe WAV, MP3, and M4A
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'mana-v2-portable/Mana-2.0.0-win-x64-portable.zip'
           $logs = Join-Path $env:RUNNER_TEMP 'mana-v2-windows-smoke-logs'
-          & './scripts/smoke-v2-windows-portable.ps1' -Archive $archive -LogDirectory $logs
+          & './scripts/smoke-v2-windows-portable.ps1' -Archive $archive -LogDirectory $logs -VerifyWhisper
       - name: Keep smoke failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
