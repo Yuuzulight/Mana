@@ -330,6 +330,7 @@ const { createBriefing } = require("./briefing");
 const { loadGameWikis } = require("./game-wikis");
 const {
   normalizeLlamaModelProfile,
+  openAiBrainApiKey,
   pickPreferredLlamaModel,
   selectLlamaModelProfileForPrompt,
   shouldUseRemoteAi: shouldUseRemoteAiCore,
@@ -490,9 +491,7 @@ function openAiBrainOverride() {
   return brain.type === "openai_compatible" ? brain : null;
 }
 function openAiApiKey() {
-  const override = openAiBrainOverride();
-  if (override && override.apiKey) return override.apiKey;
-  return process.env.OPENAI_API_KEY || null;
+  return openAiBrainApiKey(openAiBrainOverride());
 }
 function openAiBaseUrl() {
   const override = openAiBrainOverride();

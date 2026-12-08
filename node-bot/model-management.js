@@ -9,6 +9,7 @@ const {
   getKnownLlamaModelProfiles,
   isKnownLlamaModelProfile,
   normalizeLlamaModelProfile,
+  openAiBrainApiKey,
   pickPreferredLlamaModel,
   shouldUseRemoteAi,
 } = require("./ai/local-ai");
@@ -465,7 +466,7 @@ function createModelManagement(options = {}) {
     const brain = modelSettingsStore.getBrainSettings();
     const usingOverride = brain.type === "openai_compatible";
     return {
-      apiKey: (usingOverride && brain.apiKey) || env.OPENAI_API_KEY || null,
+      apiKey: openAiBrainApiKey(usingOverride ? brain : null, env),
       baseUrl:
         (usingOverride && brain.baseUrl) ||
         env.OPENAI_BASE_URL ||

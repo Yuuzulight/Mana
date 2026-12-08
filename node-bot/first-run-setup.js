@@ -8,7 +8,7 @@ const { pipeline } = require("node:stream/promises");
 
 const { isLocalOrPrivateHost } = require("./ai/local-ai");
 const { detectSystemMemoryMb, estimateModelFit, getGpu } = require("./model-management");
-const { findWhisperBin, findWhisperModel } = require("./whisper-discovery");
+const { findWhisperBin, findWhisperModel, userWhisperToolsDir } = require("./whisper-discovery");
 const { readActivePointer } = require("./llama-builds");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 
@@ -439,11 +439,6 @@ function detectWhisperPaths({
   let bin = findWhisperBin({ env, fs, platform, toolsDir });
   if (!bin && safeExists(cudaToolsDir, fs)) {
     bin = findWhisperBin({ env, fs, platform, toolsDir: cudaToolsDir });
-  }
-  if (!bin) {
-    bin =
-      findExecutableOnPath(resolveBinaryName("whisper-cli", platform), env, fs) ||
-      findExecutableOnPath(resolveBinaryName("whisper", platform), env, fs);
   }
 
   const language = env.WHISPER_LANGUAGE || "en";
@@ -926,7 +921,9 @@ function createFirstRunSetup(options = {}) {
   const homedir = options.homedir || os.homedir();
   const localAppData = options.localAppData || env.LOCALAPPDATA || (homedir ? path.join(homedir, "AppData", "Local") : "");
   const appData = options.appData || env.APPDATA || (homedir ? path.join(homedir, "AppData", "Roaming") : "");
-  const userModelsDir = options.userModelsDir || null;
+  const userModelsDir = options.userModelsDir ||
+    (env.MANA_USER_DATA_DIR ? path.join(env.MANA_USER_DATA_DIR, "models") : null);
+  const whisperDir = options.whisperDir || userWhisperToolsDir(env) || path.join(rootDir, "tools", "whisper");
 
   const activeJobs = new Map();
   const inFlightTargets = new Set();
@@ -1037,7 +1034,7 @@ function createFirstRunSetup(options = {}) {
             ? modelManagement.getRecommendedModelProfile().profile
             : "default");
         const entry = pickCatalogEntry({ target: "gguf", tier: recTier, modelId, gpu, env });
-        const destDir = options.ggufDestDir || path.join(rootDir, "tools", "llama", "gguf-models");
+        const destDir = options.ggufDestDir || userModelsDir || path.join(rootDir, "tools", "llama", "gguf-models");
         setJobProgress(normalizedTarget, {
           id: entry.id,
           filename: entry.filename,
@@ -1060,7 +1057,7 @@ function createFirstRunSetup(options = {}) {
         result = { ...downloaded, target: "gguf", modelId: entry.id, tier: entry.tier };
       } else if (normalizedTarget === "whisper-model") {
         const entry = pickCatalogEntry({ target: "whisper-model", tier, modelId, gpu, env });
-        const destDir = options.whisperModelsDir || path.join(rootDir, "tools", "whisper", "models");
+        const destDir = options.whisperModelsDir || path.join(whisperDir, "models");
         setJobProgress(normalizedTarget, {
           id: entry.id,
           filename: entry.filename,
@@ -1080,7 +1077,7 @@ function createFirstRunSetup(options = {}) {
         result = { ...downloaded, target: "whisper-model", modelId: entry.id, tier: entry.tier };
       } else if (normalizedTarget === "whisper-bin") {
         const entry = pickCatalogEntry({ target: "whisper-bin", tier, modelId, gpu, env });
-        const destDir = options.whisperDir || path.join(rootDir, "tools", "whisper");
+        const destDir = whisperDir;
         setJobProgress(normalizedTarget, {
           id: entry.id,
           filename: entry.filename,
@@ -1166,7 +1163,10 @@ function createFirstRunSetup(options = {}) {
       if (typeof modelManagement?.setModelPath !== "function") {
         throw codedError("modelManagement is not configured.", "not_configured");
       }
-      const modelStatus = modelManagement.setModelPath(resolved);
+      let modelStatus = modelManagement.setModelPath(resolved);
+      if (modelStatus?.brain?.type === "openai_compatible" && typeof modelManagement.setBrainSettings === "function") {
+        modelStatus = modelManagement.setBrainSettings({ type: "local" });
+      }
       return {
         ok: true,
         kind: "gguf",
@@ -1188,6 +1188,9 @@ function createFirstRunSetup(options = {}) {
       if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || !isLocalOrPrivateHost(parsed.hostname)) {
         throw codedError("configure-detected only allows local/private OpenAI-compatible URLs.", "invalid_input");
       }
+      if (parsed.username || parsed.password) {
+        throw codedError("Detected local URLs cannot include credentials.", "invalid_input");
+      }
       if (typeof modelManagement?.setBrainSettings !== "function") {
         throw codedError("modelManagement is not configured.", "not_configured");
       }
@@ -1197,7 +1200,9 @@ function createFirstRunSetup(options = {}) {
       }
       const modelStatus = modelManagement.setBrainSettings({
         type: "openai_compatible",
+        providerId: null,
         baseUrl: cleanBaseUrl,
+        apiKey: null,
         ...(model ? { model: String(model) } : {}),
       });
       return {

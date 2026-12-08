@@ -21,11 +21,13 @@ import type {
   ManaSettings,
   MigrationStatus,
 } from "../types/mana";
+import { LocalAiSetup } from "./LocalAiSetup";
 import { AvatarGalleryCard } from "../components/AvatarGalleryCard";
 
 interface FirstRunWizardProps {
   client: ManaBackendClient;
   settings: ManaSettings;
+  backendStarting: boolean;
   onUpdateSettings: (next: ManaSettings) => Promise<void>;
   onClose: () => void;
 }
@@ -33,6 +35,7 @@ interface FirstRunWizardProps {
 export function FirstRunWizard({
   client,
   settings,
+  backendStarting,
   onUpdateSettings,
   onClose,
 }: FirstRunWizardProps) {
@@ -42,6 +45,7 @@ export function FirstRunWizard({
   const [migration, setMigration] = useState<MigrationStatus | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [voiceReady, setVoiceReady] = useState<string>("Checking...");
+  const [localScanRevision, setLocalScanRevision] = useState(0);
 
   const refresh = async () => {
     const [h, g, l, m, health] = await Promise.allSettled([
@@ -49,29 +53,30 @@ export function FirstRunWizard({
       scanLocalGgufs(),
       getLive2DStatus(),
       getMigrationStatus(),
-      client.getHealth(),
+      backendStarting ? Promise.resolve(null) : client.getHealth(),
     ]);
     if (h.status === "fulfilled") setHw(h.value);
     if (g.status === "fulfilled") setGgufs(g.value);
     if (l.status === "fulfilled") setLive2d(l.value);
     if (m.status === "fulfilled") setMigration(m.value);
-    if (health.status === "fulfilled") {
+    if (health.status === "fulfilled" && health.value) {
       setVoiceReady(`TTS: ${health.value.ttsProvider ?? "qwen3tts / kokoro"} · Backend ready`);
-    } else {
-      setVoiceReady("Local backend starting (Whisper / TTS configured locally)");
+    } else if (!backendStarting) {
+      setVoiceReady("Local backend unavailable");
     }
   };
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [backendStarting]);
 
   const handleChooseGguf = async () => {
     const picked = await openDialog({ filters: [{ name: "GGUF Model", extensions: ["gguf"] }] });
     if (typeof picked !== "string") return;
     try {
       const compat = await validateGgufModel(picked);
-      await client.setModelPath(picked);
+      await client.useDetectedSetup({ kind: "gguf", path: picked });
+      setLocalScanRevision((revision) => revision + 1);
       setFeedback(
         compat.warning
           ? `Model configured (${compat.fileSizeMb} MB). Note: ${compat.warning}`
@@ -158,13 +163,14 @@ export function FirstRunWizard({
           <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
             <div className="font-semibold text-sm">2. Local AI Models &amp; Voice</div>
             <div className="text-[11px] text-[var(--mana-muted)]">
-              Local GGUF Models Found: <strong className="text-[var(--mana-text)]">{ggufs.filter((g) => g.validGgufHeader).length}</strong> · {voiceReady}
+              Local GGUF Models Found: <strong className="text-[var(--mana-text)]">{ggufs.filter((g) => g.validGgufHeader).length}</strong> · {backendStarting ? "Starting local backend…" : voiceReady}
             </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
+                disabled={backendStarting}
                 onClick={() => void handleChooseGguf()}
-                className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)]"
+                className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)] disabled:opacity-50"
               >
                 Choose GGUF File...
               </button>
@@ -176,6 +182,7 @@ export function FirstRunWizard({
                 <FolderOpen className="w-3.5 h-3.5" /> Open Models Folder
               </button>
             </div>
+            {!backendStarting && <LocalAiSetup client={client} hardware={hw} scanRevision={localScanRevision} />}
           </div>
 
           {/* 3. Live2D Cubism Core */}
@@ -313,7 +320,10 @@ export function FirstRunWizard({
           <div className="flex gap-2">
             <button
               type="button"
-              onClick={() => void refresh()}
+              onClick={() => {
+                void refresh();
+                setLocalScanRevision((revision) => revision + 1);
+              }}
               className="px-3 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]"
             >
               Recheck

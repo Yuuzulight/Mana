@@ -3,6 +3,7 @@ import { ListTodo, Check, X, GitPullRequest, RefreshCw } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
 import type { BackgroundTask } from "../types/mana";
+import { CodingTeamsPanel } from "./CodingTeamsPanel";
 import { LiveTaskCard, cancelTask, handoffTask } from "./LiveTaskCard";
 
 // #1541: what needs me first, then what's moving; scheduled jobs and finished
@@ -22,6 +23,7 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
   const active = tasks.filter(isActive).sort((a, b) => (a.paused ? 0 : ORDER[a.status]) - (b.paused ? 0 : ORDER[b.status]));
   const scheduled = tasks.filter((t) => !t.paused && (t.status === "scheduled" || t.status === "paused"));
   const finished = tasks.filter((t) => t.status === "done").slice(-5).reverse();
+  const [showCodingTeams, setShowCodingTeams] = useState(false);
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [proposals, setProposals] = useState<Record<string, unknown>[]>([]);
 
@@ -50,6 +52,12 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      <button type="button" aria-expanded={showCodingTeams} onClick={() => setShowCodingTeams((open) => !open)}
+        className="self-start rounded border border-[var(--mana-border)] px-2 py-1 hover:border-[var(--mana-accent)]">
+        {showCodingTeams ? "Hide coding teams" : "Show coding teams"}
+      </button>
+      {showCodingTeams && <CodingTeamsPanel client={client} />}
 
       {approvals.length > 0 && (
         <div className="space-y-1.5">

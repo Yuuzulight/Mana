@@ -64,6 +64,22 @@ test("model-settings-store: setBrainSettings rejects an unknown type back to loc
   }
 });
 
+test("model-settings-store: explicit unauthenticated brain selection survives reload", () => {
+  const tempDir = createTempDir();
+  try {
+    const store = createModelSettingsStore({ dataDir: tempDir });
+    store.setBrainSettings({
+      type: "openai_compatible",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "qwen3",
+      apiKey: null,
+    });
+    assert.equal(createModelSettingsStore({ dataDir: tempDir }).getBrainSettings().apiKey, null);
+  } finally {
+    fs.rmSync(tempDir, { recursive: true });
+  }
+});
+
 test("model-settings-store: vision settings default empty and persist", () => {
   const tempDir = createTempDir();
   try {

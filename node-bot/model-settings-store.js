@@ -295,7 +295,7 @@ function createModelSettingsStore(options = {}) {
       type: brain.type === "openai_compatible" ? "openai_compatible" : "local",
       providerId,
       baseUrl,
-      apiKey,
+      apiKey: !providerId && brain.apiKey === null ? null : apiKey,
       model: typeof brain.model === "string" ? brain.model : "",
     };
   }
@@ -311,7 +311,8 @@ function createModelSettingsStore(options = {}) {
     if (partial.apiKey !== undefined) {
       delete next.apiKey;
       delete next.apiKeyProtected;
-      Object.assign(next, apiKeyFields(String(partial.apiKey || "").trim()));
+      if (partial.apiKey === null) next.apiKey = null;
+      else Object.assign(next, apiKeyFields(String(partial.apiKey || "").trim()));
     }
     if (partial.model !== undefined) next.model = String(partial.model || "").trim();
     settings.brain = next;

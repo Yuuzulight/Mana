@@ -560,6 +560,7 @@ export default function App() {
         <FirstRunWizard
           client={clientRef.current}
           settings={settings}
+          backendStarting={services.some((service) => service.key === "backend" && service.status === "starting")}
           onUpdateSettings={handleUpdateSettings}
           onClose={() => setShowWizard(false)}
         />

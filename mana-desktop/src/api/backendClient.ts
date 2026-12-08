@@ -1,3 +1,5 @@
+import type { CodingAgent, CodingPiecePlan, CodingTeam } from "../types/codingTeams";
+import type { DetectedSetup, SetupInstalls, SetupOffer, SetupReport } from "../types/setup";
 import type {
   BackgroundTask,
   BrowserAutomationActivity,
@@ -61,6 +63,78 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  async getSetupReport(): Promise<SetupReport> {
+    return this.requestJson("/setup/backends");
+  }
+
+  async getSetupInstalls(): Promise<SetupInstalls> {
+    return (await this.requestJson<{ progress: SetupInstalls }>("/setup/backends/progress")).progress;
+  }
+
+  async installSetupOffer(offer: SetupOffer): Promise<SetupInstalls> {
+    const payload = {
+      target: offer.target,
+      tier: offer.buildVariant ?? offer.tier,
+      modelId: offer.id,
+      background: true,
+    };
+    return (await this.requestJson<{ progress: SetupInstalls }>("/setup/backends/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })).progress;
+  }
+
+  async useDetectedSetup(setup: DetectedSetup): Promise<void> {
+    await this.requestJson("/setup/backends/configure-detected", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(setup),
+    });
+  }
+
+  async listCodingAgents(): Promise<CodingAgent[]> {
+    return (await this.requestJson<{ agents: CodingAgent[] }>("/coding-hub/agents")).agents;
+  }
+
+  async listCodingTeams(): Promise<CodingTeam[]> {
+    return (await this.requestJson<{ teams: CodingTeam[] }>("/coding-hub/teams")).teams;
+  }
+
+  private async changeCodingTeam(path: string, body?: object, method = "POST"): Promise<CodingTeam> {
+    return (await this.requestJson<{ team: CodingTeam }>(`/coding-hub/teams${path}`, {
+      method,
+      ...(body && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    })).team;
+  }
+
+  proposeCodingTeam(goal: string, projectPath: string): Promise<CodingTeam> {
+    return this.changeCodingTeam("", { goal, projectPath });
+  }
+
+  editCodingTeam(teamId: string, pieces: CodingPiecePlan[]): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/plan`, { pieces }, "PATCH");
+  }
+
+  approveCodingTeam(teamId: string, approvedCloudAgents: string[]): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/approve`, { approvedCloudAgents, background: true });
+  }
+
+  cancelCodingTeam(teamId: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/cancel`);
+  }
+
+  stopCodingPiece(teamId: string, pieceId: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/pieces/${encodeURIComponent(pieceId)}/stop`);
+  }
+
+  redirectCodingPiece(teamId: string, pieceId: string, guidance: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/pieces/${encodeURIComponent(pieceId)}/redirect`, { guidance });
   }
 
   // #315: MiniMax H3 video clips (plugins/video-generation).
