@@ -188,6 +188,7 @@ async function extractAndPrepareForChat(filePath, options = {}) {
         tables: doc.tables,
         sheets: doc.sheets,
         slides: doc.slides,
+        ...(options.includePages && doc.type === "pdf" ? { pages: doc.pages } : {}),
         fileSize: doc.fileSize,
       };
     }
@@ -213,6 +214,7 @@ async function extractAndPrepareForChat(filePath, options = {}) {
       type: doc.type,
       fileSize: doc.fileSize,
       documentId: ingestRes.id,
+      ...(options.includePages && doc.type === "pdf" ? { pages: doc.pages } : {}),
     };
   } catch (err) {
     return {

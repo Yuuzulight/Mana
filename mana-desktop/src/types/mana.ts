@@ -1,3 +1,5 @@
+import type { AttachmentCitation } from "./attachmentCitation";
+
 export type InferenceBackend = "cuda" | "metal" | "rocm" | "vulkan" | "cpu";
 
 export interface GpuDeviceInfo {
@@ -262,6 +264,7 @@ export interface BackgroundTask {
 
 export interface ReplyStreamEvent {
   type: string;
+  attachmentCitations?: AttachmentCitation[];
   taskId?: string;
   taskWidgets?: string[];
   text?: string;
@@ -283,6 +286,7 @@ export interface ReplyStreamEvent {
 
 export interface ChatTurnVersion {
   assistant: string;
+  attachmentCitations?: AttachmentCitation[];
   thought?: string;
   steps?: { label?: string; description?: string; detail?: string; status?: string }[];
   at?: string;
@@ -303,6 +307,7 @@ export interface ChatMinimapEntry {
 export interface ChatTurn {
   user: string;
   assistant: string;
+  attachmentCitations?: AttachmentCitation[];
   at?: string;
   expression?: string;
   versions?: (string | ChatTurnVersion)[];
@@ -328,15 +333,18 @@ export interface DoctorReport {
 }
 
 export interface BrowserAutomationActivity {
-  active: boolean;
-  url?: string;
-  title?: string;
-  screenshotDataUrl?: string;
-  steps?: string[];
-  blockedUrl?: string | null;
-  pages?: { source: string; url: string; title?: string }[];
-  manualControl?: boolean;
-  viewport?: { width: number; height: number };
+  page: { url: string; title: string } | null;
+  screenshot: { base64: string } | null;
+  log: { at: string; summary: string }[];
+  blocked: { url: string; count: number } | null;
+  takeOver: { active: boolean; needsYou: string | null };
+}
+
+export interface BrowserManualFrame {
+  image: string;
+  width: number;
+  height: number;
+  url: string;
 }
 
 export interface DesktopControlActionLog {

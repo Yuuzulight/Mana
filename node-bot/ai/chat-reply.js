@@ -1826,6 +1826,11 @@ async function buildAssistantReply(
       console.warn("Phrasing variation check failed:", e?.message || e);
     }
 
+    if (replyMeta?.attachmentSources) {
+      const resolved = replyMeta.attachmentSources.resolve(reply);
+      reply = resolved.reply;
+      replyMeta.attachmentCitations = resolved.citations;
+    }
     const analysisOutputs = normalizeAnalysisOutputs({ charts: analysisCharts, files: analysisFiles, tables: analysisTables });
     if (replyMeta) replyMeta.analysisOutputs = analysisOutputs;
     try {
@@ -1862,6 +1867,7 @@ async function buildAssistantReply(
             answerModel: replyMeta?.answerModel,
             cloudFallback: replyMeta?.cloudFallback,
             analysisOutputs,
+            attachmentCitations: replyMeta?.attachmentCitations,
           })
           .catch((memErr) =>
             console.warn(

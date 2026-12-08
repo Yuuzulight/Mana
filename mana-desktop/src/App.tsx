@@ -26,7 +26,7 @@ import {
   Maximize2,
   Clapperboard,
 } from "lucide-react";
-import { ManaBackendClient } from "./api/backendClient";
+import { ManaBackendClient, MAX_REPLY_IMAGES } from "./api/backendClient";
 import {
   checkForUpdates,
   emitCompanionState,
@@ -47,6 +47,7 @@ import { detectArtifactsInMarkdown } from "./utils/artifactDetector";
 import { detectEmotionFromText } from "./companion/avatarState";
 import { StreamingTtsQueue } from "./voice/voicePipeline";
 import { StartupOverlay } from "./components/StartupOverlay";
+import { AttachmentCitations } from "./components/AttachmentCitations";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { BrowserToolPanel } from "./components/BrowserToolPanel";
 import { VideosPanel } from "./components/VideosPanel";
@@ -67,6 +68,7 @@ import {
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
 import { ChatAttachmentPicker, ChatAttachmentStrip, isAudioAttachment, useChatAttachments } from "./components/ChatAttachments";
 import { clipboardImageFiles } from "./utils/chatAttachmentImage";
+import type { AttachmentCitation } from "./types/attachmentCitation";
 import type {
   AudioDevicesReport,
   ChatTurn,
@@ -324,6 +326,7 @@ export default function App() {
     let latestPlanSteps: TaskChecklistStep[] = [];
     let latestToolSteps: TaskChecklistStep[] = [];
     let latestTaskWidgets: string[] = [];
+    let latestAttachmentCitations: AttachmentCitation[] | undefined;
 
     try {
       if (draftFiles.length > 0) {
@@ -397,6 +400,7 @@ export default function App() {
               streamError = ev.error;
               return;
             }
+            if (ev.attachmentCitations?.length) latestAttachmentCitations = ev.attachmentCitations;
             if (Array.isArray(ev.taskWidgets) && ev.taskWidgets.length > 0) {
               latestTaskWidgets = ev.taskWidgets;
               setStreamingTaskWidgets(latestTaskWidgets);
@@ -444,6 +448,7 @@ export default function App() {
           expression: chosenExpression,
           ...(finalizedSteps ? { planSteps: finalizedSteps } : {}),
           ...(latestTaskWidgets.length > 0 ? { taskWidgets: latestTaskWidgets } : {}),
+          ...(latestAttachmentCitations ? { attachmentCitations: latestAttachmentCitations } : {}),
         } : previous
       )));
       if (fromDraft && hasAttachments) {
@@ -861,6 +866,8 @@ export default function App() {
                         <span className="text-[var(--mana-muted)] animate-pulse">Thinking...</span>
                       )}
 
+                      <AttachmentCitations citations={turn.attachmentCitations} />
+
                       {turnArtifacts.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {turnArtifacts.map((art) => (
@@ -1088,7 +1095,15 @@ export default function App() {
                 onSelect={setSelectedArtifactId}
               />
             )}
-            {railTab === "browser" && <BrowserToolPanel client={clientRef.current} />}
+            {railTab === "browser" && (
+              <BrowserToolPanel
+                client={clientRef.current}
+                onAttachImage={(file) => attachments.addImages([file])}
+                attachmentDisabled={
+                  isReplying || isCheckingAttachments || attachments.images.length >= MAX_REPLY_IMAGES
+                }
+              />
+            )}
             {railTab === "videos" && <VideosPanel client={clientRef.current} />}
             {railTab === "memory" && <MemoryAndResearchPanel client={clientRef.current} mode="memory" />}
             {railTab === "research" && <MemoryAndResearchPanel client={clientRef.current} mode="research" />}

@@ -3,6 +3,7 @@ import type { DetectedSetup, SetupInstalls, SetupOffer, SetupReport } from "../t
 import type {
   BackgroundTask,
   BrowserAutomationActivity,
+  BrowserManualFrame,
   ChatTurn,
   ConnectorItem,
   DesktopControlStatus,
@@ -207,11 +208,15 @@ export class ManaBackendClient {
 
   async getSessionDetail(sessionId: string, limit = 60): Promise<{
     sessionId: string;
-    title?: string;
     recentTurns: ChatTurn[];
-    summary?: string;
   }> {
-    return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}?limit=${limit}`);
+    const { turns } = await this.requestJson<{ turns: (Partial<ChatTurn> | null)[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns?limit=${limit}`
+    );
+    const recentTurns = turns.filter((turn): turn is ChatTurn =>
+      typeof turn?.user === "string" && typeof turn.assistant === "string"
+    );
+    return { sessionId, recentTurns };
   }
 
   async exportSession(sessionId: string, format: "markdown" | "json" = "markdown"): Promise<string> {
@@ -514,21 +519,28 @@ export class ManaBackendClient {
   }
 
   async stopBrowserAutomation(): Promise<void> {
-    await this.requestJson("/browser-automation/stop", { method: "POST" });
+    await this.requestJson("/browser/close", { method: "POST" });
   }
 
-  async takeOverBrowser(): Promise<{ token?: string; url?: string }> {
-    return this.requestJson("/browser-automation/take-over", { method: "POST" });
+  async takeOverBrowser(): Promise<{ token: string }> {
+    return this.requestJson("/browser/manual/start", { method: "POST" });
   }
 
-  async handBackBrowser(): Promise<void> {
-    await this.requestJson("/browser-automation/hand-back", { method: "POST" });
+  async getBrowserManualFrame(token: string): Promise<BrowserManualFrame> {
+    return this.requestJson("/browser/manual/frame", { headers: { "X-Mana-Manual-Token": token } });
   }
 
-  async sendBrowserInput(payload: Record<string, unknown>): Promise<void> {
-    await this.requestJson("/browser-automation/input", {
+  async handBackBrowser(token: string): Promise<void> {
+    await this.requestJson("/browser/manual/done", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "X-Mana-Manual-Token": token },
+    });
+  }
+
+  async sendBrowserInput(token: string, payload: { action: "click"; x: number; y: number; button: "left" | "right" }): Promise<void> {
+    await this.requestJson("/browser/manual/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Mana-Manual-Token": token },
       body: JSON.stringify(payload),
     });
   }

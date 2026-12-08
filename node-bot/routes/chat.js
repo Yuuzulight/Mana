@@ -7,6 +7,7 @@ const path = require('node:path');
 const attachmentFormats = require('../../plugins/document-reader/attachment-formats.json');
 const { runPluginInputHooks } = require('../capabilities/registry');
 const { verifyAndFilterCitations } = require('../utils/citation-check');
+const { createAttachmentSources, stripAttachmentMarkers } = require('../utils/attachment-citations');
 const joinPromptParts = (...parts) => parts.filter(Boolean).join("\n\n");
 const IMAGE_DESCRIBE_SYSTEM_PROMPT =
   "You describe images for another assistant that cannot see them. Be factual and specific.";
@@ -120,7 +121,7 @@ async function prepareImageTurn(text, images, modelProfile) {
     return { text: joinPromptParts(`[Image: ${description}]`, text), images: [] };
   }
 
-async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, approvedDocuments) {
+async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, approvedDocuments, attachmentSources) {
     if (!documents || documents.length === 0) {
       return text;
     }
@@ -144,7 +145,13 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, ap
       }
       analysisFiles?.push({ path: access.sourceLabel, name: access.filename, buffer: access.buffer });
       notes.push(`[Approved Python analysis input: ${access.sourceLabel}. This path is available to analysis__run_python for this turn.]`);
-      const res = await documentReader.extractAndPrepareForChat(access.buffer, { runOcr, filename: access.filename, sourceLabel: access.sourceLabel });
+      const res = await documentReader.extractAndPrepareForChat(access.buffer, {
+        runOcr,
+        filename: access.filename,
+        sourceLabel: access.sourceLabel,
+        includePages: Boolean(attachmentSources),
+      });
+      if (res.ok && res.type === "pdf") attachmentSources?.addPdf(access.filename, res.pages);
       if (!res.ok) {
         notes.push(
           `[Attached document "${res.fileName}" could not be read: ${res.error}. Explain clearly to the user why you cannot read this file.]`,
@@ -474,15 +481,18 @@ context.app.post("/reply/stream", async (req, res) => {
       }
 
       const analysisFiles = [];
+      const attachmentSources = desktopDocuments ? createAttachmentSources() : null;
       if (documentPaths.length > 0) {
-        input.text = await prepareDocumentTurn(input.text, documentPaths, sessionId, analysisFiles, approvedFiles?.approvedDocuments);
+        input.text = await prepareDocumentTurn(input.text, documentPaths, sessionId, analysisFiles, approvedFiles?.approvedDocuments, attachmentSources);
       }
       if (approvedAudio.length) {
-        const notes = approvedAudio.map(({ filename, text }) =>
-          `[Transcript from attached audio ${JSON.stringify(filename)}]\n${text}`
-        );
+        const notes = approvedAudio.map(({ filename, text, segments }) => {
+          attachmentSources?.addAudio(filename, segments);
+          return `[Transcript from attached audio ${JSON.stringify(filename)}]\n${text}`;
+        });
         input.text = joinPromptParts(...notes, input.text);
       }
+      const attachmentPrompt = attachmentSources?.prompt();
 
       if (images.length) {
         if (typeof context.getVisionStatus === "function") {
@@ -541,6 +551,7 @@ context.app.post("/reply/stream", async (req, res) => {
       const replyMeta = {
         analysisUserMessage: requestText,
         analysisFiles,
+        ...(attachmentPrompt ? { attachmentSources } : {}),
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
         signal: turnCancellation.signal,
@@ -587,23 +598,31 @@ context.app.post("/reply/stream", async (req, res) => {
         context.buildAssistantReply(
           turn.text,
           screenText,
-          joinPromptParts(marketText, input.userPatch),
+          joinPromptParts(marketText, input.userPatch, attachmentPrompt),
           modelProfile,
           sessionId,
           assistantMode,
           presetId,
           replyMeta,
           // #623: emotion is the sentence's face tag, when the model gave one.
-          (sentence, emotion) =>
-            writeEvent({ type: "sentence", text: sentence, ...(emotion ? { emotion } : {}), ...who }),
+          (sentence, emotion) => {
+            const text = attachmentPrompt ? stripAttachmentMarkers(sentence).trim() : sentence;
+            if (text) writeEvent({ type: "sentence", text, ...(emotion ? { emotion } : {}), ...who });
+          },
         ),
       );
       if (turnCancellation.signal.aborted) return;
 
       let finalReply = reply;
+      let attachmentCitations = replyMeta.attachmentCitations;
+      if (attachmentPrompt && !attachmentCitations) {
+        const resolved = attachmentSources.resolve(finalReply);
+        finalReply = resolved.reply;
+        attachmentCitations = resolved.citations;
+      }
       let finalSources = null;
       if (webSources.length > 0) {
-        const verified = verifyAndFilterCitations(reply, webSources);
+        const verified = verifyAndFilterCitations(finalReply, webSources);
         finalReply = verified.text;
         finalSources = verified.sources.length > 0 ? verified.sources : null;
       }
@@ -611,6 +630,7 @@ context.app.post("/reply/stream", async (req, res) => {
       writeEvent({
         type: "final",
         reply: finalReply,
+        ...(attachmentCitations?.length ? { attachmentCitations } : {}),
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),

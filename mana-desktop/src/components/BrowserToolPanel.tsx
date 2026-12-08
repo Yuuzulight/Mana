@@ -1,70 +1,121 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Globe, Hand, Square, FileText, ExternalLink, ArrowLeft } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
-import type { BrowserAutomationActivity } from "../types/mana";
+import type { BrowserAutomationActivity, BrowserManualFrame } from "../types/mana";
+import { arcanaImageSource, type PreviewPoint } from "../utils/arcanaPreview";
+import { ArcanaPreview } from "./ArcanaPreview";
 
 interface BrowserToolPanelProps {
   client: ManaBackendClient;
+  onAttachImage?: (file: File) => void;
+  attachmentDisabled?: boolean;
 }
 
-/**
- * Arcana Browser Automation Rail Tool:
- * Mirrors BrowserTool.cs + ReaderView.cs: live screenshot, Take Over / Done
- * interactive pointer & keyboard forwarding, Stop, Test Report, and turn pages reader.
- */
-export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
+export function BrowserToolPanel({ client, onAttachImage, attachmentDisabled = false }: BrowserToolPanelProps) {
   const [activity, setActivity] = useState<BrowserAutomationActivity | null>(null);
-  const [takingOver, setTakingOver] = useState(false);
+  const [manualToken, setManualToken] = useState<string | null>(null);
+  const [manualFrame, setManualFrame] = useState<BrowserManualFrame | null>(null);
+  const [switching, setSwitching] = useState(false);
   const [readerText, setReaderText] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const ownedToken = useRef<string | null>(null);
+  const mounted = useRef(false);
 
   useEffect(() => {
-    let active = true;
-    const poll = async () => {
-      try {
-        const res = await client.getBrowserActivity();
-        if (active) {
-          setActivity(res);
-          setTakingOver(Boolean(res.manualControl));
-          setError(null);
-        }
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "Arcana unreachable");
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), 1500);
+    mounted.current = true;
     return () => {
-      active = false;
-      clearInterval(timer);
+      mounted.current = false;
+      const token = ownedToken.current;
+      ownedToken.current = null;
+      if (token) void client.handBackBrowser(token).catch(() => {});
     };
   }, [client]);
 
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const [status, frame] = await Promise.all([
+          client.getBrowserActivity(),
+          manualToken ? client.getBrowserManualFrame(manualToken) : null,
+        ]);
+        if (active) {
+          setActivity(status);
+          setManualFrame(frame);
+          setPollError(null);
+        }
+      } catch (e) {
+        if (active) {
+          const message = e instanceof Error ? e.message : "Arcana unreachable";
+          if (manualToken && message === "Manual browser control is no longer active") {
+            ownedToken.current = null;
+            setManualToken(null);
+            setManualFrame(null);
+          }
+          setPollError(message);
+        }
+      } finally {
+        if (active) timer = setTimeout(() => void poll(), 1500);
+      }
+    };
+    void poll();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [client, manualToken]);
+
   const handleToggleTakeOver = async () => {
+    setSwitching(true);
+    setActionError(null);
     try {
-      if (takingOver) {
-        await client.handBackBrowser();
-        setTakingOver(false);
+      if (manualToken) {
+        await client.handBackBrowser(manualToken);
+        ownedToken.current = null;
+        setManualToken(null);
+        setManualFrame(null);
       } else {
-        await client.takeOverBrowser();
-        setTakingOver(true);
+        const { token } = await client.takeOverBrowser();
+        if (!mounted.current) {
+          void client.handBackBrowser(token).catch(() => {});
+          return;
+        }
+        ownedToken.current = token;
+        setManualToken(token);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to switch control");
+      setActionError(e instanceof Error ? e.message : "Failed to switch control");
+    } finally {
+      setSwitching(false);
     }
   };
 
-  const handleCanvasClick = async (e: React.MouseEvent<HTMLImageElement>) => {
-    if (!takingOver || !activity?.viewport) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * activity.viewport.width);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * activity.viewport.height);
-    await client.sendBrowserInput({
-      action: "click",
-      x,
-      y,
-      button: e.button === 2 ? "right" : "left",
-    });
+  const handlePageClick = async (point: PreviewPoint, button: "left" | "right") => {
+    if (!manualToken || !manualFrame) return;
+    const x = Math.min(Math.floor(point.x * manualFrame.width), manualFrame.width - 1);
+    const y = Math.min(Math.floor(point.y * manualFrame.height), manualFrame.height - 1);
+    try {
+      await client.sendBrowserInput(manualToken, { action: "click", x, y, button });
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not click the Arcana page.");
+    }
+  };
+
+  const handleStop = async () => {
+    setSwitching(true);
+    setActionError(null);
+    try {
+      await client.stopBrowserAutomation();
+      ownedToken.current = null;
+      setManualToken(null);
+      setManualFrame(null);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not stop Arcana.");
+    } finally {
+      setSwitching(false);
+    }
   };
 
   const handleLoadReport = async () => {
@@ -96,6 +147,10 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
     );
   }
 
+  const source = arcanaImageSource(manualToken ? manualFrame?.image : activity?.screenshot?.base64);
+  const externallyControlled = !manualToken && activity?.takeOver.active;
+  const error = actionError ?? pollError;
+
   return (
     <div className="flex flex-col h-full p-3 space-y-3 text-xs">
       <div className="flex items-center justify-between">
@@ -104,39 +159,33 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
           <span>Arcana Browser</span>
         </div>
         <span className="px-2 py-0.5 rounded-full bg-[var(--mana-panel2)] text-[10px] text-[var(--mana-muted)]">
-          {activity?.active ? (takingOver ? "Manual Take-Over" : "Active") : "Idle"}
+          {manualToken || externallyControlled ? "Manual Take-Over" : activity?.page ? "Preview" : "Idle"}
         </span>
       </div>
 
-      {error && <div className="text-[var(--mana-warn)] text-[11px]">{error}</div>}
+      {error && <div role="alert" className="text-[var(--mana-warn)] text-[11px]">{error}</div>}
 
       <div className="space-y-1">
         <div className="font-medium truncate text-[var(--mana-text)]">
-          {activity?.title || "No active browser session"}
+          {activity?.page?.title || "No active browser session"}
         </div>
         <div className="truncate text-[11px] text-[var(--mana-muted)]">
-          {activity?.url || "about:blank"}
+          {manualFrame?.url || activity?.page?.url || "about:blank"}
         </div>
       </div>
 
-      <div className="relative rounded-lg border border-[var(--mana-border)] bg-[var(--mana-bg)] h-44 flex items-center justify-center overflow-hidden">
-        {activity?.screenshotDataUrl ? (
-          <img
-            src={activity.screenshotDataUrl}
-            alt="Arcana browser view"
-            onClick={(e) => void handleCanvasClick(e)}
-            className={`w-full h-full object-contain ${takingOver ? "cursor-crosshair" : ""}`}
-          />
-        ) : (
-          <span className="text-[var(--mana-muted)]">Waiting for Arcana frame...</span>
-        )}
-      </div>
+      <ArcanaPreview
+        source={source}
+        onPageClick={manualToken && manualFrame && !switching ? (point, button) => void handlePageClick(point, button) : undefined}
+        onAttachImage={onAttachImage}
+        disabled={attachmentDisabled}
+      />
 
-      {activity?.blockedUrl && (
+      {activity?.blocked && (
         <div className="flex items-center justify-between p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]">
-          <span className="truncate text-[11px]">Blocked/ad-gated: {activity.blockedUrl}</span>
+          <span className="truncate text-[11px]">Blocked/ad-gated: {activity.blocked.url}</span>
           <a
-            href={activity.blockedUrl}
+            href={activity.blocked.url}
             target="_blank"
             rel="noreferrer"
             className="flex items-center gap-1 text-[var(--mana-accent)] shrink-0 ml-2"
@@ -148,12 +197,12 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
         <div className="text-[11px] font-medium text-[var(--mana-muted)]">Recent Steps</div>
-        {(activity?.steps ?? []).slice(-8).map((s, idx) => (
+        {(activity?.log ?? []).slice(-8).map((entry, idx) => (
           <div
             key={idx}
             className="px-2 py-1 rounded bg-[var(--mana-panel2)] text-[11px] text-[var(--mana-text)] truncate"
           >
-            {s}
+            {entry.summary}
           </div>
         ))}
       </div>
@@ -162,10 +211,11 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
         <button
           type="button"
           onClick={() => void handleToggleTakeOver()}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)]"
+          disabled={switching || Boolean(externallyControlled)}
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] hover:border-[var(--mana-accent)] disabled:opacity-50"
         >
           <Hand className="w-3.5 h-3.5" />
-          {takingOver ? "Done" : "Take over"}
+          {manualToken ? "Done" : "Take over"}
         </button>
         <button
           type="button"
@@ -177,8 +227,9 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
         </button>
         <button
           type="button"
-          onClick={() => void client.stopBrowserAutomation()}
-          className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25"
+          onClick={() => void handleStop()}
+          disabled={switching}
+          className="ml-auto flex items-center gap-1 px-2.5 py-1.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 hover:bg-red-500/25 disabled:opacity-50"
         >
           <Square className="w-3.5 h-3.5" />
           Stop
