@@ -1,5 +1,9 @@
 const { ValidationError, optionalString, requireFile, requireString, sendValidationError } = require('../request-validation');
 const { isRestartCommand } = require('../admin-restart');
+const { ADMIN_KEY_REQUIRED_ERROR, isLocalRestartRequest, presentsAdminKey } = require('../admin-key');
+const { DocumentApprovalError } = require('../document-access');
+const path = require('node:path');
+const attachmentFormats = require('../../plugins/document-reader/attachment-formats.json');
 const { runPluginInputHooks } = require('../capabilities/registry');
 const { verifyAndFilterCitations } = require('../utils/citation-check');
 const joinPromptParts = (...parts) => parts.filter(Boolean).join("\n\n");
@@ -10,6 +14,32 @@ const IMAGE_DESCRIBE_PROMPT =
   "Copy any visible text word for word (error messages, code, UI labels), then say what it shows " +
   "and anything that looks wrong or notable. If a message from the person who sent it follows, " +
   "focus on what it needs, but don't answer it.";
+const DESKTOP_DOCUMENT_PURPOSE = 'desktop chat';
+const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC.';
+const MAX_DESKTOP_DOCUMENTS = 8;
+const desktopDocumentExtensions = new Set([
+  ...attachmentFormats.documentExtensions,
+  ...attachmentFormats.utf8TextExtensions,
+]);
+
+function parseDesktopDocuments(body) {
+  const sessionId = requireString(body?.sessionId, 'sessionId');
+  if (sessionId.length > 256) throw new ValidationError('Invalid document approval scope');
+  if (!Array.isArray(body?.documents) || !body.documents.length || body.documents.length > MAX_DESKTOP_DOCUMENTS) {
+    throw new ValidationError(`Attach between 1 and ${MAX_DESKTOP_DOCUMENTS} documents.`);
+  }
+  const documents = body.documents.map((value) => {
+    const filePath = requireString(value, 'Document path');
+    if (filePath.length > 32768 || filePath.includes('\0') || !path.isAbsolute(filePath)) {
+      throw new ValidationError('An absolute document path is required.');
+    }
+    if (!desktopDocumentExtensions.has(path.extname(filePath).slice(1).toLowerCase())) {
+      throw new ValidationError('This attachment type is not supported.');
+    }
+    return path.resolve(filePath);
+  });
+  return { documents: [...new Set(documents)], sessionId };
+}
 
 function registerChatRoutes(context) {
 let messageNumber = 0;
@@ -81,7 +111,7 @@ async function prepareImageTurn(text, images, modelProfile) {
     return { text: joinPromptParts(`[Image: ${description}]`, text), images: [] };
   }
 
-async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
+async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, approvedDocuments) {
     if (!documents || documents.length === 0) {
       return text;
     }
@@ -94,9 +124,11 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
     } : undefined;
 
     const notes = [];
-    for (const docPath of documents) {
+    for (const [index, docPath] of documents.entries()) {
       if (!context.documentAccess) throw new Error('Document approval is unavailable');
-      const access = await context.documentAccess.authorize(docPath, { sessionId: sessionId || '', purpose: 'chat' });
+      const access = approvedDocuments
+        ? approvedDocuments[index]
+        : await context.documentAccess.authorize(docPath, { sessionId: sessionId || '', purpose: 'chat' });
       if (access.status !== 'approved') {
         notes.push(`[Document access ${access.status}. No file content has been read. Approval request: ${access.requestId || 'none'}. Do not claim to have read this file.]`);
         continue;
@@ -122,6 +154,21 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
     const userPrompt = text ? text : "(shared attached document(s))";
     return joinPromptParts(...notes, userPrompt);
   }
+
+context.app.post("/documents/preflight", async (req, res) => {
+    if (!isLocalRestartRequest(req)) return res.status(403).json({ error: LOCAL_DOCUMENT_ERROR });
+    if (!presentsAdminKey(req, context.env)) return res.status(403).json({ error: ADMIN_KEY_REQUIRED_ERROR });
+    try {
+      const { documents, sessionId } = parseDesktopDocuments(req.body);
+      if (!context.documentAccess) throw new Error('Document approval is unavailable');
+      return res.json(await context.documentAccess.preflight(documents, { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE }));
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      if (e instanceof DocumentApprovalError) return res.status(409).json({ error: e.message });
+      console.error(e);
+      return res.status(500).json({ error: 'Could not prepare document approvals.' });
+    }
+  });
 
 context.app.post("/reply", async (req, res) => {
     messageNumber += 1; // #914: a new message ends any pending group reaction
@@ -320,12 +367,22 @@ context.app.post("/reply/stream", async (req, res) => {
         : image
           ? [image]
           : [];
+      const strictApproval = req.body?.requireDocumentApproval === true;
+      if (strictApproval && !isLocalRestartRequest(req)) {
+        writeEvent({ type: "final", error: LOCAL_DOCUMENT_ERROR });
+        return res.end();
+      }
+      if (strictApproval && !presentsAdminKey(req, context.env)) {
+        writeEvent({ type: "final", error: ADMIN_KEY_REQUIRED_ERROR });
+        return res.end();
+      }
+      const desktopDocuments = strictApproval ? parseDesktopDocuments(req.body) : null;
       const rawDocuments = Array.isArray(req.body?.documents)
         ? req.body.documents
         : typeof req.body?.document === "string"
           ? [req.body.document]
           : [];
-      const documents = rawDocuments
+      const documents = desktopDocuments?.documents ?? rawDocuments
         .filter((d) => (typeof d === "string" && d.trim()) || (d && typeof d === "object" && d.path))
         .map((d) => (typeof d === "string" ? d.trim() : d.path.trim()));
 
@@ -351,7 +408,13 @@ context.app.post("/reply/stream", async (req, res) => {
         return res.end();
       }
 
-      const sessionId = optionalString(req.body?.sessionId, "sessionId", null);
+      const sessionId = desktopDocuments?.sessionId ?? optionalString(req.body?.sessionId, "sessionId", null);
+      let approvedDocuments;
+      if (desktopDocuments) {
+        if (!context.documentAccess) throw new Error('Document approval is unavailable');
+        approvedDocuments = await context.documentAccess.readApproved(documents, { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE });
+        if (turnCancellation.signal.aborted) return;
+      }
       const input = await runInputHooks(
         transcript,
         optionalString(req.body?.source, "source", "typed"),
@@ -372,7 +435,7 @@ context.app.post("/reply/stream", async (req, res) => {
 
       const analysisFiles = [];
       if (documents.length > 0) {
-        input.text = await prepareDocumentTurn(input.text, documents, sessionId, analysisFiles);
+        input.text = await prepareDocumentTurn(input.text, documents, sessionId, analysisFiles, approvedDocuments);
       }
 
       if (images.length) {
@@ -547,7 +610,7 @@ context.app.post("/reply/stream", async (req, res) => {
       return res.end();
     } catch (e) {
       if (turnCancellation.signal.aborted) return;
-      if (e instanceof ValidationError) {
+      if (e instanceof ValidationError || e instanceof DocumentApprovalError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();
       }

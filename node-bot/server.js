@@ -4382,6 +4382,7 @@ function registerRoutes(app, upload, deps = {}) {
 
   registerCoreRoutes(app, upload, {
     documentAccess,
+    env: deps.env,
     UNIVERSALIS_DEFAULT_WORLD,
     TTS_PROVIDER,
     SCREEN_CONTEXT_MAX_CHARS,

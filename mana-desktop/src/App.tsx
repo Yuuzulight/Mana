@@ -22,7 +22,6 @@ import {
   GitBranch,
   RotateCcw,
   Pencil,
-  Paperclip,
   PanelRightClose,
   Maximize2,
   Clapperboard,
@@ -66,6 +65,8 @@ import {
   resolveVisibleTurnSteps,
 } from "./components/ChatMinimap";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
+import { ChatAttachmentPicker, ChatAttachmentStrip, useChatAttachments } from "./components/ChatAttachments";
+import { clipboardImageFiles } from "./utils/chatAttachmentImage";
 import type {
   AudioDevicesReport,
   ChatTurn,
@@ -86,6 +87,7 @@ export default function App() {
   const clientRef = useRef(new ManaBackendClient());
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
+  const unsavedDocumentSessionRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -110,17 +112,21 @@ export default function App() {
   const [streamingTaskWidgets, setStreamingTaskWidgets] = useState<string[]>([]);
   const [streamingToolSteps, setStreamingToolSteps] = useState<TaskChecklistStep[]>([]);
   const [isReplying, setIsReplying] = useState(false);
+  const [isCheckingAttachments, setIsCheckingAttachments] = useState(false);
   const [inputText, setInputText] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState("auto");
   const [modelProfile, setModelProfile] = useState("default");
   const [moodSummary, setMoodSummary] = useState<string>("calm, attentive");
   const [micActive, setMicActive] = useState(false);
-  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const attachments = useChatAttachments();
+  const [awaitingDocumentApproval, setAwaitingDocumentApproval] = useState(false);
+  const [attachmentSendError, setAttachmentSendError] = useState("");
   const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
   const [activeTurnIndex, setActiveTurnIndex] = useState(0);
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
+  const [approvalsRefresh, setApprovalsRefresh] = useState(0);
   // Bumped to open Settings > General and run an update check there.
   const [updateCheckNonce, setUpdateCheckNonce] = useState(0);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -270,6 +276,8 @@ export default function App() {
   };
 
   const selectSession = async (id: string) => {
+    if (abortRef.current) return;
+    setAwaitingDocumentApproval(false);
     setActiveSessionId(id);
     try {
       const detail = await clientRef.current.getSessionDetail(id);
@@ -288,23 +296,27 @@ export default function App() {
   };
 
   const handleSend = async (overrideText?: string) => {
+    const fromDraft = overrideText === undefined;
     const prompt = (overrideText ?? inputText).trim();
-    if (!prompt || isReplying) return;
-    if (!overrideText) setInputText("");
-
-    setIsReplying(true);
-    setStreamingText("");
-    setStreamingPlanSteps([]);
-    setStreamingTaskWidgets([]);
-    setStreamingToolSteps([]);
-    ttsQueueRef.current.reset();
+    const draftImages = fromDraft ? attachments.images : [];
+    const draftDocuments = fromDraft ? attachments.documents : [];
+    const hasAttachments = draftImages.length > 0 || draftDocuments.length > 0;
+    if ((!prompt && !hasAttachments) || abortRef.current) return;
+    if (draftImages.some((image) => !image.dataUrl)) {
+      setAttachmentSendError("Please wait for the images to finish preparing.");
+      return;
+    }
+    const images = draftImages.flatMap((image) => image.dataUrl ? [image.dataUrl] : []);
+    const displayPrompt = prompt || (draftDocuments.length && images.length
+      ? "Shared documents and images"
+      : draftDocuments.length ? "Shared documents" : "Shared images");
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-
-    const optimisticTurn: ChatTurn = { user: prompt, assistant: "" };
-    setTurns((prev) => [...prev, optimisticTurn]);
-    void emitCompanionState({ state: "thinking" });
-
+    setAttachmentSendError("");
+    if (fromDraft) setAwaitingDocumentApproval(false);
+    let optimisticTurn: ChatTurn | null = null;
+    let streamError: string | undefined;
+    let receivedFinal = false;
     let fullReply = "";
     let resolvedSession = activeSessionId;
     let chosenExpression: string | undefined;
@@ -313,13 +325,37 @@ export default function App() {
     let latestTaskWidgets: string[] = [];
 
     try {
+      if (draftDocuments.length > 0) {
+        setIsCheckingAttachments(true);
+        const sessionId = activeSessionId ?? (unsavedDocumentSessionRef.current ??= crypto.randomUUID());
+        const preflight = await clientRef.current.preflightDocumentAttachments(draftDocuments, sessionId, ctrl.signal);
+        if (preflight.status === "pending") {
+          setAwaitingDocumentApproval(true);
+          return;
+        }
+        resolvedSession = sessionId;
+        setIsCheckingAttachments(false);
+      }
+      if (ctrl.signal.aborted) return;
+      if (fromDraft && !hasAttachments) setInputText("");
+      setIsReplying(true);
+      setStreamingText("");
+      setStreamingPlanSteps([]);
+      setStreamingTaskWidgets([]);
+      setStreamingToolSteps([]);
+      ttsQueueRef.current.reset();
+      const turn: ChatTurn = { user: displayPrompt, assistant: "" };
+      optimisticTurn = turn;
+      setTurns((prev) => [...prev, turn]);
+      void emitCompanionState({ state: "thinking" });
       await clientRef.current.streamReply(
         {
           message: prompt,
-          sessionId: activeSessionId,
+          sessionId: resolvedSession,
           presetId: settings?.activePresetId ?? null,
           thinkingLevel,
-          imageBase64: pendingImage ?? undefined,
+          ...(images.length ? { images } : {}),
+          ...(draftDocuments.length ? { documents: draftDocuments } : {}),
         },
         (ev) => {
           if (ev.sessionId) resolvedSession = ev.sessionId;
@@ -355,6 +391,11 @@ export default function App() {
               setStreamingToolSteps(latestToolSteps);
             }
           } else if (ev.type === "final") {
+            receivedFinal = true;
+            if (ev.error) {
+              streamError = ev.error;
+              return;
+            }
             if (Array.isArray(ev.taskWidgets) && ev.taskWidgets.length > 0) {
               latestTaskWidgets = ev.taskWidgets;
               setStreamingTaskWidgets(latestTaskWidgets);
@@ -382,6 +423,12 @@ export default function App() {
         ctrl.signal
       );
 
+      if (ctrl.signal.aborted && !receivedFinal) throw new DOMException("Reply cancelled", "AbortError");
+      if (streamError) throw new Error(streamError);
+      if (!receivedFinal && hasAttachments) {
+        throw new Error("The reply ended before Mana finished. Check the chat before trying again.");
+      }
+
       const finalizedSteps =
         latestPlanSteps.length > 0
           ? latestPlanSteps
@@ -389,50 +436,52 @@ export default function App() {
             ? latestToolSteps
             : undefined;
 
-      setTurns((prev) => {
-        const copy = [...prev];
-        copy[copy.length - 1] = {
-          user: prompt,
+      setTurns((prev) => prev.map((previous) => (
+        previous === optimisticTurn ? {
+          user: displayPrompt,
           assistant: fullReply,
           expression: chosenExpression,
           ...(finalizedSteps ? { planSteps: finalizedSteps } : {}),
           ...(latestTaskWidgets.length > 0 ? { taskWidgets: latestTaskWidgets } : {}),
-        };
-        return copy;
-      });
+        } : previous
+      )));
+      if (fromDraft && hasAttachments) {
+        attachments.removeSent(draftImages, draftDocuments);
+        setInputText((current) => current === inputText ? "" : current);
+      }
       if (resolvedSession && resolvedSession !== activeSessionId) {
+        unsavedDocumentSessionRef.current = null;
         setActiveSessionId(resolvedSession);
       }
       const mood = detectEmotionFromText(fullReply);
       void emitCompanionState({ state: mood !== "idle" ? mood : "done" });
       void loadSessions();
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setTurns((prev) => {
-          const copy = [...prev];
-          copy[copy.length - 1] = {
-            user: prompt,
-            assistant: `Error reaching local backend: ${err instanceof Error ? err.message : String(err)}`,
-          };
-          return copy;
-        });
+      const aborted = (err as Error).name === "AbortError";
+      const message = err instanceof Error ? err.message : String(err);
+      if (hasAttachments || !optimisticTurn) {
+        if (optimisticTurn) setTurns((prev) => prev.filter((turn) => turn !== optimisticTurn));
+        if (!aborted) setAttachmentSendError(message);
+      } else if (!aborted) {
+        setTurns((prev) => prev.map((turn) => turn === optimisticTurn
+          ? { user: displayPrompt, assistant: `Error reaching local backend: ${message}` }
+          : turn));
       }
     } finally {
+      setIsCheckingAttachments(false);
       setIsReplying(false);
       setStreamingText("");
       setStreamingPlanSteps([]);
       setStreamingTaskWidgets([]);
       setStreamingToolSteps([]);
-      setPendingImage(null);
       abortRef.current = null;
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
     }
   };
 
   const handleStopBargeIn = () => {
     abortRef.current?.abort();
     ttsQueueRef.current.stopBargeIn();
-    setIsReplying(false);
   };
 
   useEffect(() => {
@@ -619,6 +668,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              if (abortRef.current) return;
+              unsavedDocumentSessionRef.current = null;
+              setAwaitingDocumentApproval(false);
               setActiveSessionId(undefined);
               setTurns([]);
             }}
@@ -916,28 +968,40 @@ export default function App() {
 
         {/* Composer */}
         <div className="p-3 border-t border-[var(--mana-border)] bg-[var(--mana-panel)]">
-          {pendingImage && (
-            <div className="mb-2 flex items-center gap-2 text-[11px] text-[var(--mana-muted)]">
-              <span>Image attached</span>
-              <button type="button" onClick={() => setPendingImage(null)} className="text-red-400">Remove</button>
+          <ChatAttachmentStrip
+            images={attachments.images}
+            documents={attachments.documents}
+            onRemoveImage={attachments.removeImage}
+            onRemoveDocument={(path) => {
+              attachments.removeDocument(path);
+              setAwaitingDocumentApproval(false);
+            }}
+            disabled={isReplying || isCheckingAttachments}
+          />
+          {awaitingDocumentApproval && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+              <p role="status">Approve document access in Tasks, then send this draft again.</p>
+              <button
+                type="button"
+                className="rounded border border-[var(--mana-border)] px-2 py-1 text-[var(--mana-accent)]"
+                onClick={() => {
+                  setRailTab("tasks");
+                  setApprovalsRefresh((version) => version + 1);
+                }}
+              >Review approvals</button>
             </div>
           )}
+          {attachments.error && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachments.error}</p>}
+          {attachmentSendError && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachmentSendError}</p>}
           <div className="flex items-end gap-2">
-            <label className="p-2 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] cursor-pointer hover:border-[var(--mana-accent)]" title="Attach image">
-              <Paperclip className="w-4 h-4" />
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => setPendingImage(String(reader.result));
-                  reader.readAsDataURL(file);
-                }}
-              />
-            </label>
+            <ChatAttachmentPicker
+              onImages={attachments.addImages}
+              onDocuments={(paths) => {
+                attachments.addDocuments(paths);
+                setAwaitingDocumentApproval(false);
+              }}
+              disabled={isReplying || isCheckingAttachments}
+            />
             <button
               type="button"
               onClick={() => setMicActive((m) => !m)}
@@ -953,8 +1017,15 @@ export default function App() {
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onPaste={(event) => {
+                if (abortRef.current) return;
+                const files = clipboardImageFiles(event.clipboardData);
+                if (!files.length) return;
+                event.preventDefault();
+                attachments.addImages(files);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleSend();
                 }
@@ -976,8 +1047,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleSend()}
-                className="p-2.5 rounded-xl bg-[var(--mana-accent)] text-white hover:opacity-90"
-                title="Send"
+                className="p-2.5 rounded-xl bg-[var(--mana-accent)] text-white hover:opacity-90 disabled:opacity-50"
+                aria-label={isCheckingAttachments ? "Checking document access" : "Send"}
+                title={isCheckingAttachments ? "Checking document access" : "Send"}
+                disabled={isCheckingAttachments}
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1016,7 +1089,7 @@ export default function App() {
             {railTab === "videos" && <VideosPanel client={clientRef.current} />}
             {railTab === "memory" && <MemoryAndResearchPanel client={clientRef.current} mode="memory" />}
             {railTab === "research" && <MemoryAndResearchPanel client={clientRef.current} mode="research" />}
-            {railTab === "tasks" && <TasksAndProposalsPanel client={clientRef.current} />}
+            {railTab === "tasks" && <TasksAndProposalsPanel key={approvalsRefresh} client={clientRef.current} />}
             {railTab === "doctor" && <DoctorPanel client={clientRef.current} />}
             {railTab === "settings" && settings && (
               <SettingsView

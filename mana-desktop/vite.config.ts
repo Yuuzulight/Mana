@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
 
@@ -8,6 +8,9 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    fs: {
+      allow: [searchForWorkspaceRoot(__dirname), resolve(__dirname, "../plugins/document-reader/attachment-formats.json")],
+    },
     watch: {
       ignored: ["**/src-tauri/**"],
     },

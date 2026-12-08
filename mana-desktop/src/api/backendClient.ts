@@ -25,6 +25,14 @@ import type {
   VideoMeta,
 } from "../types/mana";
 
+export const MAX_REPLY_IMAGES = 4;
+const REPLY_BODY_LIMIT_BYTES = 15 * 1024 * 1024;
+
+export interface DocumentPreflight {
+  status: "approved" | "pending";
+  requestIds: string[];
+}
+
 export class ManaBackendClient {
   private baseUrl: string;
   private launcherKey: string;
@@ -235,6 +243,19 @@ export class ManaBackendClient {
     });
   }
 
+  async preflightDocumentAttachments(
+    documents: string[],
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<DocumentPreflight> {
+    return this.requestJson("/documents/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documents, sessionId }),
+      signal,
+    });
+  }
+
   async streamReply(
     payload: {
       message: string;
@@ -242,21 +263,39 @@ export class ManaBackendClient {
       presetId?: string | null;
       thinkingLevel?: string;
       imageBase64?: string;
+      images?: string[];
+      documents?: string[];
     },
     onEvent: (ev: ReplyStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
+    const { documents, imageBase64, images } = payload;
+    if (images && images.length > MAX_REPLY_IMAGES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_IMAGES} images per message.`);
+    }
+    if (documents?.length && !payload.sessionId?.trim()) {
+      throw new Error("Document attachments need a chat session.");
+    }
+
+    const body = JSON.stringify({
+      text: payload.message,
+      ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+      ...(payload.presetId !== undefined ? { presetId: payload.presetId } : {}),
+      ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
+      ...(images?.length ? { images } : imageBase64 ? { image: imageBase64 } : {}),
+      ...(documents?.length ? { documents, requireDocumentApproval: true } : {}),
+      source: "typed",
+    });
+    // Match Express's JSON limit so callers can keep the draft and remove attachments.
+    if ((images?.length || imageBase64 || documents?.length) &&
+      new TextEncoder().encode(body).byteLength > REPLY_BODY_LIMIT_BYTES) {
+      throw new Error("This message and its attachments are too large. Try smaller images or fewer attachments.");
+    }
+
     const res = await fetch(`${this.baseUrl}/reply/stream`, {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        text: payload.message,
-        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
-        ...(payload.presetId !== undefined ? { presetId: payload.presetId } : {}),
-        ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
-        ...(payload.imageBase64 ? { image: payload.imageBase64 } : {}),
-        source: "typed",
-      }),
+      body,
       signal,
     });
     if (!res.ok || !res.body) {
@@ -264,29 +303,32 @@ export class ManaBackendClient {
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          onEvent(JSON.parse(trimmed));
-        } catch {
-          // skip partial/malformed lines
-        }
-      }
-    }
-    if (buffer.trim()) {
+    const emitLine = (line: string) => {
+      if (!line.trim()) return;
+      let event: ReplyStreamEvent;
       try {
-        onEvent(JSON.parse(buffer.trim()));
+        event = JSON.parse(line);
       } catch {
-        // ignore trailing fragment
+        return;
       }
+      onEvent(event);
+    };
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) emitLine(line);
+      }
+      emitLine(buffer + decoder.decode());
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
     }
   }
 
@@ -434,7 +476,7 @@ export class ManaBackendClient {
     await this.requestJson(`/approvals/${encodeURIComponent(id)}/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision: approved ? "approve" : "deny" }),
+      body: JSON.stringify({ decision: approved ? "allow-once" : "deny" }),
     });
   }
 

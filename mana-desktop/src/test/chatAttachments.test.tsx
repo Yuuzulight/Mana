@@ -1,0 +1,167 @@
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "../App";
+import { resetBackgroundTasksForTests } from "../api/backgroundTasks";
+import { ManaBackendClient } from "../api/backendClient";
+
+const { encodeImage, openDialog } = vi.hoisted(() => ({
+  encodeImage: vi.fn(async (file: File) => `data:image/jpeg;base64,${btoa(file.name)}`),
+  openDialog: vi.fn(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openDialog }));
+vi.mock("../utils/chatAttachmentImage", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../utils/chatAttachmentImage")>(),
+  encodeChatImage: encodeImage,
+}));
+
+beforeEach(() => {
+  vi.spyOn(ManaBackendClient.prototype, "getDesktopControlStatus").mockRejectedValue(new Error("No desktop control in this test"));
+  vi.spyOn(ManaBackendClient.prototype, "listSessions").mockResolvedValue([]);
+  vi.spyOn(ManaBackendClient.prototype, "getBackgroundTasks").mockResolvedValue({ tasks: [] });
+  vi.spyOn(ManaBackendClient.prototype, "getEditorProposals").mockResolvedValue({ proposals: [] });
+  openDialog.mockReset();
+  encodeImage.mockClear();
+});
+
+afterEach(() => {
+  cleanup();
+  resetBackgroundTasksForTests();
+  vi.restoreAllMocks();
+});
+
+const messageInput = () => screen.getByPlaceholderText(/Message Mana/);
+const send = () => fireEvent.click(screen.getByRole("button", { name: "Send" }));
+const draftStrip = () => screen.getByRole("list", { name: "Draft attachments" });
+const png = (name: string) => new File(["mock raster"], name, { type: "image/png" });
+
+function pasteImage(file: File, text = "") {
+  const event = createEvent.paste(messageInput(), {
+    clipboardData: {
+      getData: (type: string) => type === "text/plain" ? text : "",
+      items: [{ kind: "file", type: file.type, getAsFile: () => file }],
+      files: [file],
+    },
+  });
+  fireEvent(messageInput(), event);
+  return event.defaultPrevented;
+}
+
+it("keeps a mixed draft pending approval, then sends it once with the same session on explicit retry", async () => {
+  let approved = false;
+  const documents = ["/work/budget.xlsx", "/work/example.tsx"];
+  const image = png("preview.png");
+  openDialog.mockResolvedValue(documents);
+  const preflight = vi.spyOn(ManaBackendClient.prototype, "preflightDocumentAttachments")
+    .mockImplementation(async () => ({ status: approved ? "approved" : "pending", requestIds: approved ? [] : ["review-1"] }));
+  const stream = vi.spyOn(ManaBackendClient.prototype, "streamReply")
+    .mockImplementation(async (_draft, onEvent) => onEvent({ type: "final", reply: "Here is the summary." }));
+  vi.spyOn(ManaBackendClient.prototype, "getApprovals").mockImplementation(async () => ({
+    pending: approved ? [] : [{ id: "review-1", tool: "document-read", summary: "Review attached documents" }],
+  }));
+  const decide = vi.spyOn(ManaBackendClient.prototype, "decideApproval").mockImplementation(async () => { approved = true; });
+
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents" }));
+  expect(await screen.findByText("example.tsx")).toBeInTheDocument();
+  expect(openDialog).toHaveBeenCalledWith(expect.objectContaining({
+    multiple: true,
+    filters: [expect.objectContaining({
+      extensions: expect.arrayContaining(["pdf", "docx", "xlsx", "pptx", "csv", "txt", "md", "tsx", "html"]),
+    })],
+  }));
+  expect(pasteImage(image)).toBe(true);
+  await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
+  fireEvent.change(messageInput(), { target: { value: "Summarize these attachments" } });
+
+  send();
+  expect(await screen.findByText("Approve document access in Tasks, then send this draft again.")).toBeVisible();
+  expect(stream).not.toHaveBeenCalled();
+  expect(messageInput()).toHaveValue("Summarize these attachments");
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(3);
+
+  fireEvent.click(screen.getByRole("button", { name: "Review approvals" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(decide).toHaveBeenCalledWith("review-1", true));
+  expect(stream).not.toHaveBeenCalled();
+
+  // Approval does not send on its own. A double click during the explicit
+  // retry must still submit a single reply and reuse the same approval scope.
+  const button = screen.getByRole("button", { name: "Send" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(await screen.findByText("Here is the summary.")).toBeVisible();
+  const sessionId = preflight.mock.calls[0][1];
+  expect(sessionId).toEqual(expect.any(String));
+  expect(preflight.mock.calls.map(([paths, session]) => [paths, session])).toEqual([
+    [documents, sessionId],
+    [documents, sessionId],
+  ]);
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(stream.mock.calls[0][0]).toEqual(expect.objectContaining({
+    sessionId,
+    message: "Summarize these attachments",
+    documents,
+    images: [`data:image/jpeg;base64,${btoa(image.name)}`],
+  }));
+  expect(screen.queryByRole("list", { name: "Draft attachments" })).not.toBeInTheDocument();
+  expect(messageInput()).toHaveValue("");
+
+  pasteImage(png("next-draft.png"));
+  await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+  await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
+  expect(stream.mock.calls[1][0]).not.toHaveProperty("documents");
+  expect(stream.mock.calls[1][0]).not.toHaveProperty("images");
+  expect(within(draftStrip()).getByText("next-draft.png")).toBeVisible();
+  expect(preflight).toHaveBeenCalledTimes(2);
+});
+
+it("keeps mixed attachment drafts when the backend rejects a stream or the stream ends before final", async () => {
+  openDialog.mockResolvedValue(["/work/review.pdf"]);
+  vi.spyOn(ManaBackendClient.prototype, "preflightDocumentAttachments")
+    .mockResolvedValue({ status: "approved", requestIds: [] });
+  const stream = vi.spyOn(ManaBackendClient.prototype, "streamReply")
+    .mockImplementationOnce(async (_draft, onEvent) => onEvent({
+      type: "final", error: "Document approval is required. Review the attachment and try sending again.",
+    }))
+    .mockResolvedValueOnce(undefined);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Attach documents" }));
+  await screen.findByText("review.pdf");
+  pasteImage(png("capture.png"));
+  await waitFor(() => expect(draftStrip().querySelector("img")).toBeInTheDocument());
+
+  send();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Document approval is required");
+  expect(stream.mock.calls[0][0].message).toBe("");
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.queryByText("Shared documents and images")).not.toBeInTheDocument();
+
+  send();
+  expect(await screen.findByRole("alert")).toHaveTextContent("The reply ended before Mana finished");
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("combines multi-select and sequential image pastes, with individual removal and text paste preserved", async () => {
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Attach images"), { target: { files: [png("first.png"), png("second.png")] } });
+  expect(pasteImage(png("third.png"))).toBe(true);
+  expect(pasteImage(png("fourth.png"))).toBe(true);
+  expect(pasteImage(png("over-limit.png"))).toBe(true);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("You can attach up to 4 images per message.");
+  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(4));
+  expect(screen.queryByText("over-limit.png")).not.toBeInTheDocument();
+  expect(encodeImage).toHaveBeenCalledTimes(4);
+
+  expect(pasteImage(png("text-paste-image.png"), "Normal text paste")).toBe(false);
+  expect(screen.queryByText("text-paste-image.png")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove image second.png" }));
+  expect(within(draftStrip()).getAllByRole("listitem")).toHaveLength(3);
+  expect(pasteImage(png("replacement.png"))).toBe(true);
+  expect(await screen.findByText("replacement.png")).toBeInTheDocument();
+  await waitFor(() => expect(draftStrip().querySelectorAll("img")).toHaveLength(4));
+});
