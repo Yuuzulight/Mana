@@ -20,7 +20,11 @@ echo "macOS $(sw_vers -productVersion), $(uname -m), $((RAM / 1024 / 1024 / 1024
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mana-hardware-smoke.XXXXXX")"
 PID=
 cleanup() {
+  status=$?
   if [[ -n "$PID" ]]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi
+  if [[ "$status" -ne 0 && -f "$WORK/backend.log" ]]; then
+    tail -n 70 "$WORK/backend.log" >&2
+  fi
   echo "Smoke test data and backend log: $WORK"
 }
 trap cleanup EXIT
@@ -88,11 +92,15 @@ async function install(offer) {
 
 (async () => {
   let health;
+  let healthError;
   for (let attempt = 0; attempt < 70 && !health; attempt++) {
-    health = await request("/health", { timeout: 1000 }).catch(() => null);
+    health = await request("/health", { timeout: 1000 }).catch((error) => {
+      healthError = error;
+      return null;
+    });
     if (!health) await delay(500);
   }
-  assert(health, "Bundled node-bot failed to start. See backend.log.");
+  if (!health) throw new Error("Bundled node-bot failed to start. See backend.log.", { cause: healthError });
   let report = await request("/setup/backends");
   assert.equal(report.hardware.arch, "arm64");
   assert.equal(report.hardware.contextTokens, 8192);
