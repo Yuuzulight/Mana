@@ -43,6 +43,22 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(MANA_SYLPHIRA_FFI_BINARY)' != ''">
+    <Content Include="$(MANA_SYLPHIRA_FFI_BINARY)"
+             Link="sylphira_ffi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MANA_SYLPHIRA_FFI_LICENSE_DIR)\LICENSE-APACHE;$(MANA_SYLPHIRA_FFI_LICENSE_DIR)\LICENSE-MIT"
+             Condition="'$(MANA_SYLPHIRA_FFI_LICENSE_DIR)' != ''"
+             Link="sylphira\%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="VerifySylphiraFfiBinary" BeforeTargets="PrepareForBuild"
+          Condition="'$(MANA_SYLPHIRA_FFI_BINARY)' != '' and '$(MANA_SYLPHIRA_FFI_SHA256)' != ''">
+    <VerifyFileHash File="$(MANA_SYLPHIRA_FFI_BINARY)" Hash="$(MANA_SYLPHIRA_FFI_SHA256)" Algorithm="SHA256" />
+  </Target>
+
   <Target Name="FetchSileroVadModel" BeforeTargets="Build">
     <PropertyGroup>
       <SileroVadModelDir>$(MSBuildProjectDirectory)\assets\vad</SileroVadModelDir>

@@ -34,10 +34,8 @@ internal enum AvatarState
 // the (proprietary, gitignored, manually-installed -- see
 // native/cubism-core/README.md) Cubism Core native SDK and a Live2D model
 // are both present, driven live by LipSyncDriver's audio-derived mouth
-// signal. Falls back to the original static idle/talking PNG swap
-// unchanged when either isn't available, exactly matching this class's
-// pre-sub-project-4 behavior -- this is a real fallback path, not just a
-// stub, since the SDK is intentionally not something every checkout has.
+// signal. When Live2D is unavailable, Sylphira presents the sprite
+// fallback. Builds without the native library can still use the PNG swap.
 //
 // The window is a per-pixel-alpha layered window: every frame (Live2D or
 // PNG) is pushed as premultiplied BGRA through UpdateLayeredWindow, so her
@@ -49,6 +47,8 @@ internal sealed class AvatarOverlayForm : Form
     private readonly string rootDirectory;
     private readonly string idlePath;
     private readonly string talkingPath;
+    private SylphiraSpriteAvatar? spriteAvatar;
+    private bool spriteNeedsPresent;
 
     // #479 sub-project 4: fed live samples by AudioPlayer (wired up by
     // ManaApplicationContext, which constructs AudioPlayer after this
@@ -261,6 +261,21 @@ internal sealed class AvatarOverlayForm : Form
             renderTimer.Tick += (_, _) => RenderFrame(model, worker);
         }
 
+        if (cubismModel is not null)
+        {
+            spriteAvatar?.Dispose();
+            spriteAvatar = null;
+        }
+        else if (spriteAvatar is null && Environment.GetEnvironmentVariable("MANA_SYLPHIRA_SPRITES") != "0")
+        {
+            spriteAvatar = SylphiraSpriteAvatar.TryOpen(Path.GetDirectoryName(idlePath)!, out var problem);
+            if (problem is not null)
+            {
+                Console.WriteLine($"Sylphira sprite fallback could not open. {problem}");
+            }
+        }
+        spriteNeedsPresent = true;
+
         // #899: the framed window is sized from the model's canvas; the
         // static PNGs are drawn to fill the base window.
         canvasSize = baseSize;
@@ -359,6 +374,7 @@ internal sealed class AvatarOverlayForm : Form
 
     protected override void OnHandleDestroyed(EventArgs e)
     {
+        spriteNeedsPresent = true;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         if (foregroundHook != 0)
         {
@@ -898,6 +914,13 @@ internal sealed class AvatarOverlayForm : Form
         var changed = arbiter.Resolve(now);
         if (!changed && !reapply)
         {
+            // Reuse the state timer during speech. A steady mouth level
+            // leaves the existing layered-window frame on screen.
+            if (spriteAvatar is not null && Visible &&
+                (spriteNeedsPresent || AvatarStateArbiter.IsSpeech(CurrentState)))
+            {
+                DrawSpriteFallback();
+            }
             return;
         }
         var state = arbiter.Shown;
@@ -918,9 +941,7 @@ internal sealed class AvatarOverlayForm : Form
         var emotion = FaceEmotion(state, speechEmotion, idleEmotion);
 
         // #479 sub-project 4: when a real Cubism model is loaded, the
-        // render timer (RenderFrame) is what actually draws every frame
-        // going forward -- this method's PNG-swap below is the fallback
-        // for when it isn't.
+        // render timer (RenderFrame) draws every frame going forward.
         if (cubismModel is not null)
         {
             // #514: picks which of the model's own expressions (if any)
@@ -938,7 +959,40 @@ internal sealed class AvatarOverlayForm : Form
             return;
         }
 
-        var nextPath = AvatarStateArbiter.IsSpeech(state) ? talkingPath : idlePath;
+        DrawSpriteFallback();
+    }
+
+    private void DrawSpriteFallback()
+    {
+        var speaking = AvatarStateArbiter.IsSpeech(CurrentState);
+        if (spriteAvatar is { } sprite)
+        {
+            try
+            {
+                var (open, form) = speaking ? LipSyncDriver.Current : (0f, 0f);
+                if (sprite.Update(CurrentState, open, form) || spriteNeedsPresent)
+                {
+                    sprite.ReadFrame((pixels, width, height) =>
+                    {
+                        var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+                        using var pixmap = new SKPixmap(info, pixels, width * 4);
+                        using var image = SKImage.FromPixels(pixmap)
+                            ?? throw new InvalidOperationException("Could not display the Sylphira sprite.");
+                        PresentFallbackImage(image);
+                    });
+                    spriteNeedsPresent = false;
+                }
+                return;
+            }
+            catch (Exception error) when (error is InvalidOperationException or EntryPointNotFoundException)
+            {
+                Console.WriteLine($"Sylphira sprite rendering failed. {error.Message}");
+                sprite.Dispose();
+                spriteAvatar = null;
+            }
+        }
+
+        var nextPath = speaking ? talkingPath : idlePath;
         if (!File.Exists(nextPath))
         {
             return;
@@ -949,7 +1003,12 @@ internal sealed class AvatarOverlayForm : Form
         {
             return;
         }
-        rescanVisibleTop = true; // idle and talking PNGs may differ
+        PresentFallbackImage(image);
+    }
+
+    private void PresentFallbackImage(SKImage image)
+    {
+        rescanVisibleTop = true; // sprite pictures can have different transparent margins
         // Framed like the Live2D model (#899); whole-body is a centred fit,
         // like the old PictureBox's Zoom.
         var width = Math.Max(1, ClientSize.Width);
@@ -1250,6 +1309,16 @@ internal sealed class AvatarOverlayForm : Form
         base.OnFormClosed(e);
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            spriteAvatar?.Dispose();
+            spriteAvatar = null;
+        }
+        base.Dispose(disposing);
+    }
+
     private void PositionOverlay(ManaSettingsStore settings)
     {
         Location = SavedLocation(settings.AvatarLeft, settings.AvatarTop, Size, Screen.AllScreens.Select(screen => screen.WorkingArea))
@@ -1324,7 +1393,8 @@ internal sealed class AvatarOverlayForm : Form
         }
         if (cubismModel is null)
         {
-            ShowResolvedState(reapply: true); // redraw the PNG; Live2D redraws every tick
+            spriteNeedsPresent = true;
+            ShowResolvedState(reapply: true);
         }
     }
 

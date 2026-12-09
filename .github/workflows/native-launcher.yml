@@ -14,10 +14,12 @@ on:
     paths:
       - 'windows-native-launcher/**'
       - '.github/workflows/native-launcher.yml'
+      - '.github/actions/build-sylphira-ffi/**'
   pull_request:
     paths:
       - 'windows-native-launcher/**'
       - '.github/workflows/native-launcher.yml'
+      - '.github/actions/build-sylphira-ffi/**'
 
 permissions:
   contents: read
@@ -55,6 +57,11 @@ jobs:
       - name: Pack Folio
         shell: pwsh
         run: ./windows-native-launcher/pack-folio.ps1
+
+      - name: Build the pinned Sylphira sprite library
+        uses: ./.github/actions/build-sylphira-ffi
+        with:
+          target: x86_64-pc-windows-msvc
 
       - name: Build
         working-directory: ./windows-native-launcher
