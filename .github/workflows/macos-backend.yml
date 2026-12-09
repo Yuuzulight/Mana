@@ -1,0 +1,52 @@
+name: Apple Silicon backend provisioning
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-backend.yml'
+      - 'scripts/*macos*'
+      - 'scripts/build-v2-release.sh'
+      - 'node-bot/**'
+      - 'mana-desktop/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-runtime:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build and stage the Apple Silicon backend
+        run: bash scripts/stage-macos-backend.sh "$GITHUB_WORKSPACE/mana-desktop/src-tauri/.ci-macos-runtime"
+      - name: Run provisioning regressions against the staged runtime
+        working-directory: node-bot
+        run: |
+          npm ci --no-audit --no-fund
+          node --test test/backend-provisioning.test.js test/first-run-setup.test.js test/llama-builds.test.js test/whisper-discovery.test.js
+      - name: Verify native binaries and Metal activation policy
+        env:
+          MANA_SMOKE_ALLOW_NO_METAL: '1'
+        run: bash scripts/smoke-macos-backends.sh --runtimes-only "$GITHUB_WORKSPACE/mana-desktop/src-tauri/.ci-macos-runtime"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mana-whisper-macos-arm64
+          path: |
+            mana-desktop/src-tauri/.ci-macos-runtime/whisper-bundle/whisper-macos-arm64.tar.gz
+            mana-desktop/src-tauri/.ci-macos-runtime/whisper-bundle/manifest.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the unsigned Apple Silicon test DMG
+        working-directory: mana-desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run
+          npx tauri build --target aarch64-apple-darwin --bundles dmg --config '{"bundle":{"resources":{".ci-macos-runtime":"mana-runtime"},"macOS":{"minimumSystemVersion":"13.3"},"createUpdaterArtifacts":false}}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mana-macos-arm64-test-dmg
+          path: mana-desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

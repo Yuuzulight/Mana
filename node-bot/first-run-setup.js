@@ -2,7 +2,6 @@ const crypto = require("node:crypto");
 const defaultFs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile } = require("node:child_process");
 const { Readable } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
@@ -10,6 +9,10 @@ const { isLocalOrPrivateHost } = require("./ai/local-ai");
 const { detectSystemMemoryMb, estimateModelFit, getGpu } = require("./model-management");
 const { findWhisperBin, findWhisperModel } = require("./whisper-discovery");
 const { readActivePointer } = require("./llama-builds");
+const { extractBackendArchive } = require("./utils/backend-archive");
+const { makeStaging } = require("./utils/backend-installation");
+const { backendToolsDir, defaultLlamaContext } = require("./utils/backend-paths");
+const { bundledWhisper, copyBundledWhisper, installWhisperBuild } = require("./whisper-builds");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 
 // #488: Pinned SHA-256 catalog for one-click first-run backend setup.
@@ -33,7 +36,7 @@ const FIRST_RUN_CATALOG = Object.freeze([
     tier: "default",
     label: "Qwen3 4B (Q4_K_M, Balanced Default)",
     filename: "Qwen3-4B-Q4_K_M.gguf",
-    url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+    url: "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
     sizeBytes: 2497280256,
     sha256: "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
   }),
@@ -43,7 +46,7 @@ const FIRST_RUN_CATALOG = Object.freeze([
     tier: "quality",
     label: "Qwen3 8B (Q4_K_M, High Quality)",
     filename: "Qwen3-8B-Q4_K_M.gguf",
-    url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+    url: "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
     sizeBytes: 5027783488,
     sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
   }),
@@ -53,7 +56,7 @@ const FIRST_RUN_CATALOG = Object.freeze([
     tier: "default",
     label: "Whisper Base English (ggml-base.en.bin)",
     filename: "ggml-base.en.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
     sizeBytes: 147964211,
     sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
   }),
@@ -63,7 +66,7 @@ const FIRST_RUN_CATALOG = Object.freeze([
     tier: "multilingual",
     label: "Whisper Base Multilingual (ggml-base.bin)",
     filename: "ggml-base.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin",
     sizeBytes: 147951465,
     sha256: "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
   }),
@@ -73,7 +76,7 @@ const FIRST_RUN_CATALOG = Object.freeze([
     tier: "cuda",
     label: "Whisper Large-v3-Turbo Q5_0 (CUDA Recommended)",
     filename: "ggml-large-v3-turbo-q5_0.bin",
-    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
     sizeBytes: 574041195,
     sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
   }),
@@ -86,6 +89,16 @@ const FIRST_RUN_CATALOG = Object.freeze([
     url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
     sizeBytes: 9168428,
     sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+  }),
+  Object.freeze({
+    id: "whisper-bin-win-arm64",
+    kind: "whisper-bin",
+    tier: "cpu",
+    label: "whisper.cpp b5907 Windows ARM64 (CPU)",
+    filename: "whisper-bin-win-cpu-arm64.zip",
+    url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-win-cpu-arm64.zip",
+    sizeBytes: 4379517,
+    sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
   }),
   Object.freeze({
     id: "whisper-bin-cuda",
@@ -134,28 +147,12 @@ function assertSafeFilename(filename) {
   return trimmed;
 }
 
-function defaultExtractZip(zipPath, destDir) {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "powershell",
-      [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        "Expand-Archive -LiteralPath $env:MANA_SETUP_ZIP -DestinationPath $env:MANA_SETUP_DEST -Force",
-      ],
-      { windowsHide: true, env: { ...process.env, MANA_SETUP_ZIP: zipPath, MANA_SETUP_DEST: destDir } },
-      (error) => (error ? reject(new Error(`Failed to extract ${path.basename(zipPath)}: ${error.message}`)) : resolve()),
-    );
-  });
-}
-
 async function downloadAndVerifyArtifact({
   url,
   destDir,
   filename,
   expectedSha256,
+  expectedSize,
   onProgress,
   fetchImpl = globalThis.fetch,
   fs = defaultFs,
@@ -185,16 +182,35 @@ async function downloadAndVerifyArtifact({
     throw codedError("fetch implementation is required to download artifacts.", "invalid_input");
   }
 
-  const stagingDir = path.join(destDir, ".staging");
+  const stagingDir = makeStaging(destDir, fs);
   const partPath = path.join(stagingDir, `${safeName}.part`);
   const finalPath = path.join(destDir, safeName);
 
-  fs.mkdirSync(stagingDir, { recursive: true });
-  fs.rmSync(partPath, { force: true });
+  function checkSize(bytes) {
+    if (bytes > (expectedSize || 8 * 1024 ** 3)) {
+      throw codedError(`Artifact exceeded its expected size: ${safeName}.`, "hash_mismatch");
+    }
+  }
 
   try {
+    if (fs.existsSync(finalPath)) {
+      if (!fs.lstatSync(finalPath).isFile()) throw codedError(`Existing artifact is not a regular file: ${safeName}`, "exists");
+      const hash = crypto.createHash("sha256");
+      let size = 0;
+      for await (const chunk of fs.createReadStream(finalPath)) {
+        size += chunk.length;
+        checkSize(size);
+        hash.update(chunk);
+        onProgress?.({ done: size, total: expectedSize, step: "Verifying existing file" });
+      }
+      if (hash.digest("hex") !== normalizedHash) {
+        throw codedError(`Existing file has different content: ${finalPath}`, "exists");
+      }
+      return { ok: true, path: finalPath, filename: safeName, sizeBytes: size, sha256: normalizedHash };
+    }
     const response = await fetchImpl(parsedUrl.toString(), {
       headers: { "User-Agent": "Mana" },
+      signal: AbortSignal.timeout(2 * 60 * 60 * 1000),
     });
     if (!response || !response.ok) {
       throw codedError(
@@ -215,6 +231,7 @@ async function downloadAndVerifyArtifact({
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             hash.update(buf);
             done += buf.length;
+            checkSize(done);
             if (typeof onProgress === "function") {
               onProgress({
                 done,
@@ -225,13 +242,14 @@ async function downloadAndVerifyArtifact({
             yield buf;
           }
         },
-        fs.createWriteStream(partPath),
+        fs.createWriteStream(partPath, { flags: "wx", mode: 0o600 }),
       );
     } else if (typeof response.arrayBuffer === "function") {
       const buf = Buffer.from(await response.arrayBuffer());
       hash.update(buf);
       done = buf.length;
-      fs.writeFileSync(partPath, buf);
+      checkSize(done);
+      fs.writeFileSync(partPath, buf, { flag: "wx", mode: 0o600 });
       if (typeof onProgress === "function") {
         onProgress({ done, total: total || done, percent: 100 });
       }
@@ -247,8 +265,15 @@ async function downloadAndVerifyArtifact({
       );
     }
 
-    fs.mkdirSync(destDir, { recursive: true });
-    fs.renameSync(partPath, finalPath);
+    const fd = fs.openSync(partPath, "r+");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // A hard link publishes the complete file atomically and fails if a user
+    // or another installer created the destination in the meantime.
+    fs.linkSync(partPath, finalPath);
 
     let sizeBytes = done;
     try {
@@ -264,13 +289,8 @@ async function downloadAndVerifyArtifact({
       sizeBytes,
       sha256: actualSha256,
     };
-  } catch (error) {
-    try {
-      fs.rmSync(partPath, { force: true });
-    } catch {
-      // Best-effort cleanup of staging .part file.
-    }
-    throw error;
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
   }
 }
 
@@ -309,7 +329,7 @@ function scanDirectoryBounded(
       const isDir = typeof entry.isDirectory === "function" ? entry.isDirectory() : false;
       if (isDir) {
         const lower = entry.name.toLowerCase();
-        if (depth >= maxDepth || lower === "node_modules" || lower === ".git" || lower === ".staging") {
+        if (depth >= maxDepth || lower === "node_modules" || lower === ".git" || lower === ".staging" || lower === ".builds" || lower.startsWith(".install-")) {
           continue;
         }
         stack.push({ dir: fullPath, depth: depth + 1 });
@@ -356,7 +376,7 @@ function detectLlamaServer({
   localAppData = env.LOCALAPPDATA || (homedir ? path.join(homedir, "AppData", "Local") : ""),
 } = {}) {
   const binaryName = resolveBinaryName("llama-server", platform);
-  const llamaToolsDir = path.join(rootDir, "tools", "llama");
+  const llamaToolsDir = path.join(backendToolsDir(env, rootDir), "llama");
 
   // 1. Active pointer in tools/llama/active.json or llamaBuilds status
   const status = typeof llamaBuilds?.getStatus === "function" ? llamaBuilds.getStatus() : null;
@@ -433,7 +453,7 @@ function detectWhisperPaths({
   fs = defaultFs,
   platform = process.platform,
 } = {}) {
-  const toolsDir = path.join(rootDir, "tools", "whisper");
+  const toolsDir = path.join(backendToolsDir(env, rootDir), "whisper");
   const cudaToolsDir = path.join(rootDir, "tools", "whisper-cuda");
 
   let bin = findWhisperBin({ env, fs, platform, toolsDir });
@@ -455,29 +475,40 @@ function detectWhisperPaths({
   return { bin, model };
 }
 
-function getRecommendedLlamaVariant(gpu, platform = process.platform) {
-  if (gpu?.cuda) {
-    return {
-      variant: "cuda",
-      buildVariant: platform === "win32" ? "bin-win-cuda-12.4-x64" : "bin-ubuntu-vulkan-x64",
-    };
+function getRecommendedLlamaVariant(gpu, platform = process.platform, arch = process.arch, tier) {
+  if (!["x64", "arm64"].includes(arch)) return { variant: null, buildVariant: null };
+  if (platform === "darwin") return { variant: "metal", buildVariant: `bin-macos-${arch}` };
+  const accelerator = tier || (gpu?.cuda ? "cuda" : gpu && !gpu.sharedMemory ? "vulkan" : "cpu");
+  if (platform === "win32") {
+    const variant = accelerator === "cuda" && arch === "x64" ? "cuda" : accelerator === "vulkan" ? "vulkan" : "cpu";
+    const build = variant === "cuda" ? "cuda-12.4" : variant;
+    return { variant, buildVariant: `bin-win-${build}-${arch}` };
   }
-  if (gpu && !gpu.sharedMemory) {
-    return {
-      variant: "vulkan",
-      buildVariant: platform === "win32" ? "bin-win-vulkan-x64" : "bin-ubuntu-vulkan-x64",
-    };
+  if (platform === "linux") {
+    const variant = accelerator === "cpu" ? "cpu" : "vulkan";
+    return { variant, buildVariant: `bin-ubuntu-${variant === "vulkan" ? "vulkan-" : ""}${arch}` };
   }
-  return {
-    variant: "cpu",
-    buildVariant: platform === "win32" ? "bin-win-cpu-x64" : "bin-ubuntu-x64",
-  };
+  return { variant: null, buildVariant: null };
 }
 
-function pickCatalogEntry({ target, tier, modelId, gpu, env = process.env } = {}) {
+function pickCatalogEntry({
+  target, tier, modelId, gpu, env = process.env, platform = process.platform, arch = process.arch,
+} = {}) {
+  if (target === "whisper-bin" && platform === "darwin") {
+    const entry = bundledWhisper(env, platform, arch);
+    return entry && (!modelId || modelId === entry.id) ? entry : null;
+  }
+  if (target === "whisper-bin") {
+    if (platform !== "win32") return null;
+    if (arch === "arm64") {
+      const entry = FIRST_RUN_CATALOG.find((entry) => entry.id === "whisper-bin-win-arm64");
+      return !modelId || modelId === entry.id ? entry : null;
+    }
+    if (arch !== "x64" || modelId === "whisper-bin-win-arm64") return null;
+  }
   if (modelId) {
     const byId = FIRST_RUN_CATALOG.find((entry) => entry.id === modelId);
-    if (byId) return byId;
+    if (byId?.kind === target) return byId;
     throw codedError(`Unknown catalog modelId: ${modelId}`, "invalid_input");
   }
 
@@ -499,8 +530,8 @@ function pickCatalogEntry({ target, tier, modelId, gpu, env = process.env } = {}
     if (gpu?.cuda) {
       return FIRST_RUN_CATALOG.find((entry) => entry.id === "whisper-model-turbo");
     }
-    const language = String(env.WHISPER_LANGUAGE || "en").toLowerCase();
-    if (language !== "en") {
+    const language = String(env.WHISPER_LANGUAGE || (platform === "darwin" && arch === "arm64" ? "auto" : "en")).toLowerCase();
+    if (language !== "en" || (platform === "darwin" && arch === "arm64")) {
       return FIRST_RUN_CATALOG.find((entry) => entry.id === "whisper-model-base");
     }
     return FIRST_RUN_CATALOG.find((entry) => entry.id === "whisper-model-base-en");
@@ -632,7 +663,7 @@ function getGgufSearchDirectories({
   userModelsDir = null,
 } = {}) {
   const dirs = [
-    { dir: path.join(rootDir, "tools", "llama"), source: "Mana tools/llama" },
+    { dir: path.join(backendToolsDir(env, rootDir), "llama"), source: "Mana tools/llama" },
     userModelsDir
       ? { dir: userModelsDir, source: "Mana Models" }
       : env.MANA_MODELS_DIR
@@ -688,10 +719,15 @@ async function detectLocalBackends({
   appData = env.APPDATA || (homedir ? path.join(homedir, "AppData", "Roaming") : ""),
   userModelsDir = null,
   gpu: injectedGpu = undefined,
+  arch = process.arch,
+  language,
   fetchImpl = globalThis.fetch,
   probeExternalPorts,
 } = {}) {
-  const gpu = injectedGpu !== undefined ? injectedGpu : getGpu();
+  const appleSilicon = platform === "darwin" && arch === "arm64";
+  const gpu = injectedGpu !== undefined ? injectedGpu : appleSilicon
+    ? { vendor: "apple", name: "Apple Silicon Metal", sharedMemory: true }
+    : getGpu();
   const modelStatus = typeof modelManagement?.getModelStatus === "function"
     ? modelManagement.getModelStatus()
     : null;
@@ -708,9 +744,9 @@ async function detectLocalBackends({
 
   const vramMb = recommendation?.detected?.vramMb ?? gpu?.vramMb ?? null;
   const ramMb = recommendation?.detected?.ramMb ?? detectSystemMemoryMb();
-  const recommendedTier = recommendation?.profile || "default";
+  const recommendedTier = appleSilicon ? "default" : recommendation?.profile || "default";
   const { variant: recommendedLlamaVariant, buildVariant: recommendedLlamaBuildVariant } =
-    getRecommendedLlamaVariant(gpu, platform);
+    getRecommendedLlamaVariant(gpu, platform, arch);
 
   // 1. llama.cpp detection + GitHub release offer if missing
   const llamaFound = detectLlamaServer({
@@ -724,7 +760,7 @@ async function detectLocalBackends({
   });
 
   let llamaOffer = null;
-  if (!llamaFound) {
+  if (!llamaFound && recommendedLlamaBuildVariant) {
     let releaseInfo = null;
     let checkError = null;
     if (typeof llamaBuilds?.checkVariant === "function") {
@@ -747,7 +783,7 @@ async function detectLocalBackends({
       tag: releaseInfo?.tag || null,
       build: releaseInfo?.build || null,
       label: `llama.cpp ${releaseInfo?.tag || "latest"} (${recommendedLlamaVariant.toUpperCase()})`,
-      filename: primaryAsset?.name || `llama-${recommendedLlamaBuildVariant}.zip`,
+      filename: primaryAsset?.name || null,
       url: primaryAsset?.url || null,
       sizeBytes: totalSize || null,
       sha256: normalizeSha256(primaryAsset?.digest || "") || null,
@@ -758,13 +794,15 @@ async function detectLocalBackends({
   }
 
   // 2. Whisper binary + model detection
-  const whisper = detectWhisperPaths({ rootDir, env, fs, platform });
+  const whisper = detectWhisperPaths({
+    rootDir, env: language ? { ...env, WHISPER_LANGUAGE: language } : env, fs, platform,
+  });
   const whisperBinOffer = whisper.bin
     ? null
-    : formatOfferFromCatalog(pickCatalogEntry({ target: "whisper-bin", gpu, env }), "whisper-bin");
+    : formatOfferFromCatalog(pickCatalogEntry({ target: "whisper-bin", gpu, env, platform, arch }), "whisper-bin");
   const whisperModelOffer = whisper.model
     ? null
-    : formatOfferFromCatalog(pickCatalogEntry({ target: "whisper-model", gpu, env }), "whisper-model");
+    : formatOfferFromCatalog(pickCatalogEntry({ target: "whisper-model", gpu, env, platform, arch }), "whisper-model");
 
   // 3. GGUF detection across configured path, tools/llama, and common local AI directories
   const configuredModelPath =
@@ -803,7 +841,7 @@ async function detectLocalBackends({
     }
   }
 
-  const llamaToolsDir = path.resolve(path.join(rootDir, "tools", "llama")).toLowerCase();
+  const llamaToolsDir = path.resolve(path.join(backendToolsDir(env, rootDir), "llama")).toLowerCase();
   const inManaTools = detectedModels.filter((m) =>
     path.resolve(m.path).toLowerCase().startsWith(llamaToolsDir),
   );
@@ -857,8 +895,11 @@ async function detectLocalBackends({
           }
         : null,
       ramMb,
+      platform,
+      arch,
+      ...(appleSilicon ? { contextTokens: Number(defaultLlamaContext(env, platform, arch)) } : {}),
       recommendedTier,
-      recommendedReason: recommendation?.reason || null,
+      recommendedReason: appleSilicon ? "Metal shares memory with macOS and other apps." : recommendation?.reason || null,
       recommendedLlamaVariant,
       recommendedLlamaBuildVariant,
     },
@@ -883,6 +924,10 @@ async function detectLocalBackends({
         detectedCount: detectedModels.length,
         recommendedTier,
         offer: ggufOffer,
+        ...(appleSilicon && (ggufOffer || path.basename(configuredModelPath || "") === recommendedGgufEntry.filename) &&
+          ramMb >= 16 * 1024
+          ? { qualityOffer: formatOfferFromCatalog(pickCatalogEntry({ target: "gguf", tier: "quality" }), "gguf") }
+          : {}),
         bestDetected: bestDetectedModel,
       },
       whisper: {
@@ -918,11 +963,14 @@ function createFirstRunSetup(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || defaultFs;
   const fetchImpl = options.fetchImpl || options.fetch || globalThis.fetch;
-  const extractZip = options.extractZip || defaultExtractZip;
+  const extractArchive = options.extractZip || extractBackendArchive;
   const modelManagement = options.modelManagement || null;
   const llamaBuilds = options.llamaBuilds || null;
   const doctor = options.doctor || null;
   const platform = options.platform || process.platform;
+  const arch = options.arch || process.arch;
+  const appleSilicon = platform === "darwin" && arch === "arm64";
+  const toolsDir = backendToolsDir(env, rootDir);
   const homedir = options.homedir || os.homedir();
   const localAppData = options.localAppData || env.LOCALAPPDATA || (homedir ? path.join(homedir, "AppData", "Local") : "");
   const appData = options.appData || env.APPDATA || (homedir ? path.join(homedir, "AppData", "Roaming") : "");
@@ -953,6 +1001,8 @@ function createFirstRunSetup(options = {}) {
       llamaBuilds,
       fs,
       platform,
+      arch,
+      language: options.getWhisperLanguage?.(),
       homedir,
       localAppData,
       appData,
@@ -1010,16 +1060,10 @@ function createFirstRunSetup(options = {}) {
 
       if (normalizedTarget === "llama") {
         const variantRaw = String(tier || "").trim().toLowerCase();
-        const buildVariant =
-          variantRaw.startsWith("bin-")
-            ? variantRaw
-            : variantRaw === "cuda"
-              ? "bin-win-cuda-12.4-x64"
-              : variantRaw === "vulkan"
-                ? "bin-win-vulkan-x64"
-                : variantRaw === "cpu"
-                  ? "bin-win-cpu-x64"
-                  : getRecommendedLlamaVariant(gpu, platform).buildVariant;
+        const buildVariant = variantRaw.startsWith("bin-")
+          ? variantRaw
+          : getRecommendedLlamaVariant(gpu, platform, arch, variantRaw).buildVariant;
+        if (!buildVariant) throw codedError("No llama.cpp build for this platform.", "invalid_variant");
 
         if (typeof llamaBuilds?.installVariant === "function") {
           result = await llamaBuilds.installVariant(buildVariant, { onProgress });
@@ -1033,11 +1077,11 @@ function createFirstRunSetup(options = {}) {
       } else if (normalizedTarget === "gguf") {
         const recTier =
           tier ||
-          (typeof modelManagement?.getRecommendedModelProfile === "function"
+          (!appleSilicon && typeof modelManagement?.getRecommendedModelProfile === "function"
             ? modelManagement.getRecommendedModelProfile().profile
             : "default");
         const entry = pickCatalogEntry({ target: "gguf", tier: recTier, modelId, gpu, env });
-        const destDir = options.ggufDestDir || path.join(rootDir, "tools", "llama", "gguf-models");
+        const destDir = options.ggufDestDir || path.join(toolsDir, "llama", "gguf-models");
         setJobProgress(normalizedTarget, {
           id: entry.id,
           filename: entry.filename,
@@ -1050,6 +1094,7 @@ function createFirstRunSetup(options = {}) {
           destDir,
           filename: entry.filename,
           expectedSha256: entry.sha256,
+          expectedSize: entry.sizeBytes,
           onProgress,
           fetchImpl,
           fs,
@@ -1059,8 +1104,8 @@ function createFirstRunSetup(options = {}) {
         }
         result = { ...downloaded, target: "gguf", modelId: entry.id, tier: entry.tier };
       } else if (normalizedTarget === "whisper-model") {
-        const entry = pickCatalogEntry({ target: "whisper-model", tier, modelId, gpu, env });
-        const destDir = options.whisperModelsDir || path.join(rootDir, "tools", "whisper", "models");
+        const entry = pickCatalogEntry({ target: "whisper-model", tier, modelId, gpu, env, platform, arch });
+        const destDir = options.whisperModelsDir || path.join(toolsDir, "whisper", "models");
         setJobProgress(normalizedTarget, {
           id: entry.id,
           filename: entry.filename,
@@ -1073,45 +1118,30 @@ function createFirstRunSetup(options = {}) {
           destDir,
           filename: entry.filename,
           expectedSha256: entry.sha256,
+          expectedSize: entry.sizeBytes,
           onProgress,
           fetchImpl,
           fs,
         });
         result = { ...downloaded, target: "whisper-model", modelId: entry.id, tier: entry.tier };
       } else if (normalizedTarget === "whisper-bin") {
-        const entry = pickCatalogEntry({ target: "whisper-bin", tier, modelId, gpu, env });
-        const destDir = options.whisperDir || path.join(rootDir, "tools", "whisper");
+        const entry = pickCatalogEntry({ target: "whisper-bin", tier, modelId, gpu, env, platform, arch });
+        if (!entry) throw codedError("No verified whisper.cpp CLI is available for this platform.", "not_found");
+        const dir = options.whisperDir || path.join(toolsDir, "whisper");
         setJobProgress(normalizedTarget, {
-          id: entry.id,
-          filename: entry.filename,
-          label: entry.label,
-          totalBytes: entry.sizeBytes,
-          step: `Downloading ${entry.filename}`,
+          id: entry.id, filename: entry.filename, label: entry.label, totalBytes: entry.sizeBytes,
         });
-        const downloaded = await downloadAndVerifyArtifact({
-          url: entry.url,
-          destDir,
-          filename: entry.filename,
-          expectedSha256: entry.sha256,
-          onProgress,
-          fetchImpl,
-          fs,
+        const installed = await installWhisperBuild({
+          dir, entry, platform, extract: extractArchive, run: options.runWhisper, onProgress,
+          copyVerified: async (staging) => {
+            if (entry.archive) return copyBundledWhisper(entry, staging);
+            return (await downloadAndVerifyArtifact({
+              url: entry.url, destDir: staging, filename: entry.filename,
+              expectedSha256: entry.sha256, expectedSize: entry.sizeBytes, onProgress, fetchImpl, fs,
+            })).path;
+          },
         });
-        setJobProgress(normalizedTarget, { step: `Extracting ${entry.filename}` });
-        await extractZip(downloaded.path, destDir);
-        try {
-          fs.rmSync(downloaded.path, { force: true });
-        } catch {
-          // Best-effort cleanup of extracted zip.
-        }
-        result = {
-          ok: true,
-          target: "whisper-bin",
-          modelId: entry.id,
-          tier: entry.tier,
-          dir: destDir,
-          sha256: downloaded.sha256,
-        };
+        result = { ok: true, ...installed, target: "whisper-bin", modelId: entry.id, tier: entry.tier, sha256: entry.sha256 };
       }
 
       setJobProgress(normalizedTarget, {

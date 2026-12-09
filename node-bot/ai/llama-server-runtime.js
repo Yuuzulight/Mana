@@ -425,6 +425,7 @@ function createLlamaServerRuntime(options = {}) {
     get path() { return path; },
     get refreshLoraAdapters() { return refreshLoraAdapters; },
     get registerExit() { return registerExit; },
+    get platform() { return options.platform || process.platform; },
     get settleActiveBuild() { return settleActiveBuild; },
     get sleep() { return sleep; },
     get spawn() { return spawn; },
@@ -529,6 +530,7 @@ function createLlamaServerRuntime(options = {}) {
   function backupProfileFor(...args) { return modelDiscovery.backupProfileFor(...args); }
 
   const completions = createCompletions({
+    get platform() { return options.platform || process.platform; },
     get applyLoraAdapter() { return applyLoraAdapter; },
     get buildSamplingParams() { return buildSamplingParams; },
     get ensureServer() { return ensureServer; },

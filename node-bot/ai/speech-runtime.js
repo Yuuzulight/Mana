@@ -130,7 +130,7 @@ async function runWhisperHeard(filePath) {
       : ((await context.transcribeWithWhisperServer(filePath)) ?? await withCliMemory(false, () => runWhisperCli(filePath)));
     const model = parakeet
       ? context.whisperDiscovery.findParakeetModel({ env: process.env })
-      : context.whisperDiscovery.findWhisperModel({ env: process.env });
+      : context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     return {
       heard,
       transcript: context.speechVocabulary.correct(heard),

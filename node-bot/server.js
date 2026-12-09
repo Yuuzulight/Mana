@@ -110,6 +110,7 @@ const { createCodingHub } = require("./coding-hub/coding-hub");
 const { createTeamCoordinator } = require("./coding-hub/team-coordinator");
 const { createWorktreePolicy } = require("./coding-hub/agent-adapters");
 const { registerCodingHubRoutes } = require("./routes/coding-hub");
+const { backendToolsDir, defaultLlamaContext, usesUnifiedMemory } = require("./utils/backend-paths");
 const { createFirstRunSetup } = require("./first-run-setup");
 const { registerSetupRoutes } = require("./routes/setup");
 	const { ADMIN_KEY_REQUIRED_ERROR, checkAdminSecret, requireAdminKeyByDefault } = require("./admin-key");
@@ -644,24 +645,29 @@ configureFfxivMarketTools({ nowMs, logPerf });
 // character (characterStore is created below, before any call).
 const activeDefaultPrompt = () => defaultPromptOf(characterStore.active());
 
+// Shared with modelManagement below so a model picked via /models/path (scan
+// or browse, from the desktop client's Settings > Model or the onboarding
+// wizard) is what llama-server actually loads next -- not just what
+// /models/status reports.
+const modelSettingsStore = createModelSettingsStore({});
+const llamaToolsDir = path.join(backendToolsDir(), "llama");
 const localLlamaRuntime = createLocalLlamaRuntime({
   env: process.env,
+  toolsDir: llamaToolsDir,
+  modelSettingsStore,
   systemPrompt: activeDefaultPrompt,
   threads: LLAMA_THREADS,
   nowMs,
   logPerf,
 });
 
-// Shared with modelManagement below so a model picked via /models/path (scan
-// or browse, from the desktop client's Settings > Model or the onboarding
-// wizard) is what llama-server actually loads next -- not just what
-// /models/status reports.
-const modelSettingsStore = createModelSettingsStore({});
+
 const resourceCoordinator = process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT ? null
   : require('./utils/resource-service').initializeResourceService();
 let nativeResourceBridge = null;
 
 const llamaServerRuntime = createLlamaServerRuntime({
+  toolsDir: llamaToolsDir,
   resourceCoordinator,
   env: process.env,
   systemPrompt: activeDefaultPrompt,
@@ -770,6 +776,7 @@ function warmMemoryModels() {
 // #693: llama.cpp build updates/rollback (Settings > Model). Resolves the
 // active build through the runtime so both agree on what "current" means.
 const llamaBuilds = createLlamaBuildManager({
+  toolsDir: llamaToolsDir,
   findLlamaServerBin: llamaServerRuntime.findLlamaServerBin,
   // The reranker and embedder run the same build, so a switch restarts
   // them too.
@@ -827,9 +834,9 @@ async function runLocalLlamaReply(
   let lease;
   if (resourceCoordinator) {
   const model = localLlamaRuntime.findLlamaModel(profile);
-  const memory = Math.ceil(fs.statSync(model).size / 1048576 * 1.2 + Number(process.env.LLAMA_CONTEXT || process.env.LLAMA_CONTEXT_CAP || 4096) / 1024 * 128);
+  const memory = Math.ceil(fs.statSync(model).size / 1048576 * 1.2 + Number(defaultLlamaContext()) / 1024 * 128);
   lease = await resourceCoordinator.acquire({ owner: 'One-shot chat inference',
-    estimate: { ramMb: memory, vramMb: process.env.LLAMA_NGL === '0' ? 0 : memory, cpu: Number(process.env.LLAMA_THREADS || 4) },
+    estimate: { ramMb: memory, vramMb: usesUnifiedMemory() || process.env.LLAMA_NGL === '0' ? 0 : memory, cpu: Number(process.env.LLAMA_THREADS || 4) },
     background: !!extraMessages?.resourceBackground,
     timeoutMs: extraMessages?.resourceBackground ? undefined : 5000,
     signal: extraMessages?.signal });
@@ -2664,6 +2671,7 @@ function registerRoutes(app, upload, deps = {}) {
       env: deps.env || process.env,
       modelSettingsStore,
       embedder,
+      searchDir: path.join(backendToolsDir(deps.env || process.env), "llama"),
       // #1086: the recommendation subtracts what these hold in VRAM.
       ttsProvider: TTS_PROVIDER,
       whisperModel: whisperDiscovery.findWhisperModel({ env: deps.env || process.env }),
@@ -3125,6 +3133,7 @@ function registerRoutes(app, upload, deps = {}) {
       env: deps.env || process.env,
       modelManagement,
       llamaBuilds: deps.llamaBuilds || llamaBuilds,
+      getWhisperLanguage: whisperLanguage,
     });
   registerSetupRoutes(app, {
     firstRunSetup,

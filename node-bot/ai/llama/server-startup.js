@@ -1,3 +1,5 @@
+const { usesUnifiedMemory } = require("../../utils/backend-paths");
+
 function createServerStartup(context) {
 function serverPort() {
     return Number(context.env.LLAMA_SERVER_PORT || 8090);
@@ -91,10 +93,11 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       const totalContext = contextIndex >= 0 ? Number(args[contextIndex + 1]) : context.state.ctx;
       const memory = Math.ceil((footprint + context.kvCacheMb(totalContext) * (draft >= 0 ? 2 : 1)) * 1.2);
       const cpuOnly = args.includes('-ngl') && Number(args[args.indexOf('-ngl') + 1]) === 0;
+      const unified = usesUnifiedMemory(context.platform);
       const request = context.resourceRequest;
       const reserve = (hostCache, timeoutMs) => context.resourceCoordinator.acquire({ owner: `Chat model: ${context.path.basename(model)}`, kind: 'residency',
-        estimate: { ramMb: memory + hostCache, vramMb: cpuOnly ? 0 : memory },
-        cpuAlternative: !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
+        estimate: { ramMb: memory + hostCache, vramMb: cpuOnly || unified ? 0 : memory },
+        cpuAlternative: !unified && !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
         background: !!request.background, signal, cancelled: request.cancelled,
         timeoutMs,
         onWait: request.onWait || (event => console.log(`[resources] ${event.reason}`)),
@@ -115,7 +118,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
         args[cacheIndex + 1] = '0';
         lease = await reserve(0, 3000);
       }
-      if (lease.mode === 'cpu') {
+      if (lease.mode === 'cpu' && !unified) {
         args[args.indexOf('-ngl') + 1] = '0';
         if (args.includes('--spec-draft-ngl')) args[args.indexOf('--spec-draft-ngl') + 1] = '0';
         if (context.supportsFlag(bin, '--device')) args.push('--device', 'none');
@@ -140,9 +143,11 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
 
     let stderrTail = "";
     let exited = false;
+    let starting = true;
     if (child.stderr && typeof child.stderr.on === "function") {
       child.stderr.on("data", (chunk) => {
         stderrTail = (stderrTail + String(chunk)).slice(-4000);
+        if (starting && context.env.MANA_LLAMA_LOG_STARTUP === "1") process.stderr.write(chunk);
       });
     }
     child.on("error", () => {
@@ -177,6 +182,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
         );
       }
       if (await isHealthy(port)) {
+        starting = false;
         break;
       }
       if (context.nowMs() - startedWaitingAt > timeoutMs) {
@@ -359,7 +365,9 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
   function settleBuild(startError) {
     if (!context.state.lastStartBin) return false;
     try {
-      const next = context.settleActiveBuild(context.toolsDir, context.fs, context.path.win32.dirname(context.state.lastStartBin), startError);
+      const bin = context.state.lastStartBin;
+      const paths = /^[a-z]:[\\/]/i.test(bin) ? context.path.win32 : context.path;
+      const next = context.settleActiveBuild(context.toolsDir, context.fs, paths.dirname(bin), startError);
       if (next && startError) {
         console.warn(
           `llama-server failed to start on updated build ${next.lastRollback.from}; ` +

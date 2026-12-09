@@ -103,6 +103,10 @@ pub fn scan_local_ggufs(state: State<'_, AppState>) -> Vec<DiscoveredGguf> {
         state.paths.user_models_dir(),
         state.paths.root_dir.join("tools"),
     ];
+    #[cfg(target_os = "macos")]
+    if state.paths.is_installed {
+        dirs_to_scan.push(state.paths.backend_tools_dir().join("llama").join("gguf-models"));
+    }
     if let Some(home) = dirs::home_dir() {
         dirs_to_scan.push(home.join("Downloads"));
         dirs_to_scan.push(home.join(".cache").join("lm-studio").join("models"));
