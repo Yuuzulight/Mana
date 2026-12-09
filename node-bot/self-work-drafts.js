@@ -43,7 +43,7 @@ function createDraftStore(dbPath = ":memory:") {
   const active = db.prepare(`SELECT * FROM self_work_drafts WHERE phase IN (${ACTIVE})`);
   const latest = db.prepare("SELECT * FROM self_work_drafts ORDER BY rowid DESC LIMIT 1");
   const latestForIssue = db.prepare("SELECT phase FROM self_work_drafts WHERE issue = ? ORDER BY rowid DESC LIMIT 1");
-  const unresolved = db.prepare("SELECT id FROM self_work_drafts WHERE issue = ? AND phase = 'needs-review'");
+  const unresolved = db.prepare("SELECT * FROM self_work_drafts WHERE issue = ? AND phase = 'needs-review' ORDER BY rowid DESC LIMIT 1");
   const update = db.prepare("UPDATE self_work_drafts SET phase = ?, result = ? WHERE id = ? AND phase = ?");
   const decode = (row) => row ? { ...JSON.parse(row.intent), phase: row.phase, result: row.result && JSON.parse(row.result) } : null;
 
@@ -53,7 +53,7 @@ function createDraftStore(dbPath = ":memory:") {
     },
     read: (id) => decode(read.get(id)),
     current: () => decode(active.get() || latest.get()),
-    unresolved: (issue) => Boolean(unresolved.get(issue)),
+    unresolved: (issue) => decode(unresolved.get(issue)),
     wasStopped: (issue) => ["denied", "stopped"].includes(latestForIssue.get(issue)?.phase),
     advance(id, from, to, result = null) {
       return update.run(to, JSON.stringify(result), id, from).changes === 1;

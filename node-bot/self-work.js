@@ -572,9 +572,18 @@ function createSelfWork(options = {}) {
   // sessionId: the chat that started it, told when it ends (#1337).
   async function start(issueNumber, { by = "me", allowGuardrails = false, sessionId } = {}) {
     if (starting || current?.state === "running") return { ok: false, error: "I'm already working on an issue." };
-    if (drafts.unresolved(Number(issueNumber))) return { ok: false, error: "My earlier draft for this issue needs you to check GitHub before I can work on it again." };
     starting = true;
     try {
+      const unresolved = drafts.unresolved(Number(issueNumber));
+      if (unresolved) {
+        if (by === "idle") return { ok: false, error: "The earlier draft is awaiting a manual recheck." };
+        const r = restoreDraftRun(unresolved);
+        log(r, `Checking GitHub for my earlier draft PR for #${r.issue}.`);
+        const result = await reconcileDraft(r, unresolved, "needs-review", { readOnly: true });
+        return result.ok
+          ? { ok: true, recoveredPr: result.url, status: status() }
+          : { ok: false, error: result.reason };
+      }
       return await begin(issueNumber, by, by === "me" && allowGuardrails === true, sessionId);
     } finally {
       starting = false;
@@ -794,7 +803,7 @@ function createSelfWork(options = {}) {
     return handoffMessage(note, ownerName());
   }
 
-  function end(r, state, text) {
+  function end(r, state, text, { watch = true } = {}) {
     r.state = state;
     r.endedAt = new Date().toISOString();
     // #1009: a refused guardrail write, said at the end with how to allow it.
@@ -807,7 +816,7 @@ function createSelfWork(options = {}) {
       lessons?.record(r, state, text);
     } catch {}
     log(r, text + needed + (r.fallbackNote ? ` ${r.fallbackNote}` : ""), true);
-    if (state === "pr-open" || state === "pr-updated") startCiWatch(r);
+    if (watch && (state === "pr-open" || state === "pr-updated")) startCiWatch(r);
   }
 
   // #1398: every minute for up to 30: green ends it quietly; red reads the
@@ -1063,7 +1072,7 @@ function createSelfWork(options = {}) {
     return null;
   }
 
-  async function recordPostedDraft(r, draft, from, pr) {
+  async function recordPostedDraft(r, draft, from, pr, { readOnly = false } = {}) {
     const url = pr.html_url;
     const state = pr.state === "closed" ? "no-change" : "pr-open";
     const text = state === "pr-open"
@@ -1077,15 +1086,17 @@ function createSelfWork(options = {}) {
       const saved = drafts.read(draft.id);
       if (saved?.phase === "opened") {
         r.prUrl = saved.result.url;
-        end(r, saved.result.state, saved.result.text);
+        end(r, saved.result.state, saved.result.text, { watch: !readOnly });
         return { ok: true, url: r.prUrl };
       }
       return { ok: false, reason: "Draft publication already settled." };
     }
     r.prUrl = url;
-    await ensureDraftLabel(r, draft, result);
-    if (r.traceIssue) await saveTrace(r, r.traceIssue);
-    end(r, state, text);
+    if (!readOnly) {
+      await ensureDraftLabel(r, draft, result);
+      if (r.traceIssue) await saveTrace(r, r.traceIssue);
+    }
+    end(r, state, text, { watch: !readOnly });
     return { ok: true, url };
   }
 
@@ -1103,14 +1114,14 @@ function createSelfWork(options = {}) {
     }
   }
 
-  async function reconcileDraft(r, draft, from = "creating") {
+  async function reconcileDraft(r, draft, from = "creating", options) {
     try {
       const found = await findDraft(draft);
-      if (found) return await recordPostedDraft(r, draft, from, found);
+      if (found) return await recordPostedDraft(r, draft, from, found, options);
     } catch (e) {
       log(r, `I could not verify the draft on GitHub: ${e.message}`);
     }
-    const text = `I could not confirm whether GitHub received my draft PR for #${r.issue}. Check ${draft.repository} for ${draft.branch}. I will not create it again automatically.`;
+    const text = `I could not confirm whether GitHub received my draft PR for #${r.issue} in ${draft.repository} for ${draft.branch}. Start this issue again to recheck GitHub.`;
     finishDraft(r, draft, from, "needs-review", "needs-you", text);
     return { ok: false, reason: text };
   }
@@ -1160,15 +1171,19 @@ function createSelfWork(options = {}) {
     return publishDraft(current, draft);
   }
 
-  function recoverDraft() {
-    const draft = drafts.current();
-    if (!draft) return;
-    const r = newRun({
+  function restoreDraftRun(draft) {
+    current = newRun({
       issue: draft.issue, title: draft.issueTitle, branch: draft.branch, worktree: draft.worktree,
       startedAt: draft.startedAt, sessionId: draft.sessionId, round: draft.round, maxRounds: draft.maxRounds,
       draftId: draft.id,
     });
-    current = r;
+    return current;
+  }
+
+  function recoverDraft() {
+    const draft = drafts.current();
+    if (!draft) return;
+    const r = restoreDraftRun(draft);
     const failed = (e) => end(r, "needs-you", `Could not restore draft publication: ${e.message}`);
     if (draft.phase === "awaiting") {
       r.done = askForDraftApproval(r, draft).catch(failed);
@@ -2420,6 +2435,7 @@ Before it can be a PR:
         if (args?.go_ahead === true) escalation?.goAhead(n);
         const result = await start(n, { by: "chat", sessionId });
         if (!result.ok) return JSON.stringify({ status: "error", error: result.error });
+        if (result.recoveredPr) return JSON.stringify({ status: "ok", issue: n, recoveredPr: result.recoveredPr });
         const { worktree, branch, title } = result.status;
         return JSON.stringify({ status: "ok", started: n, worktree, branch, taskId: "self-work", title: `#${n}: ${title}` });
       },
