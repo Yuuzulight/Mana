@@ -11,6 +11,12 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == SpriteFallbackBenchmark.Argument)
+        {
+            Environment.ExitCode = SpriteFallbackBenchmark.Run(args);
+            return;
+        }
+
         // #692: Velopack installer/updater hooks must run first on startup.
         VelopackApp.Build().Run();
 

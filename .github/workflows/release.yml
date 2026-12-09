@@ -53,6 +53,11 @@ jobs:
         shell: pwsh
         run: ./windows-native-launcher/pack-folio.ps1 -Runtime win-x64
 
+      - name: Build the pinned Sylphira sprite library
+        uses: ./.github/actions/build-sylphira-ffi
+        with:
+          target: x86_64-pc-windows-msvc
+
       - name: Run Native Launcher Release Tests
         working-directory: ./windows-native-launcher/ManaNativeLauncher.Tests
         shell: pwsh
