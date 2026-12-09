@@ -25,7 +25,7 @@ mkdir -p "$STAGE/node-bot" "$STAGE/plugins" "$STAGE/node_bin"
 printf '{"private":true,"type":"commonjs"}\n' > "$STAGE/package.json"
 # Stage tracked runtime code only. Exclude developer data, local secrets, and
 # prior dependencies. Retain tracked seed data needed by node-bot.
-git -C "$ROOT" archive HEAD node-bot plugins | tar -xf - -C "$STAGE"
+git -C "$ROOT" archive HEAD node-bot plugins ':(exclude,glob)**/test/**' | tar -xf - -C "$STAGE"
 cp "$ROOT/node-bot/package.json" "$ROOT/node-bot/package-lock.json" "$STAGE/node-bot/"
 (cd "$STAGE/node-bot" && PATH="$NODE_DIST/bin:$PATH" npm ci --omit=dev --no-audit --no-fund)
 install -m 755 "$NODE_DIST/bin/node" "$STAGE/node_bin/node"

@@ -52,7 +52,7 @@ jobs:
         working-directory: mana-desktop
         run: |
           npm ci --no-audit --no-fund
-          npx vitest run
+          npx vitest run src/test
           npx tauri build --target aarch64-apple-darwin --bundles dmg --config '{"bundle":{"resources":{".ci-macos-runtime":"mana-runtime"},"macOS":{"minimumSystemVersion":"13.3"},"createUpdaterArtifacts":false}}'
       - uses: actions/upload-artifact@v4
         with:
