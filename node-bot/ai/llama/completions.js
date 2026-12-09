@@ -1,3 +1,5 @@
+const { defaultLlamaContext } = require("../../utils/backend-paths");
+
 function createCompletions(context) {
 // Issue #282: splices caller-supplied memory entries into the message
   // array at either end -- "early" right after the persona system message,
@@ -94,7 +96,7 @@ function getLastPromptUsage() {
   function configuredContext() {
     if (context.state.gamingModel) return Number(context.env.MANA_GAMING_LLAMA_CONTEXT || 8192);
     if (context.state.contextOverride) return context.state.contextOverride;
-    return Number(context.env.LLAMA_CONTEXT || context.env.LLAMA_CONTEXT_CAP || "4096");
+    return Number(defaultLlamaContext(context.env, context.platform));
   }
 
 async function getContextSize() {

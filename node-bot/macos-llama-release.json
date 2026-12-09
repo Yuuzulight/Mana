@@ -1,0 +1,11 @@
+{
+  "tag_name": "b13098",
+  "assets": [
+    {
+      "name": "llama-b13098-bin-macos-arm64.tar.gz",
+      "size": 17239529,
+      "digest": "sha256:2a67bba7a36e5be7a5ce371c7b78e6825ea11fc65e5c6d660bc57e7b8e4a087c",
+      "browser_download_url": "https://github.com/ggml-org/llama.cpp/releases/download/b13098/llama-b13098-bin-macos-arm64.tar.gz"
+    }
+  ]
+}

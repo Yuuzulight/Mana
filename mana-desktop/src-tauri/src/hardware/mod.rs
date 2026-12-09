@@ -156,6 +156,9 @@ pub fn select_backend_and_tier(
     };
 
     let (ngl, tier) = match recommended {
+        InferenceBackend::Metal if gpus.iter().any(|gpu| gpu.unified_memory) => {
+            (99, "Qwen3 4B Q4_K_M · 8K context".to_string())
+        }
         InferenceBackend::Cpu => {
             if ram_total_mb >= 16_000 {
                 (0, "Qwen3-4B-Q4_K_M (CPU)".to_string())

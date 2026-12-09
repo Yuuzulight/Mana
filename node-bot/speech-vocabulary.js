@@ -3,7 +3,7 @@
 //   words        extra whisper prompt terms, right after WHISPER_VOCABULARY
 //   corrections  { "GG Moon": "Gigi Murin" }: what whisper keeps writing ->
 //                what I said, fixed in every transcript (correctTranscript)
-//   language     "en" (default) or "auto"; WHISPER_LANGUAGE wins
+//   language     "en" (default), "zh", or "auto"; WHISPER_LANGUAGE wins
 // Only I add to it, from Settings > Voice or by asking Mana (speech__*
 // tools); nothing is learned into it automatically. Entries go through the
 // prompt's cleanTerm, so the file can't smuggle free text into the prompt.
@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { cleanTerm, isJargon } = require("./whisper-prompt");
 
-const LANGUAGES = ["en", "auto"];
+const LANGUAGES = ["en", "zh", "auto"];
 
 // "GG Moon" -> a whole-phrase pattern: any whitespace between the words,
 // no letter or digit right before or after.
@@ -162,7 +162,7 @@ function createSpeechVocabulary({ filePath, onCorrection = () => {} }) {
 // #926: WHISPER_LANGUAGE wins; otherwise the Settings choice, English by
 // default.
 function resolveWhisperLanguage(envLanguage, saved) {
-  return envLanguage || (saved === "auto" ? "auto" : "en");
+  return envLanguage || (LANGUAGES.includes(saved) ? saved : "en");
 }
 
 module.exports = {

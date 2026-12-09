@@ -11,7 +11,7 @@ const setupRateLimiter = rateLimit({
 
 function statusForSetupError(error) {
   if (!error) return 500;
-  if (error.code === "busy") return 409;
+  if (["busy", "exists", "downgrade"].includes(error.code)) return 409;
   if (error.code === "not_found") return 404;
   if (
     ["invalid_input", "missing_hash", "hash_mismatch", "digest_missing", "invalid_variant"].includes(

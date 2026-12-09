@@ -216,6 +216,17 @@ impl ServiceManager {
             }
         }
 
+        #[cfg(target_os = "macos")]
+        {
+            if self.paths.is_installed {
+                cmd.env("MANA_BACKEND_TOOLS_DIR", self.paths.backend_tools_dir());
+            }
+            let whisper_bundle = self.paths.root_dir.join("whisper-bundle");
+            if whisper_bundle.join("manifest.json").is_file() {
+                cmd.env("MANA_WHISPER_BUNDLE_DIR", whisper_bundle);
+            }
+        }
+
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

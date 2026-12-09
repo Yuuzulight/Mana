@@ -21,6 +21,7 @@ import type {
   ManaSettings,
   MigrationStatus,
 } from "../types/mana";
+import { BackendProvisioning } from "./BackendProvisioning";
 import { AvatarGalleryCard } from "../components/AvatarGalleryCard";
 
 interface FirstRunWizardProps {
@@ -177,6 +178,13 @@ export function FirstRunWizard({
               </button>
             </div>
           </div>
+
+          {hw?.os === "macos" && hw.arch === "aarch64" && client.supportsLocalProvisioning() && (
+            <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)]">
+              <h3 className="font-semibold text-sm">Install Local Backends</h3>
+              <BackendProvisioning client={client} />
+            </div>
+          )}
 
           {/* 3. Live2D Cubism Core */}
           <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">

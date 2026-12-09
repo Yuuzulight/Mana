@@ -23,6 +23,34 @@ import type {
   VideoMeta,
 } from "../types/mana";
 
+export interface SetupOffer {
+  target: "llama" | "gguf" | "whisper-bin" | "whisper-model";
+  id: string;
+  tier: string;
+  label: string;
+  sizeBytes?: number;
+  digestAvailable: boolean;
+  checkError?: string;
+}
+
+interface SetupJob {
+  state: "running" | "done" | "failed";
+  label?: string;
+  step: string;
+  error?: string;
+  percent?: number;
+}
+
+export interface SetupReport {
+  hardware: { contextTokens?: number };
+  backends: {
+    llama: { installed: boolean; offer?: SetupOffer };
+    gguf: { installed: boolean; offer?: SetupOffer; qualityOffer?: SetupOffer };
+    whisper: { installed: boolean; binInstalled: boolean; binOffer?: SetupOffer; modelOffer?: SetupOffer };
+  };
+  activeInstalls: Partial<Record<SetupOffer["target"], SetupJob>>;
+}
+
 export class ManaBackendClient {
   private baseUrl: string;
   private launcherKey: string;
@@ -61,6 +89,38 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  supportsLocalProvisioning(): boolean {
+    try {
+      return Boolean(this.launcherKey) && ["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.baseUrl).hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  getBackendSetup(): Promise<SetupReport> {
+    return this.requestJson("/setup/backends");
+  }
+
+  installBackend(offer: SetupOffer): Promise<{ progress: SetupReport["activeInstalls"] }> {
+    return this.requestJson("/setup/backends/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: offer.target, tier: offer.tier, modelId: offer.id, background: true }),
+    });
+  }
+
+  getSpeechLanguage(): Promise<{ language: string; envLanguage?: string }> {
+    return this.requestJson("/speech");
+  }
+
+  setSpeechLanguage(language: string): Promise<{ language: string; envLanguage?: string }> {
+    return this.requestJson("/speech", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language }),
+    });
   }
 
   // #315: MiniMax H3 video clips (plugins/video-generation).

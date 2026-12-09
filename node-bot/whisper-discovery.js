@@ -9,6 +9,8 @@
 // disagreeing (see issue #123).
 const path = require("node:path");
 const { collectFilesRecursively } = require("./ai/local-ai");
+const { findManagedWhisperBin } = require("./whisper-builds");
+const { backendToolsDir } = require("./utils/backend-paths");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 
 function findWhisperBin(options = {}) {
@@ -16,7 +18,7 @@ function findWhisperBin(options = {}) {
   const fs = options.fs || require("node:fs");
   const platform = options.platform || process.platform;
   const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
+    options.toolsDir || path.join(backendToolsDir(env), "whisper");
 
   const candidates = [];
   if (env.WHISPER_BIN) {
@@ -25,6 +27,7 @@ function findWhisperBin(options = {}) {
   const whisperCli = resolveBinaryName("whisper-cli", platform);
   const whisperMain = resolveBinaryName("main", platform);
   candidates.push(
+    findManagedWhisperBin(toolsDir, platform, fs),
     path.join(toolsDir, "Release", whisperCli),
     path.join(toolsDir, whisperCli),
     path.join(toolsDir, whisperMain),
@@ -86,7 +89,7 @@ function findWhisperModel(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
   const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
+    options.toolsDir || path.join(backendToolsDir(env), "whisper");
 
   // Same "explicit path if it actually exists, otherwise fall through to
   // auto-detection" behavior as findWhisperBin -- a stale/wrong
@@ -97,9 +100,11 @@ function findWhisperModel(options = {}) {
   }
 
   const collect = options.collectFilesRecursively || collectFilesRecursively;
-  const found = collect(toolsDir, (fullPath) =>
-    fullPath.toLowerCase().endsWith(".bin"),
-  );
+  const found = collect(toolsDir, (fullPath) => {
+    const parts = path.relative(toolsDir, fullPath).split(path.sep);
+    return !parts.some((part) => part === ".builds" || part === ".staging" || part.startsWith(".install-")) &&
+      fullPath.toLowerCase().endsWith(".bin");
+  });
   if (!found.length) {
     return null;
   }
@@ -130,13 +135,15 @@ function findParakeetBin(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
   const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
+    options.toolsDir || path.join(backendToolsDir(env), "whisper");
 
   const candidates = [];
   if (env.PARAKEET_BIN) {
     candidates.push(env.PARAKEET_BIN);
   }
+  const managed = findManagedWhisperBin(toolsDir, "win32", fs);
   candidates.push(
+    managed && path.join(path.dirname(managed), "parakeet-cli.exe"),
     path.join(toolsDir, "Release", "parakeet-cli.exe"),
     path.join(toolsDir, "parakeet-cli.exe"),
   );
@@ -148,7 +155,7 @@ function findParakeetModel(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
   const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
+    options.toolsDir || path.join(backendToolsDir(env), "whisper");
 
   if (env.PARAKEET_MODEL && fs.existsSync(env.PARAKEET_MODEL)) {
     return env.PARAKEET_MODEL;

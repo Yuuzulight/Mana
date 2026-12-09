@@ -1,3 +1,6 @@
+const { defaultLlamaContext } = require("../utils/backend-paths");
+const { resolveBinaryName } = require("../utils/platform-adapter");
+const { readActivePointer } = require("../llama-builds");
 const defaultFs = require("node:fs");
 const path = require("node:path");
 const { spawnSync: defaultSpawnSync } = require("node:child_process");
@@ -114,13 +117,12 @@ function createLocalLlamaRuntime(options = {}) {
       toolsDir,
       "llama-b9436-bin-win-cuda-12.4-x64",
     );
-    candidates.push(
-      path.join(bundledLlamaDir, "llama-cli.exe"),
-      path.join(bundledLlamaDir, "llama.exe"),
-      path.join(bundledLlamaDir, "llama-completion.exe"),
-      path.join(toolsDir, "llama-cli.exe"),
-      path.join(toolsDir, "llama.exe"),
-    );
+    const pointer = readActivePointer(toolsDir, fs);
+    for (const dir of [pointer?.active, bundledLlamaDir, toolsDir].filter(Boolean)) {
+      const platform = /^[a-z]:[\\/]/i.test(dir) ? "win32" : process.platform;
+      candidates.push(...["llama-cli", "llama", "llama-completion"].map((name) =>
+        path.join(dir, resolveBinaryName(name, platform))));
+    }
 
     const validPath = candidates.find(
       (candidate) => candidate && fs.existsSync(candidate),
@@ -137,7 +139,7 @@ function createLocalLlamaRuntime(options = {}) {
 
   function findLlamaModel(profile = "default") {
     return findPreferredLlamaModel({
-      explicitModel: env.LLAMA_MODEL || "",
+      explicitModel: options.modelSettingsStore?.getModelPath() || env.LLAMA_MODEL || "",
       searchDir: toolsDir,
       profile,
     });
@@ -224,7 +226,7 @@ function createLocalLlamaRuntime(options = {}) {
     const enableFlashAttn = env.LLAMA_ENABLE_FLASHATTN === "1"; // require explicit opt-in
     const flashAttnValue = env.LLAMA_ARG_FLASH_ATTN || "auto"; // value to pass when flash-attn is enabled
     const kvCompress = env.LLAMA_KV_COMPRESS || ""; // set to empty string to disable (explicit opt-in)
-    const contextCap = env.LLAMA_CONTEXT || env.LLAMA_CONTEXT_CAP || "4096";
+    const contextCap = defaultLlamaContext(env);
     const ngl = env.LLAMA_NGL || "99"; // number for offloading layers (model-specific)
 
     // Smart context / KV-offload flags: opt-in only

@@ -153,6 +153,11 @@ impl ManaPaths {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn backend_tools_dir(&self) -> PathBuf {
+        self.user_data_dir.join("tools")
+    }
+
     pub fn launcher_log_path(&self) -> PathBuf {
         self.logs_dir.join("launcher-errors.log")
     }
@@ -232,6 +237,12 @@ impl ManaPaths {
         insert(&mut map, "MANA_PLUGIN_SETTINGS_DIR", data_root.clone());
         insert(&mut map, "MANA_PROJECTS_DIR", data_root.join("projects"));
         insert(&mut map, "MANA_MODEL_SETTINGS_DIR", data_root.clone());
+        #[cfg(target_os = "macos")]
+        {
+            insert(&mut map, "MANA_UPLOAD_TMP_DIR", data_root.join("uploads"));
+            insert(&mut map, "MANA_SKILLS_DIR", data_root.join("skills"));
+            insert(&mut map, "SCREEN_OCR_CACHE_PATH", self.cache_dir.join("tesseract"));
+        }
         insert(&mut map, "MANA_USER_DATA_DIR", self.user_data_dir.clone());
         map
     }
@@ -319,6 +330,16 @@ pub fn discover_root_directory() -> PathBuf {
         let p = PathBuf::from(explicit);
         if p.exists() {
             return p;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(contents) = exe.parent().and_then(Path::parent) {
+            let bundled = contents.join("Resources").join("mana-runtime");
+            if bundled.join("node-bot").join("server.js").is_file() {
+                return bundled;
+            }
         }
     }
 

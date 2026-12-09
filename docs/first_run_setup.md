@@ -41,3 +41,7 @@ If Mana finds an existing `.gguf` file on disk (for example in LM Studio, Jan, o
 
 - All `/setup/backends*` routes are rate-limited (`express-rate-limit`), require admin authentication (`checkAdminAuth`), and reject satellite device tokens (`403`).
 - `POST /setup/backends/install` and `POST /setup/backends/configure-detected` additionally require a local admin request from the host PC (`isLocalAdminRequest`) and reject path traversal segments.
+
+## Apple Silicon
+
+See [First-run local AI on Apple Silicon](macos_backend_provisioning.md) for the Mana v2 DMG, pinned runtimes and 24 GB hardware smoke test.

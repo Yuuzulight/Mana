@@ -4399,7 +4399,7 @@ internal sealed class SettingsPanel : UserControl
         llamaBuildLabel.ForeColor = DarkTheme.Muted;
         llamaBuildLabel.BackColor = Color.Transparent;
         llamaBuildLabel.MaximumSize = new Size(320, 0);
-        llamaUpdateButton.Click += async (_, _) => await UpdateLlamaBuildAsync(allowMissingDigest: false);
+        llamaUpdateButton.Click += async (_, _) => await UpdateLlamaBuildAsync();
         llamaRollbackButton.Click += async (_, _) => await RollBackLlamaBuildAsync();
         DarkTheme.ApplyButton(llamaUpdateButton);
         DarkTheme.ApplyButton(llamaRollbackButton);
@@ -5039,7 +5039,7 @@ internal sealed class SettingsPanel : UserControl
         await RefreshLlamaBuildAsync();
     }
 
-    private async Task UpdateLlamaBuildAsync(bool allowMissingDigest)
+    private async Task UpdateLlamaBuildAsync()
     {
         // Against a double click while the request is in flight; restored
         // below whenever this doesn't end up starting an update.
@@ -5047,7 +5047,7 @@ internal sealed class SettingsPanel : UserControl
         ManaLlamaBuildActionResult result;
         try
         {
-            result = await backendClient.StartLlamaBuildUpdateAsync(allowMissingDigest);
+            result = await backendClient.StartLlamaBuildUpdateAsync(allowMissingDigest: false);
         }
         catch (Exception ex)
         {
@@ -5060,15 +5060,6 @@ internal sealed class SettingsPanel : UserControl
         if (!result.Ok)
         {
             llamaUpdateButton.Enabled = llamaUpdateAvailable;
-            if (result.Code == "digest_missing" && !allowMissingDigest)
-            {
-                var answer = MessageBox.Show(this, $"{result.Error}\n\nInstall it anyway, without checksum verification?", "llama.cpp update", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-                if (answer == DialogResult.Yes && !IsDisposed)
-                {
-                    await UpdateLlamaBuildAsync(allowMissingDigest: true);
-                }
-                return;
-            }
             MessageBox.Show(this, $"Update failed: {result.Error}", "llama.cpp update", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
