@@ -6,7 +6,7 @@ Mana works my issues on her own code (`node-bot/self-work.js`) with her local co
 
 After tests and review, Mana saves the reviewed commit locally and asks in **Approvals** before pushing it and opening a draft PR. If the backend restarts at this point, the approval is restored for the same worktree, commit and GitHub destination. A denial or stop ends the publication. Changes made after review require a new run and review.
 
-If the backend restarts during GitHub creation, Mana checks for a draft matching that repository, branch, base and commit. If it cannot confirm the result, it asks you to check GitHub before attempting anything further for that issue. The checkpoint covers draft publication. An interruption during model edits or tests leaves the worktree as it was when the run stopped.
+If the backend restarts during GitHub creation, Mana checks for a draft matching that repository, branch, base and commit. If the result is inconclusive, starting the same issue again performs a read-only GitHub check, even after Mana has worked on a different issue. The issue stays parked until the matching draft appears. The checkpoint covers draft publication. An interruption during model edits or tests leaves the worktree as it was when the run stopped.
 
 ## What's kept
 

@@ -19,7 +19,6 @@ function setup(t) {
   const origin = path.join(base, "origin.git");
   const live = path.join(base, "live");
   const worktree = path.join(base, "worktrees", "mana-7");
-  const journal = path.join(base, "github-creates.jsonl");
   const workers = [];
   t.after(async () => {
     for (const worker of workers) await worker.stop();
@@ -35,10 +34,19 @@ function setup(t) {
   git(live, "commit", "-q", "-m", "init");
   git(live, "push", "-q", "origin", "main");
 
+  const readJournal = (file) => {
+    const journal = path.join(base, file);
+    return fs.existsSync(journal) ? fs.readFileSync(journal, "utf8").trim().split("\n").map(JSON.parse) : [];
+  };
   return {
     worktree,
     pushed: () => Boolean(git(origin, "for-each-ref", `refs/heads/${branch}`)),
-    requests: () => fs.existsSync(journal) ? fs.readFileSync(journal, "utf8").trim().split("\n").map(JSON.parse) : [],
+    requests: () => readJournal("github-creates.jsonl"),
+    lookups: () => readJournal("github-lookups.jsonl"),
+    pushes: () => readJournal("git-pushes.jsonl"),
+    revealEarlierDraft() {
+      fs.copyFileSync(path.join(base, "github-delayed-draft.json"), path.join(base, "github-visible-draft.json"));
+    },
     async boot(mode = "normal") {
       const child = fork(path.join(__dirname, "fixtures", "self-work-draft-process.js"), [base, mode], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] });
       const exited = once(child, "exit");
@@ -140,6 +148,50 @@ for (const mode of ["accepted", "unknown"]) {
     assert.equal(fixture.requests().length, 1);
   });
 }
+
+test("retrying an older unresolved issue rechecks GitHub without publishing again", { timeout: 60_000 }, async (t) => {
+  const fixture = setup(t);
+  const first = await fixture.boot("unknown");
+  assert.equal((await first.req("/self-work/start", "POST")).ok, true);
+  const pending = await first.awaitApproval();
+  await assert.rejects(first.decide(pending.id));
+  assert.equal((await first.exited)[0], 37);
+
+  const second = await fixture.boot();
+  await second.waitFor(async (req) => (await req("/self-work")).state === "needs-you");
+  assert.equal((await second.req("/self-work/start", "POST", { issue: 8 })).ok, true);
+  const newer = await second.awaitApproval();
+  assert.equal((await second.decide(newer.id)).result.ok, true);
+  assert.equal((await second.req("/self-work")).prUrl, "https://github.com/x/y/pull/9");
+  await second.stop();
+
+  const third = await fixture.boot();
+  assert.equal((await third.req("/self-work")).issue, 8);
+  const sends = fixture.requests().length;
+  const pushes = fixture.pushes().length;
+  assert.equal(sends, 2);
+  assert.equal(pushes, 2);
+
+  const previousLookups = fixture.lookups().length;
+  const missing = await third.req("/self-work/start", "POST", { issue: 7 });
+  assert.equal(missing.ok, false);
+  assert.match(missing.error, /could not confirm/);
+  assert.deepEqual(fixture.lookups().slice(previousLookups), [{ head: branch, base: "main" }]);
+  assert.equal((await third.req("/self-work")).state, "needs-you");
+  assert.equal(fixture.requests().length, sends);
+
+  fixture.revealEarlierDraft();
+  const recovered = await third.req("/self-work/start", "POST", { issue: 7 });
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.recoveredPr, draftUrl);
+  assert.deepEqual(fixture.lookups().slice(previousLookups), [
+    { head: branch, base: "main" }, { head: branch, base: "main" },
+  ]);
+  assert.equal((await third.req("/self-work")).prUrl, draftUrl);
+  assert.deepEqual((await third.req("/approvals/pending")).pending, []);
+  assert.equal(fixture.requests().length, sends);
+  assert.equal(fixture.pushes().length, pushes);
+});
 
 for (const choice of ["deny", "stop"]) {
   test(`${choice} survives a restart and idle work leaves the issue alone`, { timeout: 45_000 }, async (t) => {
