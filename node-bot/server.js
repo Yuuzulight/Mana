@@ -3301,6 +3301,7 @@ function registerRoutes(app, upload, deps = {}) {
       lifecycle: selfImprovement,
       resourceCoordinator,
       approvalGate: activeApprovalGate,
+      publicationDbPath: path.join(acpMemoryStore.dataDir, "self-work-drafts.db"),
       runLoop: (...args) => llamaServerRuntime.runToolAwareReply(...args),
       reviewEdit,
       gitTools,
