@@ -102,11 +102,16 @@ jobs:
           else
             cargo test --target ${{ matrix.target }}
           fi
+      - name: Build the bundled Sylphira renderer
+        if: runner.os != 'Windows'
+        uses: ./.github/actions/build-sylphira
+        with:
+          target: ${{ matrix.target }}
       - name: Build the Linux Debian test package
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/build-v2-linux-test-deb.sh "$RUNNER_TEMP/mana-v2-linux-test"
-      - name: Launch the Linux package and check the bundled backend
+      - name: Launch the Linux package and check its backend and Sylphira
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -134,7 +139,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: bash scripts/build-v2-macos-test-app.sh "$RUNNER_TEMP/mana-v2-macos-test"
-      - name: Launch packaged Mana and check the bundled backend
+      - name: Launch the macOS package and check its backend and Sylphira
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -187,17 +192,28 @@ jobs:
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tauri build --no-bundle --target x86_64-pc-windows-msvc
+      - name: Build the bundled Sylphira renderer
+        uses: ./.github/actions/build-sylphira
+        with:
+          target: x86_64-pc-windows-msvc
       - name: Stage the Windows portable zip
         shell: pwsh
         run: |
           $output = Join-Path $env:RUNNER_TEMP 'mana-v2-portable'
           & './scripts/build-v2-release.ps1' -Target 'x86_64-pc-windows-msvc' -SkipTauriBuild -OutDir $output
-      - name: Launch the portable application and transcribe WAV, MP3, and M4A
+      - name: Launch the Windows package and check its backend, Sylphira, and Whisper
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP 'mana-v2-portable/Mana-2.0.0-win-x64-portable.zip'
           $logs = Join-Path $env:RUNNER_TEMP 'mana-v2-windows-smoke-logs'
           & './scripts/smoke-v2-windows-portable.ps1' -Archive $archive -LogDirectory $logs -VerifyWhisper
+      - name: Upload the Windows portable test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-windows-test-x86_64-pc-windows-msvc
+          path: ${{ runner.temp }}/mana-v2-portable/
+          if-no-files-found: error
+          retention-days: 7
       - name: Keep smoke failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

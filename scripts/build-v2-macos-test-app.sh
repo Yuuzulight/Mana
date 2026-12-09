@@ -28,6 +28,9 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 resources="$scratch/resources"
 bash "$REPO_ROOT/scripts/stage-v2-test-backend.sh" "$resources"
+if [[ -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  node "$REPO_ROOT/scripts/stage-v2-sylphira.cjs" "$resources/sylphira"
+fi
 
 (
   cd "$DESKTOP_DIR"

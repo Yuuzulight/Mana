@@ -146,14 +146,13 @@ fn installed_model(state: &AppState, slug: &str) -> Result<Model> {
 }
 
 impl Session {
-    async fn open(
+    async fn negotiate(
         exe: &Path,
         id: u64,
-        model: &Model,
         width: u32,
         height: u32,
-        framing: Framing,
-    ) -> Result<(Self, Vec<u8>)> {
+        native_core: Option<&Path>,
+    ) -> Result<(Self, Vec<String>)> {
         let mut command = Command::new(exe);
         command
             .stdin(Stdio::piped())
@@ -165,7 +164,7 @@ impl Session {
         if let Some(system_root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", system_root);
         }
-        if let Some(core) = &model.native_core {
+        if let Some(core) = native_core {
             command.env("SYLPHIRA_CUBISM_CORE_PATH", core);
         }
         #[cfg(windows)]
@@ -193,11 +192,24 @@ impl Session {
                 Duration::from_secs(4),
             )
             .await?;
-        if hello.bytes != 0
-            || !hello
-                .formats
-                .is_some_and(|formats| formats.contains(&model.format))
-        {
+        let formats = hello
+            .formats
+            .filter(|_| hello.bytes == 0)
+            .ok_or("Sylphira returned an invalid format list.")?;
+        Ok((session, formats))
+    }
+
+    async fn open(
+        exe: &Path,
+        id: u64,
+        model: &Model,
+        width: u32,
+        height: u32,
+        framing: Framing,
+    ) -> Result<(Self, Vec<u8>)> {
+        let (mut session, formats) =
+            Self::negotiate(exe, id, width, height, model.native_core.as_deref()).await?;
+        if !formats.contains(&model.format) {
             return Err("This version of Sylphira cannot render that avatar format.".into());
         }
         let (reply, frame) = session
@@ -370,6 +382,20 @@ pub async fn close_sylphira_avatar(
         slot.take();
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_sylphira_formats(
+    window: WebviewWindow,
+    sessions: State<'_, Sessions>,
+) -> Result<Vec<String>> {
+    if window.label() != "main" {
+        return Err("Check avatar formats from Mana's main window.".into());
+    }
+    let _import = sessions.import.lock().await;
+    let exe = executable(&window)?;
+    let (_, formats) = Session::negotiate(&exe, 0, 1, 1, None).await?;
+    Ok(formats)
 }
 
 #[tauri::command]

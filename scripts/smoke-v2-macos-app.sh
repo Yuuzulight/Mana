@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 archive="${1:?Usage: smoke-v2-macos-app.sh ARCHIVE LOG_DIRECTORY}"
 logs="${2:?Usage: smoke-v2-macos-app.sh ARCHIVE LOG_DIRECTORY}"
 mkdir -p "$logs"
@@ -37,6 +38,12 @@ resources="$(cd "$app/Contents/Resources" && pwd -P)"
 node_binary="$resources/node_bin/node"
 [[ -x "$exe" && -x "$node_binary" && -f "$resources/node-bot/server.js" ]] ||
   fail "The extracted app is missing its executable, bundled Node, or backend."
+renderer="$resources/sylphira/sylphira-embed"
+if [[ -e "$renderer" || -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  "$node_binary" "$script_dir/smoke-v2-sylphira.cjs" "$renderer" > "$logs/sylphira.log" 2>&1 ||
+    { cat "$logs/sylphira.log" >&2; fail "Bundled Sylphira failed the protocol smoke test."; }
+  cat "$logs/sylphira.log"
+fi
 
 data="$scratch/data"
 mkdir -p "$data" "$scratch/home" "$scratch/working-directory"

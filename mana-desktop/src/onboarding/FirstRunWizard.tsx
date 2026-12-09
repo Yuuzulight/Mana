@@ -6,6 +6,7 @@ import {
   getHardwareProfile,
   getLive2DStatus,
   getMigrationStatus,
+  getSylphiraFormats,
   openUserFolder,
   runV1Migration,
   scanLocalGgufs,
@@ -106,7 +107,10 @@ export function FirstRunWizard({
   const handleImportAvatar = async () => {
     setImportingAvatar(true);
     try {
-      const picked = await openDialog({ filters: [{ name: "Live2D ZIP or VRM avatar", extensions: ["zip", "vrm"] }] });
+      const formats = await getSylphiraFormats().catch((): string[] => []);
+      const filters = [{ name: "Live2D model ZIP", extensions: ["zip"] }];
+      if (formats.includes("vrm")) filters.push({ name: "Experimental VRM model", extensions: ["vrm"] });
+      const picked = await openDialog({ filters });
       if (typeof picked !== "string") return;
       if (/\.vrm$/i.test(picked)) {
         const slug = await importVrmAvatar(picked);
@@ -210,7 +214,7 @@ export function FirstRunWizard({
               )}
             </div>
             <p className="text-[11px] text-[var(--mana-muted)]">
-              Sylphira uses the Cubism SDK for Native. Download it for your operating system, then import the ZIP or native Core library. Live2D avatars show a static preview while Native Core is missing.
+              Sylphira animates your Live2D avatar inside Mana. Import the native Core library for your operating system or a Cubism SDK for Native ZIP that contains it. Mana shows a static preview until Native Core is installed.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -230,7 +234,7 @@ export function FirstRunWizard({
             </div>
           </div>
 
-          {/* 4. DeepSeek-chan Avatar ZIP Import */}
+          {/* 4. Desktop avatar import */}
           <div className="p-3.5 rounded-xl bg-[var(--mana-panel)] border border-[var(--mana-border)] space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-sm flex items-center gap-1.5">
@@ -241,6 +245,9 @@ export function FirstRunWizard({
                 {live2d?.avatars.length ? `${live2d.avatars.length} avatar(s)` : "No avatars imported"}
               </span>
             </div>
+            <p className="text-[11px] text-[var(--mana-muted)]">
+              Import a Live2D model ZIP to use the avatar in chat and in the desktop companion.
+            </p>
             <div className="flex items-start gap-3">
               {activeAvatar?.previewImageUrl && (
                 <img
@@ -281,7 +288,7 @@ export function FirstRunWizard({
                 disabled={importingAvatar}
                 className="flex items-center gap-1 px-3 py-1.5 rounded bg-[var(--mana-accent)] text-white disabled:opacity-50"
               >
-                <Upload className="w-3.5 h-3.5" /> {importingAvatar ? "Importing avatar…" : "Import Live2D ZIP or VRM…"}
+                <Upload className="w-3.5 h-3.5" /> {importingAvatar ? "Importing avatar…" : "Import avatar…"}
               </button>
             </div>
           </div>

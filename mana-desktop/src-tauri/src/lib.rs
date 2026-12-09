@@ -129,6 +129,7 @@ pub fn run() {
             live2d::sylphira::open_sylphira_avatar,
             live2d::sylphira::update_sylphira_avatar,
             live2d::sylphira::close_sylphira_avatar,
+            live2d::sylphira::get_sylphira_formats,
             live2d::sylphira::import_vrm_avatar,
             commands::get_migration_status_cmd,
             commands::run_v1_migration_cmd,

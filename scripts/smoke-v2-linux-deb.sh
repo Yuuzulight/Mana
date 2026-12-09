@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 archive="${1:?Usage: xvfb-run -a dbus-run-session -- bash smoke-v2-linux-deb.sh PACKAGE LOG_DIRECTORY}"
 logs="${2:?Provide a log directory.}"
 display="${DISPLAY:?An X11 display is required.}"
@@ -42,6 +43,12 @@ node_binary="$resources/node_bin/node"
   fail "The extracted Debian package is missing its executable, bundled Node, or backend."
 # Model system-installed resources, which a regular app user cannot modify.
 chmod -R a-w "$package_root"
+renderer="$resources/sylphira/sylphira-embed"
+if [[ -e "$renderer" || -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  "$node_binary" "$script_dir/smoke-v2-sylphira.cjs" "$renderer" > "$logs/sylphira.log" 2>&1 ||
+    { cat "$logs/sylphira.log" >&2; fail "Bundled Sylphira failed the protocol smoke test."; }
+  cat "$logs/sylphira.log"
+fi
 
 mkdir -p "$data" "$scratch/home" "$scratch/cache" "$scratch/config" "$scratch/runtime" "$scratch/working-directory"
 chmod 0700 "$scratch/runtime"

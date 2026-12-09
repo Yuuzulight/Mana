@@ -64,6 +64,14 @@ try {
     }
     $manaExe = (Resolve-Path -LiteralPath $manaExe).ProviderPath
     $nodeExe = (Resolve-Path -LiteralPath $nodeExe).ProviderPath
+    $renderer = Join-Path $portable 'sylphira/sylphira-embed.exe'
+    if ((Test-Path -LiteralPath $renderer) -or $env:MANA_SYLPHIRA_BINARY -or $env:MANA_SYLPHIRA_SHA256) {
+        $sylphiraLog = Join-Path $logs 'sylphira.log'
+        & $nodeExe (Join-Path $PSScriptRoot 'smoke-v2-sylphira.cjs') $renderer > $sylphiraLog 2>&1
+        $sylphiraExitCode = $LASTEXITCODE
+        Get-Content -LiteralPath $sylphiraLog | Write-Host
+        if ($sylphiraExitCode -ne 0) { throw 'Bundled Sylphira failed the protocol smoke test.' }
+    }
 
     $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
     try {

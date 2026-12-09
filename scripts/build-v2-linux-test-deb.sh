@@ -20,10 +20,14 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 resources="$scratch/resources"
 bash "$REPO_ROOT/scripts/stage-v2-test-backend.sh" "$resources"
+if [[ -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  node "$REPO_ROOT/scripts/stage-v2-sylphira.cjs" "$resources/sylphira"
+fi
 node -e '
+  const fs = require("node:fs");
   const path = require("node:path");
   const root = process.argv[1];
-  const resources = Object.fromEntries([".installed", "LICENSE", "node_bin", "node-bot", "plugins"]
+  const resources = Object.fromEntries(fs.readdirSync(root)
     .map(name => [path.join(root, name), name]));
   console.log(JSON.stringify({ bundle: { createUpdaterArtifacts: false, resources } }));
 ' "$resources" > "$scratch/tauri.json"
