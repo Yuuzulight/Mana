@@ -20,6 +20,9 @@ NODE_DIST="$WORK/$NODE_ARCHIVE"
 [[ "$("$NODE_DIST/bin/node" -p process.arch)" == arm64 ]]
 
 mkdir -p "$STAGE/node-bot" "$STAGE/plugins" "$STAGE/node_bin"
+# Plugins without package.json must not inherit the desktop's ESM scope
+# while the staged runtime sits under mana-desktop/src-tauri.
+printf '{"private":true,"type":"commonjs"}\n' > "$STAGE/package.json"
 # Stage tracked runtime code only. Exclude developer data, local secrets, and
 # prior dependencies. Retain tracked seed data needed by node-bot.
 git -C "$ROOT" archive HEAD node-bot plugins | tar -xf - -C "$STAGE"
