@@ -47,6 +47,7 @@ internal sealed class AvatarOverlayForm : Form
     private readonly string rootDirectory;
     private readonly string idlePath;
     private readonly string talkingPath;
+    private readonly ManaSettingsStore? fixtureSettings;
     private SylphiraSpriteAvatar? spriteAvatar;
     private bool spriteNeedsPresent;
 
@@ -151,15 +152,16 @@ internal sealed class AvatarOverlayForm : Form
     // the overlay's position.
     private readonly bool partner;
 
-    public AvatarOverlayForm(string rootDirectory, bool partner = false)
+    public AvatarOverlayForm(string rootDirectory, bool partner = false, ManaSettingsStore? fixtureSettings = null)
     {
         this.partner = partner;
+        this.fixtureSettings = fixtureSettings;
         // #681: native's own copy first, Electron's as the fallback (see
         // CubismModelLocator.ModelDirectory).
         idlePath = AvatarPngPath(rootDirectory, "idle.png");
         talkingPath = AvatarPngPath(rootDirectory, "talking.png");
 
-        var settings = ManaSettingsStore.Load();
+        var settings = ReadSettings();
         clickThrough = settings.AvatarClickThrough;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -168,7 +170,9 @@ internal sealed class AvatarOverlayForm : Form
         StartPosition = FormStartPosition.Manual;
 
         this.rootDirectory = rootDirectory;
-        ApplyModel(TryLoadCubismModel(rootDirectory, Environment.GetEnvironmentVariable(CubismModelLocator.EnvVar)));
+        ApplyModel(fixtureSettings is not null
+            ? NotAvailable()
+            : TryLoadCubismModel(rootDirectory, Environment.GetEnvironmentVariable(CubismModelLocator.EnvVar)));
         // Only animate while she's actually on screen (here or, #685, in
         // the chat window) -- the launcher shows the overlay after the
         // startup screen closes, so there's no rendering in the
@@ -336,7 +340,7 @@ internal sealed class AvatarOverlayForm : Form
             Location = KeepInside(Bounds, Screen.FromRectangle(Bounds).WorkingArea);
             return;
         }
-        PositionOverlay(ManaSettingsStore.Load());
+        PositionOverlay(ReadSettings());
     }
 
     // #684: `bounds` moved the least needed to lie fully inside `area`
@@ -760,6 +764,8 @@ internal sealed class AvatarOverlayForm : Form
     // #685: true when a Live2D model is loaded, i.e. there's something to
     // show in a LiveAvatarPanel.
     public bool HasLiveModel => renderTimer is not null;
+    internal bool UsesSylphiraSprites => spriteAvatar is not null;
+    internal long PresentedFrames { get; private set; }
 
     // #685: the chat window's live avatar, drawn from this same model every
     // frame (so lip-sync, expressions and physics match the overlay); null
@@ -1078,7 +1084,10 @@ internal sealed class AvatarOverlayForm : Form
         var source = Point.Empty;
         var blend = new BlendFunction { BlendOp = acSrcOver, SourceConstantAlpha = 255, AlphaFormat = acSrcAlpha };
         // Null destination point: keep the window where PositionOverlay put it.
-        UpdateLayeredWindow(Handle, 0, 0, ref size, memoryDc, ref source, 0, ref blend, ulwAlpha);
+        if (UpdateLayeredWindow(Handle, 0, 0, ref size, memoryDc, ref source, 0, ref blend, ulwAlpha))
+        {
+            PresentedFrames++;
+        }
     }
 
     private void ReleaseDib()
@@ -1260,7 +1269,7 @@ internal sealed class AvatarOverlayForm : Form
             return;
         }
         pressedAt = null;
-        if (dragging && !partner)
+        if (dragging && !partner && fixtureSettings is null)
         {
             // Nothing on this UI thread catches exceptions, and a position
             // that didn't save isn't worth crashing the launcher over.
@@ -1381,7 +1390,7 @@ internal sealed class AvatarOverlayForm : Form
     {
         var size = Frame(framing, scale);
         rescanVisibleTop = true;
-        var settings = ManaSettingsStore.Load();
+        var settings = ReadSettings();
         if (settings.AvatarLeft is null || settings.AvatarTop is null)
         {
             Size = size;
@@ -1450,4 +1459,6 @@ internal sealed class AvatarOverlayForm : Form
             ? value
             : fallback;
     }
+
+    private ManaSettingsStore ReadSettings() => fixtureSettings ?? ManaSettingsStore.Load();
 }
