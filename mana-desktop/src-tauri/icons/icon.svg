@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-22 -24 44 44" width="1024" height="1024">
+  <!-- Crystal artwork from the Mana debut showreel (PR #1558), framed for desktop icons. -->
+  <defs>
+    <radialGradient id="crCore0" cx="0.45" cy="0.42" r="0.5">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.3" />
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="crShade0" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0.45" stop-color="#1b1f6b" stop-opacity="0" />
+      <stop offset="1" stop-color="#1b1f6b" stop-opacity="0.35" />
+    </linearGradient>
+    <filter id="crGlow0" x="-120%" y="-70%" width="340%" height="240%">
+      <feDropShadow dx="0" dy="0" stdDeviation="0.65" flood-color="#cfe0ff" flood-opacity="0.45" />
+      <feDropShadow dx="0" dy="0" stdDeviation="1.85" flood-color="#8fb4ff" flood-opacity="0.26" />
+    </filter>
+  </defs>
+  <g filter="url(#crGlow0)">
+    <polygon points="0,-18 -1.7,-7 -4.6,1" fill="#cddafe" />
+    <polygon points="0,-18 1.9,-6.6 -1.7,-7" fill="#eef2ff" />
+    <polygon points="0,-18 4.6,1 1.9,-6.6" fill="#93a6f4" />
+    <polygon points="-1.7,-7 0.5,1.5 -4.6,1" fill="#a8bcf6" />
+    <polygon points="-1.7,-7 1.9,-6.6 0.5,1.5" fill="#c2d1fb" />
+    <polygon points="1.9,-6.6 4.6,1 0.5,1.5" fill="#7383ef" />
+    <polygon points="-4.6,1 0.5,1.5 -1.8,7.2" fill="#8fa7ef" />
+    <polygon points="-4.6,1 -1.8,7.2 0,14" fill="#7088e0" />
+    <polygon points="0.5,1.5 1.9,7 -1.8,7.2" fill="#5a6bdc" />
+    <polygon points="-1.8,7.2 1.9,7 0,14" fill="#4656c9" />
+    <polygon points="0.5,1.5 4.6,1 1.9,7" fill="#3c4bbd" />
+    <polygon points="1.9,7 4.6,1 0,14" fill="#27318a" />
+    <polygon points="0,-18 -4.6,1 0,14 4.6,1" fill="url(#crShade0)" />
+    <ellipse cx="-0.4" cy="-3" rx="3" ry="9" fill="url(#crCore0)" />
+    <path d="M0 -18 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.7 -7 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M1.9 -6.6 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-4.6 1 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M4.6 1 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.8 7.2 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M1.9 7 L0.5 1.5" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.7 -7 L1.9 -6.6" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.8 7.2 L1.9 7" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.7 -7 L-4.6 1" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-1.8 7.2 L0 14" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M1.9 7 L0 14" stroke="#ffffff" stroke-width="0.35" opacity="0.55" />
+    <path d="M-3.4 -2 L-0.9 -13.5" stroke="#ffffff" stroke-width="0.5" opacity="0.8" stroke-linecap="round" />
+    <polygon points="0.5,1.5 1.9,7 -1.8,7.2" fill="#f0c6ff" opacity="0.18" />
+    <polygon points="0,-18 -4.6,1 0,14 4.6,1" fill="none" stroke="#ffffff" stroke-width="0.45" stroke-linejoin="round" opacity="0.9" />
+  </g>
+  <path d="M-2.4 -10.6 L-2.05 -9.3 L-0.75 -8.95 L-2.05 -8.6 L-2.4 -7.3 L-2.75 -8.6 L-4.05 -8.95 L-2.75 -9.3 Z" fill="#ffffff" opacity="0.95" />
+</svg>
