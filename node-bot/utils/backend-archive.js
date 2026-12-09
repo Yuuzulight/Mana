@@ -19,9 +19,21 @@ function safeParts(name) {
 // Extract only into a private staging directory. Symlinks are written last;
 // versioned Unix library aliases may reference only siblings in this archive.
 async function extractBackendArchive(archive, destination, { prefix } = {}) {
+  const resolvedDestination = path.resolve(destination);
+  const destinationPrefix = resolvedDestination.endsWith(path.sep)
+    ? resolvedDestination
+    : `${resolvedDestination}${path.sep}`;
   const entries = new Map();
   let size = 0;
   let count = 0;
+
+  function resolveInside(relative) {
+    const resolved = path.resolve(resolvedDestination, relative);
+    if (!resolved.startsWith(destinationPrefix)) {
+      throw new Error(`Unsafe archive path: ${relative}`);
+    }
+    return resolved;
+  }
 
   function register(name, kind) {
     const key = name.normalize("NFC").toLowerCase();
@@ -32,7 +44,7 @@ async function extractBackendArchive(archive, destination, { prefix } = {}) {
     if (!existing) {
       entries.set(key, { name, kind });
       if (kind === "directory") {
-        const dir = path.join(destination, name);
+        const dir = resolveInside(name);
         try {
           fs.mkdirSync(dir, { mode: 0o700 });
         } catch (error) {
@@ -59,7 +71,7 @@ async function extractBackendArchive(archive, destination, { prefix } = {}) {
     const relative = parts.join("/");
     const entry = register(relative, kind);
     if (kind === "file") {
-      const file = path.join(destination, relative);
+      const file = resolveInside(relative);
       await pipeline(await openStream(), fs.createWriteStream(file, {
         flags: "wx", mode: mode & 0o111 ? 0o700 : 0o600, flush: true,
       }));
@@ -75,7 +87,7 @@ async function extractBackendArchive(archive, destination, { prefix } = {}) {
     }
   }
 
-  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(resolvedDestination, { recursive: true, mode: 0o700 });
   if (archive.endsWith(".zip")) {
     const yauzl = require("yauzl");
     const zip = await yauzl.openPromise(archive, { strictFileNames: true });
@@ -114,7 +126,7 @@ async function extractBackendArchive(archive, destination, { prefix } = {}) {
       if (current?.name !== target) throw new Error(`Missing archive link target: ${target}`);
     }
     if (current.kind !== "file") throw new Error(`Invalid archive link target: ${entry.name}`);
-    fs.symlinkSync(entry.target, path.join(destination, entry.name));
+    fs.symlinkSync(entry.target, resolveInside(entry.name));
   }
 }
 
