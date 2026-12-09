@@ -2417,7 +2417,7 @@ function ensureDirectory(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
 }
 
-ensureDirectory(path.join(__dirname, "tmp"));
+ensureDirectory(process.env.MANA_UPLOAD_TMP_DIR || path.join(__dirname, "tmp"));
 
 // An upload's temp files are its multer name (32 random hex, no extension)
 // plus whatever ffmpeg/whisper appended: .wav, .out.json, .partial-out.json.

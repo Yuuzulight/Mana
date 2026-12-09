@@ -35,7 +35,10 @@ jobs:
       - name: Verify native binaries and Metal activation policy
         env:
           MANA_SMOKE_ALLOW_NO_METAL: '1'
-        run: bash scripts/smoke-macos-backends.sh --runtimes-only "$GITHUB_WORKSPACE/mana-desktop/src-tauri/.ci-macos-runtime"
+        run: |
+          stage="$GITHUB_WORKSPACE/mana-desktop/src-tauri/.ci-macos-runtime"
+          chmod -R a-w "$stage"
+          bash scripts/smoke-macos-backends.sh --runtimes-only "$stage"
       - uses: actions/upload-artifact@v4
         with:
           name: mana-whisper-macos-arm64

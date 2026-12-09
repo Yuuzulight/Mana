@@ -238,7 +238,11 @@ impl ManaPaths {
         insert(&mut map, "MANA_PROJECTS_DIR", data_root.join("projects"));
         insert(&mut map, "MANA_MODEL_SETTINGS_DIR", data_root.clone());
         #[cfg(target_os = "macos")]
-        insert(&mut map, "MANA_UPLOAD_TMP_DIR", data_root.join("uploads"));
+        {
+            insert(&mut map, "MANA_UPLOAD_TMP_DIR", data_root.join("uploads"));
+            insert(&mut map, "MANA_SKILLS_DIR", data_root.join("skills"));
+            insert(&mut map, "SCREEN_OCR_CACHE_PATH", self.cache_dir.join("tesseract"));
+        }
         insert(&mut map, "MANA_USER_DATA_DIR", self.user_data_dir.clone());
         map
     }

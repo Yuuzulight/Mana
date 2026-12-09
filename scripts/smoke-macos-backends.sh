@@ -33,6 +33,8 @@ export MANA_WHISPER_BUNDLE_DIR="$RUNTIME/whisper-bundle" MANA_UPLOAD_TMP_DIR="$W
 export MOBILE_MEMORY_DIR="$WORK/data/mobile-memory" MANA_AUTH_DIR="$WORK/data" MANA_MOBILE_DEVICES_DIR="$WORK/data"
 export MANA_PRESETS_DIR="$WORK/data/presets" MANA_PROJECTS_DIR="$WORK/data/projects"
 export MANA_PENDING_WRITES_DIR="$WORK/data/pending_writes" MANA_PLUGIN_SETTINGS_DIR="$WORK/data"
+export MANA_SKILLS_DIR="$WORK/data/skills" SCREEN_OCR_CACHE_PATH="$WORK/cache/tesseract"
+export MANA_JOB_APPLICATIONS_DIR="$WORK/data/job-applications"
 export MANA_TALK_BUDGET_DIR="$WORK/data" MANA_CHECK_INS=0 TTS_PROVIDER=none
 export MANA_LLAMA_LOG_STARTUP=1
 export LLAMA_SERVER_PORT="$((PORT + 1))"
