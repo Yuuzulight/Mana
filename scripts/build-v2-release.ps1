@@ -1,4 +1,4 @@
-# Build and stage Mana v2.0.0 Windows release (Tauri 2.x NSIS/MSI + portable bundle)
+# Build and stage Mana v2.0.0 for Windows (NSIS + portable, with MSI for stable releases)
 # Strictly excludes AGPL-3.0 tools\searxng, proprietary Live2D Cubism Core, and third-party avatar/model weights.
 param(
     [ValidateSet('x86_64-pc-windows-msvc', 'aarch64-pc-windows-msvc')][string]$Target = 'x86_64-pc-windows-msvc',
@@ -10,6 +10,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $desktopDir = Join-Path $repoRoot 'mana-desktop'
+$appVersion = (Get-Content -LiteralPath (Join-Path $desktopDir 'package.json') -Raw | ConvertFrom-Json).version
+$isPrerelease = (($appVersion -split '\+', 2)[0] -like '*-*')
 if (-not $OutDir) { $OutDir = Join-Path $repoRoot 'release-artifacts-v2' }
 $archSlug = if ($Target -like 'aarch64*') { 'arm64' } else { 'x64' }
 $stageDir = Join-Path $repoRoot "tmp\v2-stage-win-$archSlug"
@@ -25,7 +27,12 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "mana-desktop npm ci failed." }
     }
     if (-not $SkipTauriBuild) {
-        npx tauri build --target $Target
+        $tauriBuildArgs = @('build', '--target', $Target)
+        if ($isPrerelease) {
+            # MSI cannot distinguish the prerelease from the corresponding stable ProductVersion.
+            $tauriBuildArgs += @('--bundles', 'nsis')
+        }
+        npx tauri @tauriBuildArgs
         if ($LASTEXITCODE -ne 0) { throw "tauri build failed." }
     }
 } finally {
@@ -106,6 +113,7 @@ if (Test-Path -LiteralPath $tauriExe) {
 }
 
 $bundleRoot = Join-Path $desktopDir "src-tauri\target\$Target\release\bundle"
+if ($isPrerelease) { $bundleRoot = Join-Path $bundleRoot 'nsis' }
 if (Test-Path -LiteralPath $bundleRoot) {
     Get-ChildItem -LiteralPath $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi', '.sig', '.json') } | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $OutDir $_.Name) -Force
