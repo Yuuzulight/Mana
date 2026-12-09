@@ -5,7 +5,7 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { pipeline } = require("node:stream/promises");
 const { extractBackendArchive } = require("./utils/backend-archive");
-const { atomicWrite, makeStaging, withActivationLock } = require("./utils/backend-installation");
+const { atomicWrite, makeStaging, syncDirectory, withActivationLock } = require("./utils/backend-installation");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 
 const MAC_WHISPER_VERSION = "1.9.6";
@@ -61,6 +61,9 @@ async function installWhisperBuild({ dir, entry, platform, copyVerified, extract
   // pinned by the catalog. Increment the generation when either pin changes.
   const generation = entry.generation || 1;
   try {
+    if (generation < (readWhisperActivation(dir)?.generation || 0)) {
+      throw new Error("Refusing to install an older whisper.cpp build");
+    }
     const archive = await copyVerified(staging);
     onProgress?.({ step: "Extracting whisper.cpp" });
     await extract(archive, candidate);
@@ -82,7 +85,9 @@ async function installWhisperBuild({ dir, entry, platform, copyVerified, extract
       }
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       fs.rmSync(target, { recursive: true, force: true });
+      syncDirectory(runtime);
       fs.renameSync(runtime, target);
+      syncDirectory(path.dirname(target));
       try {
         atomicWrite(activeFile, JSON.stringify({
           active: entry.sha256, previous: state?.active === entry.sha256 ? state.previous : state?.active, generation,

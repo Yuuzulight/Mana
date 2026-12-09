@@ -19,7 +19,7 @@ const { pipeline } = require("node:stream/promises");
 const RELEASES_URL = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20";
 const GITHUB_HEADERS = { "User-Agent": "Mana", Accept: "application/vnd.github+json" };
 const { extractBackendArchive } = require("./utils/backend-archive");
-const { atomicWrite, makeStaging, withActivationLock } = require("./utils/backend-installation");
+const { atomicWrite, makeStaging, syncDirectory, withActivationLock } = require("./utils/backend-installation");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 const MACOS_RELEASE = require("./macos-llama-release.json");
 const POINTER_FILE = "active.json";
@@ -318,10 +318,14 @@ function createLlamaBuildManager(options = {}) {
           }
           fs.rmSync(target, { recursive: true, force: true });
         }
+        syncDirectory(candidate, fs);
         fs.renameSync(candidate, target);
+        syncDirectory(path.dirname(target), fs);
+        const oldActive = pointer?.active;
+        const previous = oldActive && fs.existsSync(path.join(oldActive, serverBin)) ? oldActive : current?.dir;
         const next = {
           active: target,
-          previous: pointer?.active || current?.dir || null,
+          previous: previous || null,
           pendingVerification: true,
           installed: [...new Set([...(pointer?.installed || []), target])],
           highWater: latest.build,
@@ -365,6 +369,9 @@ function createLlamaBuildManager(options = {}) {
       checked = await check();
       if (!checked.updateAvailable) {
         throw codedError(`Already on the newest build (b${checked.current.build}).`, "up_to_date");
+      }
+      if (checked.latest.build < (readActivePointer(toolsDir, fs)?.highWater || 0)) {
+        throw codedError("Refusing to install an older llama.cpp build.", "downgrade");
       }
       if (!checked.latest.digestAvailable) {
         throw codedError(

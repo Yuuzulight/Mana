@@ -10,7 +10,7 @@ const { detectSystemMemoryMb, estimateModelFit, getGpu } = require("./model-mana
 const { findWhisperBin, findWhisperModel } = require("./whisper-discovery");
 const { readActivePointer } = require("./llama-builds");
 const { extractBackendArchive } = require("./utils/backend-archive");
-const { makeStaging } = require("./utils/backend-installation");
+const { makeStaging, syncDirectory } = require("./utils/backend-installation");
 const { backendToolsDir, defaultLlamaContext } = require("./utils/backend-paths");
 const { bundledWhisper, copyBundledWhisper, installWhisperBuild } = require("./whisper-builds");
 const { resolveBinaryName } = require("./utils/platform-adapter");
@@ -274,6 +274,7 @@ async function downloadAndVerifyArtifact({
     // A hard link publishes the complete file atomically and fails if a user
     // or another installer created the destination in the meantime.
     fs.linkSync(partPath, finalPath);
+    syncDirectory(destDir, fs);
 
     let sizeBytes = done;
     try {
@@ -1089,6 +1090,8 @@ function createFirstRunSetup(options = {}) {
           totalBytes: entry.sizeBytes,
           step: `Downloading ${entry.filename}`,
         });
+        const selectedModel = () => modelManagement?.getModelStatus?.().selectedModelPath;
+        const previousModel = selectedModel();
         const downloaded = await downloadAndVerifyArtifact({
           url: entry.url,
           destDir,
@@ -1099,7 +1102,7 @@ function createFirstRunSetup(options = {}) {
           fetchImpl,
           fs,
         });
-        if (typeof modelManagement?.setModelPath === "function") {
+        if (typeof modelManagement?.setModelPath === "function" && selectedModel() === previousModel) {
           modelManagement.setModelPath(downloaded.path);
         }
         result = { ...downloaded, target: "gguf", modelId: entry.id, tier: entry.tier };

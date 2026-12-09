@@ -91,6 +91,18 @@ test("tar extraction rejects traversal, absolute paths, escaping links and case 
   assert.equal(fs.existsSync(path.join(dir, "escape")), false);
 });
 
+test("ZIP extraction rejects traversal in Windows runtime archives", async (t) => {
+  const dir = workspace(t);
+  const zip = path.join(dir, "bad.zip");
+  // Stored ZIP with one file named Release/../../escape.
+  fs.writeFileSync(zip, Buffer.from(
+    "UEsDBBQAAAAAAAAAIQCOsOglBgAAAAYAAAAUAAAAUmVsZWFzZS8uLi8uLi9lc2NhcGVlc2NhcGVQSwECFAMUAAAAAAAAACEAjrDoJQYAAAAGAAAAFAAAAAAAAAAAAAAAgAEAAAAAUmVsZWFzZS8uLi8uLi9lc2NhcGVQSwUGAAAAAAEAAQBCAAAAOAAAAAAA",
+    "base64",
+  ));
+  await assert.rejects(extractBackendArchive(zip, path.join(dir, "payload")), /invalid relative path|Unsafe/i);
+  assert.equal(fs.existsSync(path.join(dir, "escape")), false);
+});
+
 test("downloads cannot overwrite a user model or publish an interrupted transfer", async (t) => {
   const dir = workspace(t);
   const original = Buffer.from("user model");

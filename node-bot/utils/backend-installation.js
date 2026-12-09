@@ -13,8 +13,27 @@ function atomicWrite(file, content, fs = defaultFs) {
       fs.closeSync(fd);
     }
     fs.renameSync(temp, file);
+    syncDirectory(path.dirname(file), fs);
   } finally {
     fs.rmSync(temp, { force: true });
+  }
+}
+
+// Some filesystems do not support directory fsync. A failed durability
+// flush is reported without undoing an already-visible rename.
+function syncDirectory(dir, fs = defaultFs) {
+  if (process.platform === "win32") return;
+  try {
+    const fd = fs.openSync(dir, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    if (!["EINVAL", "ENOTSUP", "EBADF"].includes(error.code)) {
+      console.warn(`Could not sync backend directory ${dir}: ${error.message}`);
+    }
   }
 }
 
@@ -51,4 +70,4 @@ function withActivationLock(dir, fs, activate) {
   }
 }
 
-module.exports = { atomicWrite, makeStaging, withActivationLock };
+module.exports = { atomicWrite, makeStaging, syncDirectory, withActivationLock };

@@ -60,7 +60,9 @@ async function extractBackendArchive(archive, destination, { prefix } = {}) {
     const entry = register(relative, kind);
     if (kind === "file") {
       const file = path.join(destination, relative);
-      await pipeline(await openStream(), fs.createWriteStream(file, { flags: "wx", mode: mode & 0o111 ? 0o700 : 0o600 }));
+      await pipeline(await openStream(), fs.createWriteStream(file, {
+        flags: "wx", mode: mode & 0o111 ? 0o700 : 0o600, flush: true,
+      }));
       if (fs.statSync(file).size !== bytes) throw new Error(`Wrong extracted size for ${name}`);
     }
     if (kind === "symlink") {
