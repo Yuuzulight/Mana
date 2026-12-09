@@ -12,6 +12,8 @@ const { execFileSync } = require("node:child_process");
 const { createSelfWork } = require("../self-work");
 const { createEscalation } = require("../self-work-escalation");
 const { createApiSpending } = require("../api-spending");
+const { DRAFT_APPROVAL } = require("../self-work-drafts");
+const { approvingDrafts, fakeGitOrigin, useLocalOrigin, isDraftCreate, draftFields, fakePull } = require("./fixtures/self-work-drafts");
 
 // Wednesday 2026-10-07: 02:00 UTC is DeepSeek's peak, 12:00 UTC isn't.
 const PEAK = new Date("2026-10-07T02:00:00Z");
@@ -104,13 +106,17 @@ function fakeExec(ghCalls) {
   const { execFile } = require("node:child_process");
   return (cmd, args, { cwd }) =>
     new Promise((resolve) => {
+      const fakeOrigin = fakeGitOrigin(cmd, args);
+      if (fakeOrigin) return resolve(fakeOrigin);
       if (cmd === "gh") {
         ghCalls.push(args);
         const out =
           args[0] === "issue" && args[1] === "view"
             ? JSON.stringify({ number: 7, title: "Fix the add helper", body: "add() subtracts.", state: "OPEN", labels: [{ name: "mana-task" }], author: { login: "Yuuzulight" } })
-            : args[0] === "pr" && args[1] === "create"
-              ? "https://github.com/x/y/pull/8\n"
+            : isDraftCreate(args)
+              ? JSON.stringify(fakePull(cwd, args, git))
+              : args[0] === "api" && args.includes("repos/x/y/pulls")
+                ? "[]"
               : args[0] === "api"
                 ? "Yuuzulight\n"
                 : args[0] === "pr" && args[1] === "list"
@@ -118,7 +124,7 @@ function fakeExec(ghCalls) {
                   : "";
         return resolve({ code: 0, stdout: out, stderr: "" });
       }
-      execFile(cmd, args, { cwd, windowsHide: true }, (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout), stderr: String(stderr) }));
+      execFile(cmd, useLocalOrigin(cmd, args, cwd, git), { cwd, windowsHide: true }, (err, stdout, stderr) => resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout), stderr: String(stderr) }));
     });
 }
 
@@ -157,6 +163,10 @@ function claudeSide({ claude = [], approve = true, available = null } = {}) {
     gate: {
       registerExecutor: (type, fn) => (executors[type] = fn),
       requestApproval: async (type, request) => {
+        if (type === DRAFT_APPROVAL) {
+          assert.equal(request.forceReview, true);
+          return { status: "approved", result: await executors[type](request.payload) };
+        }
         asked.push({ type, summary: request.summary });
         return approve ? { status: "approved", result: await executors[type](request.payload) } : { status: "blocked", reason: "you said no" };
       },
@@ -208,6 +218,7 @@ function setup({ local = [gotNowhere], remote = {}, at = OFF, settings = ON, tes
     runLoop,
     escalation: e,
     remoteLoop,
+    approvalGate: approvingDrafts(repos),
     ...(claude ? { claudeRunner: claude.runner, claudeAvailable: claude.available, approvalGate: claude.gate } : {}),
     spending,
     traces: { enabled: () => true, save: (rec) => (saved.push(rec), { saved: true }), mark: () => {} },
@@ -234,8 +245,8 @@ test("her attempt fails, Flash passes: the PR says so, it's metered, and it isn'
   const flashPrompt = s.seen.find((x) => x.who === "deepseek-flash").prompt;
   assert.match(flashPrompt, /Earlier attempts at this issue didn't pass\. What they found:/);
   assert.equal(read(path.join(s.repos.worktrees, "mana-7", "node-bot", "util.js")), FIXED);
-  const create = s.ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-  assert.match(create[create.indexOf("--body") + 1], /came from DeepSeek Flash \(deepseek-flash\) running my self-work loop/);
+  const create = s.ghCalls.find(isDraftCreate);
+  assert.match(draftFields(create).body, /came from DeepSeek Flash \(deepseek-flash\) running my self-work loop/);
   assert.deepEqual(s.saved, [], "a remote model's run is never training data");
   assert.equal(s.spending.summary().total.byUse["self-work"].cacheHit, 800);
   assert.match(status.step, /DeepSeek Flash: 1k in \(1k cached\), 0k out|DeepSeek Flash: 1k in/);
@@ -353,8 +364,8 @@ test("Flash fails: she asks first, then Claude Code picks up Flash's attempt wit
   assert.equal(claude.calls[0].opts.cancelled?.(), false, "the runner can see her Stop");
   assert.equal(status.state, "pr-open", status.step);
   assert.equal(read(path.join(s.repos.worktrees, "mana-7", "node-bot", "util.js")), FIXED);
-  const create = s.ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-  assert.match(create[create.indexOf("--body") + 1], /came from Claude Code \(sonnet\) running my self-work loop/);
+  const create = s.ghCalls.find(isDraftCreate);
+  assert.match(draftFields(create).body, /came from Claude Code \(sonnet\) running my self-work loop/);
   assert.equal(s.e.stats().find((x) => x.model === "sonnet").passed, 1);
 });
 

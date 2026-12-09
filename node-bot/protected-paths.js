@@ -37,6 +37,7 @@ const PROTECTED_PATHS = [
   "node-bot/tools/owned-window.js",
   "node-bot/local-agent.js",
   "node-bot/self-work.js",
+  "node-bot/self-work-drafts.js",
   // Local-only mode, the admin key, auth and secrets.
   "node-bot/local-only.js",
   "node-bot/admin-key.js",
