@@ -10,7 +10,7 @@ runs:
     - uses: actions/checkout@v4
       with:
         repository: Yuuzulight/Sylphira
-        ref: e64aa503ffb93a03663494c8615a1d2068f293ad
+        ref: 2a9abebf644010a96c3f25090fe982869602fc7a
         path: .sylphira-source
         persist-credentials: false
     - shell: bash
