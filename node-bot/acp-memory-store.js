@@ -6,6 +6,7 @@ const { cosine } = require("./tools/vector-store");
 const { detectTextValence } = require("./utils/text-mood");
 const { parseTemporalWindow } = require("./utils/temporal-query");
 const { redactSensitive } = require("./utils/sensitive-text");
+const { normalizeAttachmentCitations } = require("./utils/attachment-citations");
 const { artifactOf } = require("./artifact-history");
 const { normalizeAnalysisOutputs } = require('./tools/analysis-results');
 const { UNTRUSTED_RULE, wrapUntrustedInline } = require("./ai/untrusted-content");
@@ -328,6 +329,8 @@ function normalizeOrigin(origin, sessionId, at) {
   ]
     .filter(Boolean)
     .slice(0, 10);
+  const evidenceFactIds = origin.kind === "user_stated" && origin.inferenceRule === "location-containment" &&
+    Array.isArray(origin.evidenceFactIds) ? [...new Set(origin.evidenceFactIds.map(id => cleanText(id, 80)).filter(Boolean))] : [];
   // turnAt: when the turn happened (the caller's), which for an approved
   // write can be well before it's applied (`at`).
   return {
@@ -335,6 +338,7 @@ function normalizeOrigin(origin, sessionId, at) {
     sessionId: cleanText(sessionId || "default", 240),
     turnAt: cleanText(origin.turnAt, 40) || at,
     tools,
+    ...(evidenceFactIds.length === 2 ? { inferenceRule: origin.inferenceRule, evidenceFactIds } : {}),
   };
 }
 
@@ -2010,10 +2014,14 @@ function createAcpMemoryStore(options = {}) {
       throw new Error("fork target session already exists");
     }
 
-    const branchIndex =
+    let branchIndex =
       typeof input.turnIndex === "number" && !isNaN(input.turnIndex)
         ? Math.max(0, Math.min((source.turns?.length || 1) - 1, input.turnIndex))
         : null;
+    if (input.turnAt) {
+      branchIndex = source.turns?.findIndex(turn => turn.at === input.turnAt && typeof turn.user === "string") ?? -1;
+      if (branchIndex < 0) return null;
+    }
 
     const turns =
       branchIndex !== null
@@ -2122,6 +2130,7 @@ function createAcpMemoryStore(options = {}) {
     turn.answerModel = v.answerModel;
     turn.cloudFallback = Boolean(v.cloudFallback);
     turn.analysisOutputs = normalizeAnalysisOutputs(v.analysisOutputs);
+    turn.attachmentCitations = normalizeAttachmentCitations(v.attachmentCitations);
     if (v.thought !== undefined) turn.thought = v.thought;
     if (v.toolCalls !== undefined) turn.toolCalls = v.toolCalls;
     if (v.steps !== undefined) turn.steps = v.steps;
@@ -2147,6 +2156,7 @@ function createAcpMemoryStore(options = {}) {
           answerModel: turn.answerModel,
           cloudFallback: Boolean(turn.cloudFallback),
           analysisOutputs: normalizeAnalysisOutputs(turn.analysisOutputs),
+          attachmentCitations: normalizeAttachmentCitations(turn.attachmentCitations),
           at: turn.at,
         },
       ];
@@ -2160,6 +2170,7 @@ function createAcpMemoryStore(options = {}) {
       answerModel: cleanText(versionData.answerModel, 160) || undefined,
       cloudFallback: Boolean(versionData.cloudFallback),
       analysisOutputs: normalizeAnalysisOutputs(versionData.analysisOutputs),
+      attachmentCitations: normalizeAttachmentCitations(versionData.attachmentCitations),
       at: now(),
     };
     turn.versions.push(newVersion);
@@ -2168,6 +2179,7 @@ function createAcpMemoryStore(options = {}) {
     turn.answerModel = newVersion.answerModel;
     turn.cloudFallback = newVersion.cloudFallback;
     turn.analysisOutputs = newVersion.analysisOutputs;
+    turn.attachmentCitations = newVersion.attachmentCitations;
     turn.thought = newVersion.thought;
     turn.toolCalls = newVersion.toolCalls;
     turn.steps = newVersion.steps;
@@ -2278,6 +2290,8 @@ function createAcpMemoryStore(options = {}) {
     };
     const analysisOutputs = normalizeAnalysisOutputs(input.analysisOutputs);
     if (analysisOutputs.charts.length || analysisOutputs.files.length || analysisOutputs.tables.length) turn.analysisOutputs = analysisOutputs;
+    const attachmentCitations = normalizeAttachmentCitations(input.attachmentCitations);
+    if (attachmentCitations) turn.attachmentCitations = attachmentCitations;
     // #1354: reasoning tokens / thought deliberation.
     if (input.thought) turn.thought = cleanText(input.thought, 10000);
     // #914: which character said it (group mode, switching), for the
@@ -2331,6 +2345,7 @@ function createAcpMemoryStore(options = {}) {
         answerModel: turn.answerModel,
         cloudFallback: Boolean(turn.cloudFallback),
         analysisOutputs: turn.analysisOutputs,
+        attachmentCitations: turn.attachmentCitations,
         at: turn.at,
       },
     ];
@@ -2427,6 +2442,7 @@ function createAcpMemoryStore(options = {}) {
       turns,
       updatedAt: timestamp,
     });
+    input.onSaved?.(turn);
 
     // If summary is long (by token estimate) and a summarizer was provided, compact in background
     try {

@@ -428,11 +428,21 @@ test("a group reaction is short, in the partner's persona, and saved as her turn
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line));
-      assert.deepEqual(events.at(-1), { type: "final", reply: "Sure you are, sis.", ttsConfigured: events.at(-1).ttsConfigured, changed: false, character: "evil-mana", characterName: "Evil Mana" });
+      const final = events.at(-1);
+      const turn = app.locals.acpMemoryStore.getSession("sess-reaction").turns.at(-1);
+      assert.ok(Number.isFinite(Date.parse(turn.at)), "the saved reaction has a valid timestamp");
+      assert.deepEqual(final, {
+        type: "final",
+        reply: "Sure you are, sis.",
+        ttsConfigured: final.ttsConfigured,
+        changed: false,
+        turnAt: turn.at,
+        character: "evil-mana",
+        characterName: "Evil Mana",
+      });
       assert.equal(calls[0].maxTokens, 60);
       assert.match(calls[0].system, /^You are Evil Mana/);
       assert.match(calls[0].prompt, /Your sister Mana answered: "I'm the smart one\."/);
-      const turn = app.locals.acpMemoryStore.getSession("sess-reaction").turns.at(-1);
       assert.deepEqual([turn.user, turn.assistant, turn.speaker], ["", "Sure you are, sis.", "Evil Mana"]);
     } finally {
       await post("/characters/group", { on: false });

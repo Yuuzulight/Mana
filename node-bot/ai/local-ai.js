@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { completionUrl } = require("./remote-chat");
 
 const DEFAULT_LLAMA_MODEL = "Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M";
 const LLAMA_MODEL_PROFILES = {
@@ -113,6 +114,22 @@ function shouldUseRemoteAi({
     return true;
   }
   return Boolean(apiKey && allowRemoteAi === "1");
+}
+
+function openAiBrainApiKey(override, env = process.env) {
+  // null is an explicit unauthenticated connection. An unset key may inherit
+  // the environment credential only when both URLs reach the same endpoint.
+  if (override?.apiKey === null) return null;
+  if (override?.apiKey) return override.apiKey;
+  if (override?.baseUrl) {
+    try {
+      const configuredUrl = completionUrl(env.OPENAI_BASE_URL || "https://api.openai.com");
+      if (completionUrl(override.baseUrl).href !== configuredUrl.href) return null;
+    } catch {
+      return null;
+    }
+  }
+  return env.OPENAI_API_KEY || null;
 }
 
 function getKnownLlamaModelProfiles() {
@@ -329,6 +346,7 @@ module.exports = {
   isKnownLlamaModelProfile,
   isLocalOrPrivateHost,
   normalizeLlamaModelProfile,
+  openAiBrainApiKey,
   pickPreferredLlamaModel,
   scoreTaskComplexity,
   selectCostOptimalTier,

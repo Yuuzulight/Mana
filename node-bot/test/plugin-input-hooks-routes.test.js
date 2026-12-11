@@ -27,11 +27,16 @@ const clockPlugin = {
     /^what time is it\??$/i.test(text.trim()) ? { reply: "Time to play." } : undefined,
 };
 
+const savedTurnAt = "2026-01-01T00:00:00.000Z";
+
 function createHookedApp(overrides = {}) {
   const calls = { replies: [], turns: [] };
   const app = createApp({
     capabilities: [clockPlugin, fixTranscriptPlugin],
-    recordChatTurn: (...args) => calls.turns.push(args),
+    recordChatTurn: (sessionId, user, assistant, onSaved) => {
+      calls.turns.push([sessionId, user, assistant]);
+      onSaved?.({ at: savedTurnAt });
+    },
     buildAssistantReply: async (transcript, screenText, marketText, ...rest) => {
       const replyMeta = rest[4];
       calls.replies.push({ transcript, marketText, systemPatch: replyMeta?.systemPatch });
@@ -83,6 +88,7 @@ test("typed turn: a short-circuit reply skips the model and is recorded", async 
     assert.equal(final.type, "final");
     assert.equal(final.reply, "Time to play.");
     assert.equal(final.changed, true);
+    assert.equal(final.turnAt, savedTurnAt);
   });
   assert.equal(calls.replies.length, 0);
   assert.deepEqual(calls.turns, [["s1", "what time is it", "Time to play."]]);

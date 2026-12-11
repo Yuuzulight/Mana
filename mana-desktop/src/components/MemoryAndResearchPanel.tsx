@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Brain, Sparkles, Search, Archive, RefreshCw, Lock, Globe, Radio } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeMode, MemoryScopeStatus, MemoryVisibility } from "../types/mana";
+import { MemoryWorkspaceView } from "./MemoryWorkspaceView";
 
 // #1596: how often the panel re-reads the memory scope, so the indicator
 // follows OBS starting or stopping without a manual refresh.
@@ -219,6 +220,8 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
           <Sparkles className="w-3 h-3" /> Consolidate
         </button>
       </div>
+
+      <MemoryWorkspaceView client={client} privateScope={scope?.scope === "private"} onConfirm={loadMemory} />
 
       <input
         type="text"

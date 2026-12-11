@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { ListTodo, Check, X, GitPullRequest, RefreshCw } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
-import type { BackgroundTask } from "../types/mana";
+import type { AttachmentBatchReport, BackgroundTask } from "../types/mana";
+import { CodingTeamsPanel } from "./CodingTeamsPanel";
 import { LiveTaskCard, cancelTask, handoffTask } from "./LiveTaskCard";
 
 // #1541: what needs me first, then what's moving; scheduled jobs and finished
@@ -17,11 +18,17 @@ interface TasksAndProposalsPanelProps {
 
 export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) {
   const tasks = useBackgroundTasks(client) ?? [];
-  const onCancel = useCallback((t: BackgroundTask) => void cancelTask(client, t), [client]);
+  const [taskError, setTaskError] = useState("");
+  const onCancel = useCallback((t: BackgroundTask) => {
+    setTaskError("");
+    void cancelTask(client, t).catch(error => setTaskError(error instanceof Error ? error.message : String(error)));
+  }, [client]);
   const onHandoff = useCallback((t: BackgroundTask, note?: string) => void handoffTask(client, t, note), [client]);
   const active = tasks.filter(isActive).sort((a, b) => (a.paused ? 0 : ORDER[a.status]) - (b.paused ? 0 : ORDER[b.status]));
   const scheduled = tasks.filter((t) => !t.paused && (t.status === "scheduled" || t.status === "paused"));
-  const finished = tasks.filter((t) => t.status === "done").slice(-5).reverse();
+  const reports = tasks.filter(t => t.reportAvailable && t.status === "done").reverse();
+  const finished = tasks.filter(t => !t.reportAvailable && (t.status === "done" || t.status === "cancelled")).slice(-5).reverse();
+  const [showCodingTeams, setShowCodingTeams] = useState(false);
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [proposals, setProposals] = useState<Record<string, unknown>[]>([]);
 
@@ -50,6 +57,12 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
           <RefreshCw className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      <button type="button" aria-expanded={showCodingTeams} onClick={() => setShowCodingTeams((open) => !open)}
+        className="self-start rounded border border-[var(--mana-border)] px-2 py-1 hover:border-[var(--mana-accent)]">
+        {showCodingTeams ? "Hide coding teams" : "Show coding teams"}
+      </button>
+      {showCodingTeams && <CodingTeamsPanel client={client} />}
 
       {approvals.length > 0 && (
         <div className="space-y-1.5">
@@ -92,6 +105,7 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
 
       <div className="space-y-1.5">
         <div className="font-medium text-[var(--mana-muted)]">Background Tasks ({active.length} active)</div>
+        {taskError && <p role="alert" className="text-[var(--mana-warn)]">{taskError}</p>}
         {active.map((t) => (
           <LiveTaskCard key={t.id} task={t} onCancel={onCancel} onHandoff={onHandoff} />
         ))}
@@ -99,6 +113,14 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
         {scheduled.length > 0 && <CompactList title="Scheduled" tasks={scheduled} />}
         {finished.length > 0 && <CompactList title="Finished" tasks={finished} />}
       </div>
+
+      {reports.length > 0 && (
+        <section aria-label="Local file reports" className="space-y-1.5">
+          <h3 className="font-medium text-[var(--mana-muted)]">Local file reports</h3>
+          <p className="text-[11px] text-[var(--mana-muted)]">Reports are kept until the local backend restarts. The latest ten analyses are shown.</p>
+          {reports.map(task => <BatchReport key={task.id} client={client} task={task} />)}
+        </section>
+      )}
 
       <div className="space-y-1.5">
         <div className="flex items-center gap-1 font-medium text-[var(--mana-muted)]">
@@ -114,6 +136,72 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
         {proposals.length === 0 && <div className="text-[var(--mana-muted)]">No pending edit proposals.</div>}
       </div>
     </div>
+  );
+}
+
+function BatchReport({ client, task }: { client: ManaBackendClient; task: BackgroundTask }) {
+  const [report, setReport] = useState<AttachmentBatchReport | null>(null);
+  const [opened, setOpened] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const reportId = useId();
+
+  const toggleReport = async () => {
+    if (report) {
+      setOpened(!opened);
+      return;
+    }
+    setError("");
+    setLoading(true);
+    try {
+      setReport(await client.getAttachmentBatchReport(task.id));
+      setOpened(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <article className="space-y-1.5 rounded border border-[var(--mana-border)] bg-[var(--mana-panel2)] px-2 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h4 className="font-medium">{task.title}</h4>
+          {task.endedAt && <time dateTime={task.endedAt} className="text-[10px] text-[var(--mana-muted)]">
+            {new Date(task.endedAt).toLocaleString()}
+          </time>}
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          aria-expanded={opened}
+          aria-controls={reportId}
+          className="shrink-0 rounded px-1.5 py-0.5 text-[var(--mana-accent)] hover:bg-[var(--mana-accent)]/10 disabled:opacity-50"
+          onClick={() => void toggleReport()}
+        >
+          {loading ? "Opening report…" : opened ? "Hide report" : "Open report"}
+        </button>
+      </div>
+      {error && <p role="alert" className="text-[var(--mana-warn)]">{error}</p>}
+      <div id={reportId} hidden={!opened}>
+        {report && (
+          <>
+            <pre className="whitespace-pre-wrap break-words font-sans leading-relaxed">{report.text}</pre>
+            <p className="mt-2 font-medium">Source coverage</p>
+            <ol className="list-decimal space-y-0.5 pl-5 text-[var(--mana-muted)]">
+              {report.sources.map((source, index) => (
+                <li key={index} className="break-words">
+                  {source.name}{source.status !== "analyzed" && (
+                    <span> · {source.status === "partial" ? "Partially analyzed" : "Could not read or transcribe"}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </div>
+    </article>
   );
 }
 

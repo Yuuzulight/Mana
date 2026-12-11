@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
 import { THEME_PRESETS } from "../theme/presets";
 import type { ManaBackendClient } from "../api/backendClient";
+import { LocalPerformanceLibrary, type PlayLocalPerformance } from "./LocalPerformanceLibrary";
 import { McpServersPanel } from "./McpServersPanel";
 import { PluginStorePanel } from "./PluginStorePanel";
+import { OwnVoiceProfile } from "./OwnVoiceProfile";
 import type {
   AudioDevicesReport,
   EmbedderStatus,
@@ -55,6 +57,7 @@ interface SettingsViewProps {
   migrationStatus: MigrationStatus | null;
   onUpdateSettings: (next: ManaSettings) => Promise<void>;
   onOpenWizard: () => void;
+  playPerformance?: PlayLocalPerformance;
   // Bumped by the tray's "Check for Updates" and the startup check: opens
   // General and runs a check.
   checkUpdatesNonce?: number;
@@ -68,6 +71,7 @@ export function SettingsView({
   migrationStatus,
   onUpdateSettings,
   onOpenWizard,
+  playPerformance,
   checkUpdatesNonce = 0,
 }: SettingsViewProps) {
   const [activeGroup, setActiveGroup] = useState<GroupId>(
@@ -357,9 +361,11 @@ export function SettingsView({
               <Row label="Hold speech during media/calls" desc="Pause spoken remarks when another app plays audio">
                 <Toggle checked={settings.holdSpeechDuringAudio} onChange={(v) => void commit({ holdSpeechDuringAudio: v })} />
               </Row>
+              {client && <OwnVoiceProfile client={client} />}
               <Row label="Captions overlay" desc="Show spoken subtitles near the companion">
                 <Toggle checked={settings.captions ?? !settings.chatBubbles} onChange={(v) => void commit({ captions: v })} />
               </Row>
+              {playPerformance && <LocalPerformanceLibrary play={playPerformance} />}
             </>
           )}
 

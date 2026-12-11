@@ -32,6 +32,42 @@ v2: Tauri desktop app (`mana-desktop/`)
   publishes the release and the updater feed; see
   [docs/auto_update_setup.md](docs/auto_update_setup.md).
 
+### Sylphira Live2D playback in v2
+
+Mana's native test and release packages build `sylphira-embed` from the pinned
+Sylphira source in [the build action](.github/actions/build-sylphira/action.yml).
+CI checks that the executable extracted from each test package responds to the Live2D
+handshake, requires an installed native Core, and can return a transparent PNG
+frame. Build it locally on the same OS and architecture as Mana for development.
+
+```sh
+cd /path/to/Sylphira
+cargo build --locked --release -p sylphira-embed
+```
+
+For a local debug run, set `MANA_SYLPHIRA_EMBED` to the absolute path of
+the executable under Sylphira's `target/release` directory, then run
+`npm run tauri -- dev` from `mana-desktop`. Use `sylphira-embed.exe` on Windows.
+
+For an installer or the Windows portable ZIP, set `MANA_SYLPHIRA_BINARY`
+to that executable and `MANA_SYLPHIRA_SHA256` to its expected SHA-256 before
+running either v2 release script. The scripts validate the hash and stage the
+binary as `sylphira/sylphira-embed` in the Tauri resource directory or
+`sylphira/sylphira-embed.exe` next to `Mana.exe` in the portable ZIP. The
+release build uses its packaged renderer. The debug override is for local
+development only. Set `MANA_SYLPHIRA_LICENSE_DIR` to the Sylphira checkout when
+packaging to include the renderer's license files.
+
+In Mana's Setup Wizard, import the licensed native Cubism Core library, or a
+**Cubism SDK for Native** ZIP that contains the matching library for your OS
+and architecture. Then import your Live2D model ZIP. Verify it is selected, shows
+up in the chat sidebar and desktop companion, and moves its mouth during a spoken
+reply. Reopen Mana to verify the selected avatar persists. Mana uses a static
+preview while native Core or the Sylphira renderer is missing.
+
+Try a licensed Live2D model on a clean machine before releasing the integration.
+Keep Cubism Core and third-party avatars out of the package.
+
 The Electron desktop client this guide used to describe was removed in #479.
 It's archived on the `archive/electron-launcher` branch; see
 [docs/legacy_launcher.md](docs/legacy_launcher.md).

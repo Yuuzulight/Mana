@@ -27,6 +27,10 @@
 const rateLimit = require("express-rate-limit");
 const { cancelResearchJob, pauseResearchJob, resumeResearchJob } = require("./deep-research-capability");
 const { sanitizeDescription } = require("../ai/step-description");
+const { AttachmentBatchError } = require("../attachment-batches");
+const { DocumentApprovalError } = require("../document-access");
+const { isLocalRestartRequest, presentsAdminKey } = require("../admin-key");
+const { ValidationError, sendValidationError } = require("../request-validation");
 
 // server.js's app-wide limiter already covers these; a route-local one is
 // what CodeQL can see (same as memory-facts-capability.js). The panel polls
@@ -99,6 +103,10 @@ function researchSteps(job) {
 }
 
 const collectors = {
+  attachmentBatches({ attachmentBatches }) {
+    return attachmentBatches?.list() ?? [];
+  },
+
   cron({ cron }, t) {
     const scheduler = cron?.();
     if (!scheduler) return [];
@@ -410,6 +418,8 @@ function cancelBackgroundTask(sources = {}, id) {
     }
     case "agent":
       return sources.agentActivity ? sources.agentActivity.stop(key) || null : null;
+    case "attachment-batch":
+      return sources.attachmentBatches?.cancel(id) ?? null;
     default:
       return listBackgroundTasks(sources).some((task) => task.id === id) ? false : null;
   }
@@ -436,11 +446,42 @@ function registerBackgroundTasksRoutes(app, context = {}) {
   const sources = context.backgroundTaskSources || {};
   const { checkAdminAuth } = context;
   if (typeof checkAdminAuth !== "function") throw new Error("background tasks need checkAdminAuth");
+  // The paired-phone and other remote task views don't get private batch
+  // results or metadata, even if the caller can read ordinary tasks.
+  const canAccessBatches = req => isLocalRestartRequest(req) && presentsAdminKey(req, context.attachmentBatchEnv);
+  const requireBatchAccess = (req, res) => {
+    if (canAccessBatches(req)) return true;
+    res.status(403).json({ error: "Attachment analysis is only available from the Mana desktop on this PC." });
+    return false;
+  };
 
   app.get("/background-tasks", backgroundTasksRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
-    return res.json({ tasks: listBackgroundTasks(sources) });
+    const tasks = listBackgroundTasks(sources);
+    return res.json({ tasks: canAccessBatches(req) ? tasks : tasks.filter(task => task.kind !== "attachment-batch") });
   });
+
+  if (sources.attachmentBatches) {
+    app.post("/background-tasks/attachment-batch", backgroundTasksRateLimiter, async (req, res) => {
+      if (!requireBatchAccess(req, res)) return;
+      try {
+        return res.status(202).json(await sources.attachmentBatches.start(req.body));
+      } catch (error) {
+        if (error instanceof ValidationError) return sendValidationError(res, error);
+        if (error instanceof DocumentApprovalError) return res.status(409).json({ error: error.message });
+        if (error instanceof AttachmentBatchError) return res.status(error.status).json({ error: error.message });
+        return res.status(500).json({ error: "Could not start the local file analysis." });
+      }
+    });
+
+    app.get("/background-tasks/:id/report", backgroundTasksRateLimiter, (req, res) => {
+      if (!requireBatchAccess(req, res)) return;
+      const report = sources.attachmentBatches.report(req.params.id);
+      if (!report) return res.status(404).json({ error: "No completed report is available." });
+      res.set("Cache-Control", "no-store");
+      return res.json(report);
+    });
+  }
 
   app.get("/background-tasks/:id/transcript", backgroundTasksRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
@@ -450,7 +491,9 @@ function registerBackgroundTasksRoutes(app, context = {}) {
   });
 
   app.post("/background-tasks/:id/cancel", backgroundTasksRateLimiter, (req, res) => {
-    if (!checkAdminAuth(req, res)) return;
+    if (req.params.id.startsWith("attachment-batch:")) {
+      if (!requireBatchAccess(req, res)) return;
+    } else if (!checkAdminAuth(req, res)) return;
     const cancelled = cancelBackgroundTask(sources, req.params.id);
     if (cancelled === null) return res.status(404).json({ error: "no such background task" });
     if (!cancelled) return res.status(409).json({ error: "that task can't be cancelled now" });

@@ -5,6 +5,7 @@ const DB_VERSION = 1;
 const TOKEN_KEY = "mana.mobile.token";
 const TOKEN_EXPIRES_KEY = "mana.mobile.tokenExpiresAt";
 const LAST_CHAT_KEY = "mana.mobile.lastChatId";
+const HANDOFF_DEVICE_TOKEN_KEY = "mana.mobile.handoffDeviceToken";
 
 const state = {
   db: null,
@@ -46,6 +47,13 @@ const els = {
   syncStatus: document.getElementById("syncStatus"),
   micButton: document.getElementById("micButton"),
   speakerButton: document.getElementById("speakerButton"),
+  openPausedTasksButton: document.getElementById("openPausedTasksButton"),
+  pausedTasksDialog: document.getElementById("pausedTasksDialog"),
+  pausedTasksStatus: document.getElementById("pausedTasksStatus"),
+  pairTasksForm: document.getElementById("pairTasksForm"),
+  taskTotpField: document.getElementById("taskTotpField"),
+  pausedTasksList: document.getElementById("pausedTasksList"),
+  refreshPausedTasksButton: document.getElementById("refreshPausedTasksButton"),
 };
 
 function requestToPromise(request) {
@@ -284,6 +292,7 @@ function showChat() {
 }
 
 function showLock(message = "Locked") {
+  if (els.pausedTasksDialog.open) els.pausedTasksDialog.close();
   els.chatScreen.classList.add("hidden");
   els.lockScreen.classList.remove("hidden");
   els.lockStatus.textContent = message;
@@ -338,8 +347,130 @@ async function checkHealth() {
     const response = await fetch("/mobile/health", { cache: "no-store" });
     const body = await parseJsonResponse(response);
     els.connectionStatus.textContent = body.ok ? "Connected" : "Unavailable";
+    els.taskTotpField.classList.toggle("hidden", !body.pairingTotpEnabled);
   } catch (error) {
     els.connectionStatus.textContent = "Offline";
+  }
+}
+
+function taskHeaders() {
+  const deviceToken = localStorage.getItem(HANDOFF_DEVICE_TOKEN_KEY);
+  return {
+    ...authHeaders(),
+    ...(deviceToken ? { "X-Device-Token": deviceToken } : {}),
+  };
+}
+
+function taskResponseError(response, body, fallback) {
+  if (response.status === 401) {
+    clearToken();
+    showLock("Session expired");
+  }
+  return new Error(typeof body.error === "string" && body.error.length < 180 ? body.error : fallback);
+}
+
+function renderPausedTasks(tasks) {
+  els.pausedTasksList.replaceChildren();
+  for (const task of tasks) {
+    const form = document.createElement("form");
+    form.className = "paused-task";
+
+    const kind = document.createElement("p");
+    kind.textContent = task.kind === "research" ? "Deep Research" : "Self-work";
+    const title = document.createElement("strong");
+    title.textContent = task.title;
+    const label = document.createElement("label");
+    label.textContent = "Hand-back note (optional)";
+    const note = document.createElement("textarea");
+    note.rows = 2;
+    note.maxLength = 4000;
+    label.append(note);
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = "Resume task";
+
+    form.append(kind, title, label, button);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      try {
+        requireToken();
+        const response = await fetch("/mobile/tasks/resume", {
+          method: "POST",
+          headers: { ...taskHeaders(), "Content-Type": "application/json" },
+          body: JSON.stringify({ id: task.id, pauseId: task.pauseId, note: note.value.trim() }),
+        });
+        const body = await parseJsonResponse(response);
+        if (!response.ok) throw taskResponseError(response, body, "Could not resume the task.");
+        form.remove();
+        els.pausedTasksStatus.textContent = "Mana resumed the task.";
+      } catch (error) {
+        els.pausedTasksStatus.textContent = error.message;
+        button.disabled = false;
+      }
+    });
+    els.pausedTasksList.append(form);
+  }
+}
+
+async function loadPausedTasks() {
+  if (els.refreshPausedTasksButton.disabled) return;
+  els.refreshPausedTasksButton.disabled = true;
+  els.pausedTasksStatus.textContent = "Checking for paused tasks…";
+  try {
+    requireToken();
+    const response = await fetch("/mobile/tasks/paused", { headers: taskHeaders(), cache: "no-store" });
+    const body = await parseJsonResponse(response);
+    if (response.status === 403 && body.error === "paired_phone_required") {
+      els.pausedTasksList.replaceChildren();
+      els.pairTasksForm.classList.remove("hidden");
+      els.pausedTasksStatus.textContent = "Pair this phone to resume tasks.";
+      return;
+    }
+    if (!response.ok) throw taskResponseError(response, body, "Could not load paused tasks.");
+    els.pairTasksForm.classList.add("hidden");
+    renderPausedTasks(body.tasks);
+    els.pausedTasksStatus.textContent = body.tasks.length ? "Choose a task to hand back to Mana." : "No paused tasks.";
+  } catch (error) {
+    els.pausedTasksStatus.textContent = error.message;
+  } finally {
+    els.refreshPausedTasksButton.disabled = false;
+  }
+}
+
+async function pairPhoneForTasks(event) {
+  event.preventDefault();
+  const button = els.pairTasksForm.querySelector("button[type=submit]");
+  const form = new FormData(els.pairTasksForm);
+  button.disabled = true;
+  els.pausedTasksStatus.textContent = "Pairing this phone…";
+  try {
+    requireToken();
+    const response = await fetch("/mobile/pair/complete", {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: String(form.get("pairingCode")).trim(),
+        totpCode: String(form.get("totpCode")).trim(),
+        deviceName: "Mana Mobile",
+        deviceType: "mobile",
+      }),
+    });
+    const body = await parseJsonResponse(response);
+    if (body.error === "totp_code_required") {
+      els.taskTotpField.classList.remove("hidden");
+      throw new Error("Enter your authenticator code to pair this phone.");
+    }
+    if (body.error === "invalid_totp_code") throw new Error("The authenticator code was incorrect.");
+    if (body.error === "invalid_or_expired_code") throw new Error("Generate a new pairing code on your PC.");
+    if (!response.ok || !body.token) throw new Error("Could not pair this phone.");
+    localStorage.setItem(HANDOFF_DEVICE_TOKEN_KEY, body.token);
+    els.pairTasksForm.reset();
+    await loadPausedTasks();
+  } catch (error) {
+    els.pausedTasksStatus.textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -781,6 +912,15 @@ els.messageInput.addEventListener("input", resizeComposer);
 els.chatListButton.addEventListener("click", openDrawer);
 els.closeDrawerButton.addEventListener("click", closeDrawer);
 els.newChatButton.addEventListener("click", startNewChat);
+els.openPausedTasksButton.addEventListener("click", () => {
+  els.pausedTasksDialog.showModal();
+  void loadPausedTasks();
+});
+els.pausedTasksDialog.addEventListener("close", () => {
+  els.pausedTasksList.replaceChildren();
+});
+els.refreshPausedTasksButton.addEventListener("click", loadPausedTasks);
+els.pairTasksForm.addEventListener("submit", pairPhoneForTasks);
 els.sendSummaryButton.addEventListener("click", () => {
   queueSummary().catch((error) => {
     els.syncStatus.textContent = error.message;

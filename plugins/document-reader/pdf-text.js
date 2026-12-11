@@ -998,10 +998,11 @@ async function extractPdfTextWithOcr(buffer, options = {}) {
           // Ignore individual image OCR error
         }
       }
-      if (pageTexts.length) ocrPages.push(pageTexts.join("\n"));
+      // Keep a slot for unreadable pages so later page locations stay exact.
+      ocrPages.push(pageTexts.join("\n"));
     }
     if (ocrPages.some(Boolean)) {
-      return { text: ocrPages.join("\n\n"), pages: ocrPages, ocr: true };
+      return { text: ocrPages.filter(Boolean).join("\n\n"), pages: ocrPages, ocr: true };
     }
     throw new Error("This PDF has no extractable text (it appears to be a scanned image, but OCR could not recognize any text)");
   }

@@ -1,7 +1,16 @@
 const { ValidationError, optionalString, requireFile, requireString, sendValidationError } = require('../request-validation');
 const { isRestartCommand } = require('../admin-restart');
+const { ADMIN_KEY_REQUIRED_ERROR, isLocalRestartRequest, presentsAdminKey } = require('../admin-key');
+const { DocumentApprovalError } = require('../document-access');
+const { AudioAttachmentError } = require('../chat-audio-attachment');
+const { renderSpeakerTranscript } = require('../audio-diarization');
+const { createLocalVoiceProfile } = require('../local-voice-profile');
+const { registerVoiceProfileRoutes } = require('./voice-profile');
+const { parseDesktopDocuments, prepareDesktopFile } = require('../desktop-attachments');
 const { runPluginInputHooks } = require('../capabilities/registry');
 const { verifyAndFilterCitations } = require('../utils/citation-check');
+const { createAttachmentSources, stripAttachmentMarkers } = require('../utils/attachment-citations');
+const { createAttachmentPreviews, registerAttachmentPreviewRoute } = require('../utils/attachment-previews');
 const joinPromptParts = (...parts) => parts.filter(Boolean).join("\n\n");
 const IMAGE_DESCRIBE_SYSTEM_PROMPT =
   "You describe images for another assistant that cannot see them. Be factual and specific.";
@@ -10,8 +19,17 @@ const IMAGE_DESCRIBE_PROMPT =
   "Copy any visible text word for word (error messages, code, UI labels), then say what it shows " +
   "and anything that looks wrong or notable. If a message from the person who sent it follows, " +
   "focus on what it needs, but don't answer it.";
-
+const DESKTOP_DOCUMENT_PURPOSE = 'desktop chat';
+const DESKTOP_CHAT_ATTACHMENT_LIMIT = 10;
+const LOCAL_DOCUMENT_ERROR = 'Document attachment is only available from this PC.';
 function registerChatRoutes(context) {
+const attachmentPreviews = createAttachmentPreviews();
+registerAttachmentPreviewRoute(context, attachmentPreviews);
+const localVoiceProfile = createLocalVoiceProfile({ env: context.env });
+if (context.documentAccess) {
+  registerVoiceProfileRoutes(context.app, { profile: localVoiceProfile, documentAccess: context.documentAccess, env: context.env });
+}
+
 let messageNumber = 0;
 
 let lastSpeakerId = null;
@@ -45,7 +63,7 @@ function warnIfSessionless(sessionId) {
     );
   }
 
-async function runInputHooks(text, source, sessionId, hasImages) {
+async function runInputHooks(text, source, sessionId, hasImages, onSaved) {
     warnIfSessionless(sessionId);
     const input = await runPluginInputHooks(
       context.capabilities,
@@ -53,7 +71,7 @@ async function runInputHooks(text, source, sessionId, hasImages) {
       { pluginSettingsStore: context.pluginSettingsStore },
     );
     if (input.reply && sessionId && typeof context.recordChatTurn === "function") {
-      context.recordChatTurn(sessionId, input.text || "(shared an image)", input.reply);
+      context.recordChatTurn(sessionId, input.text || "(shared an image)", input.reply, onSaved);
     }
     return input;
   }
@@ -81,7 +99,7 @@ async function prepareImageTurn(text, images, modelProfile) {
     return { text: joinPromptParts(`[Image: ${description}]`, text), images: [] };
   }
 
-async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
+async function prepareDocumentTurn(text, documents, sessionId, analysisFiles, approvedDocuments, attachmentSources) {
     if (!documents || documents.length === 0) {
       return text;
     }
@@ -94,16 +112,24 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
     } : undefined;
 
     const notes = [];
-    for (const docPath of documents) {
+    for (const [index, docPath] of documents.entries()) {
       if (!context.documentAccess) throw new Error('Document approval is unavailable');
-      const access = await context.documentAccess.authorize(docPath, { sessionId: sessionId || '', purpose: 'chat' });
+      const access = approvedDocuments
+        ? approvedDocuments[index]
+        : await context.documentAccess.authorize(docPath, { sessionId: sessionId || '', purpose: 'chat' });
       if (access.status !== 'approved') {
         notes.push(`[Document access ${access.status}. No file content has been read. Approval request: ${access.requestId || 'none'}. Do not claim to have read this file.]`);
         continue;
       }
       analysisFiles?.push({ path: access.sourceLabel, name: access.filename, buffer: access.buffer });
       notes.push(`[Approved Python analysis input: ${access.sourceLabel}. This path is available to analysis__run_python for this turn.]`);
-      const res = await documentReader.extractAndPrepareForChat(access.buffer, { runOcr, filename: access.filename, sourceLabel: access.sourceLabel });
+      const res = await documentReader.extractAndPrepareForChat(access.buffer, {
+        runOcr,
+        filename: access.filename,
+        sourceLabel: access.sourceLabel,
+        includePages: Boolean(attachmentSources),
+      });
+      if (res.ok && res.type === "pdf") attachmentSources?.addPdf(access.filename, res.pages);
       if (!res.ok) {
         notes.push(
           `[Attached document "${res.fileName}" could not be read: ${res.error}. Explain clearly to the user why you cannot read this file.]`,
@@ -122,6 +148,41 @@ async function prepareDocumentTurn(text, documents, sessionId, analysisFiles) {
     const userPrompt = text ? text : "(shared attached document(s))";
     return joinPromptParts(...notes, userPrompt);
   }
+
+async function prepareDesktopFiles(documents, files, { runWhisper, signal, env, labelAudioSpeakers }) {
+    const documentPaths = [];
+    const approvedDocuments = [];
+    const approvedAudio = [];
+    for (const [index, file] of files.entries()) {
+      const filePath = documents[index];
+      const { audio, document } = await prepareDesktopFile(filePath, file, {
+        runWhisper, signal, env, includePreview: true, labelAudioSpeakers, identifySpeaker: localVoiceProfile.identify,
+      });
+      if (audio) {
+        // Only the transcript and source metadata can reach chat or tools.
+        approvedAudio.push(audio);
+      } else {
+        documentPaths.push(filePath);
+        approvedDocuments.push(document);
+      }
+    }
+    return { documentPaths, approvedDocuments, approvedAudio };
+  }
+
+context.app.post("/documents/preflight", async (req, res) => {
+    if (!isLocalRestartRequest(req)) return res.status(403).json({ error: LOCAL_DOCUMENT_ERROR });
+    if (!presentsAdminKey(req, context.env)) return res.status(403).json({ error: ADMIN_KEY_REQUIRED_ERROR });
+    try {
+      const { documents, sessionId } = parseDesktopDocuments(req.body, { maxFiles: DESKTOP_CHAT_ATTACHMENT_LIMIT });
+      if (!context.documentAccess) throw new Error('Document approval is unavailable');
+      return res.json(await context.documentAccess.preflight(documents, { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE }));
+    } catch (e) {
+      if (e instanceof ValidationError) return sendValidationError(res, e);
+      if (e instanceof DocumentApprovalError) return res.status(409).json({ error: e.message });
+      console.error(e);
+      return res.status(500).json({ error: 'Could not prepare document approvals.' });
+    }
+  });
 
 context.app.post("/reply", async (req, res) => {
     messageNumber += 1; // #914: a new message ends any pending group reaction
@@ -320,12 +381,27 @@ context.app.post("/reply/stream", async (req, res) => {
         : image
           ? [image]
           : [];
+      const strictApproval = req.body?.requireDocumentApproval === true;
+      if (strictApproval && !isLocalRestartRequest(req)) {
+        writeEvent({ type: "final", error: LOCAL_DOCUMENT_ERROR });
+        return res.end();
+      }
+      if (strictApproval && !presentsAdminKey(req, context.env)) {
+        writeEvent({ type: "final", error: ADMIN_KEY_REQUIRED_ERROR });
+        return res.end();
+      }
+      if (strictApproval && images.length > DESKTOP_CHAT_ATTACHMENT_LIMIT) {
+        throw new ValidationError(`Attach up to ${DESKTOP_CHAT_ATTACHMENT_LIMIT} images per message.`);
+      }
+      const desktopDocuments = strictApproval
+        ? parseDesktopDocuments(req.body, { maxFiles: DESKTOP_CHAT_ATTACHMENT_LIMIT })
+        : null;
       const rawDocuments = Array.isArray(req.body?.documents)
         ? req.body.documents
         : typeof req.body?.document === "string"
           ? [req.body.document]
           : [];
-      const documents = rawDocuments
+      const documents = desktopDocuments?.documents ?? rawDocuments
         .filter((d) => (typeof d === "string" && d.trim()) || (d && typeof d === "object" && d.path))
         .map((d) => (typeof d === "string" ? d.trim() : d.path.trim()));
 
@@ -334,7 +410,7 @@ context.app.post("/reply/stream", async (req, res) => {
         ? optionalString(req.body?.text, "text", "")
         : requireString(req.body?.text, "text");
 
-      if (isRestartCommand(transcript)) {
+      if (!desktopDocuments && isRestartCommand(transcript)) {
         if (!context.hasRestartController(context.restartController)) {
           writeEvent({ type: "final", error: "restart controller is not configured" });
           return res.end();
@@ -351,18 +427,39 @@ context.app.post("/reply/stream", async (req, res) => {
         return res.end();
       }
 
-      const sessionId = optionalString(req.body?.sessionId, "sessionId", null);
+      const sessionId = desktopDocuments?.sessionId ?? optionalString(req.body?.sessionId, "sessionId", null);
+      let approvedFiles;
+      if (desktopDocuments) {
+        if (!context.documentAccess) throw new Error('Document approval is unavailable');
+        approvedFiles = await context.documentAccess.readApproved(
+          documents,
+          { sessionId, purpose: DESKTOP_DOCUMENT_PURPOSE },
+          files => prepareDesktopFiles(documents, files, {
+            runWhisper: context.runWhisperAttachment,
+            signal: turnCancellation.signal,
+            env: context.env,
+            labelAudioSpeakers: req.body?.labelAudioSpeakers === true,
+          }),
+        );
+        if (turnCancellation.signal.aborted) return;
+      }
+      const approvedAudio = approvedFiles?.approvedAudio ?? [];
+      const documentPaths = approvedFiles?.documentPaths ?? documents;
+      const requestText = transcript || (approvedAudio.length ? "(shared attached audio)" : "");
+      let turnAt;
       const input = await runInputHooks(
-        transcript,
+        requestText,
         optionalString(req.body?.source, "source", "typed"),
         sessionId,
         images.length > 0,
+        (turn) => { turnAt = turn.at; },
       );
       if (input.reply) {
         const active = context.characters?.active?.();
         writeEvent({
           type: "final",
           reply: input.reply,
+          ...(turnAt ? { turnAt } : {}),
           ttsConfigured: context.TTS_PROVIDER !== "none",
           changed: true,
           ...(active ? { character: active.id, characterName: active.name } : {}),
@@ -371,9 +468,20 @@ context.app.post("/reply/stream", async (req, res) => {
       }
 
       const analysisFiles = [];
-      if (documents.length > 0) {
-        input.text = await prepareDocumentTurn(input.text, documents, sessionId, analysisFiles);
+      const attachmentSources = desktopDocuments ? createAttachmentSources({
+        registerPreview: (kind, buffer) => attachmentPreviews.register(sessionId, kind, buffer),
+      }) : null;
+      if (documentPaths.length > 0) {
+        input.text = await prepareDocumentTurn(input.text, documentPaths, sessionId, analysisFiles, approvedFiles?.approvedDocuments, attachmentSources);
       }
+      if (approvedAudio.length) {
+        const notes = approvedAudio.map(({ filename, text, segments, previewBuffer }) => {
+          attachmentSources?.addAudio(filename, segments, previewBuffer);
+          return `[Transcript from attached audio ${JSON.stringify(filename)}]\n${renderSpeakerTranscript(text, segments)}`;
+        });
+        input.text = joinPromptParts(...notes, input.text);
+      }
+      const attachmentPrompt = attachmentSources?.prompt();
 
       if (images.length) {
         if (typeof context.getVisionStatus === "function") {
@@ -430,8 +538,9 @@ context.app.post("/reply/stream", async (req, res) => {
       // #661: tool start/end events, so the native avatar can show she's
       // working while a tool runs.
       const replyMeta = {
-        analysisUserMessage: transcript,
+        analysisUserMessage: requestText,
         analysisFiles,
+        ...(attachmentPrompt ? { attachmentSources } : {}),
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
         signal: turnCancellation.signal,
@@ -478,23 +587,31 @@ context.app.post("/reply/stream", async (req, res) => {
         context.buildAssistantReply(
           turn.text,
           screenText,
-          joinPromptParts(marketText, input.userPatch),
+          joinPromptParts(marketText, input.userPatch, attachmentPrompt),
           modelProfile,
           sessionId,
           assistantMode,
           presetId,
           replyMeta,
           // #623: emotion is the sentence's face tag, when the model gave one.
-          (sentence, emotion) =>
-            writeEvent({ type: "sentence", text: sentence, ...(emotion ? { emotion } : {}), ...who }),
+          (sentence, emotion) => {
+            const text = attachmentPrompt ? stripAttachmentMarkers(sentence).trim() : sentence;
+            if (text) writeEvent({ type: "sentence", text, ...(emotion ? { emotion } : {}), ...who });
+          },
         ),
       );
       if (turnCancellation.signal.aborted) return;
 
       let finalReply = reply;
+      let attachmentCitations = replyMeta.attachmentCitations;
+      if (attachmentPrompt && !attachmentCitations) {
+        const resolved = attachmentSources.resolve(finalReply);
+        finalReply = resolved.reply;
+        attachmentCitations = resolved.citations;
+      }
       let finalSources = null;
       if (webSources.length > 0) {
-        const verified = verifyAndFilterCitations(reply, webSources);
+        const verified = verifyAndFilterCitations(finalReply, webSources);
         finalReply = verified.text;
         finalSources = verified.sources.length > 0 ? verified.sources : null;
       }
@@ -502,6 +619,8 @@ context.app.post("/reply/stream", async (req, res) => {
       writeEvent({
         type: "final",
         reply: finalReply,
+        ...(replyMeta.turnAt ? { turnAt: replyMeta.turnAt } : {}),
+        ...(attachmentCitations?.length ? { attachmentCitations } : {}),
         ...(replyMeta.answerModel ? { answerModel: replyMeta.answerModel, cloudFallback: Boolean(replyMeta.cloudFallback) } : {}),
         ...(finalSources ? { sources: finalSources } : {}),
         ...(replyMeta.thought ? { thought: replyMeta.thought } : {}),
@@ -537,17 +656,21 @@ context.app.post("/reply/stream", async (req, res) => {
           if (reaction && thisMessage === messageNumber) {
             lastSpeakerId = group.second.id;
             // Her own turn in the history, with no user line.
-            speakAs(group.second, () => context.recordChatTurn(sessionId, "", reaction));
+            let reactionAt;
+            speakAs(group.second, () => context.recordChatTurn(sessionId, "", reaction, ({ at }) => { reactionAt = at; }));
             const theirs = { character: group.second.id, characterName: group.second.name };
             writeEvent({ type: "sentence", text: reaction, ...theirs });
-            writeEvent({ type: "final", reply: reaction, ttsConfigured: context.TTS_PROVIDER !== "none", changed: false, ...theirs });
+            writeEvent({
+              type: "final", reply: reaction, ttsConfigured: context.TTS_PROVIDER !== "none", changed: false,
+              ...(reactionAt ? { turnAt: reactionAt } : {}), ...theirs,
+            });
           }
         }
       }
       return res.end();
     } catch (e) {
       if (turnCancellation.signal.aborted) return;
-      if (e instanceof ValidationError) {
+      if (e instanceof ValidationError || e instanceof DocumentApprovalError || e instanceof AudioAttachmentError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();
       }

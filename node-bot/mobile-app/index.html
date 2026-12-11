@@ -60,6 +60,7 @@
           <button id="sendSummaryButton" type="button">Send Summary</button>
           <button id="syncButton" type="button">Sync</button>
           <button id="speakerButton" class="toggle-button" type="button" aria-pressed="false">Voice Off</button>
+          <button id="openPausedTasksButton" type="button" aria-haspopup="dialog">Paused tasks</button>
         </div>
         <p id="syncStatus" class="sync-status" role="status">No pending summaries</p>
 
@@ -77,6 +78,28 @@
           ></textarea>
           <button id="sendButton" type="submit">Send</button>
         </form>
+
+        <dialog id="pausedTasksDialog" class="task-dialog" aria-labelledby="pausedTasksTitle">
+          <header class="task-dialog-header">
+            <h2 id="pausedTasksTitle">Paused tasks</h2>
+            <form method="dialog">
+              <button class="icon-button small" type="submit" aria-label="Close paused tasks">×</button>
+            </form>
+          </header>
+          <p id="pausedTasksStatus" class="status-text" role="status"></p>
+          <form id="pairTasksForm" class="task-pair-form hidden">
+            <p>Generate a mobile pairing code on the PC running Mana.</p>
+            <label for="taskPairingCode">Pairing code</label>
+            <input id="taskPairingCode" name="pairingCode" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" required>
+            <div id="taskTotpField" class="task-pair-form hidden">
+              <label for="taskTotpCode">Authenticator code</label>
+              <input id="taskTotpCode" name="totpCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}">
+            </div>
+            <button type="submit">Pair this phone</button>
+          </form>
+          <div id="pausedTasksList" class="paused-tasks-list"></div>
+          <button id="refreshPausedTasksButton" type="button">Refresh tasks</button>
+        </dialog>
       </section>
     </main>
 

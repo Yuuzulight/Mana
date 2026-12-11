@@ -160,6 +160,8 @@ pub fn get_live2d_status(
             let mana_puppet = dir.join("mana-puppet.json");
             let found = if let Some(model3) = find_first_model3_json(&dir) {
                 Some(("live2d", model3))
+            } else if dir.join("model.vrm").is_file() {
+                Some(("vrm", dir.join("model.vrm")))
             } else if mana_puppet.is_file() {
                 Some(("mana2d", mana_puppet))
             } else {
@@ -606,18 +608,16 @@ fn fail_cubism(error: String) -> CubismCoreImportResult {
     }
 }
 
-fn find_native_cubism_core(dir: &Path) -> Option<PathBuf> {
-    for name in [
-        "Live2DCubismCore.dll",
-        "libLive2DCubismCore.dylib",
-        "libLive2DCubismCore.so",
-    ] {
-        let p = dir.join(name);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
+pub(super) fn find_native_cubism_core(dir: &Path) -> Option<PathBuf> {
+    let name = if cfg!(target_os = "windows") {
+        "Live2DCubismCore.dll"
+    } else if cfg!(target_os = "macos") {
+        "libLive2DCubismCore.dylib"
+    } else {
+        "libLive2DCubismCore.so"
+    };
+    let path = dir.join(name);
+    path.is_file().then_some(path)
 }
 
 fn is_matching_native_core_entry(lower: &str) -> bool {
@@ -732,7 +732,7 @@ fn find_common_root_folder(entries: &[String]) -> Option<String> {
     candidate
 }
 
-fn sanitize_slug(primary: &str, fallback: &str) -> String {
+pub(super) fn sanitize_slug(primary: &str, fallback: &str) -> String {
     let raw = if primary.trim().is_empty() { fallback } else { primary };
     let cleaned: String = raw
         .trim()

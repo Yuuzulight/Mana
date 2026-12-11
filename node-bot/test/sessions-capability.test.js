@@ -1,7 +1,11 @@
 const assert = require("node:assert/strict");
 const express = require("express");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 
+const { createAcpMemoryStore } = require("../acp-memory-store");
 const { sessionsCapability } = require("../capabilities/sessions-capability");
 const { withServer } = require("./helpers");
 
@@ -16,6 +20,41 @@ function fakeStore(overrides = {}) {
     ...overrides,
   };
 }
+
+test("branching through a saved turn omits later replies and rejects a stale selection", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "mana-branch-"));
+  t.after(() => fs.rm(dataDir, { recursive: true, force: true }));
+  const store = createAcpMemoryStore({ dataDir });
+  const sessionId = "original";
+  await store.appendTurn({ sessionId, user: "Earlier", assistant: "Earlier answer" });
+  store.appendEvent({ sessionId, kind: "task", text: "Task completed" });
+  let turnAt;
+  await store.appendTurn({
+    sessionId, user: "Selected", assistant: "Selected answer", onSaved: (turn) => { turnAt = turn.at; },
+  });
+  await store.appendTurn({ sessionId, user: "Later", assistant: "Later answer" });
+  const app = express();
+  app.use(express.json());
+  sessionsCapability.registerRoutes(app, { acpMemoryStore: store });
+
+  await withServer(app, async (baseUrl) => {
+    const fork = (at) => fetch(`${baseUrl}/sessions/original/fork`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turnAt: at }),
+    });
+    const response = await fork(turnAt);
+    assert.equal(response.status, 200);
+    const branch = await response.json();
+    assert.equal(branch.branchTurnIndex, 2);
+    assert.deepEqual(branch.turns.map(turn => turn.user ?? turn.role), ["Earlier", "event", "Selected"]);
+    assert.equal(store.getSession(sessionId).turns.length, 4);
+
+    assert.equal((await fork("2001-01-01T00:00:00.000Z")).status, 404);
+    assert.equal((await fork("")).status, 400);
+    assert.equal(store.listSessions().length, 2);
+  });
+});
 
 test("session lists include project grouping metadata without changing search scope", async () => {
   const app = express();

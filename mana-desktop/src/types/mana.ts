@@ -1,3 +1,5 @@
+import type { AttachmentCitation } from "./attachmentCitation";
+
 export type InferenceBackend = "cuda" | "metal" | "rocm" | "vulkan" | "cpu";
 
 export interface GpuDeviceInfo {
@@ -108,7 +110,7 @@ export interface ManaSettings {
 
 export interface InstalledAvatarInfo {
   slug: string;
-  format?: "mana2d" | "live2d" | "png";
+  format?: "mana2d" | "live2d" | "png" | "vrm";
   model3RelativePath: string;
   model3Url: string;
   previewImageUrl?: string | null;
@@ -238,7 +240,7 @@ export interface TaskChecklistStep {
 // #1541: one entry of GET /background-tasks (node-bot's
 // background-tasks-capability.js). progress and etaSeconds are only set where
 // the backend really measures them; steps is a checklist where it has one.
-export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed";
+export type BackgroundTaskStatus = "running" | "scheduled" | "waiting" | "paused" | "done" | "failed" | "cancelled";
 
 export interface BackgroundTask {
   id: string;
@@ -254,14 +256,23 @@ export interface BackgroundTask {
   currentAction?: string;
   steps?: TaskChecklistStep[];
   canCancel?: boolean;
+  reportAvailable?: boolean;
   // #491: self-work and research can be paused for a mid-task handoff.
   canPause?: boolean;
   paused?: boolean;
   sessionId?: string;
 }
 
+export interface AttachmentBatchReport {
+  title: string;
+  text: string;
+  sources: { name: string; status: "analyzed" | "partial" | "unreadable" }[];
+}
+
 export interface ReplyStreamEvent {
   type: string;
+  turnAt?: string;
+  attachmentCitations?: AttachmentCitation[];
   taskId?: string;
   taskWidgets?: string[];
   text?: string;
@@ -283,6 +294,7 @@ export interface ReplyStreamEvent {
 
 export interface ChatTurnVersion {
   assistant: string;
+  attachmentCitations?: AttachmentCitation[];
   thought?: string;
   steps?: { label?: string; description?: string; detail?: string; status?: string }[];
   at?: string;
@@ -303,6 +315,7 @@ export interface ChatMinimapEntry {
 export interface ChatTurn {
   user: string;
   assistant: string;
+  attachmentCitations?: AttachmentCitation[];
   at?: string;
   expression?: string;
   versions?: (string | ChatTurnVersion)[];
@@ -328,15 +341,31 @@ export interface DoctorReport {
 }
 
 export interface BrowserAutomationActivity {
-  active: boolean;
-  url?: string;
-  title?: string;
-  screenshotDataUrl?: string;
-  steps?: string[];
-  blockedUrl?: string | null;
-  pages?: { source: string; url: string; title?: string }[];
-  manualControl?: boolean;
-  viewport?: { width: number; height: number };
+  page: { url: string; title: string } | null;
+  screenshot: { base64: string } | null;
+  log: { at: string; summary: string }[];
+  blocked: { url: string; count: number } | null;
+  takeOver: { active: boolean; needsYou: string | null };
+}
+
+export interface BrowserManualFrame {
+  image: string;
+  width: number;
+  height: number;
+  url: string;
+}
+
+export interface BrowserPreviewTabs {
+  sessionId: string | null;
+  activeTabId: string | null;
+  tabs: { id: string; number: number }[];
+}
+
+export interface BrowserPreviewFrame {
+  sessionId: string;
+  tabId: string;
+  image: string;
+  title: string;
 }
 
 export interface DesktopControlActionLog {

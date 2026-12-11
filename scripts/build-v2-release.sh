@@ -11,15 +11,30 @@ TARGET="${1:-}"
 
 mkdir -p "$OUT_DIR"
 
+TAURI_ARGS=(build)
+if [[ -n "$TARGET" ]]; then
+  TAURI_ARGS+=(--target "$TARGET")
+fi
+if [[ -n "${MANA_SYLPHIRA_BINARY:-}" || -n "${MANA_SYLPHIRA_SHA256:-}" ]]; then
+  SYLPHIRA_CONFIG_DIR="$(mktemp -d)"
+  SYLPHIRA_CONFIG="$SYLPHIRA_CONFIG_DIR/tauri.json"
+  trap 'rm -rf -- "$SYLPHIRA_CONFIG_DIR"' EXIT
+  node "$REPO_ROOT/scripts/stage-v2-sylphira.cjs" "$SYLPHIRA_CONFIG_DIR/renderer"
+  node -e '
+    const { readdirSync } = require("node:fs");
+    const { join } = require("node:path");
+    const source = process.argv[1];
+    const resources = Object.fromEntries(readdirSync(source)
+      .map(name => [join(source, name), `sylphira/${name}`]));
+    console.log(JSON.stringify({ bundle: { resources } }));
+  ' "$SYLPHIRA_CONFIG_DIR/renderer" > "$SYLPHIRA_CONFIG"
+  TAURI_ARGS+=(--config "$SYLPHIRA_CONFIG")
+fi
+
 echo "[build-v2-release] Installing frontend deps & building Tauri 2.x bundle..."
 cd "$DESKTOP_DIR"
 npm ci --no-audit --no-fund
-
-if [[ -n "$TARGET" ]]; then
-  npx tauri build --target "$TARGET"
-else
-  npx tauri build
-fi
+npx tauri "${TAURI_ARGS[@]}"
 
 BUNDLE_DIR="$DESKTOP_DIR/src-tauri/target"
 find "$BUNDLE_DIR" -maxdepth 5 -type f \( -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.rpm" -o -name "*.tar.gz" -o -name "*.sig" \) -exec cp -f {} "$OUT_DIR/" \;

@@ -330,6 +330,7 @@ const { createBriefing } = require("./briefing");
 const { loadGameWikis } = require("./game-wikis");
 const {
   normalizeLlamaModelProfile,
+  openAiBrainApiKey,
   pickPreferredLlamaModel,
   selectLlamaModelProfileForPrompt,
   shouldUseRemoteAi: shouldUseRemoteAiCore,
@@ -490,9 +491,7 @@ function openAiBrainOverride() {
   return brain.type === "openai_compatible" ? brain : null;
 }
 function openAiApiKey() {
-  const override = openAiBrainOverride();
-  if (override && override.apiKey) return override.apiKey;
-  return process.env.OPENAI_API_KEY || null;
+  return openAiBrainApiKey(openAiBrainOverride());
 }
 function openAiBaseUrl() {
   const override = openAiBrainOverride();
@@ -2410,7 +2409,7 @@ function ensureDirectory(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
 }
 
-ensureDirectory(path.join(__dirname, "tmp"));
+ensureDirectory(process.env.MANA_UPLOAD_TMP_DIR || path.join(__dirname, "tmp"));
 
 // An upload's temp files are its multer name (32 random hex, no extension)
 // plus whatever ffmpeg/whisper appended: .wav, .out.json, .partial-out.json.
@@ -2810,6 +2809,13 @@ function registerRoutes(app, upload, deps = {}) {
   activeApprovalGate.registerExecutor("memory-vault-visibility", (payload) =>
     acpMemoryStore.setFactVisibility(payload.key, payload.visibility === "public" ? "public" : "private"),
   );
+  const memoryWorkspace = (deps.env || process.env).MANA_MEMORY_WORKSPACE === '1'
+    ? require('./memory-workspace').createMemoryWorkspace({
+        store: deps.acpMemoryStore || acpMemoryStore,
+        skillsStore: activeSkillsStore,
+        gate: deps.memoryGate || memoryGate,
+      })
+    : null;
   let memoryVault = null;
   if (process.env.MANA_VAULT_DIR && process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
     try {
@@ -2817,7 +2823,10 @@ function registerRoutes(app, upload, deps = {}) {
         store: acpMemoryStore,
         vaultDir: process.env.MANA_VAULT_DIR,
         approvalGate: activeApprovalGate,
-        buildViews: () => buildVaultViews(activeMoodStore.get()),
+        buildViews: () => [
+          ...buildVaultViews(activeMoodStore.get()),
+          ...(memoryWorkspace ? [memoryWorkspace.vaultView()] : []),
+        ],
         runModel: (prompt, maxTokens) => llamaServerRuntime.runLocalReplyIfSafelyLoaded(prompt, maxTokens),
         isGaming: () => gamingWatch.isGaming(),
       });
@@ -2862,6 +2871,21 @@ function registerRoutes(app, upload, deps = {}) {
   const deepThinking = createDeepThinkingState();
   // Deep research's job list, shared with the Background tasks panel.
   const researchJobs = createResearchJobStore();
+  const attachmentBatches = require("./attachment-batches").createAttachmentBatches({
+    documentAccess,
+    env: deps.env || process.env,
+    localModelEnabled: () => Boolean(deps.runAttachmentBatchReply) || llamaServerRuntime.isEnabled(),
+    // Use a single local completion per step; no chat actions, provider
+    // selection, tools, or cloud fallback are part of an attachment batch.
+    localReply: deps.runAttachmentBatchReply || ((prompt, system, signal, maxTokens) =>
+      llamaServerRuntime.runLocalAssistantReply(prompt, maxTokens, modelManagement.getActiveProfile(), system, { signal }, null, false)),
+    runWhisper: deps.runWhisperAttachment || ((...args) => speechRuntime.runWhisperAttachment(...args)),
+    runOcr: async image => {
+      const worker = await (deps.getScreenOcrWorker || getScreenOcrWorker)();
+      const result = await worker.recognize(image);
+      return result?.data?.text || "";
+    },
+  });
   const isGamingNow = deps.isGaming || gamingWatch.isGaming;
   // #1337: a background task started from a chat has ended: a line in that
   // chat's history (her next reply sees it) and on /ws/tray for the open chat.
@@ -2889,6 +2913,7 @@ function registerRoutes(app, upload, deps = {}) {
     // #1596: private vs public (stream-safe) memory scope.
     memoryGate: deps.memoryGate || memoryGate,
     jobs: researchJobs,
+    attachmentBatchEnv: deps.env || process.env,
     onBackgroundTaskDone: backgroundTaskDone,
     // #1124: what GET /background-tasks lists. selfWork is built further
     // down, hence the getter.
@@ -2898,6 +2923,7 @@ function registerRoutes(app, upload, deps = {}) {
       heartbeatEnabled: () => isPluginEnabled(cronSchedulerPlugin, activePluginSettingsStore),
       isGaming: isGamingNow,
       proactive: require("./proactive"),
+      attachmentBatches,
       briefing,
       dreamMode: () => DREAM_MODE,
       embeddings: { status: () => require("./tools/embedding-worker").status() },
@@ -3024,6 +3050,7 @@ function registerRoutes(app, upload, deps = {}) {
     wikiLookup: deps.wikiLookup || wikiLookup,
     checkAdminAuth,
     getMemoryVault: () => memoryVault,
+    memoryWorkspace,
     getMemoryMaintenance: () => memoryMaintenance,
     runBackgroundReviewerPublic: deps.runBackgroundReviewerPublic || runBackgroundReviewerPublic,
     runSkillProposalPublic: deps.runSkillProposalPublic || runSkillProposalPublic,
@@ -4383,6 +4410,7 @@ function registerRoutes(app, upload, deps = {}) {
 
   registerCoreRoutes(app, upload, {
     documentAccess,
+    env: deps.env,
     UNIVERSALIS_DEFAULT_WORLD,
     TTS_PROVIDER,
     SCREEN_CONTEXT_MAX_CHARS,
@@ -4410,7 +4438,7 @@ function registerRoutes(app, upload, deps = {}) {
     getScreenOcrWorker: deps.getScreenOcrWorker || getScreenOcrWorker,
     recordChatTurn:
       deps.recordChatTurn ||
-      ((sessionId, userText, assistantText) => {
+      ((sessionId, userText, assistantText, onSaved) => {
         try {
           if (
             sessionId &&
@@ -4423,6 +4451,7 @@ function registerRoutes(app, upload, deps = {}) {
                 user: userText,
                 assistant: assistantText,
                 speaker: characterStore.active().name,
+                onSaved,
               })
               .catch((memErr) =>
                 console.warn(
@@ -4456,6 +4485,7 @@ function registerRoutes(app, upload, deps = {}) {
     runWhisper: deps.runWhisper || runWhisper,
     runWhisperHeard: deps.runWhisperHeard || runWhisperHeard,
     runWhisperPartial: deps.runWhisperPartial || runWhisperPartial,
+    runWhisperAttachment: deps.runWhisperAttachment || speechRuntime.runWhisperAttachment,
     normalizeUploadedAudioAsync:
       deps.normalizeUploadedAudioAsync || normalizeUploadedAudioAsync,
     synthesizeReply: deps.synthesizeReply || synthesizeReply,
@@ -4482,6 +4512,7 @@ function registerRoutes(app, upload, deps = {}) {
   registerVTubeRoutes(app, { vtubeRuntime });
 
   registerMobileRoutes(app, {
+    backgroundTaskSources: capabilityContext.backgroundTaskSources,
     mobileAuth:
       deps.mobileAuth ||
       createMobileAuth({

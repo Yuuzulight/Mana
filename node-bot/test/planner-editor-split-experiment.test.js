@@ -1,4 +1,8 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const test = require("node:test");
 
 const {
@@ -10,6 +14,7 @@ const {
   estimatePlanAdherence,
   runExperiment,
 } = require("../tools/planner-editor-split-experiment");
+const { makeLocalModel, prepareCase, benchmark } = require("../bench/planner-editor-bench");
 
 // Fully fake checkDiffApplies deps -- no real scratch copy or git call in
 // any of these tests, matching this file's whole point: validate the
@@ -145,7 +150,7 @@ test("estimatePlanAdherence: near-identical vocabulary scores high", () => {
 });
 
 // 9. Aggregate summary across a mix of successes and failures.
-test("runExperiment: summary aggregates latency/success rate only across cases that didn't error", async () => {
+test("runExperiment: model errors count against apply rate while latency uses completed attempts", async () => {
   clockValue = 0;
   let callCount = 0;
   const callCoderModel = async (prompt) => {
@@ -195,6 +200,8 @@ test("runExperiment: summary aggregates latency/success rate only across cases t
   // reflect case-1's real numbers, not be dragged to null/NaN by the error.
   assert.equal(summary.caseCount, 2);
   assert.equal(summary.single.meanLatencyMs, 100);
+  assert.equal(summary.single.modelErrorCount, 1);
+  assert.equal(summary.single.applySuccessRate, 0.5);
   assert.equal(summary.split.meanPlanLatencyMs, 50);
 });
 
@@ -212,4 +219,70 @@ test("buildPlanPrompt asks for a plan, not a diff; buildDiffPrompt without a pla
   const diffPromptWithPlan = buildDiffPrompt("add a feature", "step 1: do the thing");
   assert.match(diffPromptWithPlan, /plan for this change/);
   assert.match(diffPromptWithPlan, /step 1: do the thing/);
+});
+
+test("the local model adapter sends no credentials and refuses external endpoints or redirects", async () => {
+  assert.throws(() => makeLocalModel("https://example.com/v1", "coder"), /loopback|127\.0\.0\.1/);
+  assert.throws(() => makeLocalModel("http://test:secret@127.0.0.1:8091/v1", "coder"), /127\.0\.0\.1/);
+  let request;
+  const model = makeLocalModel("http://127.0.0.1:8091/v1/", "coder", async (url, options) => {
+    request = { url: String(url), ...options };
+    return Response.json({ choices: [{ message: { content: "a local response" } }] });
+  });
+  assert.equal(await model("test prompt"), "a local response");
+  assert.equal(request.url, "http://127.0.0.1:8091/v1/chat/completions");
+  assert.equal(request.redirect, "error");
+  assert.equal(request.headers.Authorization, undefined);
+  assert.equal(JSON.parse(request.body).model, "coder");
+});
+
+test("fixed self-work cases alternate order on identical source, validate real Git patches, and leave the original alone", async (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "mana-planner-editor-fixture-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "--quiet");
+  git("config", "core.autocrlf", "false");
+  fs.writeFileSync(path.join(repo, "counter.js"), "exports.count = () => 1;\n");
+  fs.writeFileSync(path.join(repo, "secret-check.js"), "private expected result\n");
+  git("add", ".");
+  git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture");
+  const base = git("rev-parse", "HEAD");
+  assert.throws(() => prepareCase(repo, {
+    id: "missing", base: "0".repeat(40), fix: "fixed", fixFiles: ["counter.js"],
+  }), /missing base commit/);
+
+  const testCase = prepareCase(repo, {
+    id: "fixture", title: "Increment the counter", body: "Return a count of two.", base,
+    fix: "fixed", fixFiles: ["counter.js", "secret-check.js"], hiddenTests: ["secret-check.js"],
+  });
+  const calls = [];
+  const validDiff = ["diff --git a/counter.js b/counter.js", "--- a/counter.js", "+++ b/counter.js",
+    "@@ -1 +1 @@", "-exports.count = () => 1;", "+exports.count = () => 2;", ""].join("\n");
+  const outsideDiff = ["diff --git a/secret-check.js b/secret-check.js", "--- a/secret-check.js", "+++ b/secret-check.js",
+    "@@ -1 +1 @@", "-private expected result", "+replaced", ""].join("\n");
+  const { results, summary } = await benchmark(repo, [testCase], {
+    repeat: 2,
+    callQualityModel: async (prompt) => {
+      calls.push(["planner", prompt]);
+      return "Change the returned count in counter.js.";
+    },
+    callCoderModel: async (prompt) => {
+      const isSplit = prompt.includes("A plan for this change");
+      calls.push([isSplit ? "split" : "single", prompt]);
+      return calls.length === 5 ? outsideDiff : validDiff;
+    },
+  });
+  assert.deepEqual(calls.map(([arm]) => arm), ["single", "planner", "split", "planner", "split", "single"]);
+  assert.deepEqual(results.map(({ order }) => order), [["single", "split"], ["split", "single"]]);
+  for (const [, prompt] of calls) {
+    assert.match(prompt, /exports\.count = \(\) => 1/);
+    assert.doesNotMatch(prompt, /private expected result/);
+  }
+  assert.equal(summary.single.applySuccessRate, 1);
+  assert.equal(summary.split.applySuccessRate, 0.5);
+  assert.equal(summary.comparedPatchCount, 1);
+  assert.equal(summary.matchedPatchCount, 1);
+  assert.match(results[1].split.applyCheck.error, /outside the supplied/);
+  assert.equal(git("worktree", "list").split("\n").length, 1);
+  assert.equal(git("status", "--porcelain"), "");
 });
