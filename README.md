@@ -1,4 +1,6 @@
-<h1 align="center">Mana</h1>
+<h1 align="center">
+  <img src="docs/images/mana-wordmark.png" alt="Mana" width="520">
+</h1>
 
 <p align="center">A local-first cross-platform AI companion for Windows, macOS, and Linux — she listens, thinks, remembers, and talks back without your voice or your conversations ever leaving your machine.</p>
 
