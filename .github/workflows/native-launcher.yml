@@ -14,10 +14,14 @@ on:
     paths:
       - 'windows-native-launcher/**'
       - '.github/workflows/native-launcher.yml'
+      - '.github/actions/build-sylphira-ffi/**'
+      - 'scripts/benchmark-native-sprite-fallback.ps1'
   pull_request:
     paths:
       - 'windows-native-launcher/**'
       - '.github/workflows/native-launcher.yml'
+      - '.github/actions/build-sylphira-ffi/**'
+      - 'scripts/benchmark-native-sprite-fallback.ps1'
 
 permissions:
   contents: read
@@ -56,6 +60,11 @@ jobs:
         shell: pwsh
         run: ./windows-native-launcher/pack-folio.ps1
 
+      - name: Build the pinned Sylphira sprite library
+        uses: ./.github/actions/build-sylphira-ffi
+        with:
+          target: x86_64-pc-windows-msvc
+
       - name: Build
         working-directory: ./windows-native-launcher
         shell: pwsh
@@ -80,3 +89,17 @@ jobs:
         working-directory: ./windows-native-launcher/ManaNativeLauncher.Tests
         shell: pwsh
         run: dotnet test --configuration Release
+
+      - name: Measure both native sprite renderers
+        shell: pwsh
+        run: |
+          $launcher = 'windows-native-launcher/bin/Release/net10.0-windows10.0.19041.0/ManaNativeLauncher.exe'
+          ./scripts/benchmark-native-sprite-fallback.ps1 -LauncherExe $launcher -OutputDirectory (Join-Path $env:RUNNER_TEMP 'mana-native-sprite-performance')
+
+      - name: Keep native sprite measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-native-sprite-performance
+          path: ${{ runner.temp }}/mana-native-sprite-performance/
+          if-no-files-found: ignore
