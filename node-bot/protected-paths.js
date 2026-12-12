@@ -35,6 +35,7 @@ const PROTECTED_PATHS = [
   "node-bot/tools/script-runner-worker.js",
   // Her self-work runner's own checks (#1006).
   "node-bot/self-work.js",
+  "node-bot/self-work-drafts.js",
   // Local-only mode, the admin key, auth and secrets.
   "node-bot/local-only.js",
   "node-bot/admin-key.js",

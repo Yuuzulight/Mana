@@ -96,6 +96,10 @@ function createApprovalGate(options = {}) {
   // live "waiting on a human right now" state, not a durable queue that
   // should survive a server restart.
   const pending = new Map();
+  // Durable callers can restore one pending request with the same ID and
+  // record denial before the gate removes it. The gate itself stays in memory.
+  const denialRecorders = new Map();
+  const decidingDurable = new Set();
 
   // Issue #384: consecutive denials per action type. In-memory for the same
   // reason `pending` is -- "they have said no three times in a row just
@@ -241,7 +245,7 @@ function createApprovalGate(options = {}) {
   //                  immediate pending and resume later).
   async function requestApproval(
     actionType,
-    { summary, payload, scanText, grantKey, forceReview = false, details, wait } = {},
+    { summary, payload, scanText, grantKey, forceReview = false, details, wait, requestId, recordDenial } = {},
   ) {
     if (!actionType) throw new Error("actionType is required");
     const key = grantKey || actionType;
@@ -309,7 +313,9 @@ function createApprovalGate(options = {}) {
       guardian = { safe: false, reason: (verdict && verdict.reason) || "" };
     }
 
-    const id = makeId();
+    const id = requestId ?? makeId();
+    if (pending.has(id)) throw new Error("an approval with this ID is already pending");
+    if (recordDenial) denialRecorders.set(id, recordDenial);
     pending.set(id, {
       id,
       actionType,
@@ -337,6 +343,15 @@ function createApprovalGate(options = {}) {
     return [...pending.values()];
   }
 
+  function dismissPending(requestId) {
+    const entry = pending.get(requestId);
+    if (!entry) return false;
+    pending.delete(requestId);
+    denialRecorders.delete(requestId);
+    settleWaiter(requestId, { status: "blocked", requestId, actionType: entry.actionType, reason: "the task stopped" });
+    return true;
+  }
+
   // decision: "allow-once" | "allow-session" | "always-allow" | "deny" |
   // "never" (#1154: a deny that's remembered for its grant key)
   //
@@ -348,9 +363,11 @@ function createApprovalGate(options = {}) {
   // is durable for every action type this gate covers, not only guardian's.
   async function decide(requestId, decision) {
     const entry = pending.get(requestId);
-    if (!entry) return null;
+    if (!entry || decidingDurable.has(requestId)) return null;
 
     if (decision === "deny" || decision === "never") {
+      denialRecorders.get(requestId)?.(decision);
+      denialRecorders.delete(requestId);
       pending.delete(requestId);
       if (decision === "never") {
         const key = entry.grantKey || entry.actionType;
@@ -396,6 +413,7 @@ function createApprovalGate(options = {}) {
     // approved request nowhere: not pending, not written).
     let result;
     try {
+      if (denialRecorders.has(requestId)) decidingDurable.add(requestId);
       result = await runExecutor(entry.actionType, entry.payload);
     } catch (e) {
       guardianAuditLog.append({
@@ -407,8 +425,11 @@ function createApprovalGate(options = {}) {
         error: e?.message || String(e),
       });
       throw e;
+    } finally {
+      decidingDurable.delete(requestId);
     }
     pending.delete(requestId);
+    denialRecorders.delete(requestId);
     // Approving breaks the streak: the run is what the counter was watching
     // for, so it is no longer consecutive.
     denialCounts.delete(entry.actionType);
@@ -429,6 +450,7 @@ function createApprovalGate(options = {}) {
     requestApproval,
     withOrigin,
     listPending,
+    dismissPending,
     decide,
     denialCount,
     resetDenials,
