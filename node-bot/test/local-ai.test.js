@@ -6,10 +6,23 @@ const {
   findPreferredLlamaModel,
   getKnownLlamaModelProfiles,
   normalizeLlamaModelProfile,
+  openAiBrainApiKey,
   pickPreferredLlamaModel,
   selectLlamaModelProfileForPrompt,
   shouldUseRemoteAi,
 } = require("../ai/local-ai");
+
+test("an explicit local brain never inherits an unrelated environment credential", () => {
+  const env = { OPENAI_API_KEY: "environment-token" };
+  const localUrl = "http://127.0.0.1:11434/v1";
+  assert.equal(openAiBrainApiKey(null, env), "environment-token");
+  assert.equal(openAiBrainApiKey({ baseUrl: "https://api.openai.com/v1/" }, env), "environment-token");
+  assert.equal(openAiBrainApiKey({ baseUrl: localUrl }, env), null);
+  const localEnv = { ...env, OPENAI_BASE_URL: localUrl };
+  assert.equal(openAiBrainApiKey({ baseUrl: localUrl }, localEnv), "environment-token");
+  assert.equal(openAiBrainApiKey({ baseUrl: localUrl, apiKey: null }, localEnv), null);
+  assert.equal(openAiBrainApiKey({ baseUrl: localUrl, apiKey: "explicit-token" }, env), "explicit-token");
+});
 
 test("local AI module keeps remote AI disabled unless explicitly allowed", () => {
   assert.equal(

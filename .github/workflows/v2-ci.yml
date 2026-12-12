@@ -5,6 +5,10 @@ on:
     branches: [feat/v2-tauri-migration, main]
   pull_request:
     branches: [feat/v2-tauri-migration, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   node-cross-platform-and-frontier:
@@ -60,7 +64,7 @@ jobs:
             os: macos-latest
             target: aarch64-apple-darwin
           - label: macOS Intel
-            os: macos-latest
+            os: macos-15-intel
             target: x86_64-apple-darwin
           - label: Linux x64 (WebKitGTK)
             os: ubuntu-22.04
@@ -82,7 +86,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsecret-1-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsecret-1-dev xvfb xauth xdotool x11-utils dbus lsof
       - name: Install frontend dependencies & run Vitest + build
         working-directory: ./mana-desktop
         run: |
@@ -98,6 +102,123 @@ jobs:
           else
             cargo test --target ${{ matrix.target }}
           fi
-      - name: Verify Tauri release binary compiles
+      - name: Build the bundled Sylphira renderer
+        if: runner.os != 'Windows'
+        uses: ./.github/actions/build-sylphira
+        with:
+          target: ${{ matrix.target }}
+      - name: Build the Linux Debian test package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/build-v2-linux-test-deb.sh "$RUNNER_TEMP/mana-v2-linux-test"
+      - name: Launch the Linux package and check its backend and Sylphira
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -- "$RUNNER_TEMP/mana-v2-linux-test/"*.deb
+          test "$#" -eq 1 && test -f "$1"
+          xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24' dbus-run-session -- \
+            bash scripts/smoke-v2-linux-deb.sh "$1" "$RUNNER_TEMP/mana-v2-linux-smoke-logs"
+      - name: Upload the Linux test package
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-linux-test-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-linux-test/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep Linux smoke failure diagnostics
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-linux-smoke-logs-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-linux-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Build the native macOS test package
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/build-v2-macos-test-app.sh "$RUNNER_TEMP/mana-v2-macos-test"
+      - name: Launch the macOS package and check its backend and Sylphira
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -- "$RUNNER_TEMP/mana-v2-macos-test"/Mana-macos-*-test.zip
+          test "$#" -eq 1 && test -f "$1"
+          bash scripts/smoke-v2-macos-app.sh "$1" "$RUNNER_TEMP/mana-v2-macos-smoke-logs"
+      - name: Upload the macOS test package
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-macos-test-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-macos-test/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep macOS smoke failure diagnostics
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-macos-smoke-logs-${{ matrix.target }}
+          path: ${{ runner.temp }}/mana-v2-macos-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows-portable-smoke:
+    name: Windows x64 portable and Whisper smoke
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            mana-desktop/package-lock.json
+            node-bot/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: mana-desktop/src-tauri
+          key: windows-portable-smoke
+      - name: Build the Tauri release executable
         working-directory: ./mana-desktop
-        run: npx tauri build --no-bundle --target ${{ matrix.target }}
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build --no-bundle --target x86_64-pc-windows-msvc
+      - name: Build the bundled Sylphira renderer
+        uses: ./.github/actions/build-sylphira
+        with:
+          target: x86_64-pc-windows-msvc
+      - name: Stage the Windows portable zip
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RUNNER_TEMP 'mana-v2-portable'
+          & './scripts/build-v2-release.ps1' -Target 'x86_64-pc-windows-msvc' -SkipTauriBuild -OutDir $output
+      - name: Launch the Windows package and check its backend, Sylphira, and Whisper
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mana-v2-portable/Mana-2.0.0-win-x64-portable.zip'
+          $logs = Join-Path $env:RUNNER_TEMP 'mana-v2-windows-smoke-logs'
+          & './scripts/smoke-v2-windows-portable.ps1' -Archive $archive -LogDirectory $logs -VerifyWhisper
+      - name: Upload the Windows portable test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-windows-test-x86_64-pc-windows-msvc
+          path: ${{ runner.temp }}/mana-v2-portable/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Keep smoke failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mana-v2-windows-portable-smoke-logs
+          path: ${{ runner.temp }}/mana-v2-windows-smoke-logs/
+          if-no-files-found: ignore
+          retention-days: 7

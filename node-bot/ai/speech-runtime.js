@@ -149,14 +149,30 @@ async function runWhisperPartial(filePath) {
     );
   }
 
-async function withCliMemory(parakeet, fn) {
+async function runWhisperAttachment(filePath, { signal } = {}) {
+    // Attachments use the local CLI only, with strict JSON parsing and an
+    // abort signal, so a failed or cancelled turn can clean up its audio.
+    const model = context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
+    if (!model || !context.whisperDiscovery.findWhisperBin({ env: process.env })) {
+      const error = new Error("Local Whisper and a Whisper model are required");
+      error.code = "WHISPER_ATTACHMENT_UNAVAILABLE";
+      throw error;
+    }
+    const result = await withCliMemory(false, lease => runWhisperCliPartial(filePath, lease, { signal, requireJson: true }), signal);
+    return {
+      text: context.speechVocabulary.correct(result.text),
+      segments: result.segments.map(segment => ({ ...segment, text: context.speechVocabulary.correct(segment.text) })),
+    };
+  }
+
+async function withCliMemory(parakeet, fn, signal) {
     if (!context.resourceCoordinator) return fn();
     const model = parakeet ? context.whisperDiscovery.findParakeetModel({ env: process.env })
       : context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     const bin = parakeet ? findParakeetBin() : findWhisperBin();
     const memory = Math.ceil(context.fs.statSync(model).size / 1048576 * 2);
     const cuda = context.fs.existsSync(context.path.join(context.path.dirname(bin), 'ggml-cuda.dll'));
-    const lease = await context.resourceCoordinator.acquire({ owner: 'One-shot voice model', priority: 0,
+    const lease = await context.resourceCoordinator.acquire({ owner: 'One-shot voice model', priority: 0, signal,
       estimate: { ramMb: memory, vramMb: cuda ? memory : 0, cpu: Math.max(1, Number(context.whisperThreads()) || 1) } });
     try { return await fn(lease); } finally { lease.release(); }
   }
@@ -309,26 +325,35 @@ function runWhisperCli(filePath) {
     return r.stdout ? r.stdout.trim() : "";
   }
 
-function spawnWhisperCliAsync(whisperBin, args, lease) {
+function spawnWhisperCliAsync(whisperBin, args, lease, signal) {
     return new Promise((resolve, reject) => {
-      const child = context.belowNormal(context.spawn(whisperBin, args, { windowsHide: true }));
+      signal?.throwIfAborted();
+      const options = { windowsHide: true };
+      if (signal) Object.assign(options, { signal, killSignal: 'SIGKILL', stdio: 'ignore' });
+      const child = context.belowNormal(context.spawn(whisperBin, args, options));
       lease?.attachProcess(child);
       let stdout = "";
       let stderr = "";
-      child.stdout.on("data", (chunk) => {
+      let abortError;
+      child.stdout?.on("data", (chunk) => {
         stdout += chunk;
       });
-      child.stderr.on("data", (chunk) => {
+      child.stderr?.on("data", (chunk) => {
         stderr += chunk;
       });
-      child.on("error", reject);
+      child.on("error", error => {
+        if (error.name === 'AbortError') abortError = error;
+        else reject(error);
+      });
       child.on("close", (code) => {
+        // Await the actual process exit before deleting its input on Windows.
+        if (abortError) return reject(abortError);
         resolve({ status: code, stdout, stderr });
       });
     });
   }
 
-async function runWhisperCliPartial(filePath, lease) {
+async function runWhisperCliPartial(filePath, lease, { signal, requireJson = false } = {}) {
     const whisperModel = context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     if (!whisperModel) {
       throw new Error(
@@ -362,7 +387,8 @@ async function runWhisperCliPartial(filePath, lease) {
       outBase,
     ];
     args.push("--prompt", context.getWhisperPrompt(), "--carry-initial-prompt");
-    const r = await spawnWhisperCliAsync(whisperBin, args, lease);
+    const r = await spawnWhisperCliAsync(whisperBin, args, lease, signal);
+    signal?.throwIfAborted();
     if (r.status !== 0) {
       console.error("whisper (partial) stderr:", r.stderr);
       throw new Error("whisper (partial) failed: " + r.stderr);
@@ -377,10 +403,27 @@ async function runWhisperCliPartial(filePath, lease) {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (!context.fs.existsSync(outJson)) {
+      if (requireJson) throw new Error("Whisper did not produce a transcript");
       return r.stdout ? r.stdout.trim() : "";
     }
     try {
+      if (requireJson && context.fs.statSync(outJson).size > 1024 * 1024) throw new Error("Whisper transcript is too large");
       const j = JSON.parse(context.fs.readFileSync(outJson, "utf8"));
+      if (requireJson) {
+        if (!Array.isArray(j?.transcription)) throw new Error("Invalid Whisper transcript");
+        return {
+          text: j.transcription.map(segment => typeof segment?.text === 'string' ? segment.text : '').join(' ').trim(),
+          segments: j.transcription.filter(segment =>
+            typeof segment?.text === 'string' && segment.text.trim() &&
+            Number.isSafeInteger(segment.offsets?.from) && Number.isSafeInteger(segment.offsets?.to) &&
+            segment.offsets.from >= 0 && segment.offsets.to > segment.offsets.from
+          ).map(segment => ({
+            startMs: segment.offsets.from,
+            endMs: segment.offsets.to,
+            text: segment.text.trim(),
+          })),
+        };
+      }
       if (j && j.transcription && j.transcription.length > 0) {
         return j.transcription
           .map((s) => s.text)
@@ -389,6 +432,7 @@ async function runWhisperCliPartial(filePath, lease) {
       }
       return r.stdout ? r.stdout.trim() : "";
     } catch (e) {
+      if (requireJson) throw e;
       console.warn("failed to parse whisper (partial) json", e);
       return r.stdout ? r.stdout.trim() : "";
     } finally {
@@ -542,7 +586,7 @@ async function readScreenText(imageDataUrl) {
     }
   }
 
-  return { synthesizeReply, findWhisperBin, findLlamaBin, findLlamaModel, getLlamaStatus, runWhisperHeard, runWhisper, runWhisperPartial, findParakeetBin, runParakeet, runWhisperCli, spawnWhisperCliAsync, runWhisperCliPartial, normalizeUploadedAudioAsync, normalizeUploadedAudio, cleanupUploadedAudio, getScreenOcrWorker, dataUrlToBuffer, readScreenText };
+  return { synthesizeReply, findWhisperBin, findLlamaBin, findLlamaModel, getLlamaStatus, runWhisperHeard, runWhisper, runWhisperPartial, runWhisperAttachment, findParakeetBin, runParakeet, runWhisperCli, spawnWhisperCliAsync, runWhisperCliPartial, normalizeUploadedAudioAsync, normalizeUploadedAudio, cleanupUploadedAudio, getScreenOcrWorker, dataUrlToBuffer, readScreenText };
 }
 
 module.exports = { createSpeechRuntime };

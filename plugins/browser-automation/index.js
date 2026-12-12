@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { randomUUID } = require("node:crypto");
 const { createBrowserSession } = require("./browser-automation");
 const { launchArcana, startArcanaPageApi, openArcanaDefaultBrowser, resolveCli, recordEvent } = require("./arcana-engine");
 const { createArcanaPageApiSession } = require("./arcana-page-api-session");
@@ -42,6 +43,9 @@ const MAX_LOG = 100;
 const OFFER_MS = 30 * 60 * 1000;
 // Resolved, lower-cased path -> until when she may upload it.
 const offered = new Map();
+const previewSessionIds = new WeakMap();
+const previewTabIds = new WeakMap();
+const MAX_PREVIEW_BYTES = 20 * 1024 * 1024;
 
 let session = null;
 let context = null;
@@ -341,7 +345,7 @@ async function startSession(deps) {
         goto: url => api.client.navigate(pageId, url),
         viewportSize: () => null,
         evaluate: (fn, arg) => api.client.evaluate(pageId, `(${fn.toString()})(${arg === undefined ? "" : JSON.stringify(arg)})`),
-        screenshot: () => api.client.screenshot(pageId, { format: "png" }),
+        screenshot: () => api.client.screenshot(pageId, { format: "png", signal: AbortSignal.timeout(10000) }),
         mouse: {
           click(x, y, { button, clickCount }) {
             if (button !== "left" || clickCount !== 1) throw new Error("Folio manual control supports a single left click");
@@ -365,6 +369,7 @@ async function startSession(deps) {
           if (pages.delete(page)) await api.client.closePage(pageId, { signal: AbortSignal.timeout(5000) });
         },
       };
+      previewTabIds.set(page, pageId);
       pages.add(page);
       return { page, session: createArcanaPageApiSession(api.client, pageId, { onDownload: dl => Promise.resolve((deps.onDownload || gateDeps?.onDownload)?.(dl)) }) };
     }
@@ -427,6 +432,26 @@ async function startSession(deps) {
 }
 
 const currentPage = () => tabs[current]?.page || null;
+
+function previewTabs() {
+  const personalContext = personalBrowser?.getContext();
+  const owner = personalContext || context;
+  if (!owner) return { sessionId: null, activeTabId: null, entries: [] };
+
+  if (!previewSessionIds.has(owner)) previewSessionIds.set(owner, randomUUID());
+  const activePage = personalContext ? personalBrowser.getPage() : currentPage();
+  const pages = personalContext ? personalContext.pages() : tabs.map((tab) => tab.page);
+  const entries = pages.filter((page) => !page.isClosed?.()).map((page, index) => {
+    if (!previewTabIds.has(page)) previewTabIds.set(page, randomUUID());
+    return { id: previewTabIds.get(page), number: index + 1, page };
+  });
+
+  return {
+    sessionId: previewSessionIds.get(owner),
+    activeTabId: entries.find(({ page }) => page === activePage)?.id ?? null,
+    entries,
+  };
+}
 
 // #1159: what the tools call -- every page action on the tab she's on,
 // each result listing her tabs once there's more than one, plus
@@ -762,6 +787,45 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
 
   // #1139: the Browser panel's Take over and Done.
   const checkAdminAuth = deps.checkAdminAuth || (() => true);
+
+  app.get("/browser/preview-tabs", (req, res) => {
+    if (!requireLocal(req, res) || !checkAdminAuth(req, res)) return;
+    const { sessionId, activeTabId, entries } = previewTabs();
+    return res.set("Cache-Control", "no-store").json({
+      sessionId,
+      activeTabId,
+      tabs: entries.map(({ id, number }) => ({ id, number })),
+    });
+  });
+
+  app.get("/browser/preview-frame", async (req, res) => {
+    if (!requireLocal(req, res) || !checkAdminAuth(req, res)) return;
+    const { sessionId, tabId } = req.query || {};
+    if (typeof sessionId !== "string" || typeof tabId !== "string") {
+      return res.status(400).json({ error: "Select an Arcana tab to snip." });
+    }
+    const current = previewTabs();
+    const entry = current.sessionId === sessionId ? current.entries.find(({ id }) => id === tabId) : null;
+    if (!entry) return res.status(409).json({ error: "The selected Arcana tab is no longer open." });
+    try {
+      const [bitmap, title] = await Promise.all([
+        entry.page.screenshot({ type: "jpeg", quality: 80, timeout: 10000 }),
+        entry.page.title(),
+      ]);
+      const latest = previewTabs();
+      if (latest.sessionId !== sessionId || !latest.entries.some(({ page }) => page === entry.page)) {
+        return res.status(409).json({ error: "The selected Arcana tab is no longer open." });
+      }
+      if (!Buffer.isBuffer(bitmap) || !bitmap.length || bitmap.length > MAX_PREVIEW_BYTES) {
+        return res.status(422).json({ error: "The Arcana frame is empty or too large to snip." });
+      }
+      return res.set("Cache-Control", "no-store").json({
+        sessionId, tabId, image: bitmap.toString("base64"), title: String(title || "").slice(0, 200),
+      });
+    } catch {
+      return res.status(422).json({ error: "Could not capture that Arcana tab. Try again when it has loaded." });
+    }
+  });
 
   // #1158: the Browser panel's "Give her a file".
   app.post("/browser/offer-files", (req, res) => {

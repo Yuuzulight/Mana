@@ -22,12 +22,12 @@ import {
   GitBranch,
   RotateCcw,
   Pencil,
-  Paperclip,
   PanelRightClose,
   Maximize2,
   Clapperboard,
 } from "lucide-react";
-import { ManaBackendClient } from "./api/backendClient";
+import { ManaBackendClient, MAX_ATTACHMENT_BATCH_FILES, MAX_REPLY_IMAGES } from "./api/backendClient";
+import { refreshBackgroundTasks } from "./api/backgroundTasks";
 import {
   checkForUpdates,
   emitCompanionState,
@@ -48,6 +48,7 @@ import { detectArtifactsInMarkdown } from "./utils/artifactDetector";
 import { detectEmotionFromText } from "./companion/avatarState";
 import { StreamingTtsQueue } from "./voice/voicePipeline";
 import { StartupOverlay } from "./components/StartupOverlay";
+import { AttachmentCitationReply } from "./components/AttachmentCitations";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { BrowserToolPanel } from "./components/BrowserToolPanel";
 import { VideosPanel } from "./components/VideosPanel";
@@ -66,6 +67,10 @@ import {
   resolveVisibleTurnSteps,
 } from "./components/ChatMinimap";
 import { FirstRunWizard } from "./onboarding/FirstRunWizard";
+import { ChatAttachmentPicker, ChatAttachmentStrip, isAudioAttachment, useChatAttachments } from "./components/ChatAttachments";
+import { clipboardImageFiles } from "./utils/chatAttachmentImage";
+import { useArcanaSnipHistory } from "./utils/arcanaSnipHistory";
+import type { AttachmentCitation } from "./types/attachmentCitation";
 import type {
   AudioDevicesReport,
   ChatTurn,
@@ -86,6 +91,8 @@ export default function App() {
   const clientRef = useRef(new ManaBackendClient());
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
+  const unsavedSessionRef = useRef<string | null>(null);
+  const attachmentBatchRequestRef = useRef<{ draftKey: string; requestId: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const turnRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -110,17 +117,24 @@ export default function App() {
   const [streamingTaskWidgets, setStreamingTaskWidgets] = useState<string[]>([]);
   const [streamingToolSteps, setStreamingToolSteps] = useState<TaskChecklistStep[]>([]);
   const [isReplying, setIsReplying] = useState(false);
+  const [isCheckingAttachments, setIsCheckingAttachments] = useState(false);
   const [inputText, setInputText] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState("auto");
   const [modelProfile, setModelProfile] = useState("default");
   const [moodSummary, setMoodSummary] = useState<string>("calm, attentive");
   const [micActive, setMicActive] = useState(false);
-  const [pendingImage, setPendingImage] = useState<string | null>(null);
+  const attachments = useChatAttachments();
+  const arcanaSnips = useArcanaSnipHistory();
+  const [awaitingDocumentApproval, setAwaitingDocumentApproval] = useState(false);
+  const [labelAudioSpeakers, setLabelAudioSpeakers] = useState(false);
+  const [awaitingBatchApproval, setAwaitingBatchApproval] = useState(false);
+  const [attachmentSendError, setAttachmentSendError] = useState("");
   const [desktopControlStatus, setDesktopControlStatus] = useState<DesktopControlStatus | null>(null);
   const [activeTurnIndex, setActiveTurnIndex] = useState(0);
   const [highlightedTurnIndex, setHighlightedTurnIndex] = useState<number | null>(null);
 
   const [railTab, setRailTab] = useState<RailTab | null>(null);
+  const [approvalsRefresh, setApprovalsRefresh] = useState(0);
   // Bumped to open Settings > General and run an update check there.
   const [updateCheckNonce, setUpdateCheckNonce] = useState(0);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -209,7 +223,10 @@ export default function App() {
       if (ev.payload?.text) void handleSend(ev.payload.text);
     });
     const u4 = listen("live2d-updated", () => {
-      void getLive2DStatus().then(setLive2dStatus).catch(() => {});
+      void getLive2DStatus().then((status) => {
+        setLive2dStatus(status);
+        setSettings((current) => current && { ...current, activeAvatarSlug: status.activeAvatarSlug });
+      }).catch(() => {});
     });
     const u5 = listen<{ reason?: string }>("mana://desktop-control-interrupt", (ev) => {
       const reason = ev.payload?.reason || "user_input";
@@ -270,6 +287,8 @@ export default function App() {
   };
 
   const selectSession = async (id: string) => {
+    if (abortRef.current) return;
+    setAwaitingDocumentApproval(false);
     setActiveSessionId(id);
     try {
       const detail = await clientRef.current.getSessionDetail(id);
@@ -288,38 +307,68 @@ export default function App() {
   };
 
   const handleSend = async (overrideText?: string) => {
+    const fromDraft = overrideText === undefined;
     const prompt = (overrideText ?? inputText).trim();
-    if (!prompt || isReplying) return;
-    if (!overrideText) setInputText("");
-
-    setIsReplying(true);
-    setStreamingText("");
-    setStreamingPlanSteps([]);
-    setStreamingTaskWidgets([]);
-    setStreamingToolSteps([]);
-    ttsQueueRef.current.reset();
+    const draftImages = fromDraft ? attachments.images : [];
+    const draftFiles = fromDraft ? attachments.files : [];
+    const hasAttachments = draftImages.length > 0 || draftFiles.length > 0;
+    if ((!prompt && !hasAttachments) || abortRef.current) return;
+    if (draftImages.some((image) => !image.dataUrl)) {
+      setAttachmentSendError("Please wait for the images to finish preparing.");
+      return;
+    }
+    const images = draftImages.flatMap((image) => image.dataUrl ? [image.dataUrl] : []);
+    const fileGroup = draftFiles.every(isAudioAttachment) ? "audio"
+      : draftFiles.some(isAudioAttachment) ? "files" : "documents";
+    const sharedGroups = [draftFiles.length ? fileGroup : "", images.length ? "images" : ""].filter(Boolean);
+    const displayPrompt = prompt || `Shared ${sharedGroups.join(" and ")}`;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-
-    const optimisticTurn: ChatTurn = { user: prompt, assistant: "" };
-    setTurns((prev) => [...prev, optimisticTurn]);
-    void emitCompanionState({ state: "thinking" });
-
+    setAttachmentSendError("");
+    if (fromDraft) setAwaitingDocumentApproval(false);
+    let optimisticTurn: ChatTurn | null = null;
+    let streamError: string | undefined;
+    let receivedFinal = false;
     let fullReply = "";
-    let resolvedSession = activeSessionId;
+    let resolvedSession = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
+    let savedTurnAt: string | undefined;
     let chosenExpression: string | undefined;
     let latestPlanSteps: TaskChecklistStep[] = [];
     let latestToolSteps: TaskChecklistStep[] = [];
     let latestTaskWidgets: string[] = [];
+    let latestAttachmentCitations: AttachmentCitation[] | undefined;
 
     try {
+      if (draftFiles.length > 0) {
+        setIsCheckingAttachments(true);
+        const preflight = await clientRef.current.preflightDocumentAttachments(draftFiles, resolvedSession, ctrl.signal);
+        if (preflight.status === "pending") {
+          setAwaitingDocumentApproval(true);
+          return;
+        }
+        setIsCheckingAttachments(false);
+      }
+      if (ctrl.signal.aborted) return;
+      if (fromDraft && !hasAttachments) setInputText("");
+      setIsReplying(true);
+      setStreamingText("");
+      setStreamingPlanSteps([]);
+      setStreamingTaskWidgets([]);
+      setStreamingToolSteps([]);
+      ttsQueueRef.current.reset();
+      const turn: ChatTurn = { user: displayPrompt, assistant: "" };
+      optimisticTurn = turn;
+      setTurns((prev) => [...prev, turn]);
+      void emitCompanionState({ state: "thinking" });
       await clientRef.current.streamReply(
         {
           message: prompt,
-          sessionId: activeSessionId,
+          sessionId: resolvedSession,
           presetId: settings?.activePresetId ?? null,
           thinkingLevel,
-          imageBase64: pendingImage ?? undefined,
+          ...(images.length ? { images } : {}),
+          ...(draftFiles.length ? { documents: draftFiles } : {}),
+          ...(labelAudioSpeakers && draftFiles.some(isAudioAttachment) ? { labelAudioSpeakers: true } : {}),
         },
         (ev) => {
           if (ev.sessionId) resolvedSession = ev.sessionId;
@@ -355,6 +404,13 @@ export default function App() {
               setStreamingToolSteps(latestToolSteps);
             }
           } else if (ev.type === "final") {
+            receivedFinal = true;
+            if (ev.error) {
+              streamError = ev.error;
+              return;
+            }
+            if (ev.turnAt) savedTurnAt = ev.turnAt;
+            if (ev.attachmentCitations?.length) latestAttachmentCitations = ev.attachmentCitations;
             if (Array.isArray(ev.taskWidgets) && ev.taskWidgets.length > 0) {
               latestTaskWidgets = ev.taskWidgets;
               setStreamingTaskWidgets(latestTaskWidgets);
@@ -382,6 +438,12 @@ export default function App() {
         ctrl.signal
       );
 
+      if (ctrl.signal.aborted && !receivedFinal) throw new DOMException("Reply cancelled", "AbortError");
+      if (streamError) throw new Error(streamError);
+      if (!receivedFinal && hasAttachments) {
+        throw new Error("The reply ended before Mana finished. Check the chat before trying again.");
+      }
+
       const finalizedSteps =
         latestPlanSteps.length > 0
           ? latestPlanSteps
@@ -389,50 +451,89 @@ export default function App() {
             ? latestToolSteps
             : undefined;
 
-      setTurns((prev) => {
-        const copy = [...prev];
-        copy[copy.length - 1] = {
-          user: prompt,
+      setTurns((prev) => prev.map((previous) => (
+        previous === optimisticTurn ? {
+          user: displayPrompt,
           assistant: fullReply,
           expression: chosenExpression,
+          ...(savedTurnAt ? { at: savedTurnAt } : {}),
           ...(finalizedSteps ? { planSteps: finalizedSteps } : {}),
           ...(latestTaskWidgets.length > 0 ? { taskWidgets: latestTaskWidgets } : {}),
-        };
-        return copy;
-      });
-      if (resolvedSession && resolvedSession !== activeSessionId) {
+          ...(latestAttachmentCitations ? { attachmentCitations: latestAttachmentCitations } : {}),
+        } : previous
+      )));
+      if (fromDraft && hasAttachments) {
+        attachments.removeSent(draftImages, draftFiles);
+        setLabelAudioSpeakers(false);
+        setInputText((current) => current === inputText ? "" : current);
+      }
+      if (resolvedSession !== activeSessionId) {
+        unsavedSessionRef.current = null;
         setActiveSessionId(resolvedSession);
       }
       const mood = detectEmotionFromText(fullReply);
       void emitCompanionState({ state: mood !== "idle" ? mood : "done" });
       void loadSessions();
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setTurns((prev) => {
-          const copy = [...prev];
-          copy[copy.length - 1] = {
-            user: prompt,
-            assistant: `Error reaching local backend: ${err instanceof Error ? err.message : String(err)}`,
-          };
-          return copy;
-        });
+      const aborted = (err as Error).name === "AbortError";
+      const message = err instanceof Error ? err.message : String(err);
+      if (hasAttachments || !optimisticTurn) {
+        if (optimisticTurn) setTurns((prev) => prev.filter((turn) => turn !== optimisticTurn));
+        if (!aborted) setAttachmentSendError(message);
+      } else if (!aborted) {
+        setTurns((prev) => prev.map((turn) => turn === optimisticTurn
+          ? { user: displayPrompt, assistant: `Error reaching local backend: ${message}` }
+          : turn));
       }
     } finally {
+      setIsCheckingAttachments(false);
       setIsReplying(false);
       setStreamingText("");
       setStreamingPlanSteps([]);
       setStreamingTaskWidgets([]);
       setStreamingToolSteps([]);
-      setPendingImage(null);
       abortRef.current = null;
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" });
+    }
+  };
+
+  const handleAttachmentBatch = async () => {
+    const documents = attachments.files;
+    if (documents.length === 0 || documents.length > MAX_ATTACHMENT_BATCH_FILES || abortRef.current) return;
+    const prompt = inputText.trim();
+    const sessionId = activeSessionId ?? (unsavedSessionRef.current ??= crypto.randomUUID());
+    const draftKey = JSON.stringify([sessionId, documents, prompt]);
+    const previous = attachmentBatchRequestRef.current;
+    const requestId = previous?.draftKey === draftKey ? previous.requestId : crypto.randomUUID();
+    attachmentBatchRequestRef.current = { draftKey, requestId };
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setIsCheckingAttachments(true);
+    setAttachmentSendError("");
+    setAwaitingDocumentApproval(false);
+    setAwaitingBatchApproval(false);
+    try {
+      const result = await clientRef.current.startAttachmentBatch({ documents, prompt, sessionId, requestId }, ctrl.signal);
+      if (result.status === "pending") {
+        setAwaitingBatchApproval(true);
+        return;
+      }
+      attachments.removeSent([], documents);
+      if (attachments.images.length === 0) setInputText(current => current === inputText ? "" : current);
+      attachmentBatchRequestRef.current = null;
+      setRailTab("tasks");
+      void refreshBackgroundTasks();
+    } catch (error) {
+      if (!ctrl.signal.aborted) setAttachmentSendError(error instanceof Error ? error.message : String(error));
+    } finally {
+      abortRef.current = null;
+      setIsCheckingAttachments(false);
     }
   };
 
   const handleStopBargeIn = () => {
     abortRef.current?.abort();
     ttsQueueRef.current.stopBargeIn();
-    setIsReplying(false);
   };
 
   useEffect(() => {
@@ -560,6 +661,7 @@ export default function App() {
         <FirstRunWizard
           client={clientRef.current}
           settings={settings}
+          backendStarting={services.some((service) => service.key === "backend" && service.status === "starting")}
           onUpdateSettings={handleUpdateSettings}
           onClose={() => setShowWizard(false)}
         />
@@ -618,6 +720,11 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              if (abortRef.current) return;
+              unsavedSessionRef.current = null;
+              attachmentBatchRequestRef.current = null;
+              setAwaitingBatchApproval(false);
+              setAwaitingDocumentApproval(false);
               setActiveSessionId(undefined);
               setTurns([]);
             }}
@@ -752,6 +859,7 @@ export default function App() {
             )}
 
             {turns.map((turn, idx) => {
+              const { at } = turn;
               const isLast = idx === turns.length - 1;
               const replyText = resolveVisibleTurnReply(
                 turn,
@@ -799,9 +907,11 @@ export default function App() {
                     {(replyText || (isLast && isReplying)) && (
                       <div className="group max-w-[82%] px-3.5 py-2.5 rounded-2xl rounded-bl-sm bg-[var(--mana-bubble)] text-[var(--mana-text)] shadow-sm space-y-2">
                       {replyText ? (
-                        <div
-                          className="prose prose-sm max-w-none break-words"
-                          dangerouslySetInnerHTML={{ __html: html }}
+                        <AttachmentCitationReply
+                          html={html}
+                          citations={turn.attachmentCitations}
+                          client={clientRef.current}
+                          sessionId={activeSessionId}
                         />
                       ) : (
                         <span className="text-[var(--mana-muted)] animate-pulse">Thinking...</span>
@@ -842,13 +952,19 @@ export default function App() {
                         >
                           <RotateCcw className="w-3 h-3" /> Regenerate
                         </button>
-                        {activeSessionId && (
+                        {activeSessionId && at && (
                           <button
                             type="button"
+                            disabled={isReplying}
                             onClick={async () => {
-                              const forked = await clientRef.current.forkSession(activeSessionId, idx + 1);
-                              await loadSessions();
-                              await selectSession(forked.sessionId);
+                              try {
+                                const forked = await clientRef.current.forkSession(activeSessionId, at);
+                                await loadSessions();
+                                await selectSession(forked.sessionId);
+                              } catch (error) {
+                                const message = error instanceof Error ? error.message : String(error);
+                                setAttachmentSendError(`Couldn't branch this chat. ${message}`);
+                              }
                             }}
                             className="flex items-center gap-0.5 hover:text-[var(--mana-text)]"
                           >
@@ -915,28 +1031,75 @@ export default function App() {
 
         {/* Composer */}
         <div className="p-3 border-t border-[var(--mana-border)] bg-[var(--mana-panel)]">
-          {pendingImage && (
-            <div className="mb-2 flex items-center gap-2 text-[11px] text-[var(--mana-muted)]">
-              <span>Image attached</span>
-              <button type="button" onClick={() => setPendingImage(null)} className="text-red-400">Remove</button>
+          <ChatAttachmentStrip
+            images={attachments.images}
+            files={attachments.files}
+            onRemoveImage={attachments.removeImage}
+            onRemoveFile={(path) => {
+              attachments.removeFile(path);
+              if (!attachments.files.some((file) => file !== path && isAudioAttachment(file))) {
+                setLabelAudioSpeakers(false);
+              }
+              setAwaitingDocumentApproval(false);
+              setAwaitingBatchApproval(false);
+            }}
+            disabled={isReplying || isCheckingAttachments}
+          />
+          {attachments.files.some(isAudioAttachment) && (
+            <label className="mb-2 flex items-center gap-2 text-xs text-[var(--mana-muted)]">
+              <input
+                type="checkbox"
+                checked={labelAudioSpeakers}
+                disabled={isReplying || isCheckingAttachments}
+                onChange={(event) => setLabelAudioSpeakers(event.target.checked)}
+              />
+              Label speakers locally in attached audio
+            </label>
+          )}
+          {(awaitingDocumentApproval || awaitingBatchApproval) && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+              <p role="status">
+                {awaitingDocumentApproval
+                  ? `Approve ${attachments.files.some(isAudioAttachment) ? "file" : "document"} access in Tasks, then send this draft again.`
+                  : "Approve file access in Tasks, then start the background analysis again."}
+              </p>
+              <button
+                type="button"
+                className="rounded border border-[var(--mana-border)] px-2 py-1 text-[var(--mana-accent)]"
+                onClick={() => {
+                  setRailTab("tasks");
+                  setApprovalsRefresh((version) => version + 1);
+                }}
+              >Review approvals</button>
             </div>
           )}
+          {attachments.error && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachments.error}</p>}
+          {attachmentSendError && <p role="alert" className="mb-2 text-[var(--mana-warn)]">{attachmentSendError}</p>}
+          {attachments.files.length > MAX_ATTACHMENT_BATCH_FILES ? (
+            <p className="mb-2 text-[11px] text-[var(--mana-muted)]">
+              Background analysis accepts up to {MAX_ATTACHMENT_BATCH_FILES} files.
+            </p>
+          ) : attachments.files.length > 0 && (
+            <button
+              type="button"
+              disabled={isReplying || isCheckingAttachments}
+              onClick={() => void handleAttachmentBatch()}
+              title="Use the attached files and draft instructions for a local report in Tasks"
+              className="mb-2 flex items-center gap-1.5 rounded border border-[var(--mana-border)] px-2 py-1.5 text-[11px] text-[var(--mana-accent)] hover:border-[var(--mana-accent)] disabled:opacity-50"
+            >
+              <ListTodo className="w-3.5 h-3.5" /> Analyze files in background
+            </button>
+          )}
           <div className="flex items-end gap-2">
-            <label className="p-2 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] cursor-pointer hover:border-[var(--mana-accent)]" title="Attach image">
-              <Paperclip className="w-4 h-4" />
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => setPendingImage(String(reader.result));
-                  reader.readAsDataURL(file);
-                }}
-              />
-            </label>
+            <ChatAttachmentPicker
+              onImages={attachments.addImages}
+              onFiles={(paths) => {
+                attachments.addFiles(paths);
+                setAwaitingDocumentApproval(false);
+                setAwaitingBatchApproval(false);
+              }}
+              disabled={isReplying || isCheckingAttachments}
+            />
             <button
               type="button"
               onClick={() => setMicActive((m) => !m)}
@@ -952,8 +1115,15 @@ export default function App() {
             <textarea
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onPaste={(event) => {
+                if (abortRef.current) return;
+                const files = clipboardImageFiles(event.clipboardData);
+                if (!files.length) return;
+                event.preventDefault();
+                attachments.addImages(files);
+              }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleSend();
                 }
@@ -975,8 +1145,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleSend()}
-                className="p-2.5 rounded-xl bg-[var(--mana-accent)] text-white hover:opacity-90"
-                title="Send"
+                className="p-2.5 rounded-xl bg-[var(--mana-accent)] text-white hover:opacity-90 disabled:opacity-50"
+                aria-label={isCheckingAttachments ? "Checking file access" : "Send"}
+                title={isCheckingAttachments ? "Checking file access" : "Send"}
+                disabled={isCheckingAttachments}
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -1011,11 +1183,19 @@ export default function App() {
                 onSelect={setSelectedArtifactId}
               />
             )}
-            {railTab === "browser" && <BrowserToolPanel client={clientRef.current} />}
+            {railTab === "browser" && (
+              <BrowserToolPanel
+                client={clientRef.current}
+                snipHistory={arcanaSnips}
+                onAttachImages={attachments.addImages}
+                attachmentSlots={MAX_REPLY_IMAGES - attachments.images.length}
+                attachmentDisabled={isReplying || isCheckingAttachments}
+              />
+            )}
             {railTab === "videos" && <VideosPanel client={clientRef.current} />}
             {railTab === "memory" && <MemoryAndResearchPanel client={clientRef.current} mode="memory" />}
             {railTab === "research" && <MemoryAndResearchPanel client={clientRef.current} mode="research" />}
-            {railTab === "tasks" && <TasksAndProposalsPanel client={clientRef.current} />}
+            {railTab === "tasks" && <TasksAndProposalsPanel key={approvalsRefresh} client={clientRef.current} />}
             {railTab === "doctor" && <DoctorPanel client={clientRef.current} />}
             {railTab === "settings" && settings && (
               <SettingsView
@@ -1027,6 +1207,7 @@ export default function App() {
                 onUpdateSettings={handleUpdateSettings}
                 checkUpdatesNonce={updateCheckNonce}
                 onOpenWizard={() => setShowWizard(true)}
+                playPerformance={(performance, signal) => ttsQueueRef.current.playPerformance(performance, signal)}
               />
             )}
           </div>

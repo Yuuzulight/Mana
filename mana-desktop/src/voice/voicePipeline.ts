@@ -1,6 +1,19 @@
 import type { ManaBackendClient } from "../api/backendClient";
 import { emitCompanionState, emitLipSync } from "../api/tauriBridge";
 import { LipSyncAnalyzer } from "./lipSync";
+import type { LocalPerformance } from "./performanceLibrary";
+
+interface AudioTracks {
+  vocal: ArrayBuffer;
+  backing?: ArrayBuffer;
+}
+
+interface QueuedAudio {
+  text: string;
+  load: () => Promise<AudioTracks>;
+  signal?: AbortSignal;
+  finish?: (error?: unknown) => void;
+}
 
 /**
  * 1-ahead pipelined sentence TTS playback queue (port of StreamingReplyPlayer.cs
@@ -10,12 +23,13 @@ import { LipSyncAnalyzer } from "./lipSync";
 export class StreamingTtsQueue {
   private readonly client: ManaBackendClient;
   private readonly lipSync = new LipSyncAnalyzer();
-  private queue: { text: string; audioPromise: Promise<ArrayBuffer> }[] = [];
+  private queue: QueuedAudio[] = [];
+  private current: QueuedAudio | null = null;
   private playing = false;
   private aborted = false;
+  private playbackEpoch = 0;
   private audioCtx: AudioContext | null = null;
-  private currentSource: AudioBufferSourceNode | null = null;
-  private rafId: number | null = null;
+  private stopAudio: (() => void) | null = null;
 
   constructor(client: ManaBackendClient) {
     this.client = client;
@@ -25,8 +39,36 @@ export class StreamingTtsQueue {
     const clean = sentence.trim();
     if (!clean || this.aborted) return;
     // Start synthesizing immediately (1-ahead pipeline) while prior sentence plays
-    const audioPromise = this.client.synthesize(clean);
-    this.queue.push({ text: clean, audioPromise });
+    const audioPromise = this.client.synthesize(clean).then(vocal => ({ vocal }));
+    // The synthesis starts now even if its place in the queue is later.
+    void audioPromise.catch(() => {});
+    this.enqueue({ text: clean, load: () => audioPromise });
+  }
+
+  public playPerformance(performance: LocalPerformance, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    this.reset();
+    return new Promise((resolve, reject) => {
+      const cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      this.enqueue({
+        text: performance.title,
+        signal,
+        load: async () => {
+          const [vocal, backing] = await Promise.all([performance.vocal.arrayBuffer(), performance.backing?.arrayBuffer()]);
+          return { vocal, backing };
+        },
+        finish: error => {
+          signal.removeEventListener("abort", cancel);
+          if (error !== undefined) reject(error);
+          else resolve();
+        },
+      });
+    });
+  }
+
+  private enqueue(item: QueuedAudio) {
+    this.queue.push(item);
     if (!this.playing) {
       void this.drain();
     }
@@ -38,37 +80,37 @@ export class StreamingTtsQueue {
 
   public stopBargeIn() {
     this.aborted = true;
+    this.playbackEpoch += 1;
+    const cancellation = new DOMException("Playback interrupted.", "AbortError");
+    for (const item of this.queue) item.finish?.(cancellation);
+    this.current?.finish?.(cancellation);
+    this.current = null;
     this.queue = [];
-    if (this.currentSource) {
-      try {
-        this.currentSource.stop();
-      } catch {
-        // already stopped
-      }
-      this.currentSource = null;
-    }
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.stopAudio?.();
     this.playing = false;
     void emitLipSync(0, 0);
     void emitCompanionState({ state: "listening", caption: "" });
   }
 
   private async drain() {
+    const epoch = this.playbackEpoch;
     this.playing = true;
-    while (this.queue.length > 0 && !this.aborted) {
+    while (this.queue.length > 0 && this.playbackEpoch === epoch) {
       const item = this.queue.shift()!;
+      this.current = item;
       try {
-        const wavBytes = await item.audioPromise;
-        if (this.aborted) break;
-        await emitCompanionState({ state: "talking", caption: item.text });
-        await this.playBuffer(wavBytes);
-      } catch {
-        // fallback cleanly on TTS failure without stalling queue
+        item.signal?.throwIfAborted();
+        const tracks = await item.load();
+        item.signal?.throwIfAborted();
+        if (this.playbackEpoch !== epoch) return;
+        await this.playTracks(tracks, item.text, epoch, item.signal);
+        item.finish?.();
+      } catch (error) {
+        item.finish?.(error);
       }
     }
+    if (this.playbackEpoch !== epoch) return;
+    this.current = null;
     this.playing = false;
     if (!this.aborted) {
       await emitLipSync(0, 0);
@@ -76,43 +118,93 @@ export class StreamingTtsQueue {
     }
   }
 
-  private async playBuffer(bytes: ArrayBuffer): Promise<void> {
-    if (typeof window === "undefined" || typeof AudioContext === "undefined") return;
+  private async playTracks(tracks: AudioTracks, caption: string, epoch: number, signal?: AbortSignal): Promise<void> {
+    if (typeof window === "undefined" || typeof AudioContext === "undefined") {
+      throw new Error("Audio playback is unavailable on this device.");
+    }
     if (!this.audioCtx) {
       this.audioCtx = new AudioContext();
     }
     if (this.audioCtx.state === "suspended") {
       await this.audioCtx.resume();
     }
-    const decoded = await this.audioCtx.decodeAudioData(bytes.slice(0));
-    const source = this.audioCtx.createBufferSource();
-    source.buffer = decoded;
-    const analyser = this.audioCtx.createAnalyser();
+    const context = this.audioCtx;
+    const [vocal, backing] = await Promise.all([
+      context.decodeAudioData(tracks.vocal.slice(0)),
+      tracks.backing ? context.decodeAudioData(tracks.backing.slice(0)) : undefined,
+    ]);
+    signal?.throwIfAborted();
+    if (this.playbackEpoch !== epoch) return;
+    await emitCompanionState({ state: "talking", caption });
+    signal?.throwIfAborted();
+    if (this.playbackEpoch !== epoch) return;
+
+    const vocalSource = context.createBufferSource();
+    vocalSource.buffer = vocal;
+    const analyser = context.createAnalyser();
     analyser.fftSize = 256;
-    source.connect(analyser);
-    analyser.connect(this.audioCtx.destination);
-    this.currentSource = source;
+    vocalSource.connect(analyser);
+    const mix = context.createGain();
+    mix.gain.value = backing ? 0.5 : 1;
+    analyser.connect(mix);
+    mix.connect(context.destination);
+    const sources = [vocalSource];
+    if (backing) {
+      const backingSource = context.createBufferSource();
+      backingSource.buffer = backing;
+      backingSource.connect(mix);
+      sources.push(backingSource);
+    }
 
     const bins = new Uint8Array(analyser.frequencyBinCount);
-    const tick = () => {
-      if (this.aborted || this.currentSource !== source) return;
-      analyser.getByteFrequencyData(bins);
-      const sample = this.lipSync.analyzeFrequencyBins(bins, this.audioCtx?.sampleRate ?? 48000);
-      void emitLipSync(sample.open, sample.form);
-      this.rafId = requestAnimationFrame(tick);
-    };
-
-    await new Promise<void>((resolve) => {
-      source.onended = () => {
-        if (this.rafId !== null) {
-          cancelAnimationFrame(this.rafId);
-          this.rafId = null;
+    await new Promise<void>((resolve, reject) => {
+      let remaining = sources.length;
+      let rafId: number | null = null;
+      let vocalEnded = false;
+      const tick = () => {
+        if (vocalEnded) return;
+        analyser.getByteFrequencyData(bins);
+        const sample = this.lipSync.analyzeFrequencyBins(bins, context.sampleRate);
+        void emitLipSync(sample.open, sample.form);
+        rafId = requestAnimationFrame(tick);
+      };
+      const finish = () => {
+        signal?.removeEventListener("abort", stop);
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        for (const source of sources) {
+          source.onended = null;
+          source.disconnect();
         }
-        this.currentSource = null;
+        analyser.disconnect();
+        mix.disconnect();
+        if (this.stopAudio === stop) this.stopAudio = null;
         resolve();
       };
-      source.start(0);
-      this.rafId = requestAnimationFrame(tick);
+      const stop = () => {
+        for (const source of sources) {
+          try { source.stop(); } catch { /* An unstarted or ended track needs no stop. */ }
+        }
+        finish();
+      };
+      this.stopAudio = stop;
+      signal?.addEventListener("abort", stop, { once: true });
+      for (const source of sources) {
+        source.onended = () => {
+          if (source === vocalSource) {
+            vocalEnded = true;
+            void emitLipSync(0, 0);
+          }
+          if (--remaining === 0) finish();
+        };
+      }
+      try {
+        const startTime = context.currentTime;
+        for (const source of sources) source.start(startTime);
+        rafId = requestAnimationFrame(tick);
+      } catch (error) {
+        reject(error);
+        stop();
+      }
     });
   }
 }

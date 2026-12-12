@@ -1,11 +1,14 @@
 // Local document text & table extraction for Mana (#1325).
 // Supports Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV (.csv),
-// Plain text (.txt), Markdown (.md), and PDF (.pdf) with OCR fallback.
+// plain text (.txt), Markdown (.md), and PDF (.pdf) with OCR fallback.
+// Additional data and source files listed in attachment-formats.json are read as text.
 // All extraction is completely local; no data is uploaded anywhere.
 
 const fs = require("fs");
 const path = require("path");
+const { TextDecoder } = require("node:util");
 const zlib = require("zlib");
+const { utf8TextExtensions } = require("./attachment-formats.json");
 const { extractPdfTextWithOcr, extractPdfImages } = require("./pdf-text");
 
 const MAX_DOCUMENT_BYTES = 64 * 1024 * 1024; // 64MB ceiling
@@ -456,6 +459,29 @@ function extractText(input, type = "txt") {
   };
 }
 
+function extractUtf8Text(buffer, type) {
+  const label = type.toUpperCase();
+  if (buffer.length > MAX_DOCUMENT_BYTES) {
+    throw new Error(`This ${label} file exceeds the ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB limit`);
+  }
+
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    throw new Error(`This ${label} file must be valid UTF-8 text`);
+  }
+
+  // Keep line endings and tabs, and reject binary data even after a long text header.
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(text) || /^%PDF-\d+\.\d+/.test(text)) {
+    throw new Error(`This ${label} file contains non-text data or is a different file format`);
+  }
+  if (!text.trim()) {
+    throw new Error(`This ${label} file is empty`);
+  }
+  return { text, type, chars: text.length };
+}
+
 // Unified document extractor: routes to format-specific handler
 async function extractDocument(filePathOrBuffer, options = {}) {
   let buffer;
@@ -483,6 +509,10 @@ async function extractDocument(filePathOrBuffer, options = {}) {
   }
 
   const ext = (path.extname(filename) || "").toLowerCase();
+  const type = ext.slice(1);
+  if (utf8TextExtensions.includes(type)) {
+    return { ...extractUtf8Text(buffer, type), fileName: filename, fileSize: buffer.length };
+  }
 
   switch (ext) {
     case ".pdf": {

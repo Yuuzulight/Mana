@@ -1,6 +1,13 @@
+import type { CodingAgent, CodingPiecePlan, CodingTeam } from "../types/codingTeams";
+import type { MemoryWorkspace } from "../types/memoryWorkspace";
+import type { DetectedSetup, SetupInstalls, SetupOffer, SetupReport } from "../types/setup";
 import type {
+  AttachmentBatchReport,
   BackgroundTask,
   BrowserAutomationActivity,
+  BrowserManualFrame,
+  BrowserPreviewFrame,
+  BrowserPreviewTabs,
   ChatTurn,
   ConnectorItem,
   DesktopControlStatus,
@@ -22,6 +29,16 @@ import type {
   VideoJob,
   VideoMeta,
 } from "../types/mana";
+
+export const MAX_REPLY_IMAGES = 10;
+export const MAX_REPLY_FILES = 10;
+export const MAX_ATTACHMENT_BATCH_FILES = 4;
+const REPLY_BODY_LIMIT_BYTES = 15 * 1024 * 1024;
+
+export interface DocumentPreflight {
+  status: "approved" | "pending";
+  requestIds: string[];
+}
 
 export class ManaBackendClient {
   private baseUrl: string;
@@ -61,6 +78,85 @@ export class ManaBackendClient {
       throw new Error(msg);
     }
     return (await res.json()) as T;
+  }
+
+  async getAttachmentCitationPreview(sessionId: string, previewId: string, signal?: AbortSignal): Promise<Blob> {
+    const url = `${this.baseUrl}/documents/citation-preview/${encodeURIComponent(previewId)}?sessionId=${encodeURIComponent(sessionId)}`;
+    const res = await fetch(url, { headers: this.headers(), signal, cache: "no-store", redirect: "error" });
+    if (!res.ok) throw new Error("The original attachment preview is unavailable.");
+    return res.blob();
+  }
+
+  async getSetupReport(): Promise<SetupReport> {
+    return this.requestJson("/setup/backends");
+  }
+
+  async getSetupInstalls(): Promise<SetupInstalls> {
+    return (await this.requestJson<{ progress: SetupInstalls }>("/setup/backends/progress")).progress;
+  }
+
+  async installSetupOffer(offer: SetupOffer): Promise<SetupInstalls> {
+    const payload = {
+      target: offer.target,
+      tier: offer.buildVariant ?? offer.tier,
+      modelId: offer.id,
+      background: true,
+    };
+    return (await this.requestJson<{ progress: SetupInstalls }>("/setup/backends/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })).progress;
+  }
+
+  async useDetectedSetup(setup: DetectedSetup): Promise<void> {
+    await this.requestJson("/setup/backends/configure-detected", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(setup),
+    });
+  }
+
+  async listCodingAgents(): Promise<CodingAgent[]> {
+    return (await this.requestJson<{ agents: CodingAgent[] }>("/coding-hub/agents")).agents;
+  }
+
+  async listCodingTeams(): Promise<CodingTeam[]> {
+    return (await this.requestJson<{ teams: CodingTeam[] }>("/coding-hub/teams")).teams;
+  }
+
+  private async changeCodingTeam(path: string, body?: object, method = "POST"): Promise<CodingTeam> {
+    return (await this.requestJson<{ team: CodingTeam }>(`/coding-hub/teams${path}`, {
+      method,
+      ...(body && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    })).team;
+  }
+
+  proposeCodingTeam(goal: string, projectPath: string): Promise<CodingTeam> {
+    return this.changeCodingTeam("", { goal, projectPath });
+  }
+
+  editCodingTeam(teamId: string, pieces: CodingPiecePlan[]): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/plan`, { pieces }, "PATCH");
+  }
+
+  approveCodingTeam(teamId: string, approvedCloudAgents: string[]): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/approve`, { approvedCloudAgents, background: true });
+  }
+
+  cancelCodingTeam(teamId: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/cancel`);
+  }
+
+  stopCodingPiece(teamId: string, pieceId: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/pieces/${encodeURIComponent(pieceId)}/stop`);
+  }
+
+  redirectCodingPiece(teamId: string, pieceId: string, guidance: string): Promise<CodingTeam> {
+    return this.changeCodingTeam(`/${encodeURIComponent(teamId)}/pieces/${encodeURIComponent(pieceId)}/redirect`, { guidance });
   }
 
   // #315: MiniMax H3 video clips (plugins/video-generation).
@@ -119,17 +215,28 @@ export class ManaBackendClient {
 
   async listSessions(query = ""): Promise<ManaSessionSummary[]> {
     const q = query ? `?q=${encodeURIComponent(query)}` : "";
-    const data = await this.requestJson<{ sessions?: ManaSessionSummary[] }>(`/sessions${q}`);
-    return data.sessions ?? [];
+    const data = await this.requestJson<{
+      sessions?: { sessionId: string; name?: string | null; updatedAt?: string | null; turnCount?: number }[];
+    }>(`/sessions${q}`);
+    return (data.sessions ?? []).map(({ sessionId, name, updatedAt, turnCount }) => ({
+      id: sessionId,
+      title: name || sessionId,
+      updatedAt: updatedAt ?? undefined,
+      turnCount,
+    }));
   }
 
   async getSessionDetail(sessionId: string, limit = 60): Promise<{
     sessionId: string;
-    title?: string;
     recentTurns: ChatTurn[];
-    summary?: string;
   }> {
-    return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}?limit=${limit}`);
+    const { turns } = await this.requestJson<{ turns: (Partial<ChatTurn> | null)[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/turns?limit=${limit}`
+    );
+    const recentTurns = turns.filter((turn): turn is ChatTurn =>
+      typeof turn?.user === "string" && typeof turn.assistant === "string"
+    );
+    return { sessionId, recentTurns };
   }
 
   async exportSession(sessionId: string, format: "markdown" | "json" = "markdown"): Promise<string> {
@@ -145,11 +252,11 @@ export class ManaBackendClient {
     await this.requestJson(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
   }
 
-  async forkSession(sessionId: string, upToTurn: number): Promise<{ sessionId: string }> {
+  async forkSession(sessionId: string, turnAt: string): Promise<{ sessionId: string }> {
     return this.requestJson(`/sessions/${encodeURIComponent(sessionId)}/fork`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ upToTurn }),
+      body: JSON.stringify({ turnAt }),
     });
   }
 
@@ -161,6 +268,22 @@ export class ManaBackendClient {
     });
   }
 
+  async preflightDocumentAttachments(
+    documents: string[],
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<DocumentPreflight> {
+    if (documents.length > MAX_REPLY_FILES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_FILES} files per message.`);
+    }
+    return this.requestJson("/documents/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documents, sessionId }),
+      signal,
+    });
+  }
+
   async streamReply(
     payload: {
       message: string;
@@ -168,21 +291,44 @@ export class ManaBackendClient {
       presetId?: string | null;
       thinkingLevel?: string;
       imageBase64?: string;
+      images?: string[];
+      documents?: string[];
+      labelAudioSpeakers?: boolean;
     },
     onEvent: (ev: ReplyStreamEvent) => void,
     signal?: AbortSignal
   ): Promise<void> {
+    const { documents, imageBase64, images } = payload;
+    if (images && images.length > MAX_REPLY_IMAGES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_IMAGES} images per message.`);
+    }
+    if (documents && documents.length > MAX_REPLY_FILES) {
+      throw new Error(`You can attach up to ${MAX_REPLY_FILES} files per message.`);
+    }
+    if (documents?.length && !payload.sessionId?.trim()) {
+      throw new Error("Document attachments need a chat session.");
+    }
+
+    const body = JSON.stringify({
+      text: payload.message,
+      ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
+      ...(payload.presetId !== undefined ? { presetId: payload.presetId } : {}),
+      ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
+      ...(images?.length ? { images } : imageBase64 ? { image: imageBase64 } : {}),
+      ...(documents?.length ? { documents, requireDocumentApproval: true } : {}),
+      ...(documents?.length && payload.labelAudioSpeakers ? { labelAudioSpeakers: true } : {}),
+      source: "typed",
+    });
+    // Match Express's JSON limit so callers can keep the draft and remove attachments.
+    if ((images?.length || imageBase64 || documents?.length) &&
+      new TextEncoder().encode(body).byteLength > REPLY_BODY_LIMIT_BYTES) {
+      throw new Error("This message and its attachments are too large. Try smaller images or fewer attachments.");
+    }
+
     const res = await fetch(`${this.baseUrl}/reply/stream`, {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),
-      body: JSON.stringify({
-        text: payload.message,
-        ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
-        ...(payload.presetId !== undefined ? { presetId: payload.presetId } : {}),
-        ...(payload.thinkingLevel ? { thinkLevel: payload.thinkingLevel } : {}),
-        ...(payload.imageBase64 ? { image: payload.imageBase64 } : {}),
-        source: "typed",
-      }),
+      body,
       signal,
     });
     if (!res.ok || !res.body) {
@@ -190,29 +336,32 @@ export class ManaBackendClient {
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          onEvent(JSON.parse(trimmed));
-        } catch {
-          // skip partial/malformed lines
-        }
-      }
-    }
-    if (buffer.trim()) {
+    const emitLine = (line: string) => {
+      if (!line.trim()) return;
+      let event: ReplyStreamEvent;
       try {
-        onEvent(JSON.parse(buffer.trim()));
+        event = JSON.parse(line);
       } catch {
-        // ignore trailing fragment
+        return;
       }
+      onEvent(event);
+    };
+    let buffer = "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+        for (const line of lines) emitLine(line);
+      }
+      emitLine(buffer + decoder.decode());
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
+    } finally {
+      reader.releaseLock();
     }
   }
 
@@ -276,6 +425,18 @@ export class ManaBackendClient {
 
   async getMemoryFacts(): Promise<{ facts: Record<string, unknown>[] }> {
     return this.requestJson("/admin/memory/facts");
+  }
+
+  async getMemoryWorkspace(): Promise<MemoryWorkspace> {
+    return this.requestJson("/admin/memory/workspace");
+  }
+
+  async getMemoryWorkspaceSkill(name: string): Promise<{ name: string; body: string }> {
+    return this.requestJson(`/admin/memory/workspace/skills/${encodeURIComponent(name)}`);
+  }
+
+  async confirmMemoryInference(id: string): Promise<void> {
+    await this.requestJson(`/admin/memory/workspace/${encodeURIComponent(id)}/confirm`, { method: "POST" });
   }
 
   async archiveMemoryFact(key: string): Promise<void> {
@@ -356,16 +517,48 @@ export class ManaBackendClient {
     return this.requestJson("/approvals/pending");
   }
 
+  async getOwnVoiceProfile(): Promise<{ enrolled: boolean }> {
+    return this.requestJson("/voice-profile");
+  }
+
+  async enrollOwnVoice(filePath: string): Promise<{ status: "pending"; requestIds: string[] } | { status: "enrolled" }> {
+    return this.requestJson("/voice-profile/enroll", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath }),
+    });
+  }
+
+  async clearOwnVoiceProfile(): Promise<{ enrolled: boolean }> {
+    return this.requestJson("/voice-profile", { method: "DELETE" });
+  }
+
   async decideApproval(id: string, approved: boolean): Promise<void> {
     await this.requestJson(`/approvals/${encodeURIComponent(id)}/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision: approved ? "approve" : "deny" }),
+      body: JSON.stringify({ decision: approved ? "allow-once" : "deny" }),
     });
   }
 
   async getBackgroundTasks(): Promise<{ tasks: BackgroundTask[] }> {
     return this.requestJson("/background-tasks");
+  }
+
+  async startAttachmentBatch(
+    payload: { documents: string[]; sessionId: string; requestId: string; prompt: string },
+    signal?: AbortSignal,
+  ): Promise<{ status: "pending"; requestIds: string[] } | { status: "started"; taskId: string }> {
+    return this.requestJson("/background-tasks/attachment-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  async getAttachmentBatchReport(id: string): Promise<AttachmentBatchReport> {
+    return this.requestJson(`/background-tasks/${encodeURIComponent(id)}/report`);
   }
 
   async cancelBackgroundTask(id: string): Promise<void> {
@@ -393,26 +586,42 @@ export class ManaBackendClient {
     return this.requestJson("/browser-automation/activity");
   }
 
+  async getBrowserPreviewTabs(): Promise<BrowserPreviewTabs> {
+    return this.requestJson("/browser/preview-tabs");
+  }
+
+  async getBrowserPreviewFrame(sessionId: string, tabId: string, signal?: AbortSignal): Promise<BrowserPreviewFrame> {
+    const query = new URLSearchParams({ sessionId, tabId });
+    return this.requestJson(`/browser/preview-frame?${query}`, { signal });
+  }
+
   async getBrowserSiteTest(): Promise<Record<string, unknown>> {
     return this.requestJson("/browser-automation/site-test");
   }
 
   async stopBrowserAutomation(): Promise<void> {
-    await this.requestJson("/browser-automation/stop", { method: "POST" });
+    await this.requestJson("/browser/close", { method: "POST" });
   }
 
-  async takeOverBrowser(): Promise<{ token?: string; url?: string }> {
-    return this.requestJson("/browser-automation/take-over", { method: "POST" });
+  async takeOverBrowser(): Promise<{ token: string }> {
+    return this.requestJson("/browser/manual/start", { method: "POST" });
   }
 
-  async handBackBrowser(): Promise<void> {
-    await this.requestJson("/browser-automation/hand-back", { method: "POST" });
+  async getBrowserManualFrame(token: string): Promise<BrowserManualFrame> {
+    return this.requestJson("/browser/manual/frame", { headers: { "X-Mana-Manual-Token": token } });
   }
 
-  async sendBrowserInput(payload: Record<string, unknown>): Promise<void> {
-    await this.requestJson("/browser-automation/input", {
+  async handBackBrowser(token: string): Promise<void> {
+    await this.requestJson("/browser/manual/done", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "X-Mana-Manual-Token": token },
+    });
+  }
+
+  async sendBrowserInput(token: string, payload: { action: "click"; x: number; y: number; button: "left" | "right" }): Promise<void> {
+    await this.requestJson("/browser/manual/input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Mana-Manual-Token": token },
       body: JSON.stringify(payload),
     });
   }

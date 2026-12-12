@@ -181,8 +181,14 @@ pub fn save_settings(
 ) -> Result<ManaSettings, String> {
     let path = state.paths.v2_settings_path();
     settings.save(&path)?;
-    *state.settings.lock().unwrap() = settings.clone();
+    let mut stored = state.settings.lock().unwrap();
+    let avatar_changed = stored.active_avatar_slug != settings.active_avatar_slug;
+    *stored = settings.clone();
+    drop(stored);
     let _ = app.emit("settings-updated", &settings);
+    if avatar_changed {
+        let _ = app.emit("live2d-updated", ());
+    }
     Ok(settings)
 }
 
@@ -339,12 +345,15 @@ pub fn open_user_folder(state: State<'_, AppState>, which: String) -> Result<(),
 #[tauri::command]
 pub fn emit_companion_state(app: AppHandle, payload: serde_json::Value) {
     let _ = app.emit_to("companion", "companion-state", payload.clone());
+    let _ = app.emit_to("main", "companion-state", payload.clone());
     let _ = app.emit_to("captions", "companion-state", payload);
 }
 
 #[tauri::command]
 pub fn emit_lip_sync(app: AppHandle, open: f32, form: f32) {
-    let _ = app.emit_to("companion", "lip-sync", serde_json::json!({ "open": open, "form": form }));
+    let payload = serde_json::json!({ "open": open, "form": form });
+    let _ = app.emit_to("companion", "lip-sync", &payload);
+    let _ = app.emit_to("main", "lip-sync", &payload);
 }
 
 #[tauri::command]

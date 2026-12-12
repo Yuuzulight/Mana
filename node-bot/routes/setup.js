@@ -61,6 +61,11 @@ function registerSetupRoutes(app, deps = {}) {
     }
   });
 
+  app.get("/setup/backends/progress", setupRateLimiter, (req, res) => {
+    if (!checkAdminAuth(req, res)) return;
+    return res.json({ ok: true, progress: firstRunSetup.getProgress() });
+  });
+
   app.post("/setup/backends/install", setupRateLimiter, async (req, res) => {
     if (!allowLocalSetupMutation(req, res)) return;
 

@@ -1,0 +1,36 @@
+name: Build Sylphira embedded renderer
+description: Build Mana's pinned Sylphira sidecar for native packages.
+inputs:
+  target:
+    description: Native Rust target triple for this Mana package.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: Yuuzulight/Sylphira
+        ref: 2a9abebf644010a96c3f25090fe982869602fc7a
+        path: .sylphira-source
+        persist-credentials: false
+    - shell: bash
+      working-directory: .sylphira-source
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        rustup toolchain install 1.88.0 --profile minimal --target "$TARGET"
+        cargo +1.88.0 build --locked --release --target "$TARGET" --package sylphira-embed --target-dir target
+        node -e '
+          const { createHash } = require("node:crypto");
+          const { appendFileSync, readFileSync } = require("node:fs");
+          const { resolve } = require("node:path");
+          const name = process.platform === "win32" ? "sylphira-embed.exe" : "sylphira-embed";
+          const binary = resolve("target", process.env.TARGET, "release", name);
+          const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");
+          appendFileSync(process.env.GITHUB_ENV, [
+            `MANA_SYLPHIRA_BINARY=${binary}`,
+            `MANA_SYLPHIRA_SHA256=${digest}`,
+            `MANA_SYLPHIRA_LICENSE_DIR=${process.cwd()}`,
+            "",
+          ].join("\n"));
+        '

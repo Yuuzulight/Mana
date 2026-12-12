@@ -106,6 +106,9 @@ const PUBLIC_ROUTES = new Set([
   "POST /mobile/synthesize",
   "GET /mobile/summaries",
   "POST /mobile/summaries",
+  // The paired-phone hand-back routes require a mobile session and device token in their own middleware.
+  "GET /mobile/tasks/paused",
+  "POST /mobile/tasks/resume",
   // API-key routes (authMiddleware): the OpenAI-style API and Obsidian.
   "POST /v1/chat/completions",
   "POST /v1/embeddings",

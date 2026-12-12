@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const zlib = require("node:zlib");
 
-const { extractPdfText } = require("../pdf-text");
+const { extractPdfText, extractPdfTextWithOcr } = require("../pdf-text");
 
 // chromium-mixed.pdf and image-only.pdf were printed by headless Edge
 // (playwright-core page.pdf()); the rest are built here byte by byte.
@@ -78,6 +78,18 @@ test("Chromium PDF: headings, lists, table, accents, CJK and emoji come out in r
 
 test("an image-only PDF is refused as having no text", () => {
   assert.throws(() => extractPdfText(fixture("image-only.pdf")), /no extractable text .*scanned/);
+});
+
+test("OCR retains the page number after a blank page", async () => {
+  const pdf = build({
+    1: "<< /Type /Catalog /Pages 2 0 R >>",
+    2: "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    3: "<< /Type /Page /Parent 2 0 R >>",
+    4: "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Photo 5 0 R >> >> >>",
+    5: stream(Buffer.from([255]), "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8"),
+  }, classicXref());
+  const result = await extractPdfTextWithOcr(pdf, { runOcr: async () => "Actual page two" });
+  assert.deepEqual(result, { text: "Actual page two", pages: ["", "Actual page two"], ocr: true });
 });
 
 test("classic xref: WinAnsi/MacRoman/Standard + /Differences, TJ gaps, line breaks, a Form XObject, an inline image", () => {

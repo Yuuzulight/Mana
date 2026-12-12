@@ -49,6 +49,28 @@ test("findWhisperBin returns null when nothing is found", () => {
   assert.equal(findWhisperBin({ env: {}, toolsDir }), null);
 });
 
+test("Whisper runtime finds a user-data model and a compatible CLI from PATH", () => {
+  const home = tempToolsDir();
+  try {
+    const userToolsDir = path.join(home, "tools", "whisper");
+    const modelsDir = path.join(userToolsDir, "models");
+    const binDir = path.join(home, "bin");
+    fs.mkdirSync(modelsDir, { recursive: true });
+    fs.mkdirSync(binDir);
+    const model = path.join(modelsDir, "ggml-base.en.bin");
+    const bin = path.join(binDir, "whisper-cli");
+    fs.writeFileSync(model, "");
+    fs.writeFileSync(bin, "");
+    const env = { MANA_USER_DATA_DIR: home, PATH: binDir };
+    const toolsDir = path.join(home, "legacy-whisper");
+    assert.equal(findWhisperModel({ env, toolsDir }), model);
+    assert.equal(findWhisperBin({ env, toolsDir, platform: "linux" }), bin);
+    assert.equal(findWhisperBin({ env, toolsDir, platform: "win32" }), null);
+  } finally {
+    fs.rmSync(home, { recursive: true });
+  }
+});
+
 test("findWhisperModel prefers an explicit WHISPER_MODEL when set and it exists", () => {
   const toolsDir = tempToolsDir();
   const explicit = path.join(toolsDir, "my-model.bin");

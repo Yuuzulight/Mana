@@ -11,24 +11,30 @@ const path = require("node:path");
 const { collectFilesRecursively } = require("./ai/local-ai");
 const { resolveBinaryName } = require("./utils/platform-adapter");
 
+function userWhisperToolsDir(env) {
+  return env.MANA_USER_DATA_DIR ? path.join(env.MANA_USER_DATA_DIR, "tools", "whisper") : null;
+}
+
+function whisperToolsDirs(env, toolsDir = path.join(__dirname, "..", "tools", "whisper")) {
+  return [...new Set([userWhisperToolsDir(env), toolsDir].filter(Boolean))];
+}
+
 function findWhisperBin(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
   const platform = options.platform || process.platform;
-  const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
-
   const candidates = [];
   if (env.WHISPER_BIN) {
     candidates.push(env.WHISPER_BIN);
   }
   const whisperCli = resolveBinaryName("whisper-cli", platform);
   const whisperMain = resolveBinaryName("main", platform);
-  candidates.push(
-    path.join(toolsDir, "Release", whisperCli),
-    path.join(toolsDir, whisperCli),
-    path.join(toolsDir, whisperMain),
-  );
+  for (const toolsDir of whisperToolsDirs(env, options.toolsDir)) {
+    candidates.push(path.join(toolsDir, "Release", whisperCli), path.join(toolsDir, whisperCli), path.join(toolsDir, whisperMain));
+  }
+  for (const dir of (env.PATH || env.Path || "").split(path.delimiter).filter(Boolean)) {
+    candidates.push(path.join(dir, whisperCli));
+  }
 
   return candidates.find((candidate) => candidate && fs.existsSync(candidate)) || null;
 }
@@ -85,9 +91,6 @@ function isEnglishOnlyWhisperModel(file) {
 function findWhisperModel(options = {}) {
   const env = options.env || process.env;
   const fs = options.fs || require("node:fs");
-  const toolsDir =
-    options.toolsDir || path.join(__dirname, "..", "tools", "whisper");
-
   // Same "explicit path if it actually exists, otherwise fall through to
   // auto-detection" behavior as findWhisperBin -- a stale/wrong
   // WHISPER_MODEL shouldn't hide a perfectly good auto-detected model that
@@ -97,8 +100,8 @@ function findWhisperModel(options = {}) {
   }
 
   const collect = options.collectFilesRecursively || collectFilesRecursively;
-  const found = collect(toolsDir, (fullPath) =>
-    fullPath.toLowerCase().endsWith(".bin"),
+  const found = whisperToolsDirs(env, options.toolsDir).flatMap((toolsDir) =>
+    collect(toolsDir, (fullPath) => fullPath.toLowerCase().endsWith(".bin"))
   );
   if (!found.length) {
     return null;
@@ -174,6 +177,7 @@ function findParakeetModel(options = {}) {
 }
 
 module.exports = {
+  userWhisperToolsDir,
   findWhisperBin,
   findWhisperModel,
   isEnglishOnlyWhisperModel,

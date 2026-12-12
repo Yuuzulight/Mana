@@ -81,6 +81,14 @@ On iPhone Safari:
 3. Unlock with the Mana passcode.
 4. Use Share -> Add to Home Screen.
 
+## Resume a paused task from your phone
+
+1. On the PC running Mana, open `http://127.0.0.1:5005/admin/mobile-devices/mobile_devices_ui.html`. Use the admin token to create a pairing code.
+2. In the unlocked phone app, open **Paused tasks**, enter the pairing code, and enter an authenticator code if pairing uses one.
+3. Review the paused Deep Research or self-work task. Add an optional note and tap **Resume task** to hand control back to Mana.
+
+The phone can resume a task at the specific pause it shows. Any approval the task needs to run a tool still follows its existing approval rules.
+
 ## Verification
 
 - Open the app on cellular data, not Wi-Fi.

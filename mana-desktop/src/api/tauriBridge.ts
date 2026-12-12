@@ -92,6 +92,14 @@ export async function importAvatarZip(zipPath: string): Promise<AvatarImportResu
   return invoke<AvatarImportResult>("import_avatar_zip_cmd", { zipPath });
 }
 
+export async function getSylphiraFormats(): Promise<string[]> {
+  return invoke<string[]>("get_sylphira_formats");
+}
+
+export async function importVrmAvatar(sourcePath: string): Promise<string> {
+  return invoke<string>("import_vrm_avatar", { sourcePath });
+}
+
 export async function importCubismCore(sourcePath: string): Promise<CubismCoreImportResult> {
   return invoke<CubismCoreImportResult>("import_cubism_core_cmd", { sourcePath });
 }

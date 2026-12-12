@@ -347,7 +347,15 @@ test("createFirstRunSetup installs llama via llamaBuilds delegation, guards conc
     assert.equal(configured.path, path.resolve(detectedFile));
     assert.equal(modelManagement.getModelStatus().selectedModelPath, path.resolve(detectedFile));
 
-    // Local Ollama adoption succeeds
+    // Adopting a detected local server must not reuse an earlier provider's key.
+    modelManagement.setBrainSettings({
+      type: "openai_compatible",
+      baseUrl: "https://cloud.example/v1",
+      apiKey: "prior-provider-test-key",
+      model: "previous-model",
+    });
+    assert.equal(modelManagement.getModelStatus().brain.hasApiKey, true);
+
     const extConfigured = await setup.configureDetected({
       kind: "openai_compatible",
       provider: "ollama",
@@ -356,6 +364,12 @@ test("createFirstRunSetup installs llama via llamaBuilds delegation, guards conc
     });
     assert.equal(extConfigured.ok, true);
     assert.equal(modelManagement.getModelStatus().brain.type, "openai_compatible");
+    assert.equal(modelManagement.getModelStatus().brain.hasApiKey, false);
+    assert.equal(modelManagement.getModelStatus().brain.baseUrl, "http://127.0.0.1:11434/v1");
+
+    await setup.configureDetected({ kind: "gguf", path: detectedFile });
+    assert.equal(modelManagement.getModelStatus().brain.type, "local");
+    assert.equal(modelManagement.getModelStatus().selectedModelPath, path.resolve(detectedFile));
   } finally {
     ws.cleanup();
   }
@@ -434,6 +448,7 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
       rootDir: ws.rootDir,
       env: {},
       modelManagement,
+      platform: "win32",
       homedir: ws.homeDir,
       localAppData: path.join(ws.dir, "localappdata"),
       appData: path.join(ws.dir, "appdata"),
@@ -446,7 +461,12 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
       },
     });
 
-    const app = createApp({ deviceStore, firstRunSetup });
+    const desktopOrigin = "http://tauri.localhost";
+    const app = createApp({
+      deviceStore,
+      firstRunSetup,
+      env: { ...process.env, MANA_DESKTOP_ORIGINS: desktopOrigin },
+    });
     await withServer(app, async (baseUrl) => {
       // Pair a satellite device to confirm 403 on /setup/*
       const reqRes = await fetch(`${baseUrl}/mobile/pair/request`, {
@@ -463,12 +483,14 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
 
       // 1. Unauthenticated -> 401
       assert.equal((await fetch(`${baseUrl}/setup/backends`)).status, 401);
+      assert.equal((await fetch(`${baseUrl}/setup/backends/progress`)).status, 401);
       assert.equal((await fetch(`${baseUrl}/setup/backends/install`, { method: "POST" })).status, 401);
       assert.equal((await fetch(`${baseUrl}/setup/backends/configure-detected`, { method: "POST" })).status, 401);
 
       // 2. Satellite device token -> 403
       const satHeaders = { "x-device-token": paired.token, "content-type": "application/json" };
       assert.equal((await fetch(`${baseUrl}/setup/backends`, { headers: satHeaders })).status, 403);
+      assert.equal((await fetch(`${baseUrl}/setup/backends/progress`, { headers: satHeaders })).status, 403);
       assert.equal(
         (await fetch(`${baseUrl}/setup/backends/install`, { method: "POST", headers: satHeaders, body: "{}" })).status,
         403,
@@ -512,7 +534,11 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
       );
 
       // 4. Local admin -> 200 GET, 200 configure-detected, 400 traversal, 200/202 install
-      const adminHeaders = { "x-admin-token": "setup-test-admin", "content-type": "application/json" };
+      const adminHeaders = {
+        "x-admin-token": "setup-test-admin",
+        "content-type": "application/json",
+        origin: desktopOrigin,
+      };
       const getRes = await fetch(`${baseUrl}/setup/backends`, { headers: adminHeaders });
       assert.equal(getRes.status, 200);
       const report = await getRes.json();
@@ -543,6 +569,13 @@ test("HTTP /setup/backends* routes enforce default-deny (401), satellite prohibi
       assert.equal(installRes.status, 200);
       const installBody = await installRes.json();
       assert.equal(installBody.ok, true);
+
+      const progressRes = await fetch(`${baseUrl}/setup/backends/progress`, { headers: adminHeaders });
+      assert.equal(progressRes.status, 200);
+      assert.equal(progressRes.headers.get("access-control-allow-origin"), desktopOrigin);
+      const { progress } = await progressRes.json();
+      assert.equal(progress.llama.state, "done");
+      assert.equal(progress.llama.percent, 100);
     });
   } finally {
     if (priorToken === undefined) delete process.env.ADMIN_TOKEN;

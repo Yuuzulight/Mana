@@ -79,6 +79,30 @@ test('approval queue is bounded and invalid scopes are rejected', async t => {
   await assert.rejects(access.authorize(file, { sessionId: 'overflow' }), /Too many/);
 });
 
+test('failed attachment preparation releases an unchanged grant for one retry', async t => {
+  const { gate, access, file } = setup(t);
+  const scope = { sessionId: 'retry', purpose: 'desktop chat' };
+  const approval = await access.preflight([file], scope);
+  await gate.decide(approval.requestIds[0], 'allow-once');
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const first = access.readApproved([file], scope, async ([attachment]) => {
+    assert.equal(attachment.buffer.toString(), 'approved notes');
+    entered.resolve();
+    await finish.promise;
+    throw new Error('local transcription failed');
+  });
+  await entered.promise;
+  await assert.rejects(access.readApproved([file], scope), /approval is required/i);
+  finish.resolve();
+  await assert.rejects(first, /local transcription failed/);
+  assert.deepEqual(await access.preflight([file], scope), { status: 'approved', requestIds: [] });
+
+  const prepared = await access.readApproved([file], scope, ([attachment]) => attachment.filename);
+  assert.equal(prepared, 'notes.txt');
+  assert.equal((await access.preflight([file], scope)).status, 'pending');
+});
+
 test('authenticated document API requires approval before returning content', async t => {
   const { file, gate } = setup(t);
   const { withServer, useTestAdminToken } = require('./helpers');
@@ -100,5 +124,103 @@ test('authenticated document API requires approval before returning content', as
     assert.equal(result.text, 'approved notes');
     assert.equal(result.fileName, 'notes.txt');
     assert.equal((await request()).status, 202);
+  });
+});
+
+test('desktop preflight requires local auth and spends approvals once for ten files and ten images', async t => {
+  let reads = 0;
+  let calls = 0;
+  const fileSystem = { ...fsp, async open(...args) {
+    reads++;
+    return fsp.open(...args);
+  } };
+  const { file, gate, access } = setup(t, { fileSystem });
+  const secondFile = path.join(path.dirname(file), 'replacement.txt');
+  const extraFiles = Array.from({ length: 8 }, (_, index) => path.join(path.dirname(file), `extra-${index}.txt`));
+  extraFiles.forEach((filePath, index) => fs.writeFileSync(filePath, `extra document ${index}`));
+  const images = Array.from({ length: 10 }, (_, index) => `data:image/png;base64,${Buffer.from(`image ${index}`).toString('base64')}`);
+  const { MobileDeviceStore } = require('../mobile-device-store');
+  const deviceStore = new MobileDeviceStore(path.join(path.dirname(file), 'devices.json'));
+  const deviceToken = 'test-desktop-satellite';
+  deviceStore.addDevice({ name: 'Paired laptop', token: deviceToken, deviceType: 'satellite' });
+  fs.writeFileSync(secondFile, 'initial second document');
+  const { withServer, useTestAdminToken } = require('./helpers');
+  const fetch = useTestAdminToken();
+  const app = require('../server').createApp({
+    approvalGate: gate,
+    documentAccess: access,
+    deviceStore,
+    capabilities: [require('../capabilities/approval-gate-capability').approvalGateCapability],
+    getVisionStatus: () => ({ available: true }),
+    chatAcceptsImages: () => true,
+    buildAssistantReply: async (prompt, _screen, _context, _profile, sessionId, _mode, _preset, meta) => {
+      calls++;
+      assert.equal(sessionId, 'desktop-thread');
+      assert.match(prompt, /approved notes/);
+      assert.match(prompt, /replacement document text/);
+      assert.doesNotMatch(prompt, /initial second document/);
+      assert.deepEqual([...prompt.matchAll(/extra document (\d)/g)].map(match => Number(match[1])), [0, 1, 2, 3, 4, 5, 6, 7]);
+      assert.deepEqual(meta.images, images);
+      return 'All approved documents and images arrived.';
+    },
+  });
+  await withServer(app, async baseUrl => {
+    const request = { sessionId: 'desktop-thread', documents: [file, secondFile, ...extraFiles] };
+    const post = (endpoint, { client = fetch, headers = {}, body = request } = {}) =>
+      client(baseUrl + endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+      });
+    const preflight = async () => (await post('/documents/preflight')).json();
+    const approve = async id => {
+      const response = await post(`/approvals/${id}/decide`, { body: { decision: 'allow-once' } });
+      assert.equal(response.status, 200);
+    };
+    const stream = async (headers = {}, client = fetch, attachments = {}) => {
+      const response = await post('/reply/stream', {
+        client,
+        headers,
+        body: { ...request, requireDocumentApproval: true, images, ...attachments },
+      });
+      return (await response.text()).trim().split('\n').map(line => JSON.parse(line)).at(-1);
+    };
+    const forwarded = { 'x-forwarded-for': '203.0.113.10' };
+    assert.equal((await post('/documents/preflight', { client: globalThis.fetch })).status, 401);
+    assert.equal((await post('/documents/preflight', { headers: forwarded })).status, 403);
+    const documents = [...request.documents, path.join(path.dirname(file), 'overflow.txt')];
+    const overflow = await post('/documents/preflight', { body: { ...request, documents } });
+    assert.equal(overflow.status, 400);
+    assert.match((await overflow.json()).error, /between 1 and 10 files/);
+    assert.match((await stream({}, fetch, { documents })).error, /between 1 and 10 files/);
+    assert.match((await stream({}, fetch, { images: [...images, images[0]] })).error, /up to 10 images/);
+    assert.deepEqual(gate.listPending(), []);
+    assert.match((await stream()).error, /approval is required/i);
+    assert.equal(calls, 0);
+
+    const initial = await preflight();
+    assert.equal(initial.status, 'pending');
+    assert.equal(initial.requestIds.length, 10);
+    assert.deepEqual(await preflight(), initial);
+    for (const id of initial.requestIds) await approve(id);
+    assert.deepEqual(await preflight(), { status: 'approved', requestIds: [] });
+    assert.equal(reads, 0);
+    assert.match((await stream(forwarded)).error, /only available from this PC/);
+    assert.match((await stream({ 'x-device-token': deviceToken }, globalThis.fetch)).error, /admin-only/);
+    assert.equal(reads, 0);
+
+    // Replacement after preflight must fail before preparing a chat turn.
+    fs.writeFileSync(secondFile, 'replacement document text');
+    assert.match((await stream()).error, /approval is required/i);
+    assert.equal(calls, 0);
+    const refreshed = await preflight();
+    assert.equal(refreshed.status, 'pending');
+    assert.equal(refreshed.requestIds.length, 1);
+    await approve(refreshed.requestIds[0]);
+
+    const replies = await Promise.all([stream(), stream()]);
+    assert.equal(replies.filter(reply => reply.reply === 'All approved documents and images arrived.').length, 1);
+    assert.equal(replies.filter(reply => /approval is required/i.test(reply.error)).length, 1);
+    assert.equal(calls, 1);
   });
 });

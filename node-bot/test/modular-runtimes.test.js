@@ -30,16 +30,16 @@ test('speech runtime shares the OCR worker promise and retries a failed initiali
   assert.equal(starts, 2);
 });
 
-test('chat and speech modules register each existing endpoint once', () => {
+test('chat and speech modules register each endpoint once', () => {
   const routes = [];
   const context = {
-    app: { post: route => routes.push(route) },
+    app: { get: route => routes.push(route), post: route => routes.push(route) },
     upload: { single: () => () => {} },
   };
   const chat = registerChatRoutes(context);
   registerSpeechRoutes({ ...context, warnIfSessionless: chat.warnIfSessionless });
   assert.deepEqual(routes.sort(), [
-    '/reply', '/reply/stream', '/screen/read', '/synthesize', '/transcribe',
+    '/documents/citation-preview/:id', '/documents/preflight', '/reply', '/reply/stream', '/screen/read', '/synthesize', '/transcribe',
     '/transcribe-only', '/transcribe-partial', '/vision/capture-result', '/vision/describe',
   ].sort());
 });

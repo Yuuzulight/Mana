@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { hasAdminKey, isLocalRestartRequest, presentedDeviceToken, resolvePairedDevice } = require("./admin-key");
 const { createActiveVoiceDevice } = require("./active-voice-device");
 const { createMobileAuth } = require("./mobile-auth");
+const { registerMobileTaskHandoffs } = require("./mobile-task-handoffs");
 const { uploadDestination } = require("./utils/live-dirs");
 const { EMOTION_TAGS } = require("./utils/emotion-tags");
 const { createMobileMemoryStore } = require("./mobile-memory-store");
@@ -218,6 +219,8 @@ function registerMobileRoutes(app, deps = {}) {
       pairingTotpEnabled: Boolean(mobileTotpSecret),
     });
   });
+
+  registerMobileTaskHandoffs(router, { requireAuth, deviceStore, backgroundTaskSources: deps.backgroundTaskSources });
 
   // pairing: admin creates code (local-only or token-protected)
   router.post('/pair/request', (req, res) => {
