@@ -117,13 +117,12 @@ function registerModelRoutes(app, deps) {
 
   // 202: the download/extract/smoke test runs in the background (hundreds
   // of MB); GET /models/llama-build's `job` reports progress. A release
-  // without a published SHA-256 is refused (409 digest_missing) unless the
-  // user explicitly confirmed with allowMissingDigest: true.
+  // without a published SHA-256 is refused (409 digest_missing).
   app.post("/models/llama-build/update", async (req, res) => {
     if (!allowLlamaBuildRequest(req, res)) return;
     try {
       return res.status(202).json(
-        await llamaBuilds.startUpdate({ allowMissingDigest: req.body?.allowMissingDigest === true }),
+        await llamaBuilds.startUpdate(),
       );
     } catch (error) {
       return sendLlamaBuildError(res, error);

@@ -3199,7 +3199,17 @@ const POINTER_TOOLS_DIR = "C:\\tools\\llama";
 const POINTER_FILE = path.join(POINTER_TOOLS_DIR, "active.json");
 
 function makePointerFs(files) {
+  let mtime;
   return {
+    realpathSync: (file) => require("node:path").resolve(file),
+    mkdirSync() {},
+    rmdirSync() {},
+    utimesSync(_file, _atime, time) { mtime = time; },
+    statSync() { return { mtime }; },
+    openSync: (file) => file,
+    fsyncSync() {},
+    closeSync() {},
+    rmSync(file) { delete files[file]; },
     existsSync: (target) => target in files,
     readFileSync: (target) => {
       if (!(target in files)) throw new Error(`ENOENT: ${target}`);

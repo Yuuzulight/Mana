@@ -206,6 +206,7 @@ test("detectLocalBackends detects missing backends, external GGUFs, and installe
       localAppData: path.join(ws.dir, "localappdata"),
       appData: path.join(ws.dir, "appdata"),
       platform: "win32",
+      arch: "x64",
       gpu: { vendor: "nvidia", name: "RTX 4070", vramMb: 12288, cuda: true, sharedMemory: false },
       probeExternalPorts: false,
     });
@@ -244,6 +245,7 @@ test("detectLocalBackends detects missing backends, external GGUFs, and installe
       localAppData: path.join(ws.dir, "localappdata"),
       appData: path.join(ws.dir, "appdata"),
       platform: "win32",
+      arch: "x64",
       gpu: { vendor: "nvidia", name: "RTX 4070", vramMb: 12288, cuda: true, sharedMemory: false },
       probeExternalPorts: false,
     });
@@ -308,6 +310,7 @@ test("createFirstRunSetup installs llama via llamaBuilds delegation, guards conc
       localAppData: path.join(ws.dir, "localappdata"),
       appData: path.join(ws.dir, "appdata"),
       platform: "win32",
+      arch: "x64",
       gpu: { vendor: "nvidia", name: "RTX 4070", vramMb: 12288, cuda: true, sharedMemory: false },
       probeExternalPorts: false,
       fetchImpl: async () => new Response(validGgufBytes, { status: 200 }),
@@ -389,7 +392,7 @@ test("createLlamaBuildManager.installVariant downloads and verifies fresh llama.
     ];
 
     const manager = createLlamaBuildManager({
-      toolsDir,
+      toolsDir, platform: "win32", arch: "x64",
       fetch: async (url) => {
         if (url.startsWith("https://api.github.com/")) return new Response(JSON.stringify(releases));
         if (url.endsWith("cudart.zip")) return new Response(cudartBytes);

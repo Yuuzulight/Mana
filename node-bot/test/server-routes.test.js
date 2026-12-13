@@ -675,10 +675,7 @@ test("llama-build routes are admin-gated and local-only, and map a missing diges
     getStatus: () => ({ current: { build: 100 } }),
     startUpdate: async (options) => {
       updateCalls.push(options);
-      if (!options.allowMissingDigest) {
-        throw Object.assign(new Error("no digest"), { code: "digest_missing" });
-      }
-      return { started: true, tag: "b200" };
+      throw Object.assign(new Error("no digest"), { code: "digest_missing" });
     },
   };
   const app = createApp({ llamaBuilds, env: { MANA_ADMIN_SECRET: "topsecret" } });
@@ -700,8 +697,8 @@ test("llama-build routes are admin-gated and local-only, and map a missing diges
     assert.deepEqual(refused.payload, { error: "no digest", code: "digest_missing" });
 
     const confirmed = await postJson(`${baseUrl}/models/llama-build/update`, { allowMissingDigest: true }, auth);
-    assert.equal(confirmed.response.status, 202);
-    assert.deepEqual(updateCalls, [{ allowMissingDigest: false }, { allowMissingDigest: true }]);
+    assert.equal(confirmed.response.status, 409);
+    assert.deepEqual(updateCalls, [undefined, undefined]);
 
     const status = await fetch(`${baseUrl}/models/llama-build`, { headers: auth });
     assert.deepEqual(await status.json(), { current: { build: 100 } });

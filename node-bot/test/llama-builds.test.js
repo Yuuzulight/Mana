@@ -22,7 +22,7 @@ const sha = (text) => `sha256:${crypto.createHash("sha256").update(text).digest(
 function release(tag, { digest = true, draft = false, cudart = true } = {}) {
   const asset = (name) => ({
     name,
-    size: 10,
+    size: Buffer.byteLength(name),
     browser_download_url: `https://example.test/${name}`,
     ...(digest ? { digest: sha(name) } : {}),
   });
@@ -137,7 +137,7 @@ test("settleActiveBuild confirms a clean start and rolls back a failed one", () 
 
 test("buildsToPrune keeps active and previous, and never touches the hand-installed or outside folders", () => {
   const toolsDir = path.resolve("/mana/tools/llama");
-  const dir = (name) => path.join(toolsDir, name);
+  const dir = (name) => path.join(toolsDir, `${name}-bin-win-cpu-x64`);
   const pointer = {
     active: dir("llama-b3"),
     previous: dir("llama-b2"),
@@ -156,7 +156,7 @@ function makeManager({ releases, zipBody = (name) => name, runVersion, env = {} 
   let stops = 0;
   const extracted = [];
   const manager = createLlamaBuildManager({
-    toolsDir,
+    toolsDir, platform: "win32", arch: "x64",
     env: { LLAMA_BIN: path.join(handDir, "llama-cli.exe"), ...env },
     findLlamaServerBin: () => {
       const pointer = readActivePointer(toolsDir);
@@ -195,7 +195,7 @@ test("update installs beside the current build, switches the pointer, and stops 
     assert.equal(job.state, "done", job.error);
     assert.deepEqual(h.extracted, [`llama-b200-${VARIANT}.zip`, `cudart-llama-${VARIANT}.zip`]);
 
-    const target = path.join(h.toolsDir, `llama-b200-${VARIANT}`);
+    const target = path.join(h.toolsDir, ".builds", `llama-b200-${VARIANT}`);
     const pointer = readActivePointer(h.toolsDir);
     assert.equal(pointer.active, target);
     assert.equal(pointer.previous, h.handDir);
@@ -225,13 +225,12 @@ test("a checksum mismatch installs nothing and leaves the pointer alone", async 
   }
 });
 
-test("a release without a published digest is refused unless the user confirms", async () => {
+test("a release without a published digest is refused even with an old client override", async () => {
   const h = makeManager({ releases: [release("b200", { digest: false })] });
   try {
     await assert.rejects(() => h.manager.startUpdate(), { code: "digest_missing" });
     assert.equal(h.manager.getStatus().job, null);
-    await h.manager.startUpdate({ allowMissingDigest: true });
-    assert.equal((await h.waitForJob()).state, "done");
+    await assert.rejects(() => h.manager.startUpdate({ allowMissingDigest: true }), { code: "digest_missing" });
   } finally {
     fs.rmSync(h.toolsDir, { recursive: true, force: true });
   }
@@ -248,7 +247,7 @@ test("a failed smoke test removes the new folder and keeps the current build", a
     await h.manager.startUpdate();
     const job = await h.waitForJob();
     assert.match(job.error, /missing DLL/);
-    assert.equal(fs.existsSync(path.join(h.toolsDir, `llama-b200-${VARIANT}`)), false);
+    assert.equal(fs.existsSync(path.join(h.toolsDir, ".builds", `llama-b200-${VARIANT}`)), false);
     assert.equal(readActivePointer(h.toolsDir), null);
   } finally {
     fs.rmSync(h.toolsDir, { recursive: true, force: true });
@@ -271,8 +270,8 @@ test("a second update prunes the oldest Mana-installed build but never the hand-
     assert.equal(again.getStatus().job.state, "done", again.getStatus().job.error);
 
     const after = readActivePointer(h.toolsDir);
-    assert.equal(after.active, path.join(h.toolsDir, `llama-b300-${VARIANT}`));
-    assert.equal(after.previous, path.join(h.toolsDir, `llama-b200-${VARIANT}`));
+    assert.equal(after.active, path.join(h.toolsDir, ".builds", `llama-b300-${VARIANT}`));
+    assert.equal(after.previous, path.join(h.toolsDir, ".builds", `llama-b200-${VARIANT}`));
     assert.equal(fs.existsSync(old), false, "b150 pruned");
     assert.equal(fs.existsSync(h.handDir), true, "hand-installed build kept");
     assert.deepEqual(after.installed, [after.previous, after.active]);
@@ -283,7 +282,7 @@ test("a second update prunes the oldest Mana-installed build but never the hand-
 
 function makeManagerFor(h, releases) {
   return createLlamaBuildManager({
-    toolsDir: h.toolsDir,
+    toolsDir: h.toolsDir, platform: "win32", arch: "x64",
     env: { LLAMA_BIN: path.join(h.handDir, "llama-cli.exe") },
     findLlamaServerBin: () => path.join(readActivePointer(h.toolsDir).active, "llama-server.exe"),
     fetch: async (url) =>
@@ -304,7 +303,7 @@ test("rollback swaps to the previous build; with no pointer there is nothing to 
     await h.waitForJob();
     const status = h.manager.rollback();
     assert.equal(status.current.dir, h.handDir);
-    assert.equal(status.previous, path.join(h.toolsDir, `llama-b200-${VARIANT}`));
+    assert.equal(status.previous, path.join(h.toolsDir, ".builds", `llama-b200-${VARIANT}`));
     assert.equal(readActivePointer(h.toolsDir).pendingVerification, false);
     assert.equal(h.stops(), 2, "update and rollback each restart llama-server");
   } finally {

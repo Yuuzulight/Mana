@@ -31,6 +31,10 @@ function findLlamaServerBin() {
       } else {
         candidates.push(context.path.join(pointer.active, llamaServerName));
       }
+      if (pointer.previous) {
+        const paths = /^[a-z]:[\\/]/i.test(pointer.previous) ? context.path.win32 : context.path;
+        candidates.push(paths.join(pointer.previous, llamaServerName));
+      }
     }
     if (context.env.LLAMA_SERVER_BIN) {
       candidates.push(context.env.LLAMA_SERVER_BIN);

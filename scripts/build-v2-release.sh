@@ -15,7 +15,14 @@ echo "[build-v2-release] Installing frontend deps & building Tauri 2.x bundle...
 cd "$DESKTOP_DIR"
 npm ci --no-audit --no-fund
 
-if [[ -n "$TARGET" ]]; then
+if [[ "$TARGET" == "aarch64-apple-darwin" || ( -z "$TARGET" && "$(uname -s):$(uname -m)" == "Darwin:arm64" ) ]]; then
+  MAC_STAGE="$(mktemp -d "$DESKTOP_DIR/src-tauri/.macos-backend.XXXXXX")"
+  trap 'rm -rf "$MAC_STAGE"' EXIT
+  bash "$REPO_ROOT/scripts/stage-macos-backend.sh" "$MAC_STAGE/runtime"
+  # Resource source paths are relative to src-tauri.
+  CONFIG="$(node -p 'JSON.stringify({bundle:{resources:{[process.argv[1]]:"mana-runtime"},macOS:{minimumSystemVersion:"13.3"}}})' "${MAC_STAGE##*/}/runtime")"
+  npx tauri build --target aarch64-apple-darwin --config "$CONFIG"
+elif [[ -n "$TARGET" ]]; then
   npx tauri build --target "$TARGET"
 else
   npx tauri build
