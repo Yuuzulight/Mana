@@ -19,6 +19,7 @@ if (-not $StageDir) {
 if (-not (Test-Path -LiteralPath $StageDir)) {
     throw "Staged release folder not found: $StageDir. Run scripts/build-release.ps1 first."
 }
+$StageDir = (Resolve-Path -LiteralPath $StageDir).ProviderPath
 
 function Assert-PathExists {
     param([string]$RelativePath, [string]$Label)
@@ -44,6 +45,10 @@ Assert-PathExists 'ManaNativeLauncher.exe' 'native launcher executable'
 Assert-PathExists 'node_bin\node.exe' 'bundled portable Node binary'
 Assert-PathExists 'node-bot\server.js' 'node-bot entrypoint'
 Assert-PathExists 'node-bot\package.json' 'node-bot package manifest'
+Assert-PathExists 'node-bot\runtime\arcana\Arcana.Cli.exe' 'bundled Arcana executable'
+Assert-PathExists 'node-bot\runtime\arcana\arcana-install.json' 'Arcana install manifest'
+Assert-PathExists 'node-bot\runtime\arcana\engines\folio\current\Folio.ContentHost.exe' 'bundled Arcana Folio broker'
+Assert-PathExists 'tools\arcana.lock.json' 'Arcana runtime pin'
 Assert-PathExists 'plugins' 'plugins directory'
 Assert-PathExists 'tts-service\kokoro_service.py' 'Kokoro TTS service script'
 Assert-PathExists 'tts-service\requirements.txt' 'Kokoro requirements file'
@@ -66,6 +71,18 @@ if ($LASTEXITCODE -ne 0 -or -not $nodeVer) {
     throw "Bundled node.exe failed to run: $nodeExe"
 }
 Write-Host "[verify-release] Bundled Node verified: $nodeVer"
+
+$arcanaEngine = Join-Path $StageDir 'plugins\browser-automation\arcana-engine.js'
+& $nodeExe -e 'const p = require(process.argv[1]).resolveCli({}); if (!p?.endsWith(''Arcana.Cli.exe'')) process.exit(1)' $arcanaEngine
+if ($LASTEXITCODE -ne 0) { throw 'The bundled Arcana runtime does not match the release pin.' }
+$brokerRoot = Join-Path $StageDir 'node-bot\runtime\arcana\engines\folio\current'
+$brokerManifest = Get-Content -Raw -LiteralPath (Join-Path $brokerRoot 'native-build.json') | ConvertFrom-Json
+$runtimePin = Get-Content -Raw -LiteralPath (Join-Path $StageDir 'tools\arcana.lock.json') | ConvertFrom-Json
+$brokerHash = (Get-FileHash -LiteralPath (Join-Path $brokerRoot 'Folio.ContentHost.exe')).Hash
+if ($runtimePin.engineVersion -ne "folio-$($brokerManifest.sourceCommit)" -or
+    $brokerManifest.sourceDirty -ne $false -or $brokerHash -ne $brokerManifest.executableSha256) {
+    throw 'The bundled Folio broker does not match the release pin and native build manifest.'
+}
 
 # Forbidden files & directories (AGPL / proprietary / local user secrets or state)
 Assert-PathAbsent 'tools\searxng' 'AGPL SearXNG tree'

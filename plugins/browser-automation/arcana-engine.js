@@ -12,7 +12,7 @@ const { spawn, execFile } = require("child_process");
 const { API_VERSION, ArcanaPageApiClient } = require("./arcana-page-api-client");
 
 // What tools/install-arcana.ps1 publishes.
-const INSTALLED_CLI = path.resolve(__dirname, "../../node-bot/runtime/arcana/Arcana.Cli.dll");
+const ARCANA_RUNTIME = path.resolve(__dirname, "../../node-bot/runtime/arcana");
 const INSTALLED_MANIFEST = path.resolve(__dirname, "../../node-bot/runtime/arcana/arcana-install.json");
 const ARCANA_PIN = path.resolve(__dirname, "../../tools/arcana.lock.json");
 const READY_TIMEOUT_MS = 15000;
@@ -21,7 +21,9 @@ const READY_TIMEOUT_MS = 15000;
 // production path accepts only the installed artifact whose manifest agrees
 // with this checkout's lock file; never silently run an unpinned local build.
 function resolveCli(env, fsLike = fs, paths = {}) {
-  const installedCli = paths.installedCli || INSTALLED_CLI;
+  const installedCli = paths.installedCli || ["Arcana.Cli.exe", "Arcana.Cli.dll"]
+    .map(name => path.join(ARCANA_RUNTIME, name))
+    .find(file => fsLike.existsSync(file));
   const installedManifest = paths.installedManifest || INSTALLED_MANIFEST;
   const arcanaPin = paths.arcanaPin || ARCANA_PIN;
   if (env.MANA_ARCANA_CLI) return fsLike.existsSync(env.MANA_ARCANA_CLI) ? env.MANA_ARCANA_CLI : null;
@@ -34,7 +36,7 @@ function resolveCli(env, fsLike = fs, paths = {}) {
     return null;
   }
 
-  if (!fsLike.existsSync(installedCli) || !fsLike.existsSync(installedManifest) || !fsLike.existsSync(arcanaPin)) return null;
+  if (!installedCli || !fsLike.existsSync(installedCli) || !fsLike.existsSync(installedManifest) || !fsLike.existsSync(arcanaPin)) return null;
   try {
     const installed = JSON.parse(fsLike.readFileSync(installedManifest, "utf8"));
     const pinned = JSON.parse(fsLike.readFileSync(arcanaPin, "utf8"));
@@ -100,7 +102,8 @@ async function startArcana(env, { storageDir, spawnFn = spawn } = {}) {
   if (env.MANA_ARCANA_FILE_ACCESS !== "0") args.push("--allow-file-access");
   // The engine's stealth build presents a browser-like network and page fingerprint, which some sites need.
   if (env.MANA_ARCANA_STEALTH === "1") args.push("--stealth");
-  const child = spawnFn("dotnet", args, { stdio: "ignore", windowsHide: true });
+  const managed = /\.dll$/i.test(cli);
+  const child = spawnFn(managed ? (env.MANA_DOTNET_PATH || "dotnet") : cli, managed ? args : args.slice(1), { stdio: "ignore", windowsHide: true });
   let exited = false;
   child.once("exit", () => (exited = true));
   child.once("error", () => (exited = true));
