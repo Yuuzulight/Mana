@@ -2,7 +2,8 @@
 param(
     [string]$Repo,
     [string]$Destination,
-    [string]$FolioRepo = 'https://github.com/Yuuzulight/Folio.git'
+    [string]$FolioRepo = 'https://github.com/Yuuzulight/Folio.git',
+    [ValidateSet('win-x64', 'win-arm64')][string]$Runtime = 'win-x64'
 )
 $ErrorActionPreference = 'Stop'
 $pin = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'arcana.lock.json') -Raw | ConvertFrom-Json
@@ -27,7 +28,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not clone Folio.' }
     & git -C $folioSource -c advice.detachedHead=false checkout --quiet $folioCommit
     if ($LASTEXITCODE -ne 0) { throw "Could not check out the pinned Folio commit $folioCommit." }
-    & dotnet publish (Join-Path $source 'src\Arcana.Cli\Arcana.Cli.csproj') --configuration Release -p:ArcanaFolioOnly=true --output $Destination
+    & dotnet publish (Join-Path $source 'src\Arcana.Cli\Arcana.Cli.csproj') --configuration Release --runtime $Runtime --self-contained true -p:ArcanaFolioOnly=true --output $Destination
     if ($LASTEXITCODE -ne 0) { throw 'Arcana publish failed. Close any running Arcana session before retrying.' }
     $folioDestination = Join-Path $Destination 'engines\folio\current'
     $existingManifestPath = Join-Path $folioDestination 'native-build.json'
@@ -37,18 +38,17 @@ try {
         try {
             $existingManifest = Get-Content -LiteralPath $existingManifestPath -Raw | ConvertFrom-Json
             $existingHash = (Get-FileHash -LiteralPath $existingBrokerPath).Hash.ToLowerInvariant()
-            if ($existingManifest.sourceCommit -eq $folioCommit -and $existingManifest.sourceDirty -eq $false -and $existingManifest.executableSha256 -eq $existingHash) {
+            if ($existingManifest.sourceCommit -eq $folioCommit -and $existingManifest.runtime -eq $Runtime -and $existingManifest.sourceDirty -eq $false -and $existingManifest.executableSha256 -eq $existingHash) {
                 $needsFolioBuild = $false
             }
         } catch { }
     }
     if ($needsFolioBuild) {
-        if (Test-Path -LiteralPath $folioDestination) { Remove-Item -LiteralPath $folioDestination -Recurse -Force }
-        & (Join-Path $folioSource 'tools\publish-content-host.ps1') -Destination $folioDestination -Runtime win-x64
+        & (Join-Path $folioSource 'tools\publish-content-host.ps1') -Destination $folioDestination -Runtime $Runtime
     }
     $manifest = Get-Content -LiteralPath (Join-Path $folioDestination 'native-build.json') -Raw | ConvertFrom-Json
     $brokerHash = (Get-FileHash -LiteralPath (Join-Path $folioDestination 'Folio.ContentHost.exe')).Hash.ToLowerInvariant()
-    if ($manifest.sourceCommit -cne $folioCommit -or $manifest.sourceDirty -ne $false -or $manifest.executableSha256 -cne $brokerHash) {
+    if ($manifest.sourceCommit -cne $folioCommit -or $manifest.runtime -cne $Runtime -or $manifest.sourceDirty -ne $false -or $manifest.executableSha256 -cne $brokerHash) {
         throw 'The installed Folio broker did not match the pinned source and build manifest.'
     }
     Copy-Item -LiteralPath (Join-Path $source 'NOTICE') -Destination (Join-Path $Destination 'NOTICE')

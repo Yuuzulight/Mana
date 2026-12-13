@@ -43,10 +43,10 @@ test("Arcana event sockets authenticate without putting the token in the URL", a
     request = upgrade;
     socket.send(JSON.stringify(event));
   });
-  const socket = client.connectEvents("page&1");
+  const socket = client.connectEvents("page&1", { event: "Page.screencastFrame" });
   try {
     const [message] = await once(socket, "message");
-    assert.equal(request.url, "/v1/events?pageId=page%261");
+    assert.equal(request.url, "/v1/events?pageId=page%261&event=Page.screencastFrame");
     assert.equal(request.headers.authorization, "Bearer test-token");
     assert.equal(request.headers.origin, undefined);
     assert.deepEqual(JSON.parse(message), event);

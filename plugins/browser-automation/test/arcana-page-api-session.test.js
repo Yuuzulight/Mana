@@ -62,6 +62,44 @@ test('Page API session keeps the fresh sensitive-page credential gate fail close
   assert.equal(client.calls.some(call => ['click', 'fill'].includes(call[0])), false);
 });
 
+test('Page API snapshots show control state and identify password pages', async () => {
+  const client = clientFor();
+  client.setSnapshot({ elements: [
+    { role: 'checkbox', reference: 'check', checked: true },
+    { role: 'option', name: 'Option 2', reference: 'option', selected: true },
+    { role: 'spinbutton', reference: 'number', value: '6' },
+    { role: 'input', type: 'file', reference: 'file' },
+    { role: 'input', type: 'password', reference: 'password', value: '[redacted]', sensitive: true },
+  ] });
+  const view = await createArcanaPageApiSession(client, 'page-1').snapshot();
+  assert.equal(view.sensitive, 'a password');
+  assert.deepEqual(view.elements, [
+    'checkbox [checked] [ref=check]',
+    'option "Option 2" [selected] [ref=option]',
+    'spinbutton [ref=number]: "6"',
+    'textbox "Choose file" [ref=file]',
+    'textbox [ref=password]',
+  ]);
+});
+
+test('Page API devtools reads wrapped Folio console and network events', async () => {
+  const url = 'https://example.test/blocked.js';
+  const client = clientFor({
+    async logs() {
+      return [
+        { name: 'Network.requestWillBeSent', data: { url, method: 'GET' } },
+        { name: 'Network.loadingFailed', data: { url, method: 'GET', errorText: 'Blocked by content resource policy.' } },
+        { name: 'Runtime.consoleAPICalled', data: { type: 'warning', text: 'Script was blocked.' } },
+      ];
+    },
+  });
+  const session = createArcanaPageApiSession(client, 'page-1');
+  assert.deepEqual((await session.devtools({ do: 'console' })).devtools, ['warning: Script was blocked.']);
+  const network = await session.devtools({ do: 'network' });
+  assert.equal(network.what, 'Network (1 requests, 1 failed)');
+  assert.deepEqual(network.devtools, [`failed: GET ${url} -- Blocked by content resource policy.`]);
+});
+
 test('Page API session acts only on references in its latest snapshot', async () => {
   const client = clientFor();
   client.setSnapshot({ url: 'about:blank', title: '', text: '', elements: [{ role: 'button', name: 'Old', reference: 'e1' }] });
@@ -123,6 +161,18 @@ test('Page API session recovers cleanly from stale_reference errors and invalida
   await session.snapshot();
   await session.click('e2');
   assert.ok(client.calls.some((call) => call[0] === 'click' && call[1] === 'e2'));
+});
+
+test('Page API session preserves policy refusals from reference actions', async () => {
+  const refusal = Object.assign(new Error('Navigation was refused by the origin policy.'), {
+    code: 'policy_refused', status: 409,
+  });
+  const client = clientFor({ async click() { throw refusal; } });
+  client.setSnapshot({ elements: [{ role: 'link', reference: 'e1' }] });
+  const session = createArcanaPageApiSession(client, 'page-1');
+  await session.snapshot();
+  await assert.rejects(session.click('e1'), error => error === refusal);
+  await assert.rejects(session.click('e1'), error => error === refusal);
 });
 
 test('Page API devtools formats console/network logs and routes viewport presets', async () => {

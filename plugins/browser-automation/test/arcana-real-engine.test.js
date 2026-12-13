@@ -419,7 +419,11 @@ test('real Arcana: frames, a file upload, a download, a drag, a table and form c
     env: { ...process.env, MANA_BROWSER_PROFILE_DIR: path.join(temporary, 'profile') },
     arcanaPageApiInitialHtml: fixtureHtml,
     ramPercent: () => 50, isGaming: () => false,
-    onDownload: async download => { downloads.push(download.suggestedFilename()); await download.cancel().catch(() => {}); },
+    onDownload: async download => {
+      const destination = path.join(temporary, 'received-download');
+      await download.saveAs(destination);
+      downloads.push({ name: download.suggestedFilename(), text: fs.readFileSync(destination, 'utf8') });
+    },
   };
   const ref = (snapshot, pattern) => /\[ref=([^\]]+)\]/.exec(snapshot.elements.find(line => pattern.test(line)))[1];
   const settle = async (check, what) => {
@@ -439,7 +443,8 @@ test('real Arcana: frames, a file upload, a download, a drag, a table and form c
 
     // a download starts from clicking an attachment link
     await session.click(ref(await session.snapshot(), /Get the file/));
-    await settle(async () => downloads.includes('fixture.txt'), 'the download');
+    await settle(async () => downloads.length > 0, 'the download');
+    assert.deepEqual(downloads, [{ name: 'fixture.txt', text: 'downloaded by the gate' }]);
 
     // a drag between two buttons
     snapshot = await session.snapshot();

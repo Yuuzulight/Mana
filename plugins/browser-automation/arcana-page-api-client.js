@@ -107,11 +107,12 @@ class ArcanaPageApiClient {
   setCookies(pageId, cookies, options) { return this.request("PUT", this.pageRoute(pageId, "cookies"), { ...options, body: cookies }); }
   setStorage(pageId, storage, options) { return this.request("PUT", this.pageRoute(pageId, "storage"), { ...options, body: storage }); }
 
-  connectEvents(pageId) {
+  connectEvents(pageId, { event } = {}) {
     this.pageRoute(pageId);
     const url = new URL("/v1/events", this.endpoint);
     url.protocol = "ws:";
     url.searchParams.set("pageId", pageId);
+    if (event) url.searchParams.set("event", event);
     return new WebSocket(url, {
       headers: { Authorization: `Bearer ${this.token}` },
       followRedirects: false,

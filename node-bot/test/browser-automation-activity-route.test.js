@@ -100,6 +100,44 @@ test("GET /browser-automation/activity/stream sends an initial snapshot and live
   });
 });
 
+test("the activity stream keeps only the latest pending frame during backpressure", async () => {
+  const activityLog = createBrowserActivityLog();
+  const app = createApp({ browserAutomationToolSource: makeFakeToolSource(activityLog) });
+  let stream;
+  await withServer((req, res) => {
+    stream = res;
+    app(req, res);
+  }, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/browser-automation/activity/stream`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    const reader = response.body.getReader();
+    try {
+      const frame = "A".repeat(128 * 1024);
+      activityLog.recordScreencastFrame({ data: frame + "first" });
+      assert.equal(stream.writableNeedDrain, true);
+      const queuedBytes = stream.writableLength;
+      for (let i = 0; i < 20; i++) {
+        activityLog.recordScreencastFrame({ data: frame + "superseded" });
+      }
+      activityLog.recordScreencastFrame({ data: frame + "latest" });
+      assert.equal(stream.writableLength, queuedBytes);
+
+      const decoder = new TextDecoder();
+      let received = "";
+      while (!received.includes('latest"')) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        received += decoder.decode(chunk.value, { stream: true });
+      }
+      assert.ok(received.includes('first"'));
+      assert.ok(!received.includes('superseded"'));
+    } finally {
+      await reader.cancel();
+    }
+  });
+});
+
 test("#1161: GET /browser-automation/site-test serves the latest report in the reader's shape, 404 before one", async () => {
   const activityLog = createBrowserActivityLog();
   const app = createApp({ browserAutomationToolSource: makeFakeToolSource(activityLog) });

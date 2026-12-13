@@ -138,8 +138,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $nodeBotSrc 'node_modules'))) {
 Copy-FilteredTree `
     -Source $nodeBotSrc `
     -Destination (Join-Path $stageDir 'node-bot') `
-    -ExcludeDirs @('data', 'test', '.cache') `
+    -ExcludeDirs @('data', 'test', '.cache', (Join-Path $nodeBotSrc 'runtime\arcana')) `
     -ExcludePatterns @('.env', '*.log', '*.prev.log', 'run-mana-queue.js', 'run-mana-self-work.js')
+
+Write-Host '[build-release] Building the pinned Arcana and Folio runtime...'
+& pwsh -NoProfile -File (Join-Path $repoRoot 'tools\install-arcana.ps1') `
+    -Destination (Join-Path $stageDir 'node-bot\runtime\arcana') -Runtime $Runtime
+if ($LASTEXITCODE -ne 0) { throw "install-arcana.ps1 failed ($LASTEXITCODE)." }
 
 Copy-FilteredTree `
     -Source (Join-Path $repoRoot 'plugins') `

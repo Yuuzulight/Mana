@@ -1,6 +1,8 @@
 const path = require('node:path');
+const { writeFile } = require('node:fs/promises');
 const { findElements, pageKey, sensitiveInPage, formatJsResult, VIEWPORTS } = require('./browser-automation');
 const SENSITIVE_CHECK = `(${sensitiveInPage.toString()})() ?? false`;
+const MAX_INLINE_DOWNLOAD_URL_LENGTH = 1024 * 1024;
 
 function unsupported(name) {
   throw new Error(`${name} is not supported by the Arcana Page API session yet`);
@@ -12,12 +14,14 @@ function normalizeLogsPayload(payload) {
     const networkEntries = [];
     for (const item of payload) {
       if (!item || typeof item !== 'object') continue;
-      if (item.kind === 'network' || (item.method && item.url && item.text === undefined)) {
-        networkEntries.push(item);
+      const entry = item.data && typeof item.data === 'object' ? item.data : item;
+      if (item.name?.startsWith('Network.') || entry.kind === 'network' || (entry.method && entry.url && entry.text === undefined)) {
+        if (item.name === 'Network.requestWillBeSent') continue;
+        networkEntries.push({ ...entry, failure: entry.failure ?? entry.errorText });
       } else {
         consoleEntries.push({
-          type: String(item.type || item.level || 'log').toLowerCase(),
-          text: String(item.text ?? item.message ?? ''),
+          type: String(entry.type || entry.level || 'log').toLowerCase(),
+          text: String(entry.text ?? entry.message ?? ''),
         });
       }
     }
@@ -50,7 +54,9 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
     try {
       return await action(id);
     } catch (error) {
-      if (error?.code === 'stale_reference' || error?.status === 409) {
+      const legacyStaleReference = error?.status === 409
+        && /^Stale element reference\b/i.test(error.message);
+      if (error?.code === 'stale_reference' || legacyStaleReference) {
         knownRefs.clear();
         const recovered = new Error(`"${ref}" is stale because the page changed; take a fresh snapshot and retry`);
         recovered.code = 'stale_reference';
@@ -76,14 +82,22 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
       if (role === 'input') {
         role = element.type === 'search' ? 'searchbox' : ['checkbox', 'radio', 'range', 'number'].includes(element.type) ? ({ range: 'slider', number: 'spinbutton' }[element.type] || element.type) : 'textbox';
       }
-      const name = String(element.name || '').replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+      const name = String(element.name || (element.type === 'file' ? 'Choose file' : '')).replaceAll('\\', '\\\\').replaceAll('"', '\\"');
       const ref = String(element.reference || '');
-      return `${role}${name ? ` "${name}"` : ''}${ref ? ` [ref=${ref}]` : ''}${element.disabled ? ' [disabled]' : ''}`;
+      const checked = element.checked === true ? ' [checked]' : '';
+      const selected = element.selected === true ? ' [selected]' : '';
+      const value = !element.sensitive && ['spinbutton', 'slider'].includes(role) && element.value != null
+        ? `: ${JSON.stringify(String(element.value))}` : '';
+      return `${role}${name ? ` "${name}"` : ''}${checked}${selected}${ref ? ` [ref=${ref}]` : ''}${element.disabled ? ' [disabled]' : ''}${value}`;
     });
   }
   async function snapshot() {
     const value = await getSnapshot();
-    return { url: value.url, title: value.title, elements: elements(value), text: String(value.text || '').slice(0, 1500), ...(value.sensitive ? { sensitive: value.sensitive } : {}) };
+    const sensitive = value.elements?.some(element => element.type === 'password')
+      ? 'a password'
+      : value.sensitive === true || value.elements?.some(element => element.sensitive === true)
+        ? 'sensitive information' : value.sensitive;
+    return { url: value.url, title: value.title, elements: elements(value), text: String(value.text || '').slice(0, 1500), ...(sensitive ? { sensitive } : {}) };
   }
   async function afterAction() { return snapshot(); }
   async function navigate(url) {
@@ -107,7 +121,7 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
     await runRefAction(ref, async (id) => {
       if (options.onDownload) {
         const bareId = id.replace(/^[^:]+:/, '');
-        const downloadName = await client.evaluate(pageId, `(() => {
+        const inlineDownload = await client.evaluate(pageId, `(() => {
           const targetId = ${JSON.stringify(id)};
           const bare = ${JSON.stringify(bareId)};
           const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(e => {
@@ -115,16 +129,25 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
             return r === targetId || r === bare;
           });
           const anchor = el ? el.closest('a[download]') : null;
-          return anchor ? (anchor.getAttribute('download') || 'download') : null;
+          const href = anchor?.getAttribute('href')?.trim();
+          if (!href || !/^data:/i.test(href)) return null;
+          const name = anchor.getAttribute('download') || 'download';
+          return href.length <= ${MAX_INLINE_DOWNLOAD_URL_LENGTH} ? { name, href } : { tooLarge: true };
         })()`).catch(() => null);
-        if (downloadName) {
+        if (inlineDownload?.tooLarge) throw new Error('The inline download exceeds the browser size limit');
+        if (typeof inlineDownload?.href === 'string' && /^data:/i.test(inlineDownload.href)
+            && inlineDownload.href.length <= MAX_INLINE_DOWNLOAD_URL_LENGTH) {
+          const response = await fetch(inlineDownload.href);
+          if (!response.ok) throw new Error('The browser could not read the inline download');
+          const bytes = Buffer.from(await response.arrayBuffer());
           const download = {
-            suggestedFilename: () => downloadName,
+            suggestedFilename: () => inlineDownload.name,
             url: () => 'data:',
-            saveAs: async () => {},
+            saveAs: destination => writeFile(destination, bytes, { flag: 'wx' }),
             cancel: async () => {},
           };
           Promise.resolve(options.onDownload(download)).catch(() => {});
+          return;
         }
       }
       await client.click(pageId, id);
