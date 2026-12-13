@@ -1,6 +1,8 @@
 const path = require('node:path');
+const { writeFile } = require('node:fs/promises');
 const { findElements, pageKey, sensitiveInPage, formatJsResult, VIEWPORTS } = require('./browser-automation');
 const SENSITIVE_CHECK = `(${sensitiveInPage.toString()})() ?? false`;
+const MAX_INLINE_DOWNLOAD_URL_LENGTH = 1024 * 1024;
 
 function unsupported(name) {
   throw new Error(`${name} is not supported by the Arcana Page API session yet`);
@@ -119,7 +121,7 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
     await runRefAction(ref, async (id) => {
       if (options.onDownload) {
         const bareId = id.replace(/^[^:]+:/, '');
-        const downloadName = await client.evaluate(pageId, `(() => {
+        const inlineDownload = await client.evaluate(pageId, `(() => {
           const targetId = ${JSON.stringify(id)};
           const bare = ${JSON.stringify(bareId)};
           const el = Array.from(document.querySelectorAll('[data-folio-ref],[aria-ref]')).find(e => {
@@ -127,16 +129,25 @@ function createArcanaPageApiSession(client, pageId, options = {}) {
             return r === targetId || r === bare;
           });
           const anchor = el ? el.closest('a[download]') : null;
-          return anchor ? (anchor.getAttribute('download') || 'download') : null;
+          const href = anchor?.getAttribute('href')?.trim();
+          if (!href || !/^data:/i.test(href)) return null;
+          const name = anchor.getAttribute('download') || 'download';
+          return href.length <= ${MAX_INLINE_DOWNLOAD_URL_LENGTH} ? { name, href } : { tooLarge: true };
         })()`).catch(() => null);
-        if (downloadName) {
+        if (inlineDownload?.tooLarge) throw new Error('The inline download exceeds the browser size limit');
+        if (typeof inlineDownload?.href === 'string' && /^data:/i.test(inlineDownload.href)
+            && inlineDownload.href.length <= MAX_INLINE_DOWNLOAD_URL_LENGTH) {
+          const response = await fetch(inlineDownload.href);
+          if (!response.ok) throw new Error('The browser could not read the inline download');
+          const bytes = Buffer.from(await response.arrayBuffer());
           const download = {
-            suggestedFilename: () => downloadName,
+            suggestedFilename: () => inlineDownload.name,
             url: () => 'data:',
-            saveAs: async () => {},
+            saveAs: destination => writeFile(destination, bytes, { flag: 'wx' }),
             cancel: async () => {},
           };
           Promise.resolve(options.onDownload(download)).catch(() => {});
+          return;
         }
       }
       await client.click(pageId, id);
