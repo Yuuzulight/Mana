@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const Module = require('node:module');
 const { EventEmitter } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
 const enginePath = require.resolve('../arcana-engine');
 const engine = require('../arcana-engine');
 let starts = 0;
@@ -23,10 +24,14 @@ require.cache[enginePath].exports = {
     child.exitCode = null;
     children.push(child);
     const pageId = `page-${starts}`;
+    let pageNumber = 0;
     return {
       backend: 'folio', child,
       client: {
-        async createPage() { return { pageId }; },
+        async createPage() {
+          pageNumber += 1;
+          return { pageId: pageNumber === 1 ? pageId : `${pageId}-${pageNumber}` };
+        },
         async closePage(_pageId, options) { await beforePageClose?.(options); },
         async snapshot() { return { url: 'about:blank', title: `Page ${pageId}`, text: 'Ready', elements: [] }; },
         async navigate(_pageId, url) { return { url }; },
@@ -156,6 +161,91 @@ test('Default Arcana entry path never loads playwright-core and forwards screenc
     assert.equal(sockets[0].terminated, true);
   } finally {
     Module._load = originalLoad;
+    await plugin.closeSession();
+  }
+});
+
+test('Page API frames reconnect after a socket closes and stop when the session closes', async () => {
+  const frames = [];
+  const deps = {
+    env: { MANA_BROWSER_PROFILE_DIR: os.tmpdir() },
+    ramPercent: () => 20,
+    isGaming: () => false,
+    onScreencastFrame: frame => frames.push(frame),
+  };
+  plugin._resetForTests();
+  sockets.length = 0;
+  const frame = Buffer.from(JSON.stringify({
+    name: 'Page.screencastFrame',
+    data: { data: 'cG5n', metadata: { width: 800, height: 600 } },
+  }));
+  try {
+    await plugin.getSession(deps);
+    const first = sockets[0];
+    first.emit('close');
+    first.emit('message', frame);
+    assert.deepEqual(frames, []);
+    for (let i = 0; sockets.length < 2 && i < 50; i++) await delay(20);
+    assert.equal(sockets.length, 2);
+    sockets[1].emit('message', frame);
+    assert.deepEqual(frames, [{ data: 'cG5n', sessionId: undefined, width: 800, height: 600 }]);
+
+    sockets[1].emit('close');
+    await plugin.closeSession();
+    await delay(300);
+    assert.equal(sockets.length, 2);
+  } finally {
+    await plugin.closeSession();
+  }
+});
+
+test('A Page API that rejects frame subscriptions is not retried', async () => {
+  const deps = {
+    env: { MANA_BROWSER_PROFILE_DIR: os.tmpdir() },
+    ramPercent: () => 20,
+    isGaming: () => false,
+    onScreencastFrame: () => assert.fail('An unsupported stream must not send frames'),
+  };
+  plugin._resetForTests();
+  sockets.length = 0;
+  try {
+    const session = await plugin.getSession(deps);
+    sockets[0].emit('unexpected-response', null, { statusCode: 501 });
+    assert.equal(sockets[0].terminated, true);
+    sockets[0].emit('close');
+    await session.tab({ do: 'open', url: 'https://example.com' });
+    await delay(300);
+    assert.equal(sockets.length, 1);
+    assert.equal((await session.snapshot()).text, 'Ready');
+  } finally {
+    await plugin.closeSession();
+  }
+});
+
+test('Only the active Page API tab forwards frames to the Browser panel', async () => {
+  const frames = [];
+  const deps = {
+    env: { MANA_BROWSER_PROFILE_DIR: os.tmpdir() },
+    ramPercent: () => 20,
+    isGaming: () => false,
+    onScreencastFrame: frame => frames.push(frame.data),
+  };
+  const publish = (socket, data) => socket.emit('message', JSON.stringify({
+    name: 'Page.screencastFrame', data: { data },
+  }));
+  plugin._resetForTests();
+  sockets.length = 0;
+  try {
+    const session = await plugin.getSession(deps);
+    await session.tab({ do: 'open', url: 'https://example.com' });
+    publish(sockets[0], 'background');
+    publish(sockets[1], 'second');
+    await session.tab({ do: 'close', number: 2 });
+    publish(sockets[1], 'closed');
+    publish(sockets[0], 'first');
+    assert.deepEqual(frames, ['second', 'first']);
+    assert.equal(sockets[1].terminated, true);
+  } finally {
     await plugin.closeSession();
   }
 });

@@ -305,34 +305,62 @@ async function startSession(deps) {
       throw new Error(`Arcana couldn't start: ${error.message}. Edge fallback requires an explicit MANA_BROWSER_ENGINE=edge choice.`);
     });
     let intentionalClose = false;
+    let frameEventsUnsupported = false;
     let childExited = false;
     const pages = new Set();
     async function createTab(options) {
       const { pageId } = await api.client.createPage("about:blank", { ...options, signal: AbortSignal.timeout(30000) });
       let eventSocket = null;
-      if (typeof deps.onScreencastFrame === "function" && typeof api.client.connectEvents === "function") {
+      let retryTimer = null;
+      let retryDelay = 250;
+
+      function retryEvents() {
+        if (childExited || intentionalClose || frameEventsUnsupported || !pages.has(page) || retryTimer) return;
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          connectEvents();
+        }, retryDelay);
+        retryTimer.unref?.();
+        retryDelay = Math.min(retryDelay * 2, 5000);
+      }
+
+      function connectEvents() {
+        if (childExited || intentionalClose || frameEventsUnsupported || !pages.has(page)) return;
+        let socket;
         try {
-          eventSocket = api.client.connectEvents(pageId);
-          eventSocket.on("message", (raw) => {
-            try {
-              const msg = JSON.parse(String(raw));
-              const eventName = msg?.name || msg?.type;
-              if (eventName !== "Page.screencastFrame") return;
-              const payload = msg.data || msg;
-              const frameData = typeof payload.data === "string" ? payload.data : undefined;
-              if (!frameData) return;
-              deps.onScreencastFrame({
-                data: frameData,
-                sessionId: payload.sessionId,
-                width: payload.metadata?.deviceWidth ?? payload.width,
-                height: payload.metadata?.deviceHeight ?? payload.height,
-              });
-            } catch { /* ignore malformed frame event */ }
-          });
-          eventSocket.on("error", () => {});
+          socket = api.client.connectEvents(pageId, { event: "Page.screencastFrame" });
         } catch {
-          eventSocket = null;
+          retryEvents();
+          return;
         }
+        eventSocket = socket;
+        socket.on("message", (raw) => {
+          if (socket !== eventSocket || currentPage() !== page) return;
+          try {
+            const msg = JSON.parse(String(raw));
+            if ((msg?.name || msg?.type) !== "Page.screencastFrame") return;
+            const payload = msg.data || msg;
+            if (typeof payload.data !== "string" || !payload.data) return;
+            retryDelay = 250;
+            deps.onScreencastFrame({
+              data: payload.data,
+              sessionId: payload.sessionId,
+              width: payload.metadata?.deviceWidth ?? payload.metadata?.width ?? payload.width,
+              height: payload.metadata?.deviceHeight ?? payload.metadata?.height ?? payload.height,
+            });
+          } catch { /* ignore malformed frame event */ }
+        });
+        socket.on("error", () => {}); // ws follows a connection error with close.
+        socket.once("unexpected-response", (_request, response) => {
+          // Older Folio runtimes reject event subscriptions before upgrading.
+          if (response.statusCode === 501) frameEventsUnsupported = true;
+          socket.terminate();
+        });
+        socket.once("close", () => {
+          if (socket !== eventSocket) return;
+          eventSocket = null;
+          retryEvents();
+        });
       }
       const page = {
         useGeometryAnnotationFallback: api.backend === "folio",
@@ -354,6 +382,8 @@ async function startSession(deps) {
           press: key => api.client.press(pageId, key),
         },
         close: async () => {
+          clearTimeout(retryTimer);
+          retryTimer = null;
           if (eventSocket) {
             const socket = eventSocket;
             eventSocket = null;
@@ -366,6 +396,9 @@ async function startSession(deps) {
         },
       };
       pages.add(page);
+      if (typeof deps.onScreencastFrame === "function" && typeof api.client.connectEvents === "function") {
+        connectEvents();
+      }
       return { page, session: createArcanaPageApiSession(api.client, pageId, { onDownload: dl => Promise.resolve((deps.onDownload || gateDeps?.onDownload)?.(dl)) }) };
     }
     const apiContext = {
@@ -700,6 +733,12 @@ async function closeSession(startRequest = null) {
 
 function registerBrowserAutomationRoutes(app, deps = {}) {
   const isLocalRequest = deps.isLocalRestartRequest || (() => true);
+  const activityLog = deps.browserAutomationToolSource?.activityLog;
+  const sessionDeps = activityLog ? {
+    ...deps,
+    isWatched: activityLog.isWatched,
+    onScreencastFrame: frame => activityLog.recordScreencastFrame(frame),
+  } : deps;
 
   function requireLocal(req, res) {
     if (!isLocalRequest(req)) {
@@ -712,7 +751,7 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
   app.post("/browser/navigate", async (req, res) => {
     if (!requireLocal(req, res)) return;
     try {
-      const browserSession = await getSession(deps);
+      const browserSession = await getSession(sessionDeps);
       const result = await browserSession.navigate(req.body?.url);
       return res.json(result);
     } catch (e) {
@@ -723,7 +762,7 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
   app.post("/browser/snapshot", async (req, res) => {
     if (!requireLocal(req, res)) return;
     try {
-      const browserSession = await getSession(deps);
+      const browserSession = await getSession(sessionDeps);
       const result = await browserSession.snapshot();
       return res.json(result);
     } catch (e) {
@@ -734,7 +773,7 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
   app.post("/browser/click", async (req, res) => {
     if (!requireLocal(req, res)) return;
     try {
-      const browserSession = await getSession(deps);
+      const browserSession = await getSession(sessionDeps);
       const result = await browserSession.click(req.body?.ref);
       return res.json(result);
     } catch (e) {
@@ -745,7 +784,7 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
   app.post("/browser/type", async (req, res) => {
     if (!requireLocal(req, res)) return;
     try {
-      const browserSession = await getSession(deps);
+      const browserSession = await getSession(sessionDeps);
       const result = await browserSession.type(req.body?.ref, req.body?.text);
       return res.json(result);
     } catch (e) {

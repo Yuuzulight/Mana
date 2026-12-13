@@ -144,7 +144,11 @@ public class BrowserToolTests
     {
         RunSta(() =>
         {
-            const string pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADGgGAWjR9awAAAABJRU5ErkJggg==";
+            using var image = new System.Drawing.Bitmap(2, 2);
+            image.SetPixel(0, 0, System.Drawing.Color.Red);
+            using var png = new System.IO.MemoryStream();
+            image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            var pixel = Convert.ToBase64String(png.ToArray());
             var streamed = Activity("t2").Replace("\"screenshot\":null", $"\"screenshot\":{{\"base64\":\"{pixel}\",\"at\":\"t2\"}}", StringComparison.Ordinal).Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal);
             using var tool = new BrowserTool(Backend([], () => Activity("t1"), activityStream: $"data: {streamed}\n\n"));
             tool.CreateControl();
@@ -152,6 +156,8 @@ public class BrowserToolTests
             Pump(() => typeof(BrowserTool).GetField("activity", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(tool) is not null);
             tool.Refresh();
             Assert.Equal(pixel, typeof(BrowserTool).GetField("shownScreenshot", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(tool));
+            var rendered = Assert.IsType<System.Drawing.Bitmap>(Find<PictureBox>(tool).Image);
+            Assert.Equal(System.Drawing.Color.Red.ToArgb(), rendered.GetPixel(0, 0).ToArgb());
         });
     }
 
