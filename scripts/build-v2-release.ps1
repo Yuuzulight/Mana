@@ -19,6 +19,17 @@ $stageDir = Join-Path $repoRoot "tmp\v2-stage-win-$archSlug"
 if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
 New-Item -ItemType Directory -Path $stageDir, $OutDir -Force | Out-Null
 
+$bundleRoot = Join-Path $desktopDir "src-tauri\target\$Target\release\bundle"
+function Get-ReleaseInstallers([string]$Suffix = '') {
+    $stem = "Mana_${appVersion}_$archSlug"
+    $nsis = Join-Path $bundleRoot "nsis\$stem-setup.exe$Suffix"
+    if (Test-Path -LiteralPath $nsis -PathType Leaf) { Get-Item -LiteralPath $nsis }
+    $msiDir = Join-Path $bundleRoot 'msi'
+    if (-not $isPrerelease -and (Test-Path -LiteralPath $msiDir)) {
+        Get-ChildItem -LiteralPath $msiDir -File -Filter "${stem}_*.msi$Suffix"
+    }
+}
+
 # 1. Build Tauri release binary / installers
 Push-Location $desktopDir
 try {
@@ -31,6 +42,10 @@ try {
         if ($isPrerelease) {
             # MSI cannot distinguish the prerelease from the corresponding stable ProductVersion.
             $tauriBuildArgs += @('--bundles', 'nsis')
+        }
+        # A same-version rebuild may no longer produce a signature.
+        foreach ($old in @(Get-ReleaseInstallers; Get-ReleaseInstallers '.sig')) {
+            Remove-Item -LiteralPath $old.FullName -Force
         }
         npx tauri @tauriBuildArgs
         if ($LASTEXITCODE -ne 0) { throw "tauri build failed." }
@@ -112,19 +127,29 @@ if (Test-Path -LiteralPath $tauriExe) {
     throw "Expected built binary not found at $tauriExe"
 }
 
-$bundleRoot = Join-Path $desktopDir "src-tauri\target\$Target\release\bundle"
-if ($isPrerelease) { $bundleRoot = Join-Path $bundleRoot 'nsis' }
-if (Test-Path -LiteralPath $bundleRoot) {
-    Get-ChildItem -LiteralPath $bundleRoot -Recurse -File | Where-Object { $_.Extension -in @('.exe', '.msi', '.sig', '.json') } | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $OutDir $_.Name) -Force
+# Select matching Tauri installers even when -SkipTauriBuild reuses a bundle tree.
+$installers = @(Get-ReleaseInstallers)
+if (-not ($installers | Where-Object Extension -eq '.exe')) { throw "Missing NSIS installer for $appVersion ($archSlug)" }
+if (-not $isPrerelease -and -not ($installers | Where-Object Extension -eq '.msi')) { throw "Missing MSI for $appVersion ($archSlug)" }
+
+# The workflow uploads the whole directory. Remove prior Mana outputs only.
+Get-ChildItem -LiteralPath $OutDir -File | Where-Object {
+    $_.Name -match '^Mana_.*\.(exe|msi)(\.sig)?$|^Mana-.*-win-.*-portable\.zip$|^SHA256SUMS\.txt$'
+} | Remove-Item -Force
+
+$artifacts = @(foreach ($installer in $installers) {
+    Copy-Item -LiteralPath $installer.FullName -Destination $OutDir -Force -PassThru
+    $signature = "$($installer.FullName).sig"
+    if (Test-Path -LiteralPath $signature -PathType Leaf) {
+        Copy-Item -LiteralPath $signature -Destination $OutDir -Force -PassThru
     }
-}
+})
 
-$portableZip = Join-Path $OutDir "Mana-2.0.0-win-$archSlug-portable.zip"
-if (Test-Path -LiteralPath $portableZip) { Remove-Item -LiteralPath $portableZip -Force }
+$portableZip = Join-Path $OutDir "Mana-$appVersion-win-$archSlug-portable.zip"
 Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $portableZip -CompressionLevel Optimal
+$artifacts += Get-Item -LiteralPath $portableZip
 
-$hashLines = Get-ChildItem -LiteralPath $OutDir -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name | ForEach-Object {
+$hashLines = $artifacts | Sort-Object Name | ForEach-Object {
     $h = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     "$h  $($_.Name)"
 }
