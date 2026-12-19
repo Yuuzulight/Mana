@@ -132,9 +132,12 @@ $installers = @(Get-ReleaseInstallers)
 if (-not ($installers | Where-Object Extension -eq '.exe')) { throw "Missing NSIS installer for $appVersion ($archSlug)" }
 if (-not $isPrerelease -and -not ($installers | Where-Object Extension -eq '.msi')) { throw "Missing MSI for $appVersion ($archSlug)" }
 
-# The workflow uploads the whole directory. Remove prior Mana outputs only.
+# Only clean versioned Windows release names. OutDir can contain unrelated files.
+$versionPattern = '[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
+$installerPattern = '^Mana_' + $versionPattern + '_(?:x64|arm64)(?:-setup\.exe|_en-US\.msi)(?:\.sig)?$'
+$portablePattern = '^Mana-' + $versionPattern + '-(?:win-(?:x64|arm64)-portable|portable-windows-(?:x64|arm64))\.zip$'
 Get-ChildItem -LiteralPath $OutDir -File | Where-Object {
-    $_.Name -match '^Mana_.*\.(exe|msi)(\.sig)?$|^Mana-.*-win-.*-portable\.zip$|^SHA256SUMS\.txt$'
+    $_.Name -eq 'SHA256SUMS.txt' -or $_.Name -match $installerPattern -or $_.Name -match $portablePattern
 } | Remove-Item -Force
 
 $artifacts = @(foreach ($installer in $installers) {

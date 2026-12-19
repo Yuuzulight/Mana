@@ -13,7 +13,12 @@ try {
     Copy-Item "$PSScriptRoot\build-v2-release.ps1" "$root\scripts"
     Set-Content "$release\mana-desktop.exe" 'fixture'
     Set-Content "$release\bundle\nsis\Mana_1.9.0_x64-setup.exe" 'old'
-    Set-Content "$out\keep.txt" 'unrelated'
+    Set-Content "$out\Mana-1.9.0-portable-windows-x64.zip" 'old'
+    $preserved = @{}
+    foreach ($file in 'keep.txt', 'Mana_backup.exe') {
+        Set-Content "$out\$file" "unrelated $file"
+        $preserved[$file] = (Get-FileHash "$out\$file").Hash
+    }
     foreach ($version in '2.0.0', '2.0.0-rc.2') {
         @{ version = $version } | ConvertTo-Json | Set-Content "$desktop\package.json"
         $exe = "Mana_${version}_x64-setup.exe"
@@ -28,7 +33,11 @@ try {
         }
         & "$root\scripts\build-v2-release.ps1" -SkipTauriBuild -OutDir $out
         $files = @(Get-ChildItem $out -File -Name)
-        if (Compare-Object ($expected + @('keep.txt', 'SHA256SUMS.txt')) $files) { throw "Unexpected output $files" }
+        if (Compare-Object ($expected + @($preserved.Keys) + 'SHA256SUMS.txt') $files) { throw "Unexpected output $files" }
+        foreach ($file in $preserved.Keys) {
+            if ((Get-FileHash "$out\$file").Hash -ne $preserved[$file]) { throw "Changed $file during $version" }
+        }
+        # Exact manifest equality also excludes every preserved file.
         $lines = foreach ($name in $expected) {
             $hash = (Get-FileHash "$out\$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $name"
