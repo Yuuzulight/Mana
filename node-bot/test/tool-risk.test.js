@@ -322,8 +322,8 @@ test("#669 session grants cover a capability, are never persisted, and vanish on
   const first = JSON.parse(await wrapped.executeTool("mcp__notes__save", { title: "a" }));
   await gate.decide(first.requestId, "allow-session");
   assert.equal(await wrapped.executeTool("mcp__notes__save", { title: "b" }), "ran mcp__notes__save");
-  assert.equal(await wrapped.executeTool("mcp__other__thing", { x: 1 }), "ran mcp__other__thing", "same tier");
-  assert.equal(ran.length, 3);
+  assert.equal(JSON.parse(await wrapped.executeTool("mcp__other__thing", { x: 1 })).status, "pending");
+  assert.equal(ran.length, 2);
   assert.equal(fs.existsSync(path.join(dataDir, "always-allow.json")), false);
 
   // "restart": a fresh gate over the same data dir
@@ -335,7 +335,9 @@ test("#669 persistent always-allow keeps working as before", async () => {
   const { wrapped, gate, dataDir } = setup({ mode: "ask" });
   const first = JSON.parse(await wrapped.executeTool("mcp__notes__save", { title: "a" }));
   await gate.decide(first.requestId, "always-allow");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "always-allow.json"))), ["tool:mcp__notes__save"]);
   const restarted = setup({ mode: "ask", dataDir });
+  assert.equal(JSON.parse(await restarted.wrapped.executeTool("mcp__other__thing", {})).status, "pending");
   assert.equal(await restarted.wrapped.executeTool("mcp__notes__save", { title: "b" }), "ran mcp__notes__save");
 });
 
@@ -420,5 +422,20 @@ test("memory search and self-work's worktree reads are read tier; tools that act
   }
   for (const name of ["analysis__run_python", "mana_update__revert", "self_work__start", "self_work__refresh"]) {
     assert.equal(classifyToolCall(name, {}).tier, "write", name);
+  }
+});
+
+test("legacy tier grants cannot authorize other tools", async () => {
+  const { wrapped, dataDir } = setup({ mode: "ask" });
+  fs.writeFileSync(path.join(dataDir, "always-allow.json"), JSON.stringify(["tool-write", "tool-network", "tool-install"]));
+  assert.equal(JSON.parse(await wrapped.executeTool("mcp__notes__save", {})).status, "pending");
+});
+
+test("desktop controls require fresh review after outside content even with approvals off", async () => {
+  const { policy, gate } = setup();
+  const wrapped = wrapWithRiskGate(policy, gate, { mode: "off", untrustedSources: ["mcp:docs"] });
+  for (const name of ["desktop_control__read_screen", "desktop_control__click"]) {
+    const result = JSON.parse(await wrapped.executeTool(name, {}));
+    assert.equal(gate.listPending().find(p => p.id === result.requestId).forceReview, true);
   }
 });

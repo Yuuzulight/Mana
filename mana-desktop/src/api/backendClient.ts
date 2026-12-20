@@ -23,6 +23,11 @@ import type {
   VideoMeta,
 } from "../types/mana";
 
+export type ApprovalDecision = "allow-once" | "allow-session" | "always-allow" | "deny" | "never";
+export type ToolMode = "smart" | "ask" | "off";
+export type GitTier = "local" | "github" | "danger";
+export type GitMode = "ask" | "once" | "off";
+
 export class ManaBackendClient {
   private baseUrl: string;
   private launcherKey: string;
@@ -356,11 +361,23 @@ export class ManaBackendClient {
     return this.requestJson("/approvals/pending");
   }
 
-  async decideApproval(id: string, approved: boolean): Promise<void> {
+  toolApproval(mode?: ToolMode): Promise<{ mode: ToolMode }> {
+    return this.requestJson("/approvals/tool-mode", mode && {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+    });
+  }
+
+  gitApprovals(change?: { tier: GitTier; mode: GitMode }): Promise<{ modes: Record<GitTier, GitMode> }> {
+    return this.requestJson("/approvals/git-mode", change && {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change),
+    });
+  }
+
+  async decideApproval(id: string, decision: ApprovalDecision): Promise<void> {
     await this.requestJson(`/approvals/${encodeURIComponent(id)}/decide`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision: approved ? "approve" : "deny" }),
+      body: JSON.stringify({ decision }),
     });
   }
 

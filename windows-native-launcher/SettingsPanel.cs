@@ -336,7 +336,7 @@ internal sealed class SettingsPanel : UserControl
         return row;
     }
 
-    private SettingsRow LocalizedChoiceRow(string nameKey, string descKey, string keywords, string[] optionKeys, int index, Action<int> save, ComboBox? combo = null, Control? status = null)
+    private SettingsRow LocalizedChoiceRow(string nameKey, string descKey, string keywords, string[] optionKeys, int index, Action<int> save, ComboBox? combo = null, Control? status = null, Func<int, bool>? confirm = null)
     {
         var name = UiLocalization.Get(nameKey);
         var box = SettingsRows.Choice(name, Array.ConvertAll(optionKeys, UiLocalization.Get), index, combo);
@@ -347,6 +347,13 @@ internal sealed class SettingsPanel : UserControl
             previous = box.SelectedIndex;
             if (loadingRows || before == box.SelectedIndex)
             {
+                return;
+            }
+            if (confirm != null && !confirm(box.SelectedIndex))
+            {
+                loadingRows = true;
+                try { box.SelectedIndex = before; }
+                finally { loadingRows = false; }
                 return;
             }
             save(box.SelectedIndex);
@@ -1738,7 +1745,9 @@ internal sealed class SettingsPanel : UserControl
 
         var toolRow = LocalizedChoiceRow("Settings_Permissions_AskTools", "Settings_Permissions_AskTools_Desc", "approval approvals ask tools",
             ["Settings_Permissions_AskTools_Smart", "Settings_Permissions_AskTools_Every", "Settings_Permissions_AskTools_Destructive"],
-            0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo);
+            0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo,
+            confirm: picked => picked != Array.IndexOf(ToolApprovalModes, "off") ||
+                ConfirmApprovalOff("Tools may change files, run commands or send data without asking. Destructive commands still require approval."));
 
         (string NameKey, string ExplanationKey, string Keywords)[] tiers =
         [
@@ -1753,7 +1762,9 @@ internal sealed class SettingsPanel : UserControl
             var combo = gitApprovalCombos[i];
             var row = LocalizedChoiceRow(tiers[i].NameKey, tiers[i].ExplanationKey, tiers[i].Keywords,
                 ["Settings_Permissions_GitOpt_Ask", "Settings_Permissions_GitOpt_Once", "Settings_Permissions_GitOpt_Off"],
-                0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo);
+                0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo,
+                confirm: picked => tier != "danger" || picked != Array.IndexOf(GitApprovalModes, "off") ||
+                    ConfirmApprovalOff("Mana may merge pull requests, force-push, push to main or delete branches without asking. Work may be lost."));
             gitRows.Add(tier == "danger" ? Said(gitDangerWarning, row, DarkTheme.Warn) : row);
         }
 
@@ -3283,6 +3294,11 @@ internal sealed class SettingsPanel : UserControl
             ? "Warning: Mana can merge PRs, push to main, force-push and delete branches without asking you. Each one is still logged."
             : "";
     }
+
+    private bool ConfirmApprovalOff(string risk) =>
+        MessageBox.Show(this, risk + "\n\nDo you understand and accept this risk and want to turn approval off?",
+            "Turn approval off?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
     private async Task SaveGitApprovalModeAsync(string tier, ComboBox combo)
     {

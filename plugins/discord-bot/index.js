@@ -1,3 +1,4 @@
+const { wrapUntrusted } = require("../../node-bot/ai/untrusted-content");
 const { createDiscordBridge, handleDiscordMessage } = require("./discord-bot");
 const { createVoiceCommandHandler } = require("./discord-voice-commands");
 const { createWhisperQueue } = require("./whisper-queue");
@@ -25,7 +26,7 @@ function getBridge(deps = {}) {
           if (typeof deps.buildAssistantReply !== "function") {
             throw new Error("no buildAssistantReply function available");
           }
-          return deps.buildAssistantReply(text, "", "", "default", sessionId);
+          return deps.buildAssistantReply(wrapUntrusted("discord", text), "", "", "default", sessionId);
         }),
     });
   }
@@ -70,7 +71,7 @@ function getVoiceCommands(deps, realClient) {
         if (typeof deps.buildAssistantReply !== "function") {
           throw new Error("no buildAssistantReply function available");
         }
-        return deps.buildAssistantReply(text, "", "", "default", sessionId);
+        return deps.buildAssistantReply(wrapUntrusted("discord", text), "", "", "default", sessionId);
       }),
     synthesizeReply:
       deps.synthesizeReply ||

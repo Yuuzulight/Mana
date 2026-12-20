@@ -292,6 +292,7 @@ test("executeTool routes to the right server/tool and rejects unknown servers or
 
   const result = await registry.executeTool("mcp__docs__search_docs", { q: "hi" });
   assert.match(result, /search_docs/);
+  assert.deepEqual(require("../ai/untrusted-content").untrustedSources(result), ["mcp:docs"]);
 
   await assert.rejects(() => registry.executeTool("mcp__unknown__x", {}), /no registered MCP server/);
   await assert.rejects(() => registry.executeTool("mcp__docs__not_allowed", {}), /not allowed/);

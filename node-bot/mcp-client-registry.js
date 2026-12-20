@@ -3,6 +3,7 @@
 // exposes Mana's own capabilities as a server. Scoped by issue #146's
 // investigation; unblocked once #183 made the tool-calling loop support
 // more than one hardcoded tool.
+const { wrapUntrusted } = require("./ai/untrusted-content");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -479,7 +480,7 @@ function createMcpClientRegistry(options = {}) {
       const textParts = Array.isArray(result.content)
         ? result.content.filter((c) => c.type === "text").map((c) => c.text)
         : [];
-      return textParts.length ? textParts.join("\n") : JSON.stringify(result);
+      return wrapUntrusted(`mcp:${encodeURIComponent(serverName)}`, textParts.length ? textParts.join("\n") : JSON.stringify(result));
     } catch (e) {
       const entry = ensureHealth(server.id);
       entry.lastError = e?.message || String(e);

@@ -12,6 +12,14 @@ const {
   normalizeProjectPath,
 } = require("./preferences-store");
 const { isInsideRoot } = require("../acp-path-guard");
+const { protectedPathFor } = require("../protected-paths");
+
+function reviewTarget(projectPath, relativePath) {
+  const target = path.resolve(projectPath, relativePath);
+  if (!isInsideRoot(target, projectPath)) throw new Error("review target escapes projectPath");
+  if (protectedPathFor(target)) throw new Error(`Protected review target: ${relativePath}`);
+  return target;
+}
 
 const MAX_RETAINED_RUNS = 100;
 
@@ -119,6 +127,8 @@ function createCodingHub(options = {}) {
   }
 
   function convertChangesToPendingReviews(run, collected) {
+    // Validate the entire batch before creating any proposals.
+    for (const change of collected.changes) reviewTarget(run.projectPath, change.relativePath);
     const zed = getZedIntegration();
     if (zed && typeof zed.setWorkspace === "function") {
       zed.setWorkspace(run.projectPath, { reason: "coding-hub" });
@@ -509,6 +519,7 @@ function createCodingHub(options = {}) {
     if (!entry) throw new Error("pending review entry not found");
     if (entry.status !== "pending") throw new Error("pending review entry is not pending");
 
+    const targetPath = reviewTarget(entry.projectPath, entry.relativePath);
     if (entry.changeType === "modified" && entry.proposalId) {
       const zed = getZedIntegration();
       if (!zed) throw new Error("zedIntegration is unavailable");
@@ -516,11 +527,6 @@ function createCodingHub(options = {}) {
       entry.status = "approved";
       entry.appliedAt = now().toISOString();
       return { ...entry, applied };
-    }
-
-    const targetPath = path.resolve(entry.projectPath, entry.relativePath);
-    if (!isInsideRoot(targetPath, entry.projectPath)) {
-      throw new Error("review target escapes projectPath");
     }
 
     if (entry.changeType === "added") {

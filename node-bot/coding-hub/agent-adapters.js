@@ -5,6 +5,10 @@ const { createClaudeCodeRunner, claudeCodeAvailable } = require("../ai/claude-co
 const { defaultCommandResolver } = require("../zed-integration");
 const { isInsideRoot } = require("../acp-path-guard");
 
+const { refuseIfLocalOnly } = require("../local-only");
+const { canonical, protectedPathFor } = require("../protected-paths");
+const os = require("node:os");
+
 const VALID_KINDS = new Set(["local", "cloud"]);
 
 function execFileAsync(command, args, options = {}) {
@@ -290,6 +294,13 @@ function createCodexAdapter(options = {}) {
       if (signal?.aborted) {
         return { ok: false, cancelled: true, error: "Cancelled" };
       }
+      refuseIfLocalOnly("Codex", env);
+      const root = options.worktreeRoot || path.join(os.tmpdir(), "mana-coding-hub-worktrees");
+      if (!worktreePath || !path.isAbsolute(worktreePath) || !isInsideRoot(worktreePath, root) ||
+          canonical(worktreePath) === canonical(root) || protectedPathFor(worktreePath) ||
+          !fs.statSync(worktreePath).isDirectory()) {
+        throw new Error("Codex requires an isolated worktree inside the configured worktree root");
+      }
       const status = resolveCodexBinary();
       if (!status.available || !status.command) {
         return {
@@ -305,14 +316,16 @@ function createCodexAdapter(options = {}) {
         percent: 10,
       });
 
-      const rawArgs =
-        typeof options.buildCodexArgs === "function"
-          ? options.buildCodexArgs({ task, worktreePath })
-          : ["exec", "--cd", worktreePath, "--full-auto", String(task || "")];
+      // Keep prompt text out of option parsing. No automatic approval or extra writable roots.
+      const rawArgs = ["exec", "--cd", worktreePath, "--sandbox", "workspace-write", "--", String(task || "")];
+      const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
+        !/key|token|secret|password|credential/i.test(name) &&
+        /^(path|pathext|systemroot|windir|comspec|temp|tmp|tmpdir|home|userprofile|appdata|localappdata|codex_home)$/i.test(name)
+      ));
       const invocation = buildExecInvocation(status.command, rawArgs, platform);
       const { stdout, stderr } = await execFn(invocation.command, invocation.args, {
         cwd: worktreePath,
-        env,
+        env: childEnv,
         signal,
         maxBuffer: 16 * 1024 * 1024,
         timeout: Number(options.codexTimeoutMs || 10 * 60 * 1000),

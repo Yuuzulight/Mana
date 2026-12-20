@@ -379,8 +379,10 @@ test("built-in codex & claude-code adapters detect availability and invoke via e
   const execCalls = [];
   const registry = createAgentRegistry({
     codexBin: fakeCodexPath,
+    worktreeRoot: ctx.base,
+    env: { PATH: "safe", apiKey: "x", token: "x", SECRET: "x", password: "x", Credentials: "x", OTHER: "x" },
     execFileFn: async (cmd, args, opts) => {
-      execCalls.push({ cmd, args, cwd: opts.cwd });
+      execCalls.push({ cmd, args, cwd: opts.cwd, env: opts.env });
       return { stdout: "codex applied patch", stderr: "" };
     },
     claudeCodeAvailableFn: async () => null,
@@ -397,7 +399,12 @@ test("built-in codex & claude-code adapters detect availability and invoke via e
   });
   assert.equal(codexRes.ok, true);
   assert.equal(execCalls[0].cmd, fakeCodexPath);
-  assert.deepEqual(execCalls[0].args, ["exec", "--cd", ctx.repoPath, "--full-auto", "Fix tests"]);
+  assert.deepEqual(execCalls[0].args, ["exec", "--cd", ctx.repoPath, "--sandbox", "workspace-write", "--", "Fix tests"]);
+  assert.deepEqual(execCalls[0].env, { PATH: "safe" });
+  await assert.rejects(registry.get("codex").run({ task: "bad", worktreePath: os.tmpdir() }), /isolated worktree/);
+  assert.equal(execCalls.length, 1);
+  const offline = createAgentRegistry({ env: { MANA_LOCAL_ONLY: "1" }, codexBin: fakeCodexPath });
+  await assert.rejects(offline.get("codex").run({ task: "offline", worktreePath: ctx.repoPath }), /Local-only/);
 
   const claudeRes = await registry.get("claude-code").run({
     task: "Refactor helper",
@@ -585,4 +592,12 @@ test("HTTP /coding-hub/* routes enforce admin auth, block satellites with 403, v
       404,
     );
   });
+});
+
+test("review batches reject protected and escaping paths before creating proposals", () => {
+  const hub = createCodingHub();
+  const run = { projectPath: path.resolve(__dirname, "../..") };
+  for (const relativePath of ["node-bot/approval-gate.js", "../outside"]) {
+    assert.throws(() => hub.convertChangesToPendingReviews(run, { changes: [{ relativePath }] }), /Protected|escapes/);
+  }
 });

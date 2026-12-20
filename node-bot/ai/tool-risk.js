@@ -229,13 +229,12 @@ const ASK_THEMSELVES_AFTER_UNTRUSTED = new Set(["git__change", "git__push", "git
 // screen) don't make vision__look ask: a screenshot stays on this PC.
 function asksAfterUntrusted(name, risk, sources) {
   if (name === "vision__look" && [...sources].every((s) => s === GAME_WIKI_SOURCE)) return false;
-  return ASK_AFTER_UNTRUSTED.has(name) || String(name).startsWith("desktop__") || risk.tier === "network";
+  return ASK_AFTER_UNTRUSTED.has(name) || String(name).startsWith("desktop__") || String(name).startsWith("desktop_control__") || risk.tier === "network";
 }
 
 // Outside content arriving through a tool: a framed result (email,
 // calendar) or the browser automation's pages.
-// ponytail: an MCP server's results don't count (a shell `dir` isn't
-// outside content); frame them too if a web-fetching MCP server gets used.
+// The MCP registry frames external results before they reach this policy.
 function untrustedSourcesFrom(name, result) {
   const sources = untrustedSources(result);
   return String(name).startsWith("browser_automation__") ? [...sources, "browser automation"] : sources;
@@ -620,8 +619,8 @@ function resolveToolApprovalMode(...candidates) {
 // pre-check (#284), when enabled, is the optional model confirmation for
 // what still asks; it never sees destructive calls (forceReview).
 //
-// Grants: a call without a command line is granted per tier ("tool-read",
-// "tool-network", ...); one with a command line only for that exact
+// Grants: a call without a command line is granted per tool ("tool:<name>");
+// one with a command line only for that exact
 // binding ("tool-exec:<digest>"), so approving `dir` never approves `del`.
 // Executors are re-registered per reply with the latest policy -- the same
 // tradeoff hooks-store.js's "hook-ask" already documents.
@@ -645,7 +644,7 @@ function wrapWithRiskGate(policy, approvalGate, options = {}) {
       summary: afterUntrusted ? `after reading outside content this turn: ${summary}` : summary,
       payload: { name, args, ...(binding ? { digest: binding.digest } : {}) },
       scanText: risk.command || undefined,
-      grantKey: binding ? `tool-exec:${binding.digest}` : undefined,
+      grantKey: binding ? `tool-exec:${binding.digest}` : `tool:${name}`,
       forceReview: afterUntrusted || risk.tier === "destructive" || alwaysReview.includes(risk.tier),
       details: {
         tier: risk.tier,

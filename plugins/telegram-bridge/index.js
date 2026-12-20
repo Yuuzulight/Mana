@@ -1,3 +1,4 @@
+const { wrapUntrusted } = require("../../node-bot/ai/untrusted-content");
 const {
   createTelegramBridge,
   createTelegramClient,
@@ -27,7 +28,7 @@ function getBridge(deps = {}) {
           if (typeof deps.buildAssistantReply !== "function") {
             throw new Error("no buildAssistantReply function available");
           }
-          return deps.buildAssistantReply(text, "", "", "default", sessionId);
+          return deps.buildAssistantReply(wrapUntrusted("telegram", text), "", "", "default", sessionId);
         }),
     });
   }
