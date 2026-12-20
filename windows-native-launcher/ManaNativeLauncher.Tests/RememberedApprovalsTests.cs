@@ -23,7 +23,7 @@ public class RememberedApprovalsTests
         {"remembered":[{"key":"browser-site:shop.test","answer":"always"},{"key":"browser-site:bad.test","answer":"never"},{"key":"memory-write","answer":"always"}]}
         """;
 
-    private static ManaBackendClient Backend(List<string> requests) =>
+    private static ManaBackendClient Backend(List<string> requests, bool off = false) =>
         new(new FakeHttpMessageHandler(request =>
         {
             var path = request.RequestUri!.AbsolutePath;
@@ -34,6 +34,8 @@ public class RememberedApprovalsTests
                 "/approvals/remembered" => Remembered,
                 "/approvals/remembered/forget" => """{"forgotten":true}""",
                 "/approvals/req-1/decide" => """{"status":"denied"}""",
+                "/approvals/tool-mode" => off ? """{"mode":"off"}""" : """{"mode":"ask"}""",
+                "/approvals/git-mode" when off => """{"modes":{"local":"once","github":"ask","danger":"off"}}""",
                 "/approvals/git-mode" => """{"modes":{"local":"once","github":"ask","danger":"ask"}}""",
                 "/folio-update" => """{"enabled":false,"tried":{}}""",
                 "/folio-update/run" => """{"status":"waiting","sha":"abc","pr":71}""",
@@ -65,7 +67,7 @@ public class RememberedApprovalsTests
         ToolPanelHostTests.RunSta(() =>
         {
             var requests = new List<string>();
-            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer());
+            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer(), confirmApprovalOff: _ => throw new InvalidOperationException("Unexpected confirmation"));
             Pump(panel.RefreshRememberedAsync());
             var list = panel.RememberedList;
             Assert.Equal(["Always: Browser: shop.test", "Never: Browser: bad.test", "Always: memory-write"],
@@ -94,25 +96,68 @@ public class RememberedApprovalsTests
         Assert.Equal("Git repo: d:/other", new ManaRememberedApproval { Key = "git-repo:d:/other" }.Label);
     }
 
-    [Fact]
-    public void Settings_ShowsEachGitTier_AndWarnsWhenTheDangerousOneNeedsNoApproval()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void Settings_OnlyCommittedOffPrompts_AndOnlyConfirmationSaves(bool tool, bool accept)
     {
         ToolPanelHostTests.RunSta(() =>
         {
             var requests = new List<string>();
-            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer());
+            var prompts = new List<string>();
+            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer(),
+                confirmApprovalOff: risk => { prompts.Add(risk); return accept; });
+            Pump(panel.RefreshToolApprovalModeAsync());
             Pump(panel.RefreshGitApprovalModesAsync());
             ComboBox Combo(string name) => All<ComboBox>(panel).Single(c => c.AccessibleName == name);
             Assert.Equal("Ask once, then allow", Combo("Local changes").SelectedItem);
             Assert.Equal("Ask every time", Combo("GitHub writes").SelectedItem);
-            var warning = panel.GitDangerWarning; // shown on the merging row's own line
-            Assert.Equal("", warning.Text);
+            var box = Combo(tool ? "Ask before tool calls" : "Merging and force-pushing");
+            var before = tool ? 1 : 0;
+            Assert.Equal(before, box.SelectedIndex);
+            Assert.Empty(panel.GitDangerWarning.Text);
 
-            var danger = Combo("Merging and force-pushing");
-            danger.SelectedIndex = 2; // without asking
-            Pump(() => requests.Any(r => r.StartsWith("POST /approvals/git-mode", StringComparison.Ordinal)));
-            Assert.Contains("""POST /approvals/git-mode {"tier":"danger","mode":"off"}""", requests);
-            Assert.StartsWith("Warning:", warning.Text);
+            box.SelectedIndex = 2;
+            Assert.Empty(prompts);
+            Assert.DoesNotContain(requests, r => r.StartsWith("POST ", StringComparison.Ordinal));
+            typeof(ComboBox).GetMethod("OnSelectionChangeCommitted", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(box, [EventArgs.Empty]);
+            Assert.Contains(tool ? "run commands" : "force-push", Assert.Single(prompts));
+            Assert.Equal(accept ? 2 : before, box.SelectedIndex);
+            if (accept)
+            {
+                Pump(() => requests.Any(r => r.StartsWith("POST ", StringComparison.Ordinal)));
+                Assert.Equal(tool ? """POST /approvals/tool-mode {"mode":"off"}"""
+                                  : """POST /approvals/git-mode {"tier":"danger","mode":"off"}""",
+                    Assert.Single(requests, r => r.StartsWith("POST ", StringComparison.Ordinal)));
+            }
+            else
+            {
+                Assert.DoesNotContain(requests, r => r.StartsWith("POST ", StringComparison.Ordinal));
+            }
+            if (!tool && accept) Assert.StartsWith("Warning:", panel.GitDangerWarning.Text);
+            else Assert.Empty(panel.GitDangerWarning.Text);
+        });
+    }
+
+    [Fact]
+    public void Settings_LoadingOffNeverPromptsOrSaves()
+    {
+        ToolPanelHostTests.RunSta(() =>
+        {
+            var requests = new List<string>();
+            var prompts = 0;
+            using var panel = new SettingsPanel(Backend(requests, off: true), new BackendLogBuffer(),
+                confirmApprovalOff: _ => { prompts++; return false; });
+            Pump(panel.RefreshToolApprovalModeAsync());
+            Pump(panel.RefreshGitApprovalModesAsync());
+            foreach (var name in new[] { "Ask before tool calls", "Merging and force-pushing" })
+                Assert.Equal(2, All<ComboBox>(panel).Single(c => c.AccessibleName == name).SelectedIndex);
+            Assert.StartsWith("Warning:", panel.GitDangerWarning.Text);
+            Assert.Equal(0, prompts);
+            Assert.DoesNotContain(requests, r => r.StartsWith("POST ", StringComparison.Ordinal));
         });
     }
 
@@ -123,7 +168,7 @@ public class RememberedApprovalsTests
         ToolPanelHostTests.RunSta(() =>
         {
             var requests = new List<string>();
-            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer());
+            using var panel = new SettingsPanel(Backend(requests), new BackendLogBuffer(), confirmApprovalOff: _ => throw new InvalidOperationException("Unexpected confirmation"));
             Pump(panel.RefreshGitApprovalModesAsync());
             var keep = All<CheckBox>(panel).Single(c => c.AccessibleName == "Keep Folio up to date");
             Assert.False(keep.Checked);

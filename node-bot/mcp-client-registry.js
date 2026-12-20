@@ -3,6 +3,7 @@
 // exposes Mana's own capabilities as a server. Scoped by issue #146's
 // investigation; unblocked once #183 made the tool-calling loop support
 // more than one hardcoded tool.
+const { wrapUntrusted } = require("./ai/untrusted-content");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -469,6 +470,7 @@ function createMcpClientRegistry(options = {}) {
     if (!server.allowedTools.includes(toolName)) {
       throw new Error(`tool "${toolName}" is not allowed for MCP server "${serverName}"`);
     }
+    const source = `mcp:${encodeURIComponent(serverName)}`;
     try {
       const client = await getConnectedClient(server);
       const result = await client.callTool({ name: toolName, arguments: args || {} });
@@ -479,11 +481,12 @@ function createMcpClientRegistry(options = {}) {
       const textParts = Array.isArray(result.content)
         ? result.content.filter((c) => c.type === "text").map((c) => c.text)
         : [];
-      return textParts.length ? textParts.join("\n") : JSON.stringify(result);
+      return wrapUntrusted(source, textParts.length ? textParts.join("\n") : JSON.stringify(result));
     } catch (e) {
       const entry = ensureHealth(server.id);
       entry.lastError = e?.message || String(e);
-      throw e;
+      // Keep diagnostics locally while framing everything the tool loop can echo.
+      throw new Error(wrapUntrusted(source, entry.lastError), { cause: e });
     }
   }
 

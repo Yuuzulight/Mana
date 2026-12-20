@@ -1,3 +1,4 @@
+const { wrapUntrusted } = require("../../node-bot/ai/untrusted-content");
 const { createMatrixBridge, createMatrixClient, syncOnce } = require("./matrix-bridge");
 const { localOnlyRefusal } = require("../../node-bot/local-only");
 
@@ -26,7 +27,7 @@ function getBridge(deps = {}) {
           if (typeof deps.buildAssistantReply !== "function") {
             throw new Error("no buildAssistantReply function available");
           }
-          return deps.buildAssistantReply(text, "", "", "default", sessionId);
+          return deps.buildAssistantReply(wrapUntrusted("matrix", text), "", "", "default", sessionId);
         }),
     });
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ListTodo, Check, X, GitPullRequest, RefreshCw } from "lucide-react";
+import { ListTodo, GitPullRequest, RefreshCw } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import { refreshBackgroundTasks, useBackgroundTasks } from "../api/backgroundTasks";
 import type { BackgroundTask } from "../types/mana";
@@ -22,6 +22,7 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
   const active = tasks.filter(isActive).sort((a, b) => (a.paused ? 0 : ORDER[a.status]) - (b.paused ? 0 : ORDER[b.status]));
   const scheduled = tasks.filter((t) => !t.paused && (t.status === "scheduled" || t.status === "paused"));
   const finished = tasks.filter((t) => t.status === "done").slice(-5).reverse();
+  const [decisionError, setDecisionError] = useState("");
   const [approvals, setApprovals] = useState<Record<string, unknown>[]>([]);
   const [proposals, setProposals] = useState<Record<string, unknown>[]>([]);
 
@@ -51,38 +52,39 @@ export function TasksAndProposalsPanel({ client }: TasksAndProposalsPanelProps) 
         </button>
       </div>
 
+      {decisionError && <p role="alert">{decisionError}</p>}
       {approvals.length > 0 && (
         <div className="space-y-1.5">
           <div className="font-medium text-[var(--mana-warn)]">Waiting for Approval ({approvals.length})</div>
           {approvals.map((ap, i) => {
             const id = String(ap.id ?? i);
+            const payload = ap.payload as { name?: string } | undefined;
+            const details = ap.details as { tier?: string } | undefined;
+            const onceOnly = ap.forceReview || details?.tier === "destructive" || ap.actionType === "tool-destructive";
             return (
               <div key={id} className="p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-warn)]/40 space-y-1.5">
-                <div className="font-medium text-[var(--mana-text)]">{String(ap.tool ?? ap.action ?? "Action")}</div>
+                <div className="font-medium text-[var(--mana-text)]">{String(payload?.name ?? ap.tool ?? ap.actionType ?? ap.action ?? "Action")}</div>
                 <div className="text-[11px] text-[var(--mana-muted)] break-words">
                   {String(ap.summary ?? ap.description ?? "")}
                 </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await client.decideApproval(id, true);
-                      await refresh();
-                    }}
-                    className="flex items-center gap-1 px-2 py-1 rounded bg-[var(--mana-green)]/20 text-[var(--mana-green)]"
-                  >
-                    <Check className="w-3 h-3" /> Approve
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await client.decideApproval(id, false);
-                      await refresh();
-                    }}
-                    className="flex items-center gap-1 px-2 py-1 rounded bg-red-500/20 text-red-400"
-                  >
-                    <X className="w-3 h-3" /> Deny
-                  </button>
+                {onceOnly && <strong>Review required for every execution</strong>}
+                <pre className="whitespace-pre-wrap break-all text-xs">{JSON.stringify({
+                  payload: ap.payload, flags: ap.flags, details, grantKey: ap.grantKey,
+                }, null, 2)}</pre>
+                <div className="flex flex-wrap gap-2">
+                  {([["allow-once", "Allow once"], ["allow-session", "Allow for session"],
+                    ["always-allow", "Always allow"], ["deny", "Deny"], ["never", "Never allow"]] as const)
+                    .map(([decision, label]) => onceOnly && (decision === "allow-session" || decision === "always-allow")
+                      ? null : (
+                        <button type="button" key={decision} className="rounded border px-2 py-1"
+                          onClick={async () => {
+                            setDecisionError("");
+                            try {
+                              await client.decideApproval(id, decision);
+                              await refresh();
+                            } catch (e) { setDecisionError(String(e)); }
+                          }}>{label}</button>
+                      ))}
                 </div>
               </div>
             );

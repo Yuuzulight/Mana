@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import type { GitMode, GitTier, ToolMode } from "../api/backendClient";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
 import { THEME_PRESETS } from "../theme/presets";
 import type { ManaBackendClient } from "../api/backendClient";
@@ -41,7 +42,7 @@ const GROUPS: { id: GroupId; label: string; desc: string; keywords: string }[] =
   { id: "checkins", label: "Check-ins", desc: "Proactive messages, gentle check-ins & heartbeat", keywords: "proactive check-ins briefing mood" },
   { id: "memory", label: "Memory", desc: "Hebbian graph, Obsidian vault, Dream Mode & session search", keywords: "memory facts obsidian dream mode sleep" },
   { id: "models", label: "Models", desc: "Hardware backend (CUDA/Metal/ROCm/Vulkan/CPU), GPU layers, embedder & GGUF", keywords: "gguf llama cuda metal rocm vulkan cpu gpu offload embedder embedding vram" },
-  { id: "permissions", label: "Permissions", desc: "Tool approvals, Git/GitHub tiers & desktop folders", keywords: "approvals git github folders desktop" },
+  { id: "permissions", label: "Permissions", desc: "Tool approvals and Git/GitHub tiers", keywords: "approvals git github folders desktop" },
   { id: "privacy", label: "Privacy", desc: "Local-only policy, camera snapshots & voice clip retention", keywords: "local-only privacy camera voice clips telemetry" },
   { id: "connections", label: "Connections", desc: "Plugins, MCP, skills, presets, mobile PWA, Telegram & Discord", keywords: "plugins mcp skills presets telegram discord obsidian ffxiv" },
   { id: "advanced", label: "Advanced", desc: "Backend URL, v1.0.0 migration, portable backup & restart", keywords: "backend url migration backup restore restart logs" },
@@ -489,6 +490,9 @@ export function SettingsView({
             </>
           )}
 
+          {activeGroup === "permissions" && (client
+            ? <ApprovalSettings client={client} />
+            : <p>Connect to the local backend to edit approvals.</p>)}
           {activeGroup === "permissions" && (
             <div className="p-3 rounded-lg bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-2">
               <div className="flex items-center gap-1.5 font-medium">
@@ -647,5 +651,82 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean
         }`}
       />
     </button>
+  );
+}
+
+const approvalRisks = {
+  tools: "Tools may change files, run commands or send data without asking. Destructive commands still require approval.",
+  local: "Mana may change local files and Git history without asking.",
+  github: "Mana may publish changes to GitHub without asking.",
+  danger: "Mana may merge pull requests, push to main, force-push or delete branches without asking. Work may be lost.",
+};
+
+export function ApprovalSettings({ client }: { client: ManaBackendClient }) {
+  const [tools, setTools] = useState<ToolMode>();
+  const [git, setGit] = useState<Record<GitTier, GitMode>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<keyof typeof approvalRisks>("tools");
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    setTools(undefined);
+    setGit(undefined);
+    setError("");
+    void Promise.all([client.toolApproval(), client.gitApprovals()]).then(([tool, tiers]) => {
+      if (active) {
+        setTools(tool.mode);
+        setGit(tiers.modes);
+      }
+    }).catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [client]);
+
+  async function save(tier: keyof typeof approvalRisks, mode: ToolMode | GitMode) {
+    setBusy(true);
+    setError("");
+    try {
+      if (tier === "tools") setTools((await client.toolApproval(mode as ToolMode)).mode);
+      else setGit((await client.gitApprovals({ tier, mode: mode as GitMode })).modes);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <fieldset disabled={busy} className="space-y-3">
+      <legend>Tool and Git approvals</legend>
+      {error && <p role="alert">{error}</p>}
+      {tools && git && (["tools", "local", "github", "danger"] as const).map(tier => (
+        <label key={tier} className="flex justify-between">
+          {{ tools: "Tool approval", local: "Git local", github: "GitHub", danger: "Git danger" }[tier]}
+          <select className="bg-[var(--mana-panel2)]" value={tier === "tools" ? tools : git[tier]}
+            onChange={event => {
+              const mode = event.target.value as ToolMode | GitMode;
+              if (mode !== "off") return void save(tier, mode);
+              setPending(tier);
+              dialog.current?.showModal();
+            }}>
+            {tier === "tools" && <option value="smart">Smart</option>}
+            <option value="ask">Ask every time</option>
+            {tier !== "tools" && <option value="once">Ask per repository until always allowed</option>}
+            <option value="off">Off</option>
+          </select>
+        </label>
+      ))}
+      <dialog ref={dialog} aria-label="Turn approval off?" className="m-auto max-w-sm rounded-lg bg-[var(--mana-panel2)] p-5 text-[var(--mana-text)] backdrop:bg-black/60">
+        <p>{approvalRisks[pending]}</p>
+        <form method="dialog" className="mt-4 flex justify-between">
+          <button>Cancel</button>
+          <button type="button" onClick={() => {
+            dialog.current?.close();
+            void save(pending, "off");
+          }}>Accept risk and turn off</button>
+        </form>
+      </dialog>
+    </fieldset>
   );
 }

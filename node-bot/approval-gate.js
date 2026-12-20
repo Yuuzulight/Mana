@@ -247,7 +247,7 @@ function createApprovalGate(options = {}) {
     const key = grantKey || actionType;
 
     // #1154: a remembered "never" doesn't ask again.
-    if (isNever(key)) {
+    if (isNever(key) || (key.startsWith("tool:") && isNever(actionType))) {
       return { status: "blocked", actionType, never: true, reason: "you said never for this" };
     }
 

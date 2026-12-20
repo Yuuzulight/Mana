@@ -86,8 +86,11 @@ internal sealed class SettingsPanel : UserControl
     private bool llamaUpdateAvailable;
     private string? llamaCheckNote;
 
-    public SettingsPanel(ManaBackendClient backendClient, BackendLogBuffer backendLog, Func<string?>? getCurrentSessionId = null, Func<HotkeyAction, Keys?, string?>? bindHotkey = null, ListeningPause? listeningPause = null, string? settingsPath = null)
+    private readonly Func<string, bool> confirmApprovalOff;
+
+    public SettingsPanel(ManaBackendClient backendClient, BackendLogBuffer backendLog, Func<string?>? getCurrentSessionId = null, Func<HotkeyAction, Keys?, string?>? bindHotkey = null, ListeningPause? listeningPause = null, string? settingsPath = null, Func<string, bool>? confirmApprovalOff = null)
     {
+        this.confirmApprovalOff = confirmApprovalOff ?? ConfirmApprovalOff;
         this.bindHotkey = bindHotkey;
         this.listeningPause = listeningPause;
         this.backendClient = backendClient;
@@ -336,22 +339,37 @@ internal sealed class SettingsPanel : UserControl
         return row;
     }
 
-    private SettingsRow LocalizedChoiceRow(string nameKey, string descKey, string keywords, string[] optionKeys, int index, Action<int> save, ComboBox? combo = null, Control? status = null)
+    private SettingsRow LocalizedChoiceRow(string nameKey, string descKey, string keywords, string[] optionKeys, int index, Action<int> save, ComboBox? combo = null, Control? status = null, Func<int, bool>? confirm = null)
     {
         var name = UiLocalization.Get(nameKey);
         var box = SettingsRows.Choice(name, Array.ConvertAll(optionKeys, UiLocalization.Get), index, combo);
         var previous = box.SelectedIndex;
-        box.SelectedIndexChanged += (_, _) =>
+        void CommitSelection()
         {
             var before = previous;
-            previous = box.SelectedIndex;
-            if (loadingRows || before == box.SelectedIndex)
+            if (loadingRows || before == box.SelectedIndex || box.SelectedIndex < 0) return;
+            if (confirm != null && !confirm(box.SelectedIndex))
             {
+                box.SelectedIndex = before;
                 return;
             }
-            save(box.SelectedIndex);
-            Changed($"{UiLocalization.Get(nameKey)} {box.Text}", () => box.SelectedIndex = before);
+            previous = box.SelectedIndex;
+            save(previous);
+            Changed($"{UiLocalization.Get(nameKey)} {box.Text}", () =>
+            {
+                box.SelectedIndex = before;
+                // Undo must confirm restoring Off too.
+                if (confirm != null) CommitSelection();
+            });
+        }
+
+        // Binding and localization change SelectedIndex without a user commit.
+        box.SelectedIndexChanged += (_, _) =>
+        {
+            if (loadingRows) previous = box.SelectedIndex;
+            else if (confirm == null) CommitSelection();
         };
+        if (confirm != null) box.SelectionChangeCommitted += (_, _) => CommitSelection();
         var row = status is null
             ? new SettingsRow(name, UiLocalization.Get(descKey), keywords, box)
             : new SettingsRow(name, UiLocalization.Get(descKey), keywords, status, box);
@@ -1738,7 +1756,9 @@ internal sealed class SettingsPanel : UserControl
 
         var toolRow = LocalizedChoiceRow("Settings_Permissions_AskTools", "Settings_Permissions_AskTools_Desc", "approval approvals ask tools",
             ["Settings_Permissions_AskTools_Smart", "Settings_Permissions_AskTools_Every", "Settings_Permissions_AskTools_Destructive"],
-            0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo);
+            0, picked => _ = SaveToolApprovalModeAsync(), toolApprovalModeCombo,
+            confirm: picked => picked != Array.IndexOf(ToolApprovalModes, "off") ||
+                confirmApprovalOff("Tools may change files, run commands or send data without asking. Destructive commands still require approval."));
 
         (string NameKey, string ExplanationKey, string Keywords)[] tiers =
         [
@@ -1753,7 +1773,9 @@ internal sealed class SettingsPanel : UserControl
             var combo = gitApprovalCombos[i];
             var row = LocalizedChoiceRow(tiers[i].NameKey, tiers[i].ExplanationKey, tiers[i].Keywords,
                 ["Settings_Permissions_GitOpt_Ask", "Settings_Permissions_GitOpt_Once", "Settings_Permissions_GitOpt_Off"],
-                0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo);
+                0, picked => _ = SaveGitApprovalModeAsync(tier, combo), combo,
+                confirm: picked => tier != "danger" || picked != Array.IndexOf(GitApprovalModes, "off") ||
+                    confirmApprovalOff("Mana may merge pull requests, force-push, push to main or delete branches without asking. Work may be lost."));
             gitRows.Add(tier == "danger" ? Said(gitDangerWarning, row, DarkTheme.Warn) : row);
         }
 
@@ -3201,7 +3223,7 @@ internal sealed class SettingsPanel : UserControl
         }
     }
 
-    private async Task RefreshToolApprovalModeAsync()
+    internal async Task RefreshToolApprovalModeAsync()
     {
         string? mode;
         try
@@ -3283,6 +3305,11 @@ internal sealed class SettingsPanel : UserControl
             ? "Warning: Mana can merge PRs, push to main, force-push and delete branches without asking you. Each one is still logged."
             : "";
     }
+
+    private bool ConfirmApprovalOff(string risk) =>
+        MessageBox.Show(this, risk + "\n\nDo you understand and accept this risk and want to turn approval off?",
+            "Turn approval off?", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
     private async Task SaveGitApprovalModeAsync(string tier, ComboBox combo)
     {
