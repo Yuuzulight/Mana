@@ -637,6 +637,18 @@ function wrapWithRiskGate(policy, approvalGate, options = {}) {
   // One wrap per reply, so this is "for the rest of this turn".
   const tookInUntrusted = new Set(options.untrustedSources || []);
 
+  // Both successful results and rejected calls reach the model as tool messages.
+  async function trackResult(name, pending) {
+    try {
+      const result = await pending;
+      for (const source of untrustedSourcesFrom(name, result)) tookInUntrusted.add(source);
+      return result;
+    } catch (error) {
+      for (const source of untrustedSources(error?.message)) tookInUntrusted.add(source);
+      throw error;
+    }
+  }
+
   async function ask(name, args, risk, afterUntrusted = false) {
     const binding = risk.command ? bindCall(name, args, bindingDeps) : null;
     const summary = describeCall(name, risk, args);
@@ -675,19 +687,16 @@ function wrapWithRiskGate(policy, approvalGate, options = {}) {
       if (ASK_THEMSELVES_AFTER_UNTRUSTED.has(name)) {
         // Only this gate says what the turn took in; the model can't.
         const { untrusted_sources: _ignored, ...own } = args || {};
-        const result = await policy.executeTool(name, tookInUntrusted.size ? { ...own, untrusted_sources: [...tookInUntrusted] } : own);
-        for (const source of untrustedSourcesFrom(name, result)) tookInUntrusted.add(source);
-        return result;
+        const input = tookInUntrusted.size ? { ...own, untrusted_sources: [...tookInUntrusted] } : own;
+        return trackResult(name, policy.executeTool(name, input));
       }
       if (tookInUntrusted.size && asksAfterUntrusted(name, risk, tookInUntrusted)) {
-        return ask(name, args, risk, true);
+        return trackResult(name, ask(name, args, risk, true));
       }
       const gated =
         risk.tier === "destructive" ||
         (mode !== "off" && !SELF_GATED.has(name) && !(mode === "smart" && ["read", "low"].includes(risk.tier)));
-      const result = await (gated ? ask(name, args, risk) : policy.executeTool(name, args));
-      for (const source of untrustedSourcesFrom(name, result)) tookInUntrusted.add(source);
-      return result;
+      return trackResult(name, gated ? ask(name, args, risk) : policy.executeTool(name, args));
     },
   };
 }
