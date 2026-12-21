@@ -55,6 +55,9 @@ test("CPU backend is pinned, locked, observed and stopped before signature repla
   const file = path.join(out, "capture.jsonl");
   const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
   const manifest = JSON.parse(lines[0]);
+  assert.equal(manifest.launch.transport, "AppContainer-stdio");
+  const samples = fs.readFileSync(out + ".resources.jsonl", "utf8").trim().split("\n").map(JSON.parse);
+  assert(samples.length > 1 && samples.every(s => s.ramPercent < 78 && s.totalMs >= s.idleMs));
   assert.equal(manifest.launch.weightsSha256, digest(fs.readFileSync(path.join(out, "model.gguf"))));
   assert.equal(manifest.launch.scriptSha256, digest(fs.readFileSync(require.resolve("../bench/specializer-fixture.cjs"))));
   assert(!lines.join("").includes("PRIVATE KEY"));
@@ -229,11 +232,19 @@ test("dedicated closed CPU bridge, genuine rotation, offline rollback and restor
   }, "numeric", old);
   assert.equal(result.active, "check-v1");
   const run = read(dir);
+  const bad = structuredClone(run);
+  delete bad.closure;
+  delete bad.receipt;
+  bad.receipt = require("../bench/specializer-receipt").mac("execution", bad);
+  assert.throws(() => verify(bad));
   assert.equal(verify(run).eligible, "check-v1");
   for (const change of [{ text: "" }, { pin: "0".repeat(64) }, { log: run.closure.log.trimEnd() }]) {
     assert.throws(() => verifyTrial({ ...run, closure: { ...run.closure, ...change } }));
   }
   assert.throws(() => verifyTrial({ ...run, held: [] }));
+  const altered = JSON.parse(run.closure.text);
+  altered.signature = Buffer.alloc(64).toString("base64");
+  assert.throws(() => verifyTrial({ ...run, closure: { ...run.closure, text: JSON.stringify(altered) + "\n" } }));
   assert.throws(() => verifyTrial({ ...run, trial: "f".repeat(48) }));
   const rotated = await launch("rotated");
   assert.notEqual(old.identity.publicKey, rotated.identity.publicKey);

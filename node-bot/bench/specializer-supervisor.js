@@ -36,7 +36,7 @@ function checkOutcome(input, row) {
 function judge(input) {
   const env = Object.fromEntries(["SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "ComSpec", "USERPROFILE"]
     .map(k => [k, process.env[k]]));
-  const data = execFileSync(process.execPath, [path.join(__dirname, "specializer-judge.js")],
+  const data = execFileSync(process.execPath, ["--no-global-search-paths", path.join(__dirname, "specializer-judge.js")],
     { input: JSON.stringify(input), encoding: "utf8", env, windowsHide: true, timeout: 90000, maxBuffer: 65536 });
   const result = JSON.parse(data);
   checkOutcome(input, result);

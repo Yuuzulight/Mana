@@ -40,8 +40,10 @@ async function withBackend(mode, out, config, fn) {
     /^[0-9a-f]{48}$/.test(config.runId)), "EXTERNAL_GUARD_REQUIRED");
   // Aether serve needs sockets and a large mapped file. No host fallback.
   assert(fixture, "ISOLATED_AETHER_TRANSPORT_REQUIRED");
+  if (process.connected) process.once("disconnect", () => process.exit(71));
   const helper = require("../tools/analysis-sandbox").HELPER_PATH;
   for (const name of [out, helper, fs.realpathSync.native(process.execPath), os.tmpdir()]) protectedPath(name);
+  protectedPath(__dirname);
   const weights = path.join(out, "model.gguf");
   fs.writeFileSync(weights, JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
   const script = path.join(__dirname, "specializer-fixture.cjs");
@@ -75,7 +77,7 @@ async function withBackend(mode, out, config, fn) {
     fs.writeFileSync(path.join(work, "launch.json"), JSON.stringify({
       executable: backend, arguments: args, cwd: work, mode: "test", profile: "standard"
     }), { flag: "wx" });
-    child = spawn(helper, ["--process", work], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
+    child = spawn(helper, ["--process", work], { detached: true, stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
       env: { ...env, MANA_SANDBOX_PARENT_PID: String(process.pid) } });
     closed = once(child, "close");
     const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();

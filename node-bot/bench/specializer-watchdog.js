@@ -24,15 +24,15 @@ function sample(starting, system = os) {
   assert(Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(free) && free >= 0 && free <= total);
   const ramPercent = 100 * (total - free) / total;
   assert(starting ? ramPercent <= 67.67 : ramPercent < 78, "MEMORY_CUTOFF");
-  return { at: Date.now(), ramPercent, free, total };
-}
-function guard(config, starting) {
-  assert(config.runId === process.env.MANA_SUPERVISED_HANDOFF && path.isAbsolute(config.lease));
-  validateLease(config, JSON.parse(fs.readFileSync(config.lease, "utf8")), Date.now(), os.networkInterfaces(), starting);
+  const cpus = os.cpus();
+  const idleMs = cpus.reduce((n, cpu) => n + cpu.times.idle, 0);
+  const totalMs = cpus.reduce((n, cpu) => n + Object.values(cpu.times).reduce((a, b) => a + b, 0), 0);
+  assert(cpus.length && Number.isFinite(totalMs) && totalMs > 0 && idleMs >= 0 && idleMs <= totalMs);
+  return { at: Date.now(), ramPercent, free, total, idleMs, totalMs };
 }
 async function anchor({ pin, run, mode, out }) {
   assert(process.connected);
-  process.once("disconnect", () => process.exit(71));
+
   const answer = once(process, "message", { signal: AbortSignal.timeout(10000) });
   process.send({ pin, run, mode, out });
   const [ack] = await answer;
@@ -45,20 +45,19 @@ async function watch(mode, dir, configFile, bridge = false) {
   const out = path.resolve(dir);
   assert.equal(out, dir);
   require("./specializer-launch").protectedPath(path.dirname(out));
+  assert(!path.basename(out).includes(":") && !/[. ]$/.test(out));
   assert(!process.env.NODE_OPTIONS && !process.env.NODE_PATH, "CLEAN_NODE_REQUIRED");
-  const config = mode === "review" ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
-  const external = mode === "review";
-  if (external) guard(config, true);
-  const pinFile = external ? config.pinFile : out + ".pin";
+  assert(!configFile);
+  const pinFile = out + ".pin";
   assert(path.isAbsolute(pinFile) && !fs.existsSync(pinFile) && !fs.existsSync(out));
   const relative = path.relative(out, pinFile);
   assert(relative.startsWith(".." + path.sep) || path.isAbsolute(relative));
-  const args = [mode, out, ...(external ? [path.resolve(configFile)] : [])];
+  const args = [mode, out];
   const script = bridge ? "specializer-bridge.js" : "specializer-supervisor.js";
   const samples = out + ".resources.jsonl";
   fs.writeFileSync(samples, JSON.stringify(sample(true)) + "\n", { flag: "wx", mode: 0o600 });
   const child = fork(path.join(__dirname, script), bridge ? args : ["capture", ...args],
-    { stdio: ["inherit", "inherit", "inherit", "ipc"], execArgv: [], windowsHide: true });
+    { stdio: ["inherit", "inherit", "inherit", "ipc"], execArgv: ["--no-global-search-paths"], windowsHide: true });
   const started = Date.now();
   let acknowledged = false, stopped = false;
   const stop = () => {
@@ -71,8 +70,7 @@ async function watch(mode, dir, configFile, bridge = false) {
   const timer = setInterval(() => {
     try {
       fs.appendFileSync(samples, JSON.stringify(sample(false)) + "\n");
-      assert(Date.now() - started < (external ? 3 * 3600000 : 180000));
-      if (external) guard(config, false);
+      assert(Date.now() - started < 180000);
     } catch { stop(); }
   }, 250);
   process.once("SIGINT", stop);
@@ -81,10 +79,7 @@ async function watch(mode, dir, configFile, bridge = false) {
     try {
       assert(!acknowledged && record.mode === mode && record.out === out);
       assert(/^[a-f0-9]{64}$/.test(record.pin) && /^[a-f0-9]{48}$/.test(record.run));
-      if (external) {
-        guard(config, false);
-        assert.equal(record.run, config.runId);
-      }
+      sample(false);
       const fd = fs.openSync(pinFile, "wx", 0o600);
       try {
         fs.writeFileSync(fd, JSON.stringify({ ...record, anchoredMs: Date.now() }) + "\n");
