@@ -65,7 +65,15 @@ test("sealed probe cannot score or reserve, signs both outcomes and stops on lea
         const payload = JSON.stringify(cpuDecision({ issuedMs, cpuPercent: 10, ramPercent: 50, gameplay: false }, grant, now));
         const signature = crypto.sign(null, Buffer.from(payload), privateKey).toString("base64");
         fs.writeFileSync(config.guardFile + ".new", JSON.stringify({ payload, signature }));
-        fs.renameSync(config.guardFile + ".new", config.guardFile);
+        // A Windows reader can briefly hold a non-delete-sharing handle.
+        // Retry publication of the same signed timestamp, never extend it.
+        for (let retry = 0; ; retry++) {
+          try { fs.renameSync(config.guardFile + ".new", config.guardFile); break; }
+          catch (error) {
+            if (retry === 5 || !["EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+          }
+        }
         sent++;
       }
       refresh();
