@@ -15,21 +15,9 @@ Demo uses a scripted responder sensitive to a specific hint and simulates approv
 
 ## Numeric promotion prerequisites
 
-Real promotion requires an independently provisioned signing supervisor. Plain Aether can still run the measurement-only comparison below. The CLI rejects real approval callbacks. Only the private interactive review path can request a real decision. Coding consumption cannot inherit numeric approval. Real coding activation stays disabled pending separate coding evidence and review.
+**Live launch is disabled.** The historical numeric capture below remains measurement-only. The current [CPU supervisor](specializer-supervisor.md) exercises a dedicated signed fixture bridge under AppContainer. No fixture approval can activate a real model. The plain scripted demo has no signing supervisor and remains a separate local control.
 
-The development adapter accepts only a separately supervised Aether server bound to IPv4 loopback port 57670 with /model.gguf or an attested absolute Windows path ending in model.gguf, 4096 context, one slot and an RTX 5080. Use the isolated environment described below. Keep the experiment directory and local receipt key persistent across commands. Do not run during gaming or another GPU evaluation. Replace the example report path with your own.
-
-```powershell
-$report = 'bench/results/my-local-run'
-node bench/specialize.js inspect $report
-$out = Join-Path $env:TEMP "mana-specialist-$([guid]::NewGuid())"
-node bench/specialize.js run $out $report 57670 model.gguf --review
-node bench/specialize.js verify $out
-node bench/specialize.js solve $out 'Set the limit to two dozen items.' 57670 model.gguf
-node bench/specialize.js rollback $out
-```
-
-Before using run, provision the operator-controlled file ~/.mana/specializer/supervisor.json with an Ed25519 publicKey in PEM format and the full lowercase weightsSha256 and backendSha256 digests. The signing supervisor must independently verify the immutable loaded weights and backend executable and protect its private key outside Mana. The [independent local capture supervisor](specializer-supervisor.md) supplies a Windows launch and signing implementation. Its CPU fixture is verified. Its live handoff remains pending. A missing supervisor, a different identity or unsigned responses fail closed. Do not substitute the earlier GGUF header digest for a full weights hash.
+For future independently qualified integrations, the numeric run protocol requires an absolute dedicated bridge directory and the pre-answer pin after the review option. The operator pins the full weights and backend SHA-256 digests and Ed25519 public key independently. The client must observe the signed close within 60 seconds after collecting answers. Every health and completion receipt must match the closed stream before eligibility, verification or approval. Old execution files lacking closure cannot qualify. Offline rollback remains available for locally authenticated records. Interactive review and experiment-local approval are still required for real use. A different signing key always returns to baseline. No numeric approval carries into coding.
 
 For every GET /health and POST /v1/chat/completions the supervisor echoes a detached base64 Ed25519 signature in X-Mana-Signature. The signed UTF-8 JSON array uses compact JSON.stringify encoding. For health it contains "mana-health-v2", the two digests in weights/backend order, X-Mana-Trial, X-Mana-Nonce and the exact response body. For completions use "mana-numeric-v2" and insert the exact request body immediately before the raw response. Trials bind the unique run, task family and arm. Health challenges run before and after inference. Verification reconstructs each request and parses the externally signed reply independently of the local execution MAC. Signed replies are private local artifacts.
 
