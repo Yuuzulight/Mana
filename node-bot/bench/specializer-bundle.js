@@ -30,7 +30,7 @@ function inventory(dir) {
 }
 const probeFiles = ["game-wikis.js", "tools/analysis-sandbox.js", "tools/analysis-results.js",
   ...["bundle.js", "launch.js", "scope.js", "tiny.js", "lock.ps1", "cpu.cjs", "probe.js", "digit.js",
-    "guard.js", "watchdog.js"].map(name => "bench/specializer-" + name)];
+    "guard.js", "processes.ps1", "watchdog.js"].map(name => "bench/specializer-" + name)];
 function verify(dir = base, expected, probeOnly = false) {
   if (process.platform === "win32") require("./specializer-launch").protectedPath(dir);
   const raw = fs.readFileSync(path.join(dir, manifest), "utf8");

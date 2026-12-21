@@ -71,12 +71,47 @@ function cpuDelta(first, last) {
   return 100 * (total - idle) / total;
 }
 
-async function measureCpu(gameFile) {
+async function liveRegistry() {
+  const exe = path.join(process.env.SystemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const script = path.join(__dirname, "specializer-processes.ps1");
+  protectedPath(exe);
+  protectedPath(script);
+  const child = require("node:child_process").spawn(exe, ["-NoProfile", "-NonInteractive", "-File", script],
+    { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const lines = require("node:readline").createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  async function read(ms) {
+    let timer;
+    try {
+      const line = await Promise.race([lines.next(), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("PROCESS_TIMEOUT")), ms);
+      })]);
+      assert(!line.done && line.value.length < 1024 * 1024);
+      return line.value;
+    } catch (err) { child.kill(); throw err; }
+    finally { clearTimeout(timer); }
+  }
+  assert.equal(await read(5000), "READY");
+  return {
+    close: () => child.stdin.end(),
+    async check(watched) {
+      child.stdin.write("sample\n");
+      const names = JSON.parse(await read(500));
+      assert(Array.isArray(names) && names.every(n => typeof n === "string" && n.length > 4));
+      const seen = new Set(names.map(n => n.toLowerCase()));
+      assert(seen.has("node.exe") && seen.has("system.exe"));
+      return watched.some(n => seen.has(n.toLowerCase()));
+    }
+  };
+}
+
+async function measureCpu(gameFile, registry) {
   const first = sample(false);
   const watched = games(gameFile);
-  const listing = await query("tasklist.exe", ["/fo", "csv", "/nh"]);
+  if (registry) await delay(80);
+  const gameplay = registry ? await registry.check(watched) :
+    gaming(await query("tasklist.exe", ["/fo", "csv", "/nh"]), watched);
   const last = sample(false);
-  return { issuedMs: first.at, gameplay: gaming(listing, watched), cpuPercent: cpuDelta(first, last),
+  return { issuedMs: first.at, gameplay, cpuPercent: cpuDelta(first, last),
     ramPercent: Math.max(first.ramPercent, last.ramPercent) };
 }
 function cpuDecision(reading, grant, now) {
@@ -141,31 +176,34 @@ async function produce(out, gameFile, grantFile) {
   console.log("GUARD_PIN", crypto.createHash("sha256").update(JSON.stringify(pin)).digest("hex"));
   const start = Date.now();
   let starting = true;
-  do {
-    const reading = await (cpu ? measureCpu(gameFile) : measure(gameFile));
-    let grant = { runId };
-    if (grantFile) {
-      grant = readGrant();
-      assert.equal(grant.runId, runId);
-    }
-    if (cpu) {
-      for (const key of ["scope", "expiresMs", "bundlePin", "schedulePin", "probePin", "cpuCeiling"]) assert.equal(grant[key], initial[key]);
-    }
-    const row = cpu ? cpuDecision(reading, grant, Date.now()) : decide(reading, grant, starting, Date.now());
-    const payload = JSON.stringify(row);
-    const signed = JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), privateKey).toString("base64") });
-    const tmp = guardFile + ".new";
-    fs.writeFileSync(tmp, signed, { flag: "wx" });
-    fs.renameSync(tmp, guardFile);
-    fs.appendFileSync(path.join(out, "samples.jsonl"), signed + "\n");
-    if (row.stop) {
-      console.log("BLOCKED", payload);
-      if (grantFile) process.exitCode = 1;
-      return;
-    }
-    starting = false;
-    await delay(200);
-  } while (Date.now() - start < (cpu ? 1200000 : 180000));
+  const registry = cpu ? await liveRegistry() : null;
+  try {
+    do {
+      const reading = await (cpu ? measureCpu(gameFile, registry) : measure(gameFile));
+      let grant = { runId };
+      if (grantFile) {
+        grant = readGrant();
+        assert.equal(grant.runId, runId);
+      }
+      if (cpu) {
+        for (const key of ["scope", "expiresMs", "bundlePin", "schedulePin", "probePin", "cpuCeiling"]) assert.equal(grant[key], initial[key]);
+      }
+      const row = cpu ? cpuDecision(reading, grant, Date.now()) : decide(reading, grant, starting, Date.now());
+      const payload = JSON.stringify(row);
+      const signed = JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), privateKey).toString("base64") });
+      const tmp = guardFile + ".new";
+      fs.writeFileSync(tmp, signed, { flag: "wx" });
+      fs.renameSync(tmp, guardFile);
+      fs.appendFileSync(path.join(out, "samples.jsonl"), signed + "\n");
+      if (row.stop) {
+        console.log("BLOCKED", payload);
+        if (grantFile) process.exitCode = 1;
+        return;
+      }
+      starting = false;
+      await delay(200);
+    } while (Date.now() - start < (cpu ? 1200000 : 180000));
+  } finally { registry?.close(); }
 }
 if (require.main === module) produce(...process.argv.slice(2)).catch(e => {
   console.error("TELEMETRY_UNAVAILABLE", /^[A-Z_]+$/.test(e.message) ? e.message : "INVALID_INPUT");
