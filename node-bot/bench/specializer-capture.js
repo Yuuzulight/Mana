@@ -107,10 +107,10 @@ function summary(rows) {
       candidate: candidate.outcome.passed, rollback: rollback.outcome.passed, restored });
   }
   const complete = rows.every(r => !r.outcome.error);
-  const improved = ["development", "held"].every(split =>
-    groups.some(g => g.split === split && g.candidate && !g.baseline));
   const regression = groups.some(g => g.baseline && !g.candidate);
   const rollbackMatched = groups.every(g => g.restored);
+  const improved = complete && rollbackMatched && !regression && ["development", "held"].every(split =>
+    groups.filter(g => g.split === split).reduce((gain, g) => gain + Number(g.candidate) - Number(g.baseline), 0) > 0);
   return { groups, complete, improved, regression, rollbackMatched,
     verdict: !complete ? "incomplete" : !rollbackMatched ? "rollback-mismatch" : regression ? "regression" :
       !improved ? "no-strict-gain" : "review-only", active: "baseline" };

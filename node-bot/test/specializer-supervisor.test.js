@@ -430,7 +430,7 @@ test("signed scripted coding capture enforces matrix, holdout reservation and ro
   const marker = path.join(out, "closed");
   const closed = fs.readFileSync(marker, "utf8");
   const decision = JSON.parse(JSON.parse(closed).payload).decision;
-  assert(decision.rollbackMatched && decision.regression && decision.active === "baseline");
+  assert(decision.rollbackMatched && decision.regression && !decision.improved && decision.active === "baseline");
   assert.throws(() => require("../bench/specializer-attestation").reserveHoldouts(held(mode), "e".repeat(48)), /EEXIST/);
   assert.throws(() => authenticate("coding", out, pin));
   assert.throws(() => authenticate(mode, out, "0".repeat(64)));
