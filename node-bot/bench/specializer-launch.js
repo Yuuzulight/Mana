@@ -36,22 +36,35 @@ function verifyProbe(reads, launch) {
 async function withBackend(mode, out, config, fn) {
   assert.equal(process.platform, "win32");
   const fixture = mode === "fixture";
-  assert(fixture || (mode === "review" && process.env.MANA_SUPERVISED_HANDOFF === config.runId &&
+  const cpu = mode === "cpu";
+  assert(fixture || cpu || (mode === "review" && process.env.MANA_SUPERVISED_HANDOFF === config.runId &&
     /^[0-9a-f]{48}$/.test(config.runId)), "EXTERNAL_GUARD_REQUIRED");
   // Aether serve needs sockets and a large mapped file. No host fallback.
-  assert(fixture, "ISOLATED_AETHER_TRANSPORT_REQUIRED");
+  assert(fixture || cpu, "ISOLATED_AETHER_TRANSPORT_REQUIRED");
   if (process.connected) process.once("disconnect", () => process.exit(71));
   const helper = require("../tools/analysis-sandbox").HELPER_PATH;
   for (const name of [out, helper, fs.realpathSync.native(process.execPath), os.tmpdir()]) protectedPath(name);
   protectedPath(__dirname);
   const weights = path.join(out, "model.gguf");
-  fs.writeFileSync(weights, JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
-  const script = path.join(__dirname, "specializer-fixture.cjs");
+  const { tiny, backendPin } = require("./specializer-tiny");
+  if (cpu) {
+    protectedPath(config.backend);
+    assert(fs.statSync(config.backend).size === 1406976 && await fullHash(config.backend) === backendPin, "UNREVIEWED_BACKEND");
+  }
+  fs.writeFileSync(weights, cpu ? tiny() : JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
+  const script = path.join(__dirname, cpu ? "specializer-cpu.cjs" : "specializer-fixture.cjs");
   const files = [fs.realpathSync.native(process.execPath), weights, script];
-  const lock = spawn(powershell, ["-NoProfile", "-NonInteractive", "-File", path.join(__dirname, "specializer-lock.ps1")],
+  if (cpu) files.push(config.backend, path.join(__dirname, "specializer-tiny.js"));
+  const lockFiles = files => spawn(powershell, ["-NoProfile", "-NonInteractive", "-File", path.join(__dirname, "specializer-lock.ps1")],
     { windowsHide: true, env: { ...env, MANA_CAPTURE_FILES: JSON.stringify(files) }, stdio: ["pipe", "pipe", "ignore"] });
+  const lock = lockFiles(files);
   const sentinel = net.createServer();
-  let breached = false, child, closed, work;
+  let breached = false, child, closed, work, staged;
+  async function unlock(handle) {
+    handle.stdin.end("\n");
+    if (handle.exitCode === null && handle.signalCode === null) await once(handle, "exit", { signal: AbortSignal.timeout(5000) });
+    assert.equal(handle.exitCode, 0);
+  }
   try {
     const lines = createInterface({ input: lock.stdout });
     const [ready] = await once(lines, "line", { signal: AbortSignal.timeout(10000) });
@@ -67,13 +80,20 @@ async function withBackend(mode, out, config, fn) {
     work = path.join(os.tmpdir(), "Mana.Execution." + crypto.randomBytes(16).toString("hex"));
     fs.mkdirSync(work);
     const backend = path.join(work, "node.exe");
-    for (const [i, target] of [backend, path.join(work, "model.gguf"), path.join(work, "fixture.cjs")].entries()) {
+    const targets = [backend, path.join(work, "model.gguf"), path.join(work, "fixture.cjs")];
+    if (cpu) targets.push(path.join(work, "aether-cli.exe"), path.join(work, "specializer-tiny.js"));
+    for (const [i, target] of targets.entries()) {
       fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
       // Windows preserves read-only attributes. Only the disposable copy
       // may be changed so the native helper can remove it on shutdown.
       fs.chmodSync(target, 0o600);
     }
-    const backendSha256 = await fullHash(backend);
+    if (cpu) {
+      staged = lockFiles(targets);
+      const reader = createInterface({ input: staged.stdout });
+      assert.equal((await once(reader, "line", { signal: AbortSignal.timeout(10000) }))[0], "LOCKED");
+    }
+    const backendSha256 = await fullHash(cpu ? targets[3] : backend);
     const weightsSha256 = await fullHash(path.join(work, "model.gguf"));
     const scriptSha256 = await fullHash(path.join(work, "fixture.cjs"));
     const args = ["fixture.cjs", weights, String(sentinel.address().port), config.tree === true ? "tree" : "single"];
@@ -94,11 +114,16 @@ async function withBackend(mode, out, config, fn) {
         return line.value;
       } finally { clearTimeout(timer); }
     }
-    const { pid, denied, descendant } = JSON.parse(await read());
+    const { pid, denied, descendant, exe, model, image, writeDenied } = JSON.parse(await read());
+    if (cpu) {
+      assert(exe === targets[3] && image === backendPin && backendSha256 === image && writeDenied === true);
+      assert(model === weightsSha256 && model === digest(tiny()));
+    }
     assert(["EACCES", "ETIMEDOUT"].includes(denied) && Number.isSafeInteger(pid) && pid > 0);
-    const launch = { mode, backend, backendSha256, weights, weightsSha256, scriptSha256, pid, port: null,
+    const launch = { mode, backend: cpu ? exe : backend, ...(cpu ? { writeDenied } : {}), backendSha256, weights, weightsSha256, scriptSha256, pid, port: null,
       transport: "AppContainer-stdio", denied, helperPid: child.pid, args, ...(descendant ? { descendant } : {}) };
     const check = () => {
+      if (cpu) assert(staged.exitCode === null && staged.signalCode === null);
       assert(!breached && child.exitCode === null && child.signalCode === null && lock.exitCode === null && lock.signalCode === null);
     };
     async function exchange(route, body) {
@@ -114,22 +139,23 @@ async function withBackend(mode, out, config, fn) {
       verifyProbe(reads, launch);
       return reads;
     }
-    await probe();
+    if (!cpu) await probe();
     const result = await fn({ launch, exchange, probe, check });
     check();
     return result;
   } finally {
     try {
+      if (staged) await unlock(staged);
       if (child) {
         child.stdin.end();
-        const [code] = await closed;
+        const kill = setTimeout(() => child.kill(), 5000);
+        const [code] = await closed.finally(() => clearTimeout(kill));
         assert.equal(code, 0);
         assert(!fs.existsSync(work));
       }
     } finally {
       if (sentinel.listening) await new Promise(resolve => sentinel.close(resolve));
-      lock.stdin.end("\n");
-      if (lock.exitCode === null && lock.signalCode === null) await once(lock, "exit", { signal: AbortSignal.timeout(5000) });
+      await unlock(lock);
     }
   }
 }

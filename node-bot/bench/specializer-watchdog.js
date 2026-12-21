@@ -16,8 +16,33 @@ function validateLease(config, lease, now, interfaces, starting) {
   assert(Number.isFinite(lease.ramPercent) && lease.ramPercent >= 0 &&
     (starting ? lease.ramPercent <= 67.67 : lease.ramPercent < 78));
   assert(Number.isFinite(lease.freeGpuMiB) && lease.freeGpuMiB >= (starting ? 5350 : 1280));
+  if (interfaces === null) return;
   const all = Object.values(interfaces).flat();
   assert(all.length && all.every(n => n.internal && (n.address === "::1" || n.address.startsWith("127."))));
+}
+// Accept a single operator-pinned signer for an individual run. The producer
+// must atomically replace the file. Missing heartbeats fail closed.
+function externalGuard(config) {
+  const crypto = require("node:crypto");
+  const { protectedPath } = require("./specializer-launch");
+  const key = crypto.createPublicKey(config.guardKey);
+  assert.equal(key.asymmetricKeyType, "ed25519");
+  assert(/^[a-f0-9]{48}$/.test(config.runId));
+  let last = -1, previous;
+  return (starting, now = Date.now()) => {
+    protectedPath(config.guardFile);
+    assert(fs.statSync(config.guardFile).size <= 8192);
+    const { payload, signature } = JSON.parse(fs.readFileSync(config.guardFile));
+    assert(crypto.verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64")), "UNTRUSTED_GUARD");
+    const lease = JSON.parse(payload);
+    assert(lease.domain === "mana-resource-v1" && lease.device === "RTX 5080" && lease.competingJobs === 0);
+    assert(lease.issuedMs > last || (lease.issuedMs === last && payload === previous));
+    // The CPU process is confined by AppContainer, independently of the host NICs.
+    validateLease(config, lease, now, null, starting);
+    last = lease.issuedMs;
+    previous = payload;
+    return lease;
+  };
 }
 function sample(starting, system = os) {
   const total = system.totalmem(), free = system.freemem();
@@ -40,22 +65,29 @@ async function anchor({ pin, run, mode, out }) {
   process.channel.unref();
 }
 async function watch(mode, dir, configFile, bridge = false) {
-  assert(["review", "fixture"].includes(mode));
-  assert(mode === "fixture", "ISOLATED_AETHER_TRANSPORT_REQUIRED");
+  assert(["review", "fixture", "cpu"].includes(mode));
+  assert(mode === "fixture" || (mode === "cpu" && !bridge), "ISOLATED_AETHER_TRANSPORT_REQUIRED");
   const out = path.resolve(dir);
   assert.equal(out, dir);
   require("./specializer-launch").protectedPath(path.dirname(out));
   assert(!path.basename(out).includes(":") && !/[. ]$/.test(out));
   assert(!process.env.NODE_OPTIONS && !process.env.NODE_PATH, "CLEAN_NODE_REQUIRED");
-  assert(!configFile);
+  let guard, config;
+  if (mode === "cpu") {
+    require("./specializer-launch").protectedPath(configFile);
+    assert(fs.statSync(configFile).size <= 8192);
+    config = JSON.parse(fs.readFileSync(configFile));
+    if (["guardKey", "guardFile", "runId"].some(k => Object.hasOwn(config, k))) guard = externalGuard(config);
+  } else assert(!configFile);
   const pinFile = out + ".pin";
   assert(path.isAbsolute(pinFile) && !fs.existsSync(pinFile) && !fs.existsSync(out));
   const relative = path.relative(out, pinFile);
   assert(relative.startsWith(".." + path.sep) || path.isAbsolute(relative));
-  const args = [mode, out];
+  const args = [mode, out, ...(configFile ? [configFile] : [])];
   const script = bridge ? "specializer-bridge.js" : "specializer-supervisor.js";
   const samples = out + ".resources.jsonl";
-  fs.writeFileSync(samples, JSON.stringify(sample(true)) + "\n", { flag: "wx", mode: 0o600 });
+  const read = starting => ({ ...sample(starting), ...(guard ? { lease: guard(starting) } : {}) });
+  fs.writeFileSync(samples, JSON.stringify(read(true)) + "\n", { flag: "wx", mode: 0o600 });
   const child = fork(path.join(__dirname, script), bridge ? args : ["capture", ...args],
     { stdio: ["inherit", "inherit", "inherit", "ipc"], execArgv: ["--no-global-search-paths"], windowsHide: true });
   const started = Date.now();
@@ -69,7 +101,7 @@ async function watch(mode, dir, configFile, bridge = false) {
   };
   const timer = setInterval(() => {
     try {
-      fs.appendFileSync(samples, JSON.stringify(sample(false)) + "\n");
+      fs.appendFileSync(samples, JSON.stringify(read(false)) + "\n");
       assert(Date.now() - started < 180000);
     } catch { stop(); }
   }, 250);
@@ -79,7 +111,8 @@ async function watch(mode, dir, configFile, bridge = false) {
     try {
       assert(!acknowledged && record.mode === mode && record.out === out);
       assert(/^[a-f0-9]{64}$/.test(record.pin) && /^[a-f0-9]{48}$/.test(record.run));
-      sample(false);
+      read(false);
+      if (guard) assert.equal(record.run, config.runId);
       const fd = fs.openSync(pinFile, "wx", 0o600);
       try {
         fs.writeFileSync(fd, JSON.stringify({ ...record, anchoredMs: Date.now() }) + "\n");
@@ -99,4 +132,4 @@ async function watch(mode, dir, configFile, bridge = false) {
     process.off("SIGTERM", stop);
   }
 }
-module.exports = { sample, validateLease, anchor, watch };
+module.exports = { externalGuard, sample, validateLease, anchor, watch };

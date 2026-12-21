@@ -1,0 +1,36 @@
+"use strict";
+// Trusted broker inside the same zero-capability job as the CLI. No shell,
+// network inference, user-selected flags or general command execution.
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
+const { requests } = require("./specializer-tiny");
+const exe = require("node:path").resolve("aether-cli.exe");
+const hash = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+const socket = require("node:net").connect(Number(process.argv[3]), "127.0.0.1");
+socket.once("connect", () => process.exit(71));
+socket.once("error", error => {
+  if (!["EACCES", "ETIMEDOUT"].includes(error.code)) process.exit(72);
+  for (const file of ["model.gguf", exe]) {
+    try { fs.closeSync(fs.openSync(file, "r+")); process.exit(73); }
+    catch (e) { if (!["EBUSY", "EPERM", "EACCES"].includes(e.code)) throw e; }
+  }
+  console.log(JSON.stringify({ pid: process.pid, denied: error.code, exe, model: hash("model.gguf"), image: hash(exe), writeDenied: true }));
+  let index = 0;
+  require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+    const { route, body } = JSON.parse(line);
+    const args = requests[index++];
+    if (route !== "generate" || !args || JSON.stringify(args) !== body) process.exit(74);
+    const names = ["out", "err"].map(label => label + index);
+    const fds = names.map(name => fs.openSync(name, "wx"));
+    const child = spawn(exe, args, { stdio: ["ignore", ...fds], timeout: 5000, windowsHide: true });
+    fds.forEach(fd => fs.closeSync(fd));
+    child.once("close", code => {
+      const [stdout, stderr] = names.map(name => {
+        if (fs.statSync(name).size > 16384) process.exit(75);
+        return fs.readFileSync(name, "base64");
+      });
+      console.log(JSON.stringify({ pid: child.pid, code, stdout, stderr }));
+    });
+  });
+});

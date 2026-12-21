@@ -262,3 +262,48 @@ test("dedicated closed CPU bridge, genuine rotation, offline rollback and restor
   assert.equal(active(dir, model), "baseline");
   assert.equal(read(dir).decision.eligible, "check-v1");
 });
+
+test("external GPU and gameplay guard rejects hostile, stale and unsafe samples", { skip: !windows }, t => {
+  const crypto = require("node:crypto");
+  const { externalGuard } = require("../bench/specializer-watchdog");
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const guardFile = path.join(scratch(t), "heartbeat.json");
+  const runId = "4".repeat(48);
+  const guard = externalGuard({ runId, guardFile, guardKey: publicKey.export({ type: "spki", format: "pem" }) });
+  const lease = { domain: "mana-resource-v1", runId, device: "RTX 5080", issuedMs: 1000,
+    competingJobs: 0, gameplay: false, stop: false, offline: true, exclusive: true, freeGpuMiB: 5350, ramPercent: 67.67 };
+  function publish(changes, key = privateKey) {
+    const payload = JSON.stringify({ ...lease, ...changes });
+    const signature = crypto.sign(null, Buffer.from(payload), key).toString("base64");
+    fs.writeFileSync(guardFile, JSON.stringify({ payload, signature }));
+  }
+  assert.throws(() => guard(true, 1000));
+  publish({}, crypto.generateKeyPairSync("ed25519").privateKey);
+  assert.throws(() => guard(true, 1000), /UNTRUSTED_GUARD/);
+  publish({ freeGpuMiB: 5349 });
+  assert.throws(() => guard(true, 1000));
+  publish({});
+  assert.deepEqual(guard(true, 1000), lease);
+  assert.throws(() => guard(false, 2000));
+  for (const change of [{ gameplay: true }, { gameplay: undefined }, { stop: true }, { freeGpuMiB: 1279 },
+    { ramPercent: 78 }, { competingJobs: 1 }, { exclusive: false }, { offline: false }, { device: "other" }, { runId: "x" }]) {
+    publish({ issuedMs: 1100, ...change });
+    assert.throws(() => guard(false, 1100));
+  }
+  publish({ issuedMs: 1100, freeGpuMiB: 1280 });
+  assert.equal(guard(false, 1100).freeGpuMiB, 1280);
+  publish({});
+  assert.throws(() => guard(false, 1200));
+});
+
+test("tiny CPU request is fixed and rejects simulated backend or device substitution", () => {
+  const { tiny, requests } = require("../bench/specializer-tiny");
+  const { checkRows } = require("../bench/specializer-runtime");
+  assert.equal(digest(tiny()), "316087900679a12f02fa6cdad14b13f0747c851aeba6a1f80a8f190b5309df15");
+  const rows = requests.map(request => ({ request, pid: 1, code: 0, ms: 1, stderr: "",
+    stdout: Buffer.from(JSON.stringify({ device: "GPU", prompt_tokens: request[4].split(",").map(Number) })).toString("base64") }));
+  assert.throws(() => checkRows(rows), /GPU/);
+  rows[0].request = ["serve"];
+  assert.throws(() => checkRows(rows));
+  assert.throws(() => checkRows([]));
+});

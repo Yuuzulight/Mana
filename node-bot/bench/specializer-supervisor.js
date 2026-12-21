@@ -147,6 +147,8 @@ if (require.main === module) {
       return console.log(digest(JSON.stringify({ files: reviewedFiles(), suite: plan("review") })));
     }
     if (command === "capture" && !process.connected) return require("./specializer-watchdog").watch(mode, file, extra);
+    if (mode === "cpu" && command === "capture") return require("./specializer-runtime").capture(file, JSON.parse(fs.readFileSync(extra)));
+    if (mode === "cpu" && command === "replay") return console.log(JSON.stringify(await require("./specializer-runtime").replay(file, extra)));
     if (command === "capture") return capture(mode, file, extra ? JSON.parse(fs.readFileSync(extra, "utf8")) : {});
     if (command === "replay") return console.log(JSON.stringify(replay(file, extra, mode)));
     throw new Error("BAD_COMMAND");
