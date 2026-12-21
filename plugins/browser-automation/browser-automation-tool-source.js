@@ -320,7 +320,7 @@ function createBrowserAutomationToolSource(options = {}) {
     return `User pinned an element from the Browser panel: ${details || "no element metadata was available"}.\n${text}`;
   }
 
-  async function executeTool(qualifiedName, args, sessionId) {
+  async function executeTool(qualifiedName, args, sessionId, binding) {
     // isGranted, not isAlwaysAllowed: an "allow for this session" (#669)
     // counts too.
     if (!approvalGate.isGranted(APPROVAL_ACTION_TYPE)) {
@@ -348,7 +348,7 @@ function createBrowserAutomationToolSource(options = {}) {
       throw new Error(`unknown browser-automation tool: ${qualifiedName}`);
     }
 
-    const pinnedAnnotation = activityLog.consumeAnnotation?.();
+    const pinnedAnnotation = binding ? null : activityLog.consumeAnnotation?.();
 
     if (action === "hand_over") {
       requestHandOver(args?.reason, sessionDeps);
@@ -356,7 +356,19 @@ function createBrowserAutomationToolSource(options = {}) {
       return withPinnedAnnotation("The Browser panel now asks the user to take over. Tell them what's needed and wait; once they press Done, the browser is yours again with their login kept.", pinnedAnnotation);
     }
     // #1137: her page loads images only while the Browser panel watches.
-    const session = await getSession({ ...sessionDeps, sessionId, isWatched: activityLog.isWatched, onDownload, onScreencastFrame: (frame) => activityLog.recordScreencastFrame(frame) });
+    const session = binding ? await getSession({ ...sessionDeps, sessionId, isWatched: () => false, onScreencastFrame: () => {} }) :
+      await getSession({ ...sessionDeps, sessionId, isWatched: activityLog.isWatched, onDownload, onScreencastFrame: (frame) => activityLog.recordScreencastFrame(frame) });
+    if (binding) {
+      const matches = async () => session === binding.session && !session.personal &&
+        binding.url === "about:blank" && await session.url() === binding.url;
+      if (action !== "snapshot" || !await matches()) throw new Error("Unbound browser fixture");
+      const result = await session.observeFixture();
+      if (!await matches() || result?.url !== binding.url || result.sensitive ||
+          !Array.isArray(result.elements) || result.status !== "ok" || result.screenshot || result.screenshotSummary) {
+        throw new Error("Unverified browser snapshot");
+      }
+      return { status: "ok", target: binding.id, source: "browser", text: describeForModel(result) };
+    }
     if (action === "batch") return withPinnedAnnotation(await runBatch(session, args?.steps), pinnedAnnotation);
     const result = await act(session, action, args);
     await recordScreenshot(session);
@@ -470,6 +482,7 @@ function createBrowserAutomationToolSource(options = {}) {
   return {
     listToolSchemas,
     executeTool,
+    observeBound: (binding, sessionId) => executeTool(BROWSER_TOOL_PREFIX + "snapshot", {}, sessionId, binding),
     isKnownToolName: isBrowserAutomationToolName,
     activityLog,
     forSession: sessionId => ({

@@ -189,7 +189,7 @@ function createDesktopControlToolSource({
     return visible;
   }
 
-  async function executeTool(qualifiedName, args = {}) {
+  async function executeTool(qualifiedName, args = {}, binding) {
     const action = String(qualifiedName || "").slice(DESKTOP_CONTROL_TOOL_PREFIX.length);
     if (!ACTIONS.has(action)) {
       throw new Error(`unknown desktop control tool: ${qualifiedName}`);
@@ -215,7 +215,14 @@ function createDesktopControlToolSource({
     }
 
     try {
-      const screen = await driver.readScreen({ signal: handle.signal });
+      // Never fall back to an active-window read or screenshot for a bound observation.
+      const verified = async () => await driver.verifyWindow(binding.id) === true;
+      if (binding && !await verified()) throw new Error("Window unavailable");
+      const screen = binding ? await driver.readScreenForWindow(binding.id, { signal: handle.signal }) :
+        await driver.readScreen({ signal: handle.signal });
+      if (binding && (screen?.status !== "ok" || screen.windowId !== binding.id ||
+          screen.source !== "accessibility_tree" || !Array.isArray(screen.elements) ||
+          screen.screenshot || screen.screenshotSummary || !await verified())) throw new Error("Unverified window");
       lastWindow = screen || {};
       const winCheck = checkProtectedWindow(lastWindow);
       if (winCheck.blocked) {
@@ -235,7 +242,7 @@ function createDesktopControlToolSource({
         let source = "accessibility_tree";
         const usable = (lastWindow.elements || []).filter((el) => knownElements.has(String(el?.ref || "").toLowerCase()) && isUsableElement(el));
         const sparse = usable.length < MIN_USABLE_ELEMENTS;
-        if ((sparse || args?.include_screenshot_fallback === true) && typeof captureScreenshot === "function") {
+        if (!binding && (sparse || args?.include_screenshot_fallback === true) && typeof captureScreenshot === "function") {
           const dataUrl = await captureScreenshot();
           if (dataUrl && typeof runVisionReply === "function") {
             screenshotSummary = String(
@@ -407,7 +414,14 @@ function createDesktopControlToolSource({
 
   return {
     listToolSchemas,
-    executeTool,
+    executeTool: (name, args) => executeTool(name, args),
+    async observeBound(binding, requestedSession) {
+      if (requestedSession !== sessionId || !binding?.id || !driver?.readScreenForWindow || !driver.verifyWindow)
+        throw new Error("Targeted accessibility unavailable");
+      const result = JSON.parse(await executeTool(DESKTOP_CONTROL_TOOL_PREFIX + "read_screen", {}, binding));
+      if (result.status !== "ok" || result.source !== "accessibility_tree") throw new Error("Observation refused");
+      return { status: "ok", source: "desktop", target: binding.id, text: JSON.stringify(result) };
+    },
     isKnownToolName: isDesktopControlToolName,
   };
 }

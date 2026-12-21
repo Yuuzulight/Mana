@@ -1,7 +1,7 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const { execFileSync } = require("node:child_process");
+const childProcess = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const { sanitizeBridgeOutput } = require("./bridge-output-sanitizer");
 const { isCredentialPath } = require("./ai/tool-policy");
@@ -13,6 +13,66 @@ const OBSERVE = { browser: "browser_automation__snapshot", desktop: "desktop_con
 const RECALL = "run__recall";
 const hash = value => createHash("sha256").update(value).digest("hex");
 function check(ok, message) { if (!ok) throw new Error(message); }
+
+// Every acquire, stale-owner decision and release takes the same short mutex.
+// A crash inside this critical section leaves the guard for manual inspection.
+function acquireLock(lock, resume) {
+  const token = process.pid + ":" + randomUUID();
+  function serialized(fn) {
+    const guard = lock + ".guard";
+    fs.mkdirSync(guard);
+    try { return fn(); } finally { fs.rmdirSync(guard); }
+  }
+  serialized(() => {
+    if (resume && fs.existsSync(lock)) {
+      const pid = Number(fs.readFileSync(lock, "utf8").split(":")[0]);
+      check(Number.isSafeInteger(pid) && pid > 0, "Invalid owner");
+      try { process.kill(pid, 0); }
+      catch (e) {
+        if (e.code !== "ESRCH") throw e;
+        fs.unlinkSync(lock);
+      }
+    }
+    fs.writeFileSync(lock, token, { flag: "wx" });
+  });
+  function assertOwner() { check(fs.readFileSync(lock, "utf8") === token, "Lost lock ownership"); }
+  return { assertOwner, release: () => serialized(() => { assertOwner(); fs.unlinkSync(lock); }) };
+}
+
+// Replay every hunk against both complete texts. Refuse unsupported formats
+// (including missing final newline) instead of guessing what the reviewer saw.
+function verifyHunks(diff, before, after, target) {
+  const valid = ok => check(ok, "Incomplete or transformed diff");
+  valid(diff.length <= 6000 && [before, after, diff].every(text =>
+    text.endsWith("\n") && !/[\0\r\uFFFD]/.test(text)));
+  const [header, index, from, to, ...lines] = diff.slice(0, -1).split("\n");
+  valid(header === "diff --git a/" + target + " b/" + target &&
+    /^index [a-f0-9]+\.\.[a-f0-9]+ 100644$/.test(index) &&
+    from === "--- a/" + target && to === "+++ b/" + target);
+  const old = before.slice(0, -1).split("\n"), next = after.slice(0, -1).split("\n");
+  let a = 0, b = 0, i = 0, changes = 0;
+  while (i < lines.length) {
+    const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[i++]);
+    valid(h);
+    const n = Number(h[2] ?? 1), m = Number(h[4] ?? 1);
+    const start = Number(h[1]) - Number(n > 0);
+    valid(start >= a && start <= old.length);
+    while (a < start) valid(old[a++] === next[b++]);
+    valid(b === Number(h[3]) - Number(m > 0));
+    const endA = a + n, endB = b + m;
+    while (i < lines.length && !lines[i].startsWith("@@")) {
+      const line = lines[i++];
+      valid(/^[ +\-]/.test(line));
+      if (line[0] !== "+") valid(old[a++] === line.slice(1));
+      if (line[0] !== "-") valid(next[b++] === line.slice(1));
+      if (line[0] !== " ") changes++;
+    }
+    valid(a === endA && b === endB && a <= old.length && b <= next.length);
+  }
+  valid(changes && before !== after && old.length - a === next.length - b &&
+    old.slice(a).join("\n") === next.slice(b).join("\n"));
+  return diff.slice(0, -1);
+}
 
 // A serial topological order, with mandatory evidence edges even in custom plans.
 function validatePlan(plan) {
@@ -38,7 +98,9 @@ function startAgent(request, deps) {
   check(!observe || Object.hasOwn(OBSERVE, observe), "Unknown observation profile");
   const source = observe && sources?.[observe];
   const schema = () => source?.listToolSchemas?.().find(t => t.function.name === OBSERVE[observe]);
-  if (observe) check(schema() && source.executeTool && sources.sessionId, "Observation adapter unavailable");
+  const binding = observe && Object.freeze({ ...sources?.binding });
+  if (observe) check(schema() && typeof source.observeBound === "function" && sources.sessionId &&
+    typeof binding.id === "string" && binding.id.trim() && binding.id === request.observationTarget, "Observation adapter unavailable");
   const secret = text => findSecret(String(text).split(/\r?\n/).map(l => "+ " + l).join("\n"), env);
   check(Number.isSafeInteger(issue.number) && typeof issue.title === "string" && typeof issue.body === "string" &&
     ("#" + issue.number + ": " + issue.title + "\n" + issue.body).length <= 1500 &&
@@ -49,8 +111,9 @@ function startAgent(request, deps) {
     !PROTECTED_PATHS.some(p => p.endsWith("/") ? target.toLowerCase().startsWith(p.toLowerCase()) :
       p.toLowerCase() === target.toLowerCase()), "Protected or sensitive path");
   const gitEnv = require("./ai/git-tool-source").testEnv(env);
-  const git = (...args) => execFileSync("git", args, { cwd: worktree, windowsHide: true, env: gitEnv,
-    encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const rawGit = (...args) => childProcess.execFileSync("git", args, { cwd: worktree, windowsHide: true, env: gitEnv,
+    encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] });
+  const git = (...args) => rawGit(...args).trim();
   const root = fs.realpathSync.native(worktree);
   check(fs.statSync(path.join(root, ".git")).isFile() && root === fs.realpathSync.native(git("rev-parse", "--show-toplevel")) &&
     !git("branch", "--show-current"), "Use a detached linked worktree");
@@ -58,11 +121,13 @@ function startAgent(request, deps) {
   const file = path.join(dir, "mana-agent.json");
   const lock = file + ".lock";
   const head = git("rev-parse", "HEAD");
-  const key = hash(JSON.stringify([root, head, issue, target, test, plan, observe, sources?.sessionId]));
+  const key = hash(JSON.stringify([root, head, issue, target, test, plan, observe, binding?.id, binding?.url, sources?.sessionId]));
   function content(rel) {
     const full = path.join(root, rel);
     check(fs.realpathSync.native(full) === full && fs.statSync(full).nlink === 1, "Unsafe file");
-    return fs.readFileSync(full, "utf8");
+    const text = fs.readFileSync(full, "utf8");
+    check(!/[\0\uFFFD]/.test(text), "Binary or invalid text");
+    return text;
   }
   function snapshot() {
     check(git("rev-parse", "HEAD") === head && !git("branch", "--show-current") &&
@@ -84,21 +149,35 @@ function startAgent(request, deps) {
   if (s.pending === EDIT && fingerprint === s.expected) s.tree = fingerprint;
   check(s.tree === fingerprint, "Tree drift, reconcile manually");
   check(!s.pending || s.pending === EDIT || reconciled, "Confirm outstanding operation has settled before resume");
-  // Exclusive per linked worktree. Only reclaim a dead process on explicit resume.
-  if (resume && fs.existsSync(lock)) {
-    const pid = Number(fs.readFileSync(lock, "utf8"));
-    try { process.kill(pid, 0); } catch (e) { if (e.code === "ESRCH") fs.unlinkSync(lock); else throw e; }
-  }
-  fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
+  const owner = acquireLock(lock, resume);
   try {
     check((fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null) === previous, "Checkpoint changed while opening");
   } catch (error) {
-    fs.unlinkSync(lock);
+    owner.release();
     throw error;
   }
   const controller = new AbortController();
   r.checkLocalTree = () => check(!r.stopRequested && !isGaming() && snapshot() === s.tree, "Cancelled or changed tree");
+  r.localDiff = () => {
+    r.checkLocalTree();
+    const attrs = git("check-attr", "diff", "filter", "working-tree-encoding", "--", target);
+    check(attrs.split("\n").every(line => line.endsWith(": unspecified")), "Unsupported diff attributes");
+    const diff = rawGit("diff", "--no-ext-diff", "--no-textconv", "--no-color", "HEAD", "--", target);
+    const verified = verifyHunks(diff, rawGit("show", "HEAD:" + target), content(target).replace(/\r\n/g, "\n"), target);
+    check(!secret(verified) && sanitizeBridgeOutput(verified, { env }) === verified, "Sensitive diff");
+    return verified;
+  };
+  r.stageLocal = reviewed => {
+    const staged = git("diff", "--cached", "--name-only", "HEAD");
+    check((!staged || staged === target) && r.localDiff() === reviewed, "Review changed before staging");
+    r.staging = true;
+    git("add", "--", target);
+    check(rawGit("show", ":" + target) === content(target).replace(/\r\n/g, "\n") &&
+      git("diff", "--cached", "--name-only", "HEAD") === target, "Unexpected staged content");
+    return git("write-tree");
+  };
   function save() {
+    owner.assertOwner();
     fs.writeFileSync(file + ".tmp", JSON.stringify(s), { mode: 0o600, flush: true });
     fs.renameSync(file + ".tmp", file);
   }
@@ -205,9 +284,15 @@ function startAgent(request, deps) {
           if (observing || [EDIT, TEST, FINISH].includes(name)) { s.pending = name; save(); }
           let raw;
           try {
-            raw = observing ? await source.executeTool(name, {}, sources.sessionId) : await base.executeTool(name, input);
+            if (observing) {
+              const response = await source.observeBound(binding, sources.sessionId);
+              check(schema() && response?.status === "ok" && response.target === binding.id &&
+                response.source === observe && typeof response.text === "string" && response.text.trim() &&
+                !response.screenshot && !response.screenshotSummary, "Observation refused");
+              raw = response.text;
+            } else raw = await base.executeTool(name, input);
           } catch {
-            if (name === FINISH && !r.finished && !r.halt) { delete s.pending; repair(); }
+            if (name === FINISH && !r.staging && !r.finished && !r.halt) { delete s.pending; repair(); }
             else if (s.pending) pause();
             throw new Error("Action failed or denied, next phase " + phase);
           }
@@ -220,7 +305,7 @@ function startAgent(request, deps) {
           const now = snapshot();
           check(now === (name === EDIT ? s.expected : s.tree), "Unexpected side effect");
           s.tree = now;
-          delete s.pending;
+          if (name !== FINISH) delete s.pending;
           if (observing) phase = "read";
           if (name === READ) phase = "plan";
           if (name === PLAN) phase = s.tree !== s.initial && !s.repair ? "terminal" : "edit";
@@ -242,7 +327,8 @@ function startAgent(request, deps) {
             if (reviewed.size === passes.length) phase = "finish";
           }
           if (name === FINISH) {
-            check(r.finished && r.reviewedTree === git("write-tree"), "Review incomplete");
+            check(result?.status === "ok" && result.finished === true && r.finished && r.reviewedTree === git("write-tree"), "Review incomplete");
+            delete s.pending;
             complete = true;
             phase = "done";
           }
@@ -292,11 +378,11 @@ function startAgent(request, deps) {
       request.signal?.removeEventListener("abort", stop);
       if (s.status === "running") s.status = "paused";
       r.stopRequested = true;
-      try { save(); } finally { fs.unlinkSync(lock); }
+      try { save(); } finally { owner.release(); }
     }
     return { status: s.status, steps: s.steps, repairs: s.repairs, tree: s.tree, pending: s.pending };
   }
   return { pause, stop, result: execute(), checkpoint: file };
 }
 
-module.exports = { startAgent, validatePlan };
+module.exports = { startAgent, validatePlan, verifyHunks, acquireLock };

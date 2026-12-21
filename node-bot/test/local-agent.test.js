@@ -119,7 +119,8 @@ test("stock and profiled serialized inputs including failed replacement, review 
       }
       assert.equal(script.length, 0);
       assert.equal(sizes.length, calls.length + 2);
-      console.log({ stock, retry, first: sizes[0], total: sizes.reduce((a,b) => a+b), requests: sizes.length });
+      assert.equal(sizes[0], stock ? 7569 : 2974);
+      assert.equal(sizes.reduce((a,b) => a+b), stock ? (retry ? 122945 : 89336) : (retry ? 84742 : 62795));
     }
   }
 });
@@ -210,7 +211,7 @@ test("browser fixture goes through real snapshot and tool adapter, bounded metad
   const session = createBrowserSession({ page });
   const browser = createBrowserAutomationToolSource({ getSession: async () => session,
     approvalGate: { isGranted: () => true, registerExecutor() {} } });
-  const localSources = { browser, sessionId: "fixture" };
+  const localSources = { browser, sessionId: "fixture", binding: { id: "page", session, url: "about:blank" } };
   const handle = worker(async (_, policy) => {
     await assert.rejects(policy.executeTool("browser_automation__click", {}), /unavailable/);
     const raw = await policy.executeTool("browser_automation__snapshot", {});
@@ -221,7 +222,7 @@ test("browser fixture goes through real snapshot and tool adapter, bounded metad
     assert.match(item, /historical/);
     assert.doesNotMatch(item, /Fixture text/);
     await assert.rejects(policy.executeTool("run__recall", { id }), /unavailable/);
-  }, { localSources }).localAgent({ ...request(), observe: "browser" });
+  }, { localSources }).localAgent({ ...request(), observe: "browser", observationTarget: "page" });
   assert.equal((await handle.result).status, "paused");
   assert.doesNotMatch(fs.readFileSync(handle.checkpoint, "utf8"), /Fixture text|Check sum/);
 });
@@ -268,15 +269,15 @@ test("protected files, oversized goals, stale sessions and conflicting runs fail
   let enabled = true;
   const desktop = {
     listToolSchemas: () => enabled ? [{ function: { name } }] : [],
-    executeTool: () => assert.fail("revoked source must not execute"),
+    observeBound: () => assert.fail("revoked source must not execute"),
   };
-  const observing = { ...req, observe: "desktop" };
+  const observing = { ...req, observe: "desktop", observationTarget: "window" };
   const active = worker(async (_, policy) => {
     assert.equal(policy.tools[0].function.name, name);
     assert.throws(() => active.localAgent({ ...observing, resume: true }), /EEXIST/);
     enabled = false;
     await assert.rejects(policy.executeTool(name, {}), /unavailable/);
-  }, { localSources: { desktop, sessionId: "temporary" } });
+  }, { localSources: { desktop, sessionId: "temporary", binding: { id: "window" } } });
   assert.equal((await active.localAgent(observing).result).status, "paused");
 });
 
@@ -293,4 +294,138 @@ test("the final goal check can veto a green run", async t => {
   }).localAgent(request()).result;
   assert.equal(result.status, "paused");
   assert.equal(result.repairs, 1);
+});
+
+test("hunks must account for both full texts and reject binary or transformed output", () => {
+  const { verifyHunks } = require("../local-agent");
+  const header = "diff --git a/f b/f\nindex 123..abc 100644\n--- a/f\n+++ b/f\n";
+  const diff = header + "@@ -1 +1 @@\n-before\n+after\n";
+  assert.equal(verifyHunks(diff, "before\n", "after\n", "f"), diff.trim());
+  for (const broken of [header, header + "Binary files differ\n", diff.slice(0, -2),
+    diff.replace("after", "other"), diff.replace("before", "prior"), diff.replace("-1", "-9"),
+    diff + " ".repeat(6001) + "\n", diff.replace("after", "af\0ter")]) {
+    assert.throws(() => verifyHunks(broken, "before\n", "after\n", "f"), /Incomplete/);
+  }
+  assert.throws(() => verifyHunks(diff, "before\nx\n", "after\ny\n", "f"), /Incomplete/);
+});
+
+test("competing stale recoveries serialize and a displaced owner cannot release", t => {
+  const { acquireLock } = require("../local-agent");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lock-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const lock = path.join(dir, "run.lock");
+  fs.writeFileSync(lock, "12345:stale");
+  // Force overlap at the precise old check/unlink race, without signalling any PID.
+  const probe = t.mock.method(process, "kill", () => {
+    assert.throws(() => acquireLock(lock, true), /EEXIST/);
+    throw Object.assign(Error("dead"), { code: "ESRCH" });
+  });
+  const winner = acquireLock(lock, true);
+  probe.mock.restore();
+  assert.throws(() => acquireLock(lock, true), /EEXIST/);
+  const replacement = process.pid + ":replacement";
+  fs.writeFileSync(lock, replacement);
+  assert.throws(() => winner.release(), /ownership/);
+  assert.equal(fs.readFileSync(lock, "utf8"), replacement);
+});
+
+test("failure after actual staging preserves uncertain finish until reconciliation", async t => {
+  const { worker, request, approvals } = fixture(t);
+  const req = request();
+  const child = require("node:child_process");
+  const fault = t.mock.method(child, "execFileSync", (cmd, args, opts) => {
+    const output = execFileSync(cmd, args, opts);
+    if (cmd === "git" && args[0] === "add" && args[2] === target) throw Error("interrupted after add");
+    return output;
+  });
+  const handle = worker(async (_, policy) => {
+    await drive(policy, sequence.slice(0, -1));
+    await assert.rejects(policy.executeTool(...finish), /failed/);
+  }).localAgent(req);
+  assert.equal((await handle.result).pending, finish[0]);
+  fault.mock.restore();
+  assert.equal(execFileSync("git", ["diff", "--cached", "--name-only"], { cwd: req.worktree, encoding: "utf8" }).trim(), target);
+  const resume = { ...req, resume: true };
+  assert.throws(() => worker(() => {}).localAgent(resume), /outstanding/);
+  const again = worker(scripted([read, plan, verify, ...reviews, finish])).localAgent({ ...resume, reconciled: true });
+  assert.equal((await again.result).status, "done");
+  assert.equal(new Set(approvals).size, 2);
+});
+
+test("bound desktop refuses active-window fallback, screenshots and changed targets", async () => {
+  const { createDesktopControlToolSource } = require("../ai/desktop-control-tool-source");
+  let captures = 0, verified = false, reads = 0;
+  const driver = { isAvailable: () => true, readScreen: () => { captures++; },
+    verifyWindow: async () => verified,
+    readScreenForWindow: async id => {
+      reads++;
+      return { status: "ok", windowId: id, source: "accessibility_tree", elements: [], app: "fixture" };
+    } };
+  const source = createDesktopControlToolSource({ driver, captureScreenshot: () => { captures++; },
+    sessionControl: { isEnabled: () => true, beginAction: () => ({ finish() {} }), recordAction() {} } });
+  const observe = () => source.observeBound({ id: "fixture" }, "default");
+  await assert.rejects(observe());
+  assert.equal(reads, 0);
+  verified = true;
+  assert.equal((await observe()).status, "ok");
+  for (const response of [{ status: "paused" }, { windowId: "other" }, { screenshot: "unsafe" }, { status: undefined }]) {
+    driver.readScreenForWindow = async () => ({ status: "ok", source: "accessibility_tree", elements: [], windowId: "fixture", ...response });
+    await assert.rejects(observe());
+  }
+  assert.equal(captures, 0);
+});
+
+test("bound browser checks page identity before and after capture and requires explicit success", async () => {
+  const { createBrowserAutomationToolSource } = require("../../plugins/browser-automation/browser-automation-tool-source");
+  let url = "about:blank", reads = 0;
+  const session = { url: async () => url, observeFixture: async () => { reads++; return { url, elements: [] }; } };
+  const browser = createBrowserAutomationToolSource({ getSession: async () => session,
+    approvalGate: { isGranted: () => true, registerExecutor() {} } });
+  const binding = { id: "page", session, url };
+  await assert.rejects(browser.observeBound({ ...binding, session: {} }, "fixture"));
+  assert.equal(reads, 0);
+  await assert.rejects(browser.observeBound(binding, "fixture"));
+  session.observeFixture = async () => {
+    url = "about:other";
+    return { status: "ok", url: "about:blank", elements: [] };
+  };
+  await assert.rejects(browser.observeBound(binding, "fixture"));
+});
+
+test("Git binary, custom and oversized review inputs never reach staging", async t => {
+  const { worker, request } = fixture(t);
+  const req = request();
+  const git = (...args) => execFileSync("git", args, { cwd: req.worktree, encoding: "utf8" }).trim();
+  let reviewed = 0;
+  const attributes = path.resolve(req.worktree, git("rev-parse", "--git-common-dir"), "info", "attributes");
+  const handle = worker(async (_, policy) => {
+    await drive(policy, sequence.slice(0, 4));
+    for (const attr of ["-diff", "diff=transformed", "filter=custom"]) {
+      fs.writeFileSync(attributes, target + " " + attr + "\n");
+      await assert.rejects(policy.executeTool(...reviews[0]), /failed/);
+      assert.equal(git("diff", "--cached", "--name-only"), "");
+    }
+    fs.writeFileSync(attributes, "");
+    const child = require("node:child_process");
+    let fault = "";
+    const mock = t.mock.method(child, "execFileSync", (cmd, args, opts) => {
+      const output = execFileSync(cmd, args, opts);
+      if (cmd !== "git" || !args.includes("--no-textconv")) return output;
+      if (fault === "truncate") return output.slice(0, -3);
+      if (fault === "oversize") return output + " ".repeat(6001) + "\n";
+      if (fault === "transform") return output.replace("a + b", "a * b");
+      return output;
+    });
+    for (fault of ["truncate", "oversize", "transform"]) {
+      await assert.rejects(policy.executeTool(...reviews[0]), /failed/);
+    }
+    fault = "";
+    await drive(policy, reviews);
+    fault = "transform";
+    await assert.rejects(policy.executeTool(...finish), /failed/);
+    mock.mock.restore();
+    assert.equal(git("diff", "--cached", "--name-only"), "");
+  }, { reviewEdit: async () => { reviewed++; return { verdict: "holds" }; } }).localAgent(req);
+  assert.equal((await handle.result).status, "paused");
+  assert.equal(reviewed, 0);
 });

@@ -599,7 +599,15 @@ function createBrowserSession(options = {}) {
     return buffer.toString("base64");
   }
 
-  return { navigate, click, type, select, scroll, hover, press, drag, upload, lookAndClick, devtools, testPage, back, find, snapshot, screenshot, url: () => page.url() };
+  // This session closes over one page. No active-tab lookup or screenshots.
+  async function observeFixture() {
+    if (await page.url() !== "about:blank") throw new Error("Unexpected fixture page");
+    const result = await snapshot();
+    if (result.url !== "about:blank" || await page.url() !== result.url || result.sensitive)
+      throw new Error("Fixture page changed");
+    return { status: "ok", ...result };
+  }
+  return { navigate, click, type, select, scroll, hover, press, drag, upload, lookAndClick, devtools, testPage, back, find, snapshot, observeFixture, screenshot, url: () => page.url() };
 }
 
 function formatJsResult(value) {

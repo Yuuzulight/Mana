@@ -1918,7 +1918,7 @@ Before it can be a PR:
       return JSON.stringify({ status: "ok", relativePath: relPath, deleted: true, plan: r.plan ? planText() : undefined });
     }
 
-    const diffNow = (...paths) => worktreeDiff(root, ...paths);
+    const diffNow = (...paths) => r.localAgent ? r.localDiff() : worktreeDiff(root, ...paths);
 
     async function review({ pass }) {
       setPhase("finish", `review pass: ${pass}`);
@@ -1955,6 +1955,7 @@ Before it can be a PR:
           throw new Error(`Before you finish, review your diff with self_work__review: ${left.join(", then ")}. Fix what you find.`);
         }
       }
+      if (r.localAgent && !r.lastTestPassed) throw new Error("Missing current test evidence");
       if (edited.size && !r.lastTestPassed) {
         r.finishBlocked = true;
         // Keep this attempt eligible for the existing closest-failure report.
@@ -1972,11 +1973,13 @@ Before it can be a PR:
           }),
         });
       }
-      await git(["add", "-A", "-N"], root);
+      if (!r.localAgent) await git(["add", "-A", "-N"], root);
+      let reviewedDiff;
       const changed = isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
       if (r.localAgent && (changed.length !== 1 || changed[0] !== r.target)) throw new Error("Missing scoped diff");
       for (const relPath of reviewEdit ? changed : []) {
         const diff = await diffNow(relPath);
+        if (r.localAgent) reviewedDiff = diff;
         if (r.localAgent && (!diff || diff.length > 6000 || findSecret(diff, env))) throw new Error("Unsafe or incomplete review input");
         if (!diff) continue;
         const last = refutations.get(relPath);
@@ -2011,7 +2014,7 @@ Before it can be a PR:
       }
       // #1249: the exact tree she finished with (binary and whitespace
       // changes included), which a PR has to match. A refresh never opens one.
-      if (!isRefresh(r)) r.reviewedTree = await stagedTree(root);
+      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : await stagedTree(root);
       r.finished = true;
       return goal.executeTool(SESSION_GOAL_FINISH_TOOL_NAME, args);
     }
