@@ -1,9 +1,11 @@
 function createServerStartup(context) {
-  const shutdown = (context.state.shutdown ??= new AbortController()).signal;
-  const pending = (context.state.pendingStarts ??= new Set());
+  // Factories are constructed before their late-bound dependencies are ready.
+  const shutdownSignal = () => (context.state.shutdown ??= new AbortController()).signal;
 
   async function startServer(...args) {
+    const shutdown = shutdownSignal();
     shutdown.throwIfAborted();
+    const pending = context.state.pendingStarts ??= new Set();
     const job = launch(...args);
     pending.add(job);
     try { return await job; }
@@ -17,6 +19,7 @@ function serverPort() {
   // Native fetch aborts both the request and response stream. Also detach
   // callers from injected transports or body readers that ignore the signal.
   async function untilShutdown(operation) {
+    const shutdown = shutdownSignal();
     shutdown.throwIfAborted();
     const cancelled = Promise.withResolvers();
     const abort = () => cancelled.reject(shutdown.reason);
@@ -30,6 +33,7 @@ function serverPort() {
   }
 
   function isHealthy(port) {
+    const shutdown = shutdownSignal();
     return untilShutdown(async () => {
       try {
         const resp = await context.fetchImpl(`http://127.0.0.1:${port}/health`, { signal: shutdown });
@@ -43,6 +47,7 @@ function serverPort() {
   }
 
   function getRunningModelPath(port) {
+    const shutdown = shutdownSignal();
     return untilShutdown(async () => {
       try {
         const resp = await context.fetchImpl(`http://127.0.0.1:${port}/props`, { signal: shutdown });
@@ -68,6 +73,7 @@ function sameModelPath(a, b) {
   }
 
 async function launch(model, mmproj = null, profile = null, signal = null) {
+    const shutdown = shutdownSignal();
     context.state.lastStartBin = null;
     context.state.ctx = context.configuredContext();
     const bin = context.findLlamaServerBin();
@@ -259,6 +265,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
   // onWait (#666) is called whenever this call is about to wait on a
   // (re)start, so a chat turn can tell the user it's waking up.
   async function ensureServerConfig(model, mmproj = null, profile = null, onWait = null, signal = null) {
+    const shutdown = shutdownSignal();
     shutdown.throwIfAborted();
     signal?.throwIfAborted();
     // After a failed start (missing binary, port conflict, out of memory),
@@ -427,6 +434,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
   // restarts the chat server with its mmproj; later turns keep it until
   // unloadVision().
   async function ensureServer(profile, images = null, { signal = null } = {}) {
+    const shutdown = shutdownSignal();
     shutdown.throwIfAborted();
     if (images?.length) context.noteImageTurn();
     const model = context.findLlamaModel(profile);
@@ -444,6 +452,7 @@ function chatMmprojToLoad(model) {
   // first time the turn actually has to wait. Resolves to the profile that
   // is ready; rejects with the primary's error when nothing came up.
   async function waitForServer(profile, onWait = null, images = null, { signal = null } = {}) {
+    const shutdown = shutdownSignal();
     shutdown.throwIfAborted();
     if (images?.length) context.noteImageTurn();
     let waited = false;

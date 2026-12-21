@@ -301,6 +301,7 @@ function createLlamaServerRuntime(options = {}) {
   const sleep = options.sleep || defaultSleep;
 
   const state = {
+    shutdown: new AbortController(),
     child: null,
     model: null,
     mmproj: null,
