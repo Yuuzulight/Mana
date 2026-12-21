@@ -11,8 +11,9 @@ const { hash, promptFor, budget, variants, tasks, validateInputs, verify, baseli
 async function localAnswer(model, prompt, capture) {
   validateInputs([], model);
   assert.equal(model.name, "model.gguf");
-  assert.equal(model.port, 57670);
-  const reason = await bench.blocker({ isGaming: () => bench.isGamingNow(path.resolve(__dirname, "../..")),
+  const fixture = capture?.fixture === true;
+  if (!fixture) assert.equal(model.port, 57670);
+  const reason = !fixture && await bench.blocker({ isGaming: () => bench.isGamingNow(path.resolve(__dirname, "../..")),
     ramPercent: require("../self-work").systemRamPercent,
     backendModelUp: () => fetch("http://127.0.0.1:8090/health", {
       redirect: "error", signal: AbortSignal.timeout(2000),
@@ -23,7 +24,7 @@ async function localAnswer(model, prompt, capture) {
     for (const route of ["health", "props", "v1/models"]) {
       const nonce = require("node:crypto").randomBytes(24).toString("hex");
       const headers = capture && route === "health" ? { "X-Mana-Nonce": nonce, "X-Mana-Trial": capture.trial } : {};
-      const r = await fetch("http://127.0.0.1:57670/" + route, { headers, redirect: "error", signal: AbortSignal.timeout(5000) });
+      const r = await fetch("http://127.0.0.1:" + model.port + "/" + route, { headers, redirect: "error", signal: AbortSignal.timeout(5000) });
       if (!r.ok) throw new Error("HEALTH");
       const raw = await r.text();
       if (capture && route === "health") require("./specializer-attestation").verifyIdentity(
@@ -31,6 +32,10 @@ async function localAnswer(model, prompt, capture) {
       reads.push(JSON.parse(raw));
     }
     const mounted = reads[1].model_path;
+    if (fixture) {
+      assert.equal(path.win32.basename(mounted), "model.gguf");
+      return require("./specializer-launch").verifyProbe(reads.map(value => JSON.stringify(value)), { mode: "fixture", weights: mounted });
+    }
     const attestedWindowsPath = capture && path.win32.isAbsolute(mounted) && path.win32.basename(mounted) === "model.gguf";
     require("./specializer-live").checkMountedIdentity(...reads, attestedWindowsPath ? mounted : "/model.gguf");
   };
@@ -142,9 +147,9 @@ async function experiment(signals, model, scope = "numeric") {
   validateInputs(signals, model);
   const ids = [baseline, ...variants(signals)];
   assert(ids.length > 1, "no evidence for prompt work");
-  const { authority, reserveHoldouts } = require("./specializer-attestation");
+  const { rememberCurrent, reserveHoldouts } = require("./specializer-attestation");
   const run = { version: 2, scope, trial: require("node:crypto").randomBytes(24).toString("hex"),
-    identity: model === "fixture" ? null : authority(), signals, model, dev: [], held: [] };
+    identity: model === "fixture" ? null : rememberCurrent(), signals, model, dev: [], held: [] };
   if (model !== "fixture") reserveHoldouts(tasks.slice(2), run.trial);
   for (const [i, task] of tasks.slice(0, 2).entries()) run.dev.push(...await compare(task, i ? [...ids].reverse() : ids, run));
   const dev = rank(run.dev, ids);

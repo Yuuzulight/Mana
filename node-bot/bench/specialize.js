@@ -19,15 +19,20 @@ function store(dir, approvalGate) {
 function binding(dir, run) {
   return [fs.realpathSync(dir), run.scope, run.identity, hash(run), hints[run.decision.eligible]];
 }
-function revoked(dir, run) {
-  return path.join(require("node:os").homedir(), ".mana", "specializer", mac("revoked", binding(dir, run)));
+function tombstone(run) {
+  return path.join(require("node:os").homedir(), ".mana", "specializer", "revoked-" + hash([run.scope, run.trial]));
+}
+function isRevoked(dir, run) {
+  const old = path.join(path.dirname(tombstone(run)), mac("revoked", binding(dir, run)));
+  return fs.existsSync(tombstone(run)) || fs.existsSync(old);
 }
 function active(dir, model, scope = "numeric") {
   try {
     const run = read(dir);
     assert.deepEqual(run.model, model);
     if (run.scope !== scope) return baseline;
-    if (fs.existsSync(revoked(dir, run))) return baseline;
+    if (isRevoked(dir, run)) return baseline;
+    if (model !== "fixture") assert.deepEqual(run.identity, require("./specializer-attestation").authority());
     assert.equal(fs.readFileSync(path.join(dir, "approval.mac"), "utf8"), mac("approved", binding(dir, run)));
     const lessons = store(dir);
     const id = run.decision.eligible;
@@ -37,8 +42,13 @@ function active(dir, model, scope = "numeric") {
   return baseline;
 }
 function rollback(dir) {
-  const run = read(dir);
-  fs.writeFileSync(revoked(dir, run), "revoked");
+  // Revocation must work even if the signing service and history are offline.
+  const run = JSON.parse(fs.readFileSync(path.join(dir, "execution.json")));
+  const { receipt, ...body } = run;
+  assert.equal(receipt, mac("execution", body));
+  assert(/^[a-f0-9]{48}$/.test(run.trial));
+  fs.mkdirSync(path.dirname(tombstone(run)), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(tombstone(run), "revoked");
   const lessons = store(dir);
   const [entry] = lessons.list();
   assert(entry, "No specialist lesson in this directory");
@@ -68,10 +78,11 @@ async function start(dir, signals, model, confirm, scope = "numeric") {
     assert.equal(pending.status, "pending");
     const allowed = await confirm({ scope, model, identity: run.identity, decision: run.decision, hint: hints[id], digest: hash(run) });
     assert.deepEqual(read(dir), run);
-    const approve = allowed === true && !fs.existsSync(revoked(dir, run));
+    if (model !== "fixture") assert.deepEqual(run.identity, require("./specializer-attestation").authority());
+    const approve = allowed === true && !isRevoked(dir, run);
     const result = await gate.decide(pending.requestId, approve ? "allow-once" : "deny");
     assert.equal(result.status, approve ? "approved" : "denied");
-    if (approve && !fs.existsSync(revoked(dir, run))) {
+    if (approve && !isRevoked(dir, run)) {
       fs.writeFileSync(path.join(dir, "approval.mac"), mac("approved", binding(dir, run)), { flag: "wx" });
     }
   }
@@ -109,9 +120,12 @@ async function main([command, dir, input, port, name, option]) {
   if (command === "run") return start(dir, ingest(input), model, option === "--review" ? review : null);
   if (command === "solve") {
     validateInputs([], model);
-    const id = active(dir, model);
-    const capture = id === baseline ? null : { identity: read(dir).identity, trial: require("node:crypto").randomBytes(24).toString("hex") + ".solve." + id };
-    const value = await require("./specializer-run").localAnswer(model, promptFor({ body: input }, id), capture);
+    const fixture = name === "cpu-fixture";
+    const id = active(dir, fixture ? "fixture" : model);
+    const identity = fixture || id === baseline ? require("./specializer-attestation").authority() : read(dir).identity;
+    const capture = { identity, fixture, trial: require("node:crypto").randomBytes(24).toString("hex") + ".solve." + id };
+    const value = await require("./specializer-run").localAnswer(fixture ? { ...model, name: "model.gguf" } : model, promptFor({ body: input }, id), capture);
+    if (fixture) return { fixture: true, id, value };
     return { id, value };
   }
   throw new Error("Expected inspect, demo, run, verify, solve, self-work or rollback");

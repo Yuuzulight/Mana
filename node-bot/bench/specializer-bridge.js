@@ -10,15 +10,45 @@ const { once } = require("node:events");
 const assert = require("node:assert/strict");
 const { digest, withBackend } = require("./specializer-launch");
 
+function verifyClosed(out, pin) {
+  const manifest = fs.readFileSync(path.join(out, "bridge.json"));
+  assert.equal(digest(manifest), pin);
+  const { identity } = JSON.parse(manifest);
+  const text = fs.readFileSync(path.join(out, "closed"), "utf8");
+  const { payload, signature } = JSON.parse(text);
+  assert.equal(text, JSON.stringify({ payload, signature }) + "\n");
+  assert(crypto.verify(null, Buffer.from(payload), identity.publicKey, Buffer.from(signature, "base64")));
+  const log = fs.readFileSync(path.join(out, "receipts.jsonl"));
+  const lines = log.toString().split("\n");
+  assert(lines.pop() === "" && lines.length > 0);
+  assert.equal(payload, JSON.stringify({ domain: "mana-bridge-close-v2", pin, log: digest(log), count: lines.length,
+    reaped: true, listenerClosed: true }));
+  const seen = new Set();
+  for (const line of lines) {
+    const { trial, nonce, body, raw, signature } = JSON.parse(line);
+    assert(!seen.has(nonce));
+    seen.add(nonce);
+    const bytes = JSON.stringify([body ? "mana-numeric-v2" : "mana-health-v2", identity.weightsSha256, identity.backendSha256,
+      trial, nonce, ...(body ? [body] : []), raw]);
+    assert(crypto.verify(null, Buffer.from(bytes), identity.publicKey, Buffer.from(signature, "base64")));
+  }
+  return lines.length;
+}
+
 async function serve(mode, out, config) {
+  if (mode === "review") {
+    const files = require("./specializer-supervisor").reviewedFiles();
+    const suite = require("./specializer-trials").plan("review");
+    assert(files.bundle && process.connected && digest(JSON.stringify({ files, suite })) === config.reviewSha256);
+  }
   fs.mkdirSync(out, { mode: 0o700 });
-  await withBackend(mode, out, config, async ({ launch, exchange, probe }) => {
+  const close = await withBackend(mode, out, config, async ({ launch, exchange, probe }) => {
     const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
     const { backendSha256, weightsSha256 } = launch;
     const identity = { publicKey: publicKey.export({ type: "spki", format: "pem" }), backendSha256, weightsSha256 };
     const used = new Set();
     const trials = new Set();
-    let busy = false;
+    let busy = true;
     const server = http.createServer(async (req, res) => {
       if (busy) return res.writeHead(409).end();
       busy = true;
@@ -72,7 +102,10 @@ async function serve(mode, out, config) {
     try {
       const record = { mode, port: server.address().port, launch, identity };
       fs.writeFileSync(path.join(out, "bridge.json"), JSON.stringify(record), { mode: 0o600, flag: "wx" });
-      console.log("BRIDGE_PIN", digest(JSON.stringify(record)));
+      const pin = digest(JSON.stringify(record));
+      if (mode === "review") await require("./specializer-watchdog").anchor({ pin, run: config.runId, mode, out });
+      else console.log("BRIDGE_PIN", pin);
+      busy = false;
       // The external supervisor owns this process and holds its stdin open.
       await new Promise(resolve => {
         process.stdin.once("end", resolve);
@@ -80,14 +113,27 @@ async function serve(mode, out, config) {
         process.stdin.resume();
       });
       process.stdin.pause();
+      assert(!busy, "INCOMPLETE_REQUEST");
+      return () => {
+        const file = path.join(out, "receipts.jsonl");
+        const log = fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
+        const payload = JSON.stringify({ domain: "mana-bridge-close-v2", pin, log: digest(log), count: log.toString().split("\n").length - 1,
+          reaped: true, listenerClosed: true });
+        return JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), privateKey).toString("base64") }) + "\n";
+      };
     } finally {
+      const closed = new Promise(resolve => server.close(resolve));
       server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
+      await closed;
     }
   });
+  fs.writeFileSync(path.join(out, "closed"), close(), { flag: "wx" });
 }
 if (require.main === module) {
   const [mode, out, file] = process.argv.slice(2);
-  Promise.resolve().then(() => serve(mode, out, file ? JSON.parse(fs.readFileSync(file)) : {}))
+  Promise.resolve().then(() => mode === "verify" ? console.log(verifyClosed(out, file)) : mode === "review" && !process.connected
+    ? require("./specializer-watchdog").watch(mode, out, file, true)
+    : serve(mode, out, file ? JSON.parse(fs.readFileSync(file)) : {}))
     .catch(() => { console.error("BRIDGE_FAILED"); process.exitCode = 1; });
 }
+module.exports = { verifyClosed };

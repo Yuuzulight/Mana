@@ -58,7 +58,14 @@ test("CPU backend is pinned, locked, observed and stopped before signature repla
   assert.equal(manifest.launch.weightsSha256, digest(fs.readFileSync(path.join(out, "model.gguf"))));
   assert.equal(manifest.launch.scriptSha256, digest(fs.readFileSync(require.resolve("../bench/specializer-fixture.cjs"))));
   assert(!lines.join("").includes("PRIVATE KEY"));
-  assert(fs.existsSync(path.join(out, "closed")));
+  assert.equal(JSON.parse(fs.readFileSync(out + ".pin")).pin, pin);
+  const marker = path.join(out, "closed");
+  const original = fs.readFileSync(marker);
+  fs.unlinkSync(marker);
+  assert.throws(() => replay(file, pin, "fixture"));
+  fs.writeFileSync(marker, original.toString().replace("true", "false"));
+  assert.throws(() => replay(file, pin, "fixture"));
+  fs.writeFileSync(marker, original);
   assert.deepEqual(replay(file, pin, "fixture").map(r => r.passed), [false, true, false, false, true, true]);
   assert.throws(() => replay(file, pin, "review"));
   assert.throws(() => replay(file, "f".repeat(64), "fixture"));
@@ -80,11 +87,13 @@ test("independent v2 bridge signs exact upstream bytes, denies repeated nonces a
   const out = path.join(home, "bridge");
   const child = spawn(process.execPath, [require.resolve("../bench/specializer-bridge"), "fixture", out],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
+  let pin;
   const exit = once(child, "exit");
   try {
     const [line] = await once(createInterface({ input: child.stdout }), "line", { signal: AbortSignal.timeout(20000) });
     const record = fs.readFileSync(path.join(out, "bridge.json"), "utf8");
     assert.equal(line, "BRIDGE_PIN " + digest(record));
+    pin = digest(record);
     const { port, identity } = JSON.parse(record);
     const root = path.join(home, ".mana", "specializer");
     fs.mkdirSync(root, { recursive: true });
@@ -106,9 +115,45 @@ test("independent v2 bridge signs exact upstream bytes, denies repeated nonces a
     assert.equal(verifyExchange(receipt, identity, body, trial), 14);
     assert.throws(() => verifyExchange({ ...receipt, raw: receipt.raw.replace("14", "15") }, identity, body, trial));
     assert.equal((await fetch(url + "/other")).status, 400);
+    const { start, main, rollback } = require("../bench/specialize");
+    const { classify } = require("../bench/specializer-policy");
+    const dir = path.join(home, "denied");
+    await start(dir, [classify({ id: "101-demo", passed: false, rounds: 35, maxRounds: 35 })], "fixture", async () => false);
+    const args = ["solve", dir, "Compute 7 + 7.", String(port), "cpu-fixture"];
+    const expected = { fixture: true, id: "baseline", value: 14 };
+    assert.deepEqual(await main(args), expected);
+    require("../bench/specializer-attestation").rememberCurrent();
+    const rotated = require("node:crypto").generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" });
+    fs.writeFileSync(path.join(root, "supervisor.json"), JSON.stringify({ ...identity, publicKey: rotated }));
+    assert.equal(verifyExchange(receipt, identity, body, trial, true), 14);
+    assert.throws(() => verifyExchange(receipt, identity, body, trial));
+    rollback(dir);
+    fs.writeFileSync(path.join(root, "supervisor.json"), JSON.stringify(identity));
+    assert.deepEqual(await main(args), expected);
   } finally {
     child.stdin.end();
     const [code] = await exit;
     assert.equal(code, 0);
   }
+  const { verifyClosed } = require("../bench/specializer-bridge");
+  assert.equal(verifyClosed(out, pin), 8);
+  const log = path.join(out, "receipts.jsonl");
+  const rows = fs.readFileSync(log, "utf8").trim().split("\n").map(JSON.parse).slice(2);
+  assert(rows.every(r => r.trial.endsWith(".solve.baseline")));
+  assert.deepEqual(rows.map(r => !!r.body), [false, true, false, false, true, false]);
+  fs.appendFileSync(log, "garbage");
+  assert.throws(() => verifyClosed(out, pin));
+});
+
+test("lease rejects stale, online and unsafe resources", () => {
+  const { validateLease } = require("../bench/specializer-watchdog");
+  const config = { runId: "a".repeat(48) };
+  const lease = { ...config, issuedMs: 500, offline: true, exclusive: true, gameplay: false, stop: false, ramPercent: 67.67, freeGpuMiB: 5350 };
+  const loop = { lo: [{ internal: true, address: "::1" }] };
+  validateLease(config, lease, 600, loop, true);
+  for (const change of [{ issuedMs: 0 }, { stop: true }, { offline: false }, { gameplay: true }, { freeGpuMiB: 5349 }, { ramPercent: 68 }]) {
+    assert.throws(() => validateLease(config, { ...lease, ...change }, 1000, loop, true));
+  }
+  assert.throws(() => validateLease(config, lease, 600, { ...loop, eth: [{ internal: false }] }, false));
+  assert.throws(() => validateLease(config, { ...lease, ramPercent: 78 }, 600, loop, false));
 });

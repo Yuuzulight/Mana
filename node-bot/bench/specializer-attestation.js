@@ -20,8 +20,23 @@ function verifyIdentity(identity, trial, nonce, raw, signature) {
   const bytes = JSON.stringify(["mana-health-v2", identity.weightsSha256, identity.backendSha256, trial, nonce, raw]);
   assert(crypto.verify(null, Buffer.from(bytes), identity.publicKey, Buffer.from(signature, "base64")), "UNTRUSTED_SERVER");
 }
-function verifyExchange(record, identity, body, trial) {
-  assert.deepEqual(identity, authority());
+function historyPath(identity) {
+  const id = crypto.createHash("sha256").update(JSON.stringify([identity.publicKey, identity.backendSha256, identity.weightsSha256])).digest("hex");
+  return path.join(root(), "history", id + ".json");
+}
+// Archive only the operator's current pin, never an identity supplied by a run.
+function rememberCurrent() {
+  const identity = authority();
+  const file = historyPath(identity);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(identity), { flag: "wx", mode: 0o600 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), identity);
+  return identity;
+}
+function verifyExchange(record, identity, body, trial, historical = false) {
+  if (historical && fs.existsSync(historyPath(identity))) {
+    assert.deepEqual(identity, JSON.parse(fs.readFileSync(historyPath(identity))));
+  } else assert.deepEqual(identity, authority());
   const { nonce, raw, signature } = record;
   assert.deepEqual(record, { nonce, raw, signature, body, trial });
   assert(/^[a-f0-9]{48}$/.test(nonce) && typeof raw === "string" && raw.length <= 65536);
@@ -45,5 +60,5 @@ function holdouts(suite, trial, reserve) {
     }
   }
 }
-module.exports = { authority, verifyIdentity, verifyExchange, reserveHoldouts: (suite, trial) => holdouts(suite, trial, true),
+module.exports = { authority, rememberCurrent, verifyIdentity, verifyExchange, reserveHoldouts: (suite, trial) => holdouts(suite, trial, true),
   verifyHoldouts: (suite, trial) => holdouts(suite, trial, false) };

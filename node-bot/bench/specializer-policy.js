@@ -119,7 +119,7 @@ function score(rows, suite, ids, model, run) {
       const expected = evidence(task, id, row.value, model);
       if (model !== "fixture") {
         const trial = run.trial + "." + task.group + "." + id;
-        const value = require("./specializer-attestation").verifyExchange(row.capture, run.identity, wireBody(model, promptFor(task, id)), trial);
+        const value = require("./specializer-attestation").verifyExchange(row.capture, run.identity, wireBody(model, promptFor(task, id)), trial, true);
         assert.equal(value, row.value);
         expected.capture = row.capture;
       }
