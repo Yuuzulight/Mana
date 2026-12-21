@@ -493,7 +493,16 @@ function createBrowserAutomationToolSource(options = {}) {
       const press = await binding.session.prepareFixtureButton(binding.id, binding.button, signal);
       return async dispatch => {
         await verify();
-        const result = await press(dispatch);
+        // The grant can be withdrawn while getSession or the DOM check awaits.
+        // Check before journalling and again inside the final activation callback.
+        const live = () => {
+          if (signal?.aborted || !approvalGate.isGranted(APPROVAL_ACTION_TYPE))
+            throw new Error("Browser grant withdrawn");
+        };
+        const result = await press(activate => {
+          live();
+          return dispatch(() => { live(); return activate(); });
+        });
         await verify();
         return result;
       };

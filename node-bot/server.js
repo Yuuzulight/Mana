@@ -3294,6 +3294,37 @@ function registerRoutes(app, upload, deps = {}) {
         onFiled: (filed) => selfImprovement.onFiled(filed),
       }),
     );
+  // Native callers only. Neither chat nor an HTTP request can opt the host in.
+  const agentEnv = deps.env || process.env;
+  if (agentEnv.MANA_LOCAL_AGENT === "1") {
+    if (!require("./local-only").isLocalOnly(agentEnv)) throw new Error("Local agent requires local-only mode");
+    const { createLocalAgentHost } = require("./local-agent-host");
+    const host = createLocalAgentHost({
+      dataDir: deps.localAgentDataDir || path.join((deps.acpMemoryStore || acpMemoryStore).dataDir, "local-agent"),
+      approvalGate: activeApprovalGate, env: agentEnv, reviewEdit, resourceCoordinator,
+      localRuntime: deps.localAgentRuntime || llamaServerRuntime,
+      localSources: deps.localAgentSources, isGaming: deps.isGaming || gamingWatch.isGaming,
+    });
+    let closing = false;
+    const runs = new Set();
+    app.locals.localAgentHost = {
+      proposals: host.proposals,
+      localAgent(request) {
+        if (closing) throw new Error("Local agent host closed");
+        const run = host.localAgent(request);
+        runs.add(run);
+        run.result.then(() => runs.delete(run), () => runs.delete(run));
+        return run;
+      },
+      async close() {
+        if (closing) return;
+        closing = true;
+        for (const run of runs) run.pause();
+        await Promise.allSettled([...runs].map(run => run.result));
+        await host.proposals.close();
+      },
+    };
+  }
   // #1006: Mana works one of my issues in her own worktree and opens a PR.
   const selfWork =
     deps.selfWork ||
@@ -4729,6 +4760,9 @@ async function startServer() {
 
   const http = require("http");
   const server = http.createServer(app);
+  if (app.locals.localAgentHost) server.once("close", () => {
+    app.locals.localAgentHost.close().catch(() => console.warn("Local agent shutdown failed"));
+  });
   // Issue #670: WebSocket upgrades skip express, so each ws server checks
   // Host/Origin itself. Reuse app's requestGuard so paired devices work on WS too.
   const requestGuard = app.locals.requestGuard || createRequestGuard(process.env, { deviceStore: app.locals.deviceStore });

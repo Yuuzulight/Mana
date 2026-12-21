@@ -74,13 +74,19 @@ node --test --test-concurrency=1 --test-name-pattern='owned HWND|fresh headless|
 
 The tests programmatically answer the real gate. They do not drive the launcher UI. The crash test terminates a separate Node process immediately after a local file effect and checks that restart cannot silently replay it. This is a deterministic substitute for crashing during a real GUI operation.
 
+## Opt-in runtime host
+
+Install the combined tree including Beluga e3d714f1. The server mounts no host by default. Enable both MANA_LOCAL_ONLY=1 and MANA_LOCAL_AGENT=1 before constructing the app. The native caller can then use `app.locals.localAgentHost.localAgent(request)` with the request above. The host receives Mana's local model loop, reviewer, game check, resource coordinator and shared approval gate. Pass dedicated adapters as `createApp({ localAgentSources })` only from trusted host code. No chat command, HTTP endpoint or automatic job is added. Missing integration modules or disabled local-only mode prevent startup when explicitly enabled.
+
+The private proposal directory defaults to local-agent under Mana's data directory. Only one host owns it. Await `app.locals.localAgentHost.close()` before reusing it with a fresh gate. Shutdown pauses running jobs and releases proposal ownership after settlement. The server close event requests this cleanup. A withdrawn browser grant is checked again after asynchronous validation and immediately before DOM activation.
+
 ## Optional Specializer callback
 
 Pass `onAgentFailure({ runId, stepId, phase, code, evidenceRefs })` in createSelfWork options. The notification runs asynchronously without blocking the run. Observer throws and rejected promises are isolated. Delivery is best effort. No file contents, issue, tool arguments, target IDs, error messages or outputs are included.
 
 - runId is the lowercase v4 UUID. stepId is runId + "/" + the positive decimal action number. evidenceRefs contains up to six earlier same-run step IDs, oldest first.
 - Phases are observe, interact, read, plan, edit, terminal, review, finish and done. Codes are action_failed, test_failed, review_failed, approval_denied, approval_expired, cancelled and target_changed. A declined interaction is never evidence of a software defect.
-- With the separate Beluga adapter at 78058009, use createLocalAgentHost from local-agent-host.js with a private absolute dataDir outside the worktree and normal self-work options. It supplies the callback and returns localAgent and proposals. List drafts with proposals.list(), explicitly request review with proposals.review(id) and revoke with proposals.rollback(id). Draft review does not activate changes or file an issue. Cichlid runs independently without this optional module.
+- With the separate Beluga adapter at e3d714f1, use createLocalAgentHost from local-agent-host.js with a private absolute dataDir outside the worktree and normal self-work options. It supplies the callback and returns localAgent and proposals. List drafts with proposals.list(), explicitly request review with proposals.review(id) and revoke with proposals.rollback(id). Draft review does not activate changes or file an issue. Cichlid runs independently without this optional module.
 
 ## Serialized request regression fixtures
 

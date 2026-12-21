@@ -497,25 +497,44 @@ liveFixture("fresh headless browser uses exact approved DOM node, expiry and can
   const context = await chrome.newContext({ offline: true, serviceWorkers: "block" });
   await context.route("**/*", route => route.abort());
   const page = await context.newPage();
+  let revokeDuringValidation = false;
+  const query = page.$.bind(page);
+  page.$ = async selector => {
+    const element = await query(selector);
+    const evaluate = element.evaluate.bind(element);
+    element.evaluate = async (...args) => {
+      const result = await evaluate(...args);
+      if (revokeDuringValidation) {
+        revokeDuringValidation = false;
+        gate.clearSessionGrants();
+      }
+      return result;
+    };
+    return element;
+  };
   const session = require("../../plugins/browser-automation/browser-automation").createBrowserSession({ page, localAgentTarget: "page" });
   const { createBrowserAutomationToolSource, APPROVAL_ACTION_TYPE } = require("../../plugins/browser-automation/browser-automation-tool-source");
   const browser = createBrowserAutomationToolSource({ getSession: async () => session, approvalGate: gate });
   const grant = await gate.requestApproval(APPROVAL_ACTION_TYPE, { summary: "Disposable fixture browser" });
   await gate.decide(grant.requestId, "allow-session");
   const binding = { id: "page", button: "Increment", url: "about:blank", session };
-  for (const mode of ["deny", "cancel", "expire", "replace", "allow"]) {
+  for (const mode of ["deny", "cancel", "expire", "replace", "allow", "revoke"]) {
     await page.setContent('<button type="button" id="Increment" onclick="window.count++">Increment</button><script>window.count=0</script>');
     const handle = buttonRun(ctx, { ...ctx.request(), observe: "browser", observationTarget: "page",
       button: "Increment", approvalMs: mode === "expire" ? 300 : 10000 }, { sessionId: "fixture", browser, binding }, gate, events);
     const item = await pendingButton(gate);
     if (mode === "replace") await page.evaluate(() => { const b = document.querySelector("button"); b.replaceWith(b.cloneNode(true)); });
+    if (mode === "revoke") {
+      // Withdraw while the original DOM handle is being validated, after approval.
+      revokeDuringValidation = true;
+    }
     if (mode === "cancel") handle.stop();
     else if (mode !== "expire") await gate.decide(item.id, mode === "deny" ? "deny" : "allow-once");
     await handle.result;
     assert.equal(await gate.decide(item.id, "allow-once"), null);
     assert.equal(await page.evaluate(() => window.count), mode === "allow" ? 1 : 0);
   }
-  assert.deepEqual(events.map(e => e.code), ["approval_denied", "cancelled", "approval_expired", "target_changed"]);
+  assert.deepEqual(events.map(e => e.code), ["approval_denied", "cancelled", "approval_expired", "target_changed", "target_changed"]);
   for (const e of events) {
     assert.deepEqual(Object.keys(e).sort(), ["code", "evidenceRefs", "phase", "runId", "stepId"]);
     assert.equal(e.phase, "interact");
@@ -556,4 +575,11 @@ test("process death after dispatch releases OS lock and requires explicit resolu
   assert.equal((await recovered.result).status, "paused");
   assert.equal(fs.existsSync(lock + ".guard"), false);
   assert.equal(fs.existsSync(lock), false);
+});
+
+test("server local agent host is strictly opt-in and local-only", () => {
+  const { createApp } = require("../server");
+  const env = { ...process.env, MANA_LOCAL_AGENT: "0", MANA_LOCAL_ONLY: "0", MANA_LAUNCHER_LOCAL_ONLY: "0" };
+  assert.equal(createApp({ env }).locals.localAgentHost, undefined);
+  assert.throws(() => createApp({ env: { ...env, MANA_LOCAL_AGENT: "1" } }), /requires local-only/);
 });
