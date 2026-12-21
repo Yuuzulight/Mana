@@ -39,10 +39,30 @@ The launcher checks exit status, prompt IDs, CPU device, mapped size, allocation
 For CPU guard integration tests, optional config fields `guardKey`, `guardFile` and `runId` must be supplied together. Pin the Ed25519 public PEM separately from the writer. Use an absolute private heartbeat file and a fresh 48-hex run ID. An external trusted sampler must atomically replace a JSON object with a UTF-8 JSON string `payload` and a base64 Ed25519 `signature` over those exact string bytes. The payload fields are illustrated with synthetic data below. Replace issuedMs with the current UTC epoch milliseconds.
 
 ```json
-{"domain":"mana-resource-v1","runId":"<48 lowercase hex>","issuedMs":0,"device":"RTX 5080","competingJobs":0,"gameplay":false,"stop":false,"offline":true,"exclusive":true,"ramPercent":55,"freeGpuMiB":6000}
+{"domain":"mana-resource-v1","runId":"<48 lowercase hex>","issuedMs":0,"device":"RTX 5080","uuid":"GPU-11223344-1234-1234-1234-123456789abc","cpuPercent":12,"gpuPercent":0,"competingJobs":0,"gameplay":false,"stop":false,"offline":true,"exclusive":true,"ramPercent":55,"freeGpuMiB":6000}
 ```
 
-The parent checks startup, the pin acknowledgement and each 250 ms tick. Future, stale (at least one second), rolled-back, conflicting and incorrectly signed samples fail. Require at least 5350 MiB free at start and 1280 MiB while running. Both reported and independently observed physical RAM must meet the existing limits. This only implements a consumer. The tests generate signed synthetic readings. No hardware or gameplay telemetry was collected from a real guard producer. No guard input can enable GPU mode.
+The parent checks startup, the pin acknowledgement and each 250 ms tick. Future, stale (at least one second), rolled-back, conflicting and incorrectly signed samples fail. Require at least 5350 MiB free at start and 1280 MiB while running. Both reported and independently observed physical RAM must meet the existing limits. Both CPU and GPU percentages and a GPU UUID are mandatory. These percentages are telemetry. RAM, free GPU memory, exclusivity, competing clients and gameplay drive the stop decision. No guard input can enable GPU mode.
+
+### Independent producer
+
+Use a separate trusted operator terminal with the verified export. Run the observation below with absolute paths, an absent output directory and the local game registry. Observation writes a signed stop record and never grants use of hardware.
+
+```powershell
+node --no-global-search-paths bench/specializer-guard.js $out $gameWikis
+```
+
+The producer reads two host RAM and CPU snapshots, System32 nvidia-smi inventory, free memory, utilization and compute-client IDs, and a tasklist process snapshot. It matches the built-in Mana games plus LeagueClient and the supplied game registry. It records counts and flags without persisting process names or PIDs. WDDM may include ordinary desktop clients. Every reported client blocks exclusivity. Unknown games may evade process-name matching. An empty or malformed process listing, missing GPU inventory or client header, stale sample, unknown device, inaccessible registry or failed query cannot yield a usable lease. An error stops the producer. A prior lease expires in under one second.
+
+For later coordinated use only, a third argument names a protected operator grant file. The grant contains a fresh 48-character lowercase hexadecimal runId, the approved deviceUuid, isolation set to AppContainer-stdio, exclusive true, stop false and expiresMs within 180 seconds. The producer rereads it on each cycle. The grant provides an operator assertion of exclusivity and containment. It cannot establish either fact independently. Use a trusted local directory protected from evaluator writes, record GUARD_PIN separately and compare it against SHA-256 of public.json before provisioning those three public fields in the consumer config. The private Ed25519 key stays in the producer. The consumer never trusts a key from the lease itself. Confirm a fresh valid lease before launch. The CLI uses fixed read-only queries. It changes no system policy and starts no model.
+
+### Scoped staging and coding review
+
+The existing CPU path locks the source before staging. The copy helper requires a canonical single-link regular GGUF, exact size up to 512 MiB and an approved SHA-256. It streams at most that size into a create-only scratch file, checks magic and hash, and removes an incomplete or mismatched copy. The parent locks the staged file against write and deletion before the AppContainer starts, hashes the staged bytes again and requires the broker's write-denial probe. Only the relative model filename enters the CPU job. This works for the tiny synthetic model. No trusted digest or trained-model launcher is provisioned by this change.
+
+Run `node bench/specializer-coding.js` to export a proposed 12-request one-shot schedule. The two development families cover own-property detection and hexadecimal formatting. The held families cover strictly positive counts and cyclic minute normalization. Within each split the first two arms reverse order across families. Rollback restores exact baseline argv. Every arm uses the same Qwen chat framing, one CPU thread, context 512, seed 42, greedy decoding, 64-token cap, no prefix cache, one attempt and 60-second deadline. The model selects a bounded action sequence and a replacement by index. Only reviewed expressions can reach the independent AppContainer checker. A cap hit is incomplete. This CLI lacks an explicit finish reason, so a shorter answer only establishes a sub-cap exit. A zero exit and valid grammar remain necessary.
+
+The exported plan and scorer are review tools. The scorer checks a supplied CLI result and invokes the self-work policy and hidden sandbox. It does not authenticate provenance or authorize activation. Before trained work, independently verify a trusted full-file digest and CLI compatibility, approve the sealed plan, obtain the coordinated grant and safe telemetry, and bind that approved model and plan into the signed launcher with the same limits on both sides of the broker. Require full signed capture and replay, reserve the new held groups before exposure, and retain baseline on ties, any regression, missing evidence or unmatched rollback. A persistent service is unnecessary for these one-shot trials.
 
 No Aether patch was necessary for one-shot native generation. Persistent multi-turn use would need a reviewed socket-free command such as `serve --stdio` accepting framed generation, identity and health requests with request IDs, bounded responses, cancellation and shutdown. Large models also require a host-enforced scoped read-only mapping outside the helper's disposable scratch quota. Neither path is enabled.
 
@@ -86,7 +106,7 @@ After shutdown the supervisor signs the exact log hash, length in rows, final ch
 
 ## Current qualification boundary
 
-**GPU and general model launch remain disabled** in both the watchdog and launcher. The previous host HTTP launch and lease procedure is obsolete. Aether serve requires a compatible isolated transport, a read-only weights mapping outside disposable scratch, trusted full backend and weights hashes, independent GPU and gameplay monitoring, coordinated resource release and fresh review. Signed guard input tests use simulated telemetry only. The CPU path neither queries nor reserves GPU resources. There are no host firewall changes, loopback exemptions or privileged operations.
+**GPU and general model launch remain disabled** in both the watchdog and launcher. The previous host HTTP launch and lease procedure is obsolete. Aether serve requires a compatible isolated transport, a read-only weights mapping outside disposable scratch, trusted full backend and weights hashes, independent GPU and gameplay monitoring, coordinated resource release and fresh review. Signed input regression tests use simulated telemetry. The separate observation command reads actual host counters. The CPU path neither queries nor reserves GPU resources. There are no host firewall changes, loopback exemptions or privileged operations.
 
 ## Numeric compatibility
 
