@@ -69,6 +69,9 @@ async function withBackend(mode, out, config, fn) {
     const backend = path.join(work, "node.exe");
     for (const [i, target] of [backend, path.join(work, "model.gguf"), path.join(work, "fixture.cjs")].entries()) {
       fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
+      // Windows preserves read-only attributes. Only the disposable copy
+      // may be changed so the native helper can remove it on shutdown.
+      fs.chmodSync(target, 0o600);
     }
     const backendSha256 = await fullHash(backend);
     const weightsSha256 = await fullHash(path.join(work, "model.gguf"));

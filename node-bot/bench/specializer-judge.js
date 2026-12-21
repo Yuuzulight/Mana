@@ -52,7 +52,7 @@ async function judge({ mode, index, raw, nonce }) {
     fs.mkdirSync(cwd);
     fs.copyFileSync(file, path.join(cwd, "value.js"));
     fs.writeFileSync(path.join(cwd, "trial.json"), JSON.stringify({ family: task.family, nonce }));
-    fs.copyFileSync(path.join(__dirname, "specializer-hidden.cjs"), path.join(cwd, "oracle.cjs"));
+    fs.writeFileSync(path.join(cwd, "oracle.cjs"), fs.readFileSync(path.join(__dirname, "specializer-hidden.cjs")), { flag: "wx" });
     const gate = benchTestGate(root);
     const type = "self-work-sandbox-tests";
     gate.registerExecutor(type, () => require("../tools/native-execution").runSandboxedTestCommand("node oracle.cjs", cwd));

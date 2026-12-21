@@ -60,7 +60,7 @@ async function finalCheck(root, source, observation) {
   const digest = crypto.createHash("sha256").update(snapshot).digest("hex");
   fs.writeFileSync(path.join(cwd, "value.js"), snapshot);
   fs.writeFileSync(path.join(cwd, "challenge"), challenge);
-  fs.copyFileSync(path.join(__dirname, "specializer-oracle.cjs"), path.join(cwd, "check.cjs"));
+  fs.writeFileSync(path.join(cwd, "check.cjs"), fs.readFileSync(path.join(__dirname, "specializer-oracle.cjs")), { flag: "wx" });
   const gate = require("./self-work-bench").benchTestGate(root);
   const type = "self-work-sandbox-tests";
   gate.registerExecutor(type, () => require("../tools/native-execution").runSandboxedTestCommand("node check.cjs", cwd));
