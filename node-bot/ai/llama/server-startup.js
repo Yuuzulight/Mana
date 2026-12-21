@@ -232,7 +232,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     shutdown.throwIfAborted();
     context.state.model = model;
     context.state.mmproj = mmproj;
-    await context.refreshLoraAdapters();
+    await untilShutdown(() => context.refreshLoraAdapters(shutdown));
     shutdown.throwIfAborted();
     context.registerExit();
     console.log(

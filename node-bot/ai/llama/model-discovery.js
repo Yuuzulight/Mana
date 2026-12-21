@@ -118,32 +118,43 @@ function findNormalLlamaModel(profile = "default") {
     };
   }
 
-async function refreshLoraAdapters() {
+async function refreshLoraAdapters(signal = context.state.shutdown?.signal) {
+    signal?.throwIfAborted();
+    const { port, child } = context.state;
+    const current = () => context.state.port === port && context.state.child === child;
     if (!context.state.port) return;
     try {
-      const res = await context.fetchImpl(`http://127.0.0.1:${context.state.port}/lora-adapters`);
-      if (res && res.ok) {
-        const list = await res.json();
-        if (Array.isArray(list) && list.length > 0) {
-          context.state.hasLoraAdapters = true;
-          context.state.loraIds = {};
-          for (const item of list) {
-            const p = String(item.path || "").toLowerCase();
-            if (p.includes("companion")) {
-              context.state.loraIds.companion = item.id;
-            } else if (p.includes("assistant")) {
-              context.state.loraIds.assistant = item.id;
-            }
+      const res = await context.fetchImpl(`http://127.0.0.1:${context.state.port}/lora-adapters`, { signal });
+      signal?.throwIfAborted();
+      if (!current() || !res?.ok) {
+        res?.body?.cancel?.()?.catch(() => {});
+        return;
+      }
+      const list = await res.json();
+      signal?.throwIfAborted();
+      if (!current()) return;
+      if (Array.isArray(list) && list.length > 0) {
+        context.state.hasLoraAdapters = true;
+        context.state.loraIds = {};
+        for (const item of list) {
+          const p = String(item.path || "").toLowerCase();
+          if (p.includes("companion")) {
+            context.state.loraIds.companion = item.id;
+          } else if (p.includes("assistant")) {
+            context.state.loraIds.assistant = item.id;
           }
-          await applyLoraAdapter("companion");
         }
+        await applyLoraAdapter("companion", signal);
       }
     } catch (e) {
+      signal?.throwIfAborted();
       // Dynamic LoRA lookup best-effort
     }
   }
 
-async function applyLoraAdapter(name = "companion") {
+async function applyLoraAdapter(name = "companion", signal = context.state.shutdown?.signal) {
+    signal?.throwIfAborted();
+    const { port, child } = context.state;
     if (!context.state.port || !context.state.hasLoraAdapters) return false;
     if (context.state.activeLoraAdapter === name) return true;
     try {
@@ -158,15 +169,18 @@ async function applyLoraAdapter(name = "companion") {
       }
       if (payload.length === 0) return false;
       const res = await context.fetchImpl(`http://127.0.0.1:${context.state.port}/lora-adapters`, {
-        method: "POST",
+        method: "POST", signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (res && res.ok) {
+      res?.body?.cancel?.()?.catch(() => {});
+      signal?.throwIfAborted();
+      if (res?.ok && context.state.port === port && context.state.child === child) {
         context.state.activeLoraAdapter = name;
         return true;
       }
     } catch (e) {
+      signal?.throwIfAborted();
       // Dynamic LoRA scale application best-effort
     }
     return false;

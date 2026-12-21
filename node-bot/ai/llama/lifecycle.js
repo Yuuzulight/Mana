@@ -1,3 +1,27 @@
+// Admission precedes startup tracking. Let a draining agent settle even if
+// a coordinator ignores cancellation, and return any late grant unused.
+async function acquireAdmission(coordinator, request) {
+  const { signal } = request;
+  signal?.throwIfAborted();
+  if (!coordinator) return;
+  if (!signal) return coordinator.acquire(request);
+  const cancelled = Promise.withResolvers();
+  const abort = () => cancelled.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const grant = (async () => coordinator.acquire(request))().then(lease => {
+      if (signal.aborted) {
+        lease.release();
+        signal.throwIfAborted();
+      }
+      return lease;
+    });
+    return await Promise.race([cancelled.promise, grant]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 function createLifecycle(context) {
 // Terminal shutdown only. Model swaps and idle unloads remain restartable.
 async function beginShutdown() {
@@ -33,10 +57,13 @@ function stop() {
     context.state.model = null;
     context.state.mmproj = null;
     context.state.port = null;
+    context.state.hasLoraAdapters = false;
+    context.state.activeLoraAdapter = null;
+    context.state.loraIds = {};
     if (child) {
       // Observe exit before requesting termination, even for an immediate exit.
       context.state.stopping = context.waitForExit(child, "llama-server");
-      if (child.pid !== undefined && child.exitCode == null && child.signalCode == null) {
+      if (typeof child.once === "function" && child.pid !== undefined && child.exitCode == null && child.signalCode == null) {
         const pending = context.state.stopping;
         child.once("exit", () => {
           // A later retry can succeed even if the original bounded wait expired.
@@ -201,15 +228,17 @@ function registerExit() {
       context.state.busy += 1;
       const signal = args.find(value => value?.signal)?.signal || args.find(value => value?.extraMessages?.signal)?.extraMessages.signal;
       const request = context.resourceContext?.getStore() || {};
-      request.signal = signal;
+      const shutdown = context.state.shutdown?.signal;
+      request.signal = shutdown && signal ? AbortSignal.any([shutdown, signal]) : shutdown || signal;
       let lease;
       const cancelOwned = () => { if (!context.resourceCoordinator && context.state.busy === 1 && context.state.child) stop(); };
       signal?.addEventListener('abort', cancelOwned, { once: true });
       try {
-        lease = await context.resourceCoordinator?.acquire({ owner: request.background ? 'Self-work model turn' : 'Interactive chat',
-          background: request.background, signal, cancelled: request.cancelled, onWait: request.onWait,
+        shutdown?.throwIfAborted();
+        lease = await acquireAdmission(context.resourceCoordinator, { owner: request.background ? 'Self-work model turn' : 'Interactive chat',
+          background: request.background, signal: request.signal, cancelled: request.cancelled, onWait: request.onWait,
           estimate: {} });
-        signal?.throwIfAborted();
+        request.signal?.throwIfAborted();
         if (fn.name !== 'runToolAwareReply' && context.resourceCoordinator) return await context.withModelOperation(() => fn(...args), Math.max(1, Number(context.threads) || 1));
         return await fn(...args);
       } finally {
@@ -333,4 +362,4 @@ function getStatus() {
   return { beginShutdown, stop, stopAndWait, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
 }
 
-module.exports = { createLifecycle };
+module.exports = { createLifecycle, acquireAdmission };
