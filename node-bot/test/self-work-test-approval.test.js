@@ -55,11 +55,13 @@ test('stopped self-work cannot execute through a retained approval', async t => 
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const gate = createApprovalGate({ dataDir: directory });
   let stopped = false;
-  const waiting = approveSelfWorkTests({ gate, command: 'node --test a.test.js', cwd: '/workspace', cancelled: () => stopped, run: () => assert.fail('must not execute') });
+  const waiting = gate.withOrigin({ sessionId: 'chat' }, () => approveSelfWorkTests({ gate, command: 'node --test a.test.js', cwd: '/workspace', cancelled: () => stopped, run: () => assert.fail('must not execute') }));
   const rejected = assert.rejects(waiting, /cancelled/);
   await new Promise(resolve => setImmediate(resolve));
   const id = gate.listPending()[0].id;
   stopped = true;
   await rejected;
-  await assert.rejects(gate.decide(id, 'allow-once'), /expired|stopped/);
+  assert.deepEqual(gate.listPending(), []);
+  assert.equal(await gate.decide(id, 'allow-once'), null);
+  assert.equal(gate.denialCount('self-work-sandbox-tests'), 0);
 });

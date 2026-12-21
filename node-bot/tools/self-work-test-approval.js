@@ -32,17 +32,19 @@ async function approveSelfWorkTests({ gate, command, cwd, estimate, unrestricted
   completed.catch(() => {});
   const entry = { started: false, cancelled, resolve, reject, run: () => run(recommendation) };
   requests.set(nonce, entry);
-  let poll;
+  let poll, requestId;
+  const payload = { nonce, command, cwd, recommendation, unrestricted };
   try {
     const decision = await gate.requestApproval('self-work-sandbox-tests', {
-      forceReview: true,
+      forceReview: true, wait: false,
       summary: `${unrestricted ? 'UNRESTRICTED self-work rerun: host files and network accessible' : 'Sandboxed self-work tests'}: ${command}; recommend ${recommendation.minutes} minutes, ${recommendation.memoryMb} MB, ${recommendation.processes} processes: ${recommendation.reason}`,
-      payload: { nonce, command, cwd, recommendation, unrestricted },
+      payload,
       details: { command, cwd, recommendation, copySources, execution: unrestricted ? 'UNRESTRICTED: host files and network accessible; disposable workspace, fixed Job Object limits, cleanup' : 'Windows AppContainer; disposable workspace and copied dependencies' },
       scanText: command,
     });
     if (decision.status === 'approved') return decision.result;
     if (decision.status !== 'pending') throw new Error(`Self-work test execution was not approved: ${decision.reason || decision.status}`);
+    requestId = decision.requestId;
     onWaiting?.(recommendation);
     poll = setInterval(() => {
       if (entry.started) return;
@@ -52,6 +54,7 @@ async function approveSelfWorkTests({ gate, command, cwd, estimate, unrestricted
     return await completed;
   } finally {
     clearInterval(poll);
+    if (requestId && !entry.started) gate.withdraw?.(requestId, payload);
     requests.delete(nonce);
   }
 }

@@ -582,4 +582,14 @@ test("server local agent host is strictly opt-in and local-only", () => {
   const env = { ...process.env, MANA_LOCAL_AGENT: "0", MANA_LOCAL_ONLY: "0", MANA_LAUNCHER_LOCAL_ONLY: "0" };
   assert.equal(createApp({ env }).locals.localAgentHost, undefined);
   assert.throws(() => createApp({ env: { ...env, MANA_LOCAL_AGENT: "1" } }), /requires local-only/);
+  const injected = { ...env, MANA_LOCAL_AGENT: "1", MANA_LOCAL_ONLY: "1" };
+  assert.throws(() => createApp({ env: injected }), /installed process network guard/);
+  const prior = process.env.MANA_LOCAL_ONLY;
+  try {
+    process.env.MANA_LOCAL_ONLY = "1";
+    assert.throws(() => createApp({ env: injected }), /installed process network guard/);
+  } finally {
+    if (prior === undefined) delete process.env.MANA_LOCAL_ONLY;
+    else process.env.MANA_LOCAL_ONLY = prior;
+  }
 });

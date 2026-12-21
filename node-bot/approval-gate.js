@@ -442,6 +442,15 @@ function createApprovalGate(options = {}) {
     requestApproval,
     withOrigin,
     listPending,
+    // Withdrawal is not a user denial. Match both the gate ID and original
+    // payload identity so a stale owner cannot cancel a replacement.
+    withdraw(requestId, payload) {
+      const entry = pending.get(requestId);
+      if (!entry || !payload || entry.payload !== payload) return false;
+      pending.delete(requestId);
+      settleWaiter(requestId, { status: "blocked", requestId, reason: "withdrawn" });
+      return true;
+    },
     decide,
     denialCount,
     resetDenials,
