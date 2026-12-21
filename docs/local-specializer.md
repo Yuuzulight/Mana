@@ -17,7 +17,7 @@ Demo uses a scripted responder sensitive to a specific hint and simulates approv
 
 Real promotion requires an independently provisioned signing supervisor. Plain Aether can still run the measurement-only comparison below. The CLI rejects real approval callbacks. Only the private interactive review path can request a real decision. Coding consumption cannot inherit numeric approval. Real coding activation stays disabled pending separate coding evidence and review.
 
-The development adapter accepts only a separately supervised Aether server bound to IPv4 loopback port 57670 with /model.gguf, 4096 context, one slot and an RTX 5080. Use the isolated environment described below. Keep the experiment directory and local receipt key persistent across commands. Do not run during gaming or another GPU evaluation. Replace the example report path with your own.
+The development adapter accepts only a separately supervised Aether server bound to IPv4 loopback port 57670 with /model.gguf or an attested absolute Windows path ending in model.gguf, 4096 context, one slot and an RTX 5080. Use the isolated environment described below. Keep the experiment directory and local receipt key persistent across commands. Do not run during gaming or another GPU evaluation. Replace the example report path with your own.
 
 ```powershell
 $report = 'bench/results/my-local-run'
@@ -29,7 +29,7 @@ node bench/specialize.js solve $out 'Set the limit to two dozen items.' 57670 mo
 node bench/specialize.js rollback $out
 ```
 
-Before using run, provision the operator-controlled file ~/.mana/specializer/supervisor.json with an Ed25519 publicKey in PEM format and the full lowercase weightsSha256 and backendSha256 digests. The signing supervisor must independently verify the immutable loaded weights and backend executable and protect its private key outside Mana. This checkout supplies the verifier only. A missing supervisor, a different identity or unsigned responses fail closed. Do not substitute the earlier GGUF header digest for a full weights hash.
+Before using run, provision the operator-controlled file ~/.mana/specializer/supervisor.json with an Ed25519 publicKey in PEM format and the full lowercase weightsSha256 and backendSha256 digests. The signing supervisor must independently verify the immutable loaded weights and backend executable and protect its private key outside Mana. The [independent local capture supervisor](specializer-supervisor.md) supplies a Windows launch and signing implementation. Its CPU fixture is verified. Its live handoff remains pending. A missing supervisor, a different identity or unsigned responses fail closed. Do not substitute the earlier GGUF header digest for a full weights hash.
 
 For every GET /health and POST /v1/chat/completions the supervisor echoes a detached base64 Ed25519 signature in X-Mana-Signature. The signed UTF-8 JSON array uses compact JSON.stringify encoding. For health it contains "mana-health-v2", the two digests in weights/backend order, X-Mana-Trial, X-Mana-Nonce and the exact response body. For completions use "mana-numeric-v2" and insert the exact request body immediately before the raw response. Trials bind the unique run, task family and arm. Health challenges run before and after inference. Verification reconstructs each request and parses the externally signed reply independently of the local execution MAC. Signed replies are private local artifacts.
 

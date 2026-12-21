@@ -36,9 +36,12 @@ function schedule(suite = cases) {
   });
 }
 function identity(health, props, models) {
+  return checkMountedIdentity(health, props, models, "/model.gguf");
+}
+function checkMountedIdentity(health, props, models, expectedPath) {
   assert(health.status === "ok" && health.model_loaded === true && health.model === model &&
     /^NVIDIA GeForce RTX 5080 \(sm_120\)$/.test(health.device), "HEALTH");
-  assert(props.model_alias === model && props.model_path === "/model.gguf" &&
+  assert(props.model_alias === model && props.model_path === expectedPath &&
     props.default_generation_settings.n_ctx === 4096 && props.total_slots === 1, "PROPS");
   assert.deepEqual(models.data.filter(m => m.loaded).map(m => [m.id, m.owned_by]), [[model, "aether"]]);
 }
@@ -144,4 +147,4 @@ if (require.main === module) {
     }
   } else throw new Error("Use capture inside isolated namespace or replay LOG TRUSTED_PIN");
 }
-module.exports = { identity, schedule, parse, replay, exchange, probe };
+module.exports = { identity, schedule, parse, replay, exchange, probe, checkMountedIdentity };

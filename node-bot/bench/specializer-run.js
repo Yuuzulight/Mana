@@ -30,7 +30,9 @@ async function localAnswer(model, prompt, capture) {
         capture.identity, capture.trial, nonce, raw, r.headers.get("X-Mana-Signature"));
       reads.push(JSON.parse(raw));
     }
-    require("./specializer-live").identity(...reads);
+    const mounted = reads[1].model_path;
+    const attestedWindowsPath = capture && path.win32.isAbsolute(mounted) && path.win32.basename(mounted) === "model.gguf";
+    require("./specializer-live").checkMountedIdentity(...reads, attestedWindowsPath ? mounted : "/model.gguf");
   };
   await probe();
   const answer = await requestValue(model, prompt, capture);
