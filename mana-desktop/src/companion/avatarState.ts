@@ -28,6 +28,10 @@ export class AvatarStateArbiter {
     this.doneUntilMs = nowMs + durationMs;
   }
 
+  cancelTouch() {
+    this.touchState = null;
+  }
+
   pulseTouchReaction(state: AvatarStateName, durationMs = 1400, nowMs = Date.now()) {
     this.touchState = state;
     this.touchUntilMs = nowMs + durationMs;

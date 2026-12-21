@@ -1,3 +1,4 @@
+import { ContentPacks } from "./ContentPacks";
 import type { GitMode, GitTier, ToolMode } from "../api/backendClient";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { Search, Undo2, FolderOpen, RefreshCw, Shield, Cpu, Mic, HardDrive } from "lucide-react";
@@ -74,6 +75,7 @@ export function SettingsView({
   const [activeGroup, setActiveGroup] = useState<GroupId>(
     (GROUPS.some((g) => g.id === settings.settingsGroup) ? settings.settingsGroup : "general") as GroupId
   );
+  const [peakDraft, setPeakDraft] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [undoStack, setUndoStack] = useState<ManaSettings[]>([]);
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -139,9 +141,15 @@ export function SettingsView({
     }
   };
 
+  const modelKey = settings.activeAvatarSlug ?? "";
   const commit = async (patch: Partial<ManaSettings>) => {
     setUndoStack((prev) => [...prev.slice(-19), settings]);
     await onUpdateSettings({ ...settings, ...patch });
+  };
+
+  const savePeak = () => {
+    if (peakDraft === null) return;
+    void commit({ musicThreshold: peakDraft }).finally(() => setPeakDraft(null));
   };
 
   const handleUndo = async () => {
@@ -254,6 +262,25 @@ export function SettingsView({
                   }}
                 />
               </Row>
+              <Row label="Music sway (Windows)" desc="Read peak levels from listed playback apps only. No audio is recorded.">
+                <Toggle checked={settings.musicEnabled ?? false} onChange={(musicEnabled) => void commit({ musicEnabled })} />
+              </Row>
+              <Row label="Allowed apps" desc="Comma-separated executable names. Leave blank to monitor nothing. FFXIV and Discord are excluded.">
+                <input aria-label="Allowed apps" className="bg-transparent border rounded px-2"
+                  key={settings.musicApps} defaultValue={settings.musicApps ?? ""} placeholder="Spotify.exe, chrome.exe"
+                  onBlur={(e) => {
+                    if (e.target.value !== (settings.musicApps ?? "")) void commit({ musicApps: e.target.value });
+                  }} />
+              </Row>
+              <Row label="Peak threshold" desc="Minimum playback peak as a percentage">
+                <input aria-label="Peak threshold" type="range" min="1" max="100"
+                  value={peakDraft ?? settings.musicThreshold ?? 15}
+                  onChange={(e) => setPeakDraft(Number(e.target.value))}
+                  onPointerUp={savePeak}
+                  onKeyUp={savePeak}
+                  onBlur={savePeak} />
+                <output>{peakDraft ?? settings.musicThreshold ?? 15}%</output>
+              </Row>
               <Row label="Companion hides while chat is open" desc="Steps aside automatically when main window is active">
                 <Toggle
                   checked={settings.avatarHidesWithChat}
@@ -266,6 +293,23 @@ export function SettingsView({
                   onChange={(v) => void commit({ avatarClickThrough: v })}
                 />
               </Row>
+              <Row label="Automatic click-through" desc="Windows only. Shrinks the avatar to 66% of its normal size and passes clicks through the margins when full click-through is off.">
+                <Toggle checked={!!settings.companionAutoPass} onChange={(v) => void commit({ companionAutoPass: v })} />
+              </Row>
+              <Row label="Sit on" desc="Windows only. Keep the current position when there is no room above the target.">
+                <select value={settings.companionAnchor ?? "free"} onChange={(e) => void commit({ companionAnchor: e.target.value })}>
+                  <option value="free">Free</option>
+                  <option value="window">Foreground window</option>
+                  <option value="taskbar">Primary taskbar</option>
+                </select>
+              </Row>
+              <Row label="Sitting offset (px)" desc={modelKey || "Default avatar"}>
+                <input type="number" min={-300} max={300} className="w-20"
+                  value={settings.companionOffsets?.[modelKey] ?? 0}
+                  onChange={(e) => void commit({ companionOffsets: { ...settings.companionOffsets,
+                    [modelKey]: Math.max(-300, Math.min(300, Math.trunc(Number(e.target.value)))) } })} />
+              </Row>
+              <ContentPacks />
               <Row label="First-run Setup Wizard" desc="Re-open guided hardware, model & Live2D setup">
                 <button
                   type="button"
@@ -369,7 +413,11 @@ export function SettingsView({
               <Row label="Disable gentle check-ins" desc="Passes MANA_LAUNCHER_CHECK_INS=0 on next start">
                 <Toggle checked={settings.noCheckIns} onChange={(v) => void commit({ noCheckIns: v })} />
               </Row>
-              <Row label="Gaming mode detection" desc="Back off heavy GPU loads & proactive chatter while gaming">
+              <Row label="Additional games" desc="Comma-separated executable names, including .exe">
+                <input key={settings.gameProcesses?.join(", ")} defaultValue={settings.gameProcesses?.join(", ")}
+                  onBlur={(e) => void commit({ gameProcesses: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })} />
+              </Row>
+              <Row label="Gaming mode detection" desc="Windows only. Limit animation to 30 FPS for fullscreen apps, FFXIV and listed games.">
                 <Toggle checked={settings.gamingModeDetection} onChange={(v) => void commit({ gamingModeDetection: v })} />
               </Row>
             </>

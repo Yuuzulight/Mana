@@ -118,8 +118,8 @@ export class ManaBackendClient {
     return this.requestJson("/resources/status");
   }
 
-  async getGamingStatus(): Promise<{ gamingAppRunning: boolean; matchedProcesses?: string[] }> {
-    return this.requestJson("/gaming/status");
+  async getGamingStatus(signal?: AbortSignal): Promise<{ gamingAppRunning: boolean; matchedProcesses?: string[] }> {
+    return this.requestJson("/gaming/status", { signal });
   }
 
   async listSessions(query = ""): Promise<ManaSessionSummary[]> {

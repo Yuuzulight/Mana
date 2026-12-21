@@ -27,7 +27,6 @@ export class PngTuberAvatarBackend implements ManaAvatarBackend {
 
   mount(container: HTMLElement): void {
     this.container = container;
-    container.innerHTML = "";
     const img = document.createElement("img");
     img.className = "w-full h-full object-contain select-none pointer-events-none transition-transform duration-75";
     container.appendChild(img);
@@ -115,11 +114,15 @@ export class PngTuberAvatarBackend implements ManaAvatarBackend {
     const talkBounce = this.params.mouthOpen > 0.08 ? -3 : 0;
     const sx = 1 + this.squish;
     const sy = 1 - this.squish * 0.8 + (this.params.mouthOpen > 0.08 ? 0.02 : 0);
-    this.img.style.transform = `translateY(${talkBounce}px) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+    const p = this.params;
+    const dx = p.angleX * 0.3 + p.bodyX;
+    const dy = talkBounce - p.angleY * 0.25 - p.smile * 3 - p.browLY;
+    this.img.style.transform = `translate(${dx}px, ${dy}px) rotate(${p.angleZ + p.bodyZ * 0.5}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
   }
 
   dispose(): void {
-    if (this.container) this.container.innerHTML = "";
+    this.img?.remove();
+    this.container = null;
     this.img = null;
   }
 }

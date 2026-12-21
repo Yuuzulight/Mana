@@ -61,7 +61,7 @@ const BASE_SETTINGS: ManaSettings = {
   activeAvatarSlug: null,
 };
 
-function makeClient(initial: EmbedderStatus, nextAfterSet?: EmbedderStatus) {
+function makeClient(initial: EmbedderStatus | null, nextAfterSet?: EmbedderStatus) {
   return {
     getModelStatus: vi.fn().mockResolvedValue({ embedder: initial }),
     setEmbedderDevice: vi.fn().mockResolvedValue({ embedder: nextAfterSet || initial }),
@@ -151,4 +151,44 @@ describe("Memory Embedder CPU/GPU setting (#1483)", () => {
     expect(screen.getByRole("button", { name: "CPU" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "GPU" })).toBeDisabled();
   });
+});
+
+it("defaults older settings to free placement and edits only the active model", () => {
+  const update = vi.fn(async (_next: ManaSettings) => {});
+  render(<SettingsView client={{} as ManaBackendClient}
+    settings={{ ...BASE_SETTINGS, settingsGroup: "general", activeAvatarSlug: "a",
+      companionOffsets: { a: 5, b: 17 } }}
+    hardware={null} audioDevices={null} migrationStatus={null}
+    onUpdateSettings={update} onOpenWizard={() => {}} />);
+  const select = screen.getByText("Foreground window").parentElement!;
+  expect(select).toHaveValue("free");
+  fireEvent.change(select, { target: { value: "taskbar" } });
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ companionAnchor: "taskbar" }));
+  fireEvent.change(screen.getByDisplayValue("5"), { target: { value: "-15" } });
+  expect(update).toHaveBeenCalledWith(expect.objectContaining({ companionOffsets: { a: -15, b: 17 } }));
+});
+
+it("commits music preferences without enabling monitoring implicitly", async () => {
+  const update = vi.fn().mockResolvedValue(undefined);
+  render(
+    <SettingsView
+      settings={{ ...BASE_SETTINGS, settingsGroup: "general" }}
+      client={makeClient(null)}
+      hardware={null}
+      audioDevices={null}
+      migrationStatus={null}
+      onUpdateSettings={update}
+      onOpenWizard={() => {}}
+    />
+  );
+  const apps = screen.getByLabelText("Allowed apps");
+  fireEvent.change(apps, { target: { value: "Spotify.exe, chrome.exe" } });
+  fireEvent.blur(apps);
+  expect(update.mock.calls[0][0].musicApps).toBe("Spotify.exe, chrome.exe");
+  expect(update.mock.calls[0][0].musicEnabled).toBeFalsy();
+  const slider = screen.getByLabelText("Peak threshold");
+  expect(slider).toHaveValue("15");
+  fireEvent.change(slider, { target: { value: "37" } });
+  fireEvent.pointerUp(slider);
+  await waitFor(() => expect(update.mock.calls[1][0].musicThreshold).toBe(37));
 });

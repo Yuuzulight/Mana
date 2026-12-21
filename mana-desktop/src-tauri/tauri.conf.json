@@ -27,6 +27,7 @@
       },
       {
         "label": "companion",
+        "focus": false,
         "title": "Mana Companion",
         "url": "companion.html",
         "width": 310,

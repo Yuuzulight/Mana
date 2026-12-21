@@ -197,7 +197,9 @@ export default function App() {
     });
     const u2 = listen<{ action?: string }>("tray-action", (ev) => {
       const act = ev.payload?.action;
-      if (act === "setup_wizard") setShowWizard(true);
+      if (act === "toggle_click_through") {
+        void getSettings().then((s) => handleUpdateSettings({ ...s, avatarClickThrough: !s.avatarClickThrough }));
+      } else if (act === "setup_wizard") setShowWizard(true);
       else if (act === "open_doctor") setRailTab("doctor");
       else if (act === "open_settings") setRailTab("settings");
       else if (act === "check_updates") {

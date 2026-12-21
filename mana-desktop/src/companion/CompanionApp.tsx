@@ -1,7 +1,12 @@
+import { watchGaming } from "./watchGaming";
+import { ManaBackendClient } from "../api/backendClient";
+import { face, startPresence, touchZone, type Sample } from "../avatar/presence";
+import { reactToPack, usePackReaction, usePacks } from "../contentPacks";
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { getLive2DStatus, getSettings, saveSettings } from "../api/tauriBridge";
+import { getBackendConnection, getLive2DStatus, getSettings, isTauriRuntime, saveSettings } from "../api/tauriBridge";
 import {
   createAvatarBackend,
   defaultManaPuppetDef,
@@ -11,51 +16,147 @@ import {
 import { AvatarStateArbiter } from "./avatarState";
 import type { AvatarStateName, Live2DStatus, ManaSettings } from "../types/mana";
 
+const TAP_SLOP_PX = 5;
+
 function mapReactionToAvatarState(ev: TouchReactionEvent): AvatarStateName {
   if (ev.kind === "many") return "angry";
   if (ev.kind === "poke" || ev.expression === "surprised") return "excited";
   return "excited";
 }
 
+export function cancelDrag(held: { current: number | null }, backend: Pick<ManaAvatarBackend, "touch"> | null, pointer = held.current) {
+  if (held.current === null || held.current !== pointer) return;
+  held.current = null;
+  backend?.touch("cancel", 0, 0);
+}
+
 export default function CompanionApp() {
+  const { active: pack } = usePacks();
+  const preset = pack?.manifest?.avatar;
+  const stopReaction = usePackReaction(pack);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const gaming = useRef(false);
+  const presence = useRef<ReturnType<typeof startPresence> | null>(null);
+  const lip = useRef({ open: 0, form: 0 });
+  const remoteGame = useRef(false);
+  const claimedTouch = useRef(false);
+  const click = useRef<{ x: number; y: number; revision: string; id: string; compact: boolean } | null>(null);
   const backendRef = useRef<ManaAvatarBackend | null>(null);
   const heldPointerRef = useRef<number | null>(null);
   const arbiterRef = useRef(new AvatarStateArbiter());
 
   const [live2dStatus, setLive2dStatus] = useState<Live2DStatus | null>(null);
+  const activeAvatar =
+    live2dStatus?.avatars.find(a => a.slug === preset) ??
+    live2dStatus?.avatars.find(a => a.slug === live2dStatus.activeAvatarSlug) ??
+    live2dStatus?.avatars[0] ??
+    null;
   const [avatarState, setAvatarState] = useState<AvatarStateName>("idle");
   const [mouthOpen, setMouthOpen] = useState(0);
   const [usingWebGl, setUsingWebGl] = useState(false);
+  type Region = { version: number; compact: boolean };
+  const [applied, setApplied] = useState<Region | null>(() =>
+    isTauriRuntime() ? null : { version: 0, compact: false }
+  );
   const [settings, setSettings] = useState<ManaSettings | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const accept = (next: Region) => {
+      if (!disposed) setApplied((old) => old && old.version >= next.version ? old : next);
+    };
+    const sync = async () => {
+      try {
+        if (!stop) stop = await listen<Region>("presence-region", ({ payload }) => accept(payload));
+        if (disposed) return stop();
+        const snapshot = await invoke<Region | null>("companion_region_snapshot");
+        if (snapshot) accept(snapshot);
+        // A hidden, never-shown companion gets its first state from native show.
+      } catch {
+        if (!disposed) retry = setTimeout(sync, 250);
+      }
+    };
+    void sync();
+    return () => {
+      disposed = true;
+      clearTimeout(retry);
+      stop?.();
+    };
+  }, []);
 
   useEffect(() => {
     void getSettings().then(setSettings).catch(() => {});
     void getLive2DStatus().then(setLive2dStatus).catch(() => {});
 
+    const cancel = () => cancelDrag(heldPointerRef, backendRef.current);
+
+    const hidden = listen("presence-hidden", () => presence.current ? presence.current.reset() : cancel());
+
+    const game = listen<boolean>("presence-game", ({ payload }) => {
+      if (payload && !gaming.current) presence.current?.reset();
+      gaming.current = payload;
+      backendRef.current?.setGameMode?.(payload);
+    });
+    const updates = listen<ManaSettings>("settings-updated", ({ payload }) => setSettings(payload));
+    function refreshSpeech() {
+      const state = arbiterRef.current.resolve();
+      setAvatarState(state);
+      backendRef.current?.setParams(face(state, lip.current));
+    }
+    let emotionTimer: number | undefined;
     const u1 = listen<{ state?: AvatarStateName }>("companion-state", (ev) => {
       if (ev.payload?.state) {
+        window.clearTimeout(emotionTimer);
         arbiterRef.current.setSpeech(ev.payload.state);
-        setAvatarState(arbiterRef.current.resolve());
+        if (["done", "excited", "angry", "sad", "disgusted"].includes(ev.payload.state)) {
+          emotionTimer = window.setTimeout(() => {
+            arbiterRef.current.setSpeech("idle");
+            refreshSpeech();
+          }, 2200);
+        }
+        refreshSpeech();
       }
     });
     const u2 = listen<{ open: number; form: number }>("lip-sync", (ev) => {
-      setMouthOpen(ev.payload.open);
-      backendRef.current?.setParams({
-        mouthOpen: ev.payload.open,
-        vowel: ev.payload.form,
-      });
+      lip.current = ev.payload;
+      const params = face(arbiterRef.current.resolve(), lip.current);
+      setMouthOpen(params.mouthOpen);
+      backendRef.current?.setParams(params);
     });
     const u3 = listen("live2d-updated", () => {
       void getLive2DStatus().then(setLive2dStatus).catch(() => {});
     });
 
     return () => {
+      window.clearTimeout(emotionTimer);
+
+
+      void hidden.then((f) => f());
+      cancel();
+      void game.then((f) => f());
+      void updates.then((f) => f());
       void u1.then((f) => f());
       void u2.then((f) => f());
       void u3.then((f) => f());
     };
   }, []);
+
+  useEffect(() => {
+    remoteGame.current = false;
+    if (!settings?.gamingModeDetection) return;
+    return watchGaming(async (signal) => {
+      const { baseUrl, launcherKey } = await getBackendConnection();
+      signal.throwIfAborted();
+      const client = new ManaBackendClient(baseUrl, launcherKey);
+      return (await client.getGamingStatus(signal)).gamingAppRunning;
+    }, (running) => {
+      if (running && !remoteGame.current) presence.current?.reset();
+      remoteGame.current = running;
+    });
+  }, [settings?.gamingModeDetection]);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,11 +167,7 @@ export default function CompanionApp() {
       const host = canvasHostRef.current;
       if (!host) return;
 
-      const active =
-        live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
-        live2dStatus?.avatars[0] ??
-        null;
-
+      const active = activeAvatar;
       const wantLive2d =
         !!active &&
         (active.format ?? "live2d") === "live2d" &&
@@ -101,7 +198,24 @@ export default function CompanionApp() {
           activeBackend.dispose();
           return;
         }
+        activeBackend.setGameMode?.(gaming.current);
         backendRef.current = activeBackend;
+        presence.current = startPresence(
+          activeBackend,
+          (meter) => gaming.current || remoteGame.current ? Promise.resolve(null) : invoke<Sample>("sample_presence", { meter }),
+          () => arbiterRef.current.resolve(),
+          () => lip.current,
+          () => {
+            click.current = null;
+            stopReaction.current?.();
+            stopReaction.current = null;
+            const id = heldPointerRef.current;
+            heldPointerRef.current = null;
+            const target = host.parentElement;
+            if (id !== null && target?.hasPointerCapture?.(id)) target.releasePointerCapture(id);
+            arbiterRef.current.cancelTouch();
+          },
+        );
         unsubTouch =
           activeBackend.onTouchReaction?.((ev) => {
             arbiterRef.current.pulseTouchReaction(mapReactionToAvatarState(ev));
@@ -111,6 +225,7 @@ export default function CompanionApp() {
         setUsingWebGl(true);
       } catch {
         activeBackend?.dispose();
+        if (cancelled) return;
         backendRef.current = null;
         setUsingWebGl(false);
       }
@@ -119,30 +234,51 @@ export default function CompanionApp() {
     void mountBackend();
     return () => {
       cancelled = true;
+      presence.current?.stop();
+      presence.current = null;
+      stopReaction.current?.();
       unsubTouch?.();
       activeBackend?.dispose();
       if (backendRef.current === activeBackend) backendRef.current = null;
     };
-  }, [live2dStatus]);
+  }, [live2dStatus, activeAvatar]);
 
   const toModelPoint = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const cssX = e.clientX - rect.left;
-    const cssY = e.clientY - rect.top;
+    const cssX = (e.clientX - rect.left) * (e.currentTarget.offsetWidth / rect.width || 1);
+    const cssY = (e.clientY - rect.top) * (e.currentTarget.offsetHeight / rect.height || 1);
     return backendRef.current ? backendRef.current.canvasToModel(cssX, cssY) : [cssX, cssY];
   };
 
   const handlePointerDown = async (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !applied) return;
     const backend = backendRef.current;
     if (backend) {
       const [mx, my] = toModelPoint(e);
       if (heldPointerRef.current !== null) {
-        backend.touch("cancel", mx, my);
+        click.current = null;
+        if (claimedTouch.current) backend.touch("cancel", mx, my);
+        presence.current?.react(null);
+        arbiterRef.current.cancelTouch();
         heldPointerRef.current = null;
         return;
       }
-      if (backend.touch("down", mx, my)) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const zone = touchZone((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
+      const claimed = zone !== "headpat" && backend.touch("down", mx, my);
+      if (claimed || zone) {
+        stopReaction.current?.();
+        stopReaction.current = null;
+        claimedTouch.current = claimed;
+        click.current = pack ? { x: e.clientX, y: e.clientY, revision: pack.revision, id: pack.id, compact: applied.compact } : null;
+        presence.current?.react(zone ?? "poke");
+        if (!claimed) {
+          if (zone === "poke") backend.poke(mx, my, 1);
+          void emit("companion-touch-reaction", {
+            kind: zone === "headpat" ? "tap" : "poke", partId: zone, count: 1,
+            expression: zone === "headpat" ? "smile" : "surprised",
+          }).catch(() => {});
+        }
         heldPointerRef.current = e.pointerId;
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -152,7 +288,7 @@ export default function CompanionApp() {
         e.preventDefault();
         return;
       }
-      backend.poke(mx, my, 1);
+      // Unclaimed space belongs exclusively to native window dragging.
     }
 
     try {
@@ -160,7 +296,7 @@ export default function CompanionApp() {
       await win.startDragging();
       if (settings) {
         const pos = await win.outerPosition();
-        await saveSettings({ ...settings, avatarLeft: pos.x, avatarTop: pos.y });
+        await saveSettings({ ...(await getSettings()), avatarLeft: pos.x, avatarTop: pos.y });
       }
     } catch {
       // Wayland / non-Tauri fallback
@@ -170,7 +306,8 @@ export default function CompanionApp() {
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (heldPointerRef.current !== e.pointerId || !backendRef.current) return;
     const [mx, my] = toModelPoint(e);
-    backendRef.current.touch("move", mx, my);
+    if (click.current && Math.hypot(e.clientX - click.current.x, e.clientY - click.current.y) > TAP_SLOP_PX) click.current = null;
+    if (claimedTouch.current) backendRef.current.touch("move", mx, my);
   };
 
   const handlePointerEnd = (
@@ -179,20 +316,28 @@ export default function CompanionApp() {
   ) => {
     if (heldPointerRef.current !== e.pointerId || !backendRef.current) return;
     const [mx, my] = toModelPoint(e);
-    backendRef.current.touch(phase, mx, my);
+    if (claimedTouch.current) backendRef.current.touch(phase, mx, my);
+    const start = click.current;
+    click.current = null;
+    if (phase === "up" && start && pack && start.compact === applied?.compact && start.id === pack.id && start.revision === pack.revision &&
+        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= TAP_SLOP_PX) {
+      stopReaction.current = reactToPack(pack, backendRef.current);
+    }
+    if (phase === "cancel") {
+      presence.current?.react(null);
+      arbiterRef.current.cancelTouch();
+    }
     heldPointerRef.current = null;
   };
-
-  const activeAvatar =
-    live2dStatus?.avatars.find((a) => a.slug === live2dStatus.activeAvatarSlug) ??
-    live2dStatus?.avatars[0] ??
-    null;
 
   return (
     <div
       onPointerDown={(e) => void handlePointerDown(e)}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => handlePointerEnd(e, "up")}
+      onLostPointerCapture={(e) => handlePointerEnd(e, "cancel")}
+      style={!applied ? { visibility: "hidden" } : applied.compact
+        ? { transform: "scale(0.66)", transformOrigin: "bottom center" } : undefined}
       onPointerCancel={(e) => handlePointerEnd(e, "cancel")}
       className="w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
     >

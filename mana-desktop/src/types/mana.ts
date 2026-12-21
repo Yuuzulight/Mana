@@ -66,7 +66,14 @@ export interface ManaSettings {
   voiceprintGate: string | null;
   speakerThreshold: number | null;
   activePresetId: string | null;
+  companionAnchor?: string;
+  companionOffsets?: Record<string, number>;
+  companionAutoPass?: boolean;
+  gameProcesses?: string[];
   avatarClickThrough: boolean;
+  musicEnabled?: boolean;
+  musicApps?: string;
+  musicThreshold?: number;
   avatarLeft: number | null;
   avatarTop: number | null;
   hotkeys: Record<string, string>;
