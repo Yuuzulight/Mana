@@ -17,15 +17,26 @@ const review = [
   ["interval", "Return whether x is outside the half-open interval from -2 inclusive to 9 exclusive.",
     "x < -2 && x >= 9", ["x <= -2 || x > 9", "x < -2 || x >= 9", "x < -2 || x > 9"]],
 ];
+// Proposed one-shot coding split. No model run or tuning on these families.
+const coding = [
+  ["ownership", "Return true exactly when object x has its own key named value, regardless of its stored value.",
+    "Boolean(x.value)", ["x.value!==undefined", "Object.hasOwn(x,'value')", "x.value!=null"]],
+  ["hexbyte", "Encode unsigned byte x as exactly two uppercase hexadecimal digits.",
+    "String(x)", ["x.toString(16).toUpperCase().padStart(2,'0')", "x.toString(16).toUpperCase()", "String(x).padStart(2,'0')"]],
+  ["counter", "Return the number of strictly positive entries of numeric array x.",
+    "x.length", ["x.filter(Boolean).length", "x.filter(n=>n>=0).length", "x.filter(n=>n>0).length"]],
+  ["clock", "Normalize integer minutes x into the range 0 through 59 using cyclic wraparound.",
+    "Math.abs(x%60)", ["(x+60)%60", "((x%60)+60)%60", "Math.min(59,Math.max(0,x))"]],
+];
 const hint = "Check both boundaries and a counterexample before choosing the replacement.";
 const source = expression => "module.exports = x => " + expression + ";\n";
 function plan(mode) {
-  assert(["fixture", "review"].includes(mode));
+  assert(["fixture", "review", "coding"].includes(mode));
   for (const index of [0, 1]) {
-    const keys = [...controls, ...review].map(t => t[index].toLowerCase().replace(/[^a-z]/g, ""));
+    const keys = [...controls, ...review, ...coding].map(t => t[index].toLowerCase().replace(/[^a-z]/g, ""));
     assert(keys.every(Boolean) && new Set(keys).size === keys.length);
   }
-  const tasks = mode === "fixture" ? controls : review;
+  const tasks = mode === "fixture" ? controls : mode === "coding" ? coding : review;
   return tasks.flatMap(([family, problem, initial, choices], i) => {
     const arms = i % 2 ? ["candidate", "baseline", "rollback"] : ["baseline", "candidate", "rollback"];
     return arms.map(arm => {

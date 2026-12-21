@@ -36,6 +36,9 @@ function externalGuard(config) {
     assert(crypto.verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64")), "UNTRUSTED_GUARD");
     const lease = JSON.parse(payload);
     assert(lease.domain === "mana-resource-v1" && lease.device === "RTX 5080" && lease.competingJobs === 0);
+    assert(/^GPU-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lease.uuid));
+    for (const percent of [lease.cpuPercent, lease.gpuPercent]) assert(Number.isFinite(percent) && percent >= 0 && percent <= 100);
+    assert(Number.isSafeInteger(lease.freeGpuMiB) && lease.freeGpuMiB <= 16384);
     assert(lease.issuedMs > last || (lease.issuedMs === last && payload === previous));
     // The CPU process is confined by AppContainer, independently of the host NICs.
     validateLease(config, lease, now, null, starting);

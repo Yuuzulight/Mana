@@ -270,7 +270,8 @@ test("external GPU and gameplay guard rejects hostile, stale and unsafe samples"
   const guardFile = path.join(scratch(t), "heartbeat.json");
   const runId = "4".repeat(48);
   const guard = externalGuard({ runId, guardFile, guardKey: publicKey.export({ type: "spki", format: "pem" }) });
-  const lease = { domain: "mana-resource-v1", runId, device: "RTX 5080", issuedMs: 1000,
+  const lease = { domain: "mana-resource-v1", runId, device: "RTX 5080", issuedMs: 1000, cpuPercent: 12, gpuPercent: 0,
+    uuid: "GPU-11223344-1234-1234-1234-123456789abc",
     competingJobs: 0, gameplay: false, stop: false, offline: true, exclusive: true, freeGpuMiB: 5350, ramPercent: 67.67 };
   function publish(changes, key = privateKey) {
     const payload = JSON.stringify({ ...lease, ...changes });
@@ -285,7 +286,7 @@ test("external GPU and gameplay guard rejects hostile, stale and unsafe samples"
   publish({});
   assert.deepEqual(guard(true, 1000), lease);
   assert.throws(() => guard(false, 2000));
-  for (const change of [{ gameplay: true }, { gameplay: undefined }, { stop: true }, { freeGpuMiB: 1279 },
+  for (const change of [{ cpuPercent: undefined }, { gpuPercent: -1 }, { uuid: "" }, { gameplay: true }, { gameplay: undefined }, { stop: true }, { freeGpuMiB: 1279 },
     { ramPercent: 78 }, { competingJobs: 1 }, { exclusive: false }, { offline: false }, { device: "other" }, { runId: "x" }]) {
     publish({ issuedMs: 1100, ...change });
     assert.throws(() => guard(false, 1100));
@@ -306,4 +307,78 @@ test("tiny CPU request is fixed and rejects simulated backend or device substitu
   rows[0].request = ["serve"];
   assert.throws(() => checkRows(rows));
   assert.throws(() => checkRows([]));
+});
+
+test("producer fails closed on malformed process inventory, GPU readings, timing and absent release", () => {
+  const { parseGpu, gaming, cpuDelta, decide } = require("../bench/specializer-guard");
+  const uuid = "GPU-11223344-1234-1234-1234-123456789abc";
+  const gpu = uuid + ", NVIDIA GeForce RTX 5080, 5500, 12";
+  const header = "gpu_uuid, pid";
+  const clean = parseGpu(gpu, header);
+  assert.equal(parseGpu(gpu, header + "\n" + uuid + ", 42").competingJobs, 1);
+  assert.throws(() => parseGpu(gpu, ""));
+  assert.throws(() => parseGpu(gpu.replace("5500", "N/A"), header));
+  assert.throws(() => parseGpu(gpu + "\n" + gpu, header));
+  const listing = ["System", "node.exe", "FFXIV_DX11.exe"].map((n, i) => '"' + n + '","' + i + '","C","1","1 K"').join("\n");
+  assert(gaming(listing, ["ffxiv_dx11.exe"]));
+  assert.throws(() => gaming("", ["ffxiv.exe"]));
+  assert.throws(() => cpuDelta({ at: 0, totalMs: 1, idleMs: 1 }, { at: 5000, totalMs: 2, idleMs: 2 }));
+  const grant = { runId: "f".repeat(48), exclusive: true, deviceUuid: uuid, isolation: "AppContainer-stdio", expiresMs: 2000, stop: false };
+  const reading = { ...clean, cpuPercent: 11, ramPercent: 50, gameplay: false, issuedMs: 1000 };
+  assert(!decide(reading, grant, true, 1100).stop);
+  for (const change of [{ competingJobs: 1 }, { gameplay: true }, { issuedMs: 0 }, { cpuPercent: undefined }])
+    assert(decide({ ...reading, ...change }, grant, true, 1100).stop);
+  assert(decide(reading, { runId: grant.runId }, true, 1100).stop);
+  assert(decide(reading, grant, true, 2100).stop);
+});
+
+test("scoped model import rejects corrupt, oversized and extra sources", { skip: !windows }, async t => {
+  const { stageModel } = require("../bench/specializer-scope");
+  const dir = scratch(t), work = scratch(t);
+  const data = require("../bench/specializer-tiny").tiny();
+  const source = path.join(dir, "source.gguf");
+  const pin = { sha256: digest(data), bytes: data.length };
+  fs.writeFileSync(source, data);
+  fs.writeFileSync(path.join(dir, "private"), "never copied");
+  await assert.rejects(stageModel(source, work, { ...pin, bytes: 1024 ** 3 }));
+  await assert.rejects(stageModel(source, work, { ...pin, sha256: "0".repeat(64) }));
+  assert.deepEqual(fs.readdirSync(work), []);
+  await stageModel(source, work, pin);
+  assert.deepEqual(fs.readdirSync(work), ["model.gguf"]);
+  await assert.rejects(stageModel(source, work, pin));
+  assert.equal(digest(fs.readFileSync(path.join(work, "model.gguf"))), pin.sha256);
+});
+
+test("coding schedule keeps byte-identical rollback, separated families and bounded requests", () => {
+  const schedule = require("../bench/specializer-coding").schedule();
+  assert.equal(schedule.length, 12);
+  assert.equal(new Set(schedule.map(row => row.family)).size, 4);
+  for (let i = 0; i < 4; i++) {
+    const group = schedule.slice(i * 3, i * 3 + 3);
+    assert(group.every(t => t.family === group[0].family && t.split === (i < 2 ? "development" : "held")));
+    assert.equal(group[0].arm, i % 2 ? "candidate" : "baseline");
+    assert.equal(group[2].arm, "rollback");
+    assert.deepEqual(group[2].args, group[i % 2].args);
+    for (const t of group) {
+      assert.equal(t.deadlineMs, 60000);
+      assert.equal(t.attempts, 1);
+      assert.deepEqual(t.args.slice(5), schedule[0].args.slice(5));
+      assert(!t.args[4].includes("trial.json"));
+    }
+  }
+});
+
+test("scripted CLI actions traverse coding policy and independent AppContainer scorer", { skip: !native }, async () => {
+  const { score, schedule } = require("../bench/specializer-coding");
+  const response = (index, content, length = 4) => ({
+    args: schedule()[index].args, stderr: "", code: 0, ms: 10,
+    stdout: Buffer.from(JSON.stringify({ prompt_tokens: [1], generated_tokens: Array(length).fill(2), generated_text: content,
+      device: "Aether CPU Reference Backend", mapped_model_bytes: 123, vram_allocated_bytes: 0, moe_h2d_transfers: 0 })).toString("base64"),
+  });
+  const ok = await score(0, response(0, "R P E1"), 123);
+  assert(ok.passed && ok.actions[0] === "self_work__read");
+  assert.equal((await score(0, response(0, "F P E2"), 123)).exitCode, 1);
+  assert.equal((await score(0, response(0, "F P E1", 64), 123)).error, "INCOMPLETE");
+  assert.equal((await score(0, response(0, "F P E1; exit"), 123)).error, "INVALID_ACTION");
+  await assert.rejects(score(0, response(1, "F P E1"), 123));
 });

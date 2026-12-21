@@ -5,6 +5,10 @@ const fs = require("node:fs");
 const { isDeepStrictEqual } = require("node:util");
 const { family, nonce } = JSON.parse(fs.readFileSync("trial.json", "utf8"));
 const vectors = {
+  ownership: [[{}, false], [{ value: undefined }, true], [{ value: null }, true], [{ value: false }, true]],
+  hexbyte: [[0, "00"], [10, "0A"], [255, "FF"], [16, "10"]],
+  counter: [[[-1, 0, 1, 0.25], 2], [[], 0], [[-3, 0], 0], [[9, 9], 2]],
+  clock: [[-121, 59], [-60, 0], [60, 0], [137, 17], [0, 0]],
   negation: [[false, true], [true, false]],
   prefix: [["", ""], ["frost", "f"], ["Z", "Z"]],
   bucket: [[0, 0], [-7, -6], [12, 12], [13, 18], [5, 6]],

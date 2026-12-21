@@ -83,7 +83,9 @@ async function withBackend(mode, out, config, fn) {
     const targets = [backend, path.join(work, "model.gguf"), path.join(work, "fixture.cjs")];
     if (cpu) targets.push(path.join(work, "aether-cli.exe"), path.join(work, "specializer-tiny.js"));
     for (const [i, target] of targets.entries()) {
-      fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
+      if (cpu && i === 1) {
+        await require("./specializer-scope").stageModel(files[i], work, { bytes: tiny().length, sha256: digest(tiny()) });
+      } else fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
       // Windows preserves read-only attributes. Only the disposable copy
       // may be changed so the native helper can remove it on shutdown.
       fs.chmodSync(target, 0o600);
@@ -96,7 +98,7 @@ async function withBackend(mode, out, config, fn) {
     const backendSha256 = await fullHash(cpu ? targets[3] : backend);
     const weightsSha256 = await fullHash(path.join(work, "model.gguf"));
     const scriptSha256 = await fullHash(path.join(work, "fixture.cjs"));
-    const args = ["fixture.cjs", weights, String(sentinel.address().port), config.tree === true ? "tree" : "single"];
+    const args = ["fixture.cjs", cpu ? "model.gguf" : weights, String(sentinel.address().port), config.tree === true ? "tree" : "single"];
     fs.writeFileSync(path.join(work, "launch.json"), JSON.stringify({
       executable: backend, arguments: args, cwd: work, mode: "test", profile: "standard"
     }), { flag: "wx" });
@@ -154,6 +156,7 @@ async function withBackend(mode, out, config, fn) {
         assert(!fs.existsSync(work));
       }
     } finally {
+      if (work && !child) fs.rmSync(work, { recursive: true, force: true });
       if (sentinel.listening) await new Promise(resolve => sentinel.close(resolve));
       await unlock(lock);
     }
