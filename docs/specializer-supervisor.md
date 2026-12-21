@@ -16,6 +16,36 @@ The CPU fixture launches a Node test double over inherited pipes in a fresh offl
 
 The historical v1 control capture is in the operator's home directory under .mana/specializer-evidence/2026-12-21-285ce4d87629. Its pin is `69466b87acfb7acfb6a047837703e18f2675ea78fb487ccfbd46abb586d5a18d`. The replay checks source and helper hashes, so use the same revision and helper. No old evidence was replaced.
 
+## Native Aether CPU probe
+
+The separate `cpu` mode uses a real Windows Aether CLI and an untrained one-layer Qwen3 GGUF. The 34,976-byte network has diagonal F32 projections and dominant residual coordinates. It is an identity control for inference dispatch. Its predictable tokens provide no evidence of learned skill, task improvement, trained model performance or GPU readiness. The earlier `fixture` mode is a JavaScript responder. The `review` mode remains blocked.
+
+Use the reviewed export procedure below. Verify the bundle using an independent trusted copy first. From the exported node-bot directory use fresh absolute local paths. Supply an operator-reviewed Aether executable at $cli and the approved manifest digest at $trustedBundlePin. The code accepts only the exact executable hash and size pinned in the source. Use separate private output and config files outside the export.
+
+```powershell
+@{ backend = $cli; bundlePin = $trustedBundlePin } | ConvertTo-Json | Set-Content -Encoding ascii $config
+node --no-global-search-paths bench/specializer-supervisor.js capture cpu $out $config
+# Independently record SUPERVISOR_PIN before accepting results.
+node --no-global-search-paths bench/specializer-supervisor.js replay cpu $out $trustedRunPin
+node --no-global-search-paths --test --test-concurrency=1 test/specializer-supervisor.test.js test/specializer.test.js
+```
+
+A trusted broker in the offline job spawns only two fixed CLI invocations. The command is `generate --model model.gguf --tokens 4,5,6 --device cpu --threads 1 --ctx 32 --max-tokens 2 --temp 0 --seed 42 --no-prefix-cache --json`. The second input changes only the last token to 9. The parent locks both source and staged files against write and delete, hashes the staged image and GGUF, and checks the broker's separate hashes and denied write attempts before the first answer. The weights are generated locally and copied only to this job. Locks are released for native scratch cleanup once both invocations exit. The broker receives fixed argv over inherited pipes and collects bounded responses through private scratch files. The child has no shell or network inference endpoint.
+
+The launcher checks exit status, prompt IDs, CPU device, mapped size, allocation, transfer and timing fields. A separate AppContainer verifies both raw answers, token IDs and text against a deterministic oracle. The parent signs both requests, exact base64 stdout and stderr, timings, fresh challenge, verdict and completed cleanup under the pre-answer pin. Replay authenticates the manifest, reviewed bytes, GGUF and closure before running the oracle again. Trust includes the installed OS/runtime, pinned CLI, broker and helper. No independent kernel trace or hardware attestation is implied.
+
+### External guard input
+
+For CPU guard integration tests, optional config fields `guardKey`, `guardFile` and `runId` must be supplied together. Pin the Ed25519 public PEM separately from the writer. Use an absolute private heartbeat file and a fresh 48-hex run ID. An external trusted sampler must atomically replace a JSON object with a UTF-8 JSON string `payload` and a base64 Ed25519 `signature` over those exact string bytes. The payload fields are illustrated with synthetic data below. Replace issuedMs with the current UTC epoch milliseconds.
+
+```json
+{"domain":"mana-resource-v1","runId":"<48 lowercase hex>","issuedMs":0,"device":"RTX 5080","competingJobs":0,"gameplay":false,"stop":false,"offline":true,"exclusive":true,"ramPercent":55,"freeGpuMiB":6000}
+```
+
+The parent checks startup, the pin acknowledgement and each 250 ms tick. Future, stale (at least one second), rolled-back, conflicting and incorrectly signed samples fail. Require at least 5350 MiB free at start and 1280 MiB while running. Both reported and independently observed physical RAM must meet the existing limits. This only implements a consumer. The tests generate signed synthetic readings. No hardware or gameplay telemetry was collected from a real guard producer. No guard input can enable GPU mode.
+
+No Aether patch was necessary for one-shot native generation. Persistent multi-turn use would need a reviewed socket-free command such as `serve --stdio` accepting framed generation, identity and health requests with request IDs, bounded responses, cancellation and shutdown. Large models also require a host-enforced scoped read-only mapping outside the helper's disposable scratch quota. Neither path is enabled.
+
 ## What is attested
 
 The launcher locks the source executable, JSON fixture and script against replacement, copies them to disposable scratch and hashes the actual staged bytes. The native helper starts the fixture suspended, assigns its Windows Job Object before resuming, and supplies an AppContainer with no network capabilities. A host connection must reach a temporary loopback listener. The same connection from the sandbox must fail with access denied or timeout and the listener must observe no sandbox connection. This is a behavioral control for loopback. No external address is contacted. The backend has no HTTP listener. The trusted broker exchanges framed JSON on inherited pipes and checks health, model list and path. The helper has a kernel handle to the supervisor, enforces the standard execution profile and drains the job on supervisor death. A signed close requires successful cleanup.
@@ -56,7 +86,7 @@ After shutdown the supervisor signs the exact log hash, length in rows, final ch
 
 ## Current qualification boundary
 
-**Live launch is disabled** in both the watchdog and launcher. The previous host HTTP launch and lease procedure is obsolete. Aether serve requires a compatible isolated transport, a read-only weights mapping outside disposable scratch, trusted full backend and weights hashes, independent GPU and gameplay monitoring, coordinated resource release and fresh review. The old lease validator remains a threshold test only. The CPU path neither queries nor reserves GPU resources. There are no host firewall changes, loopback exemptions or privileged operations.
+**GPU and general model launch remain disabled** in both the watchdog and launcher. The previous host HTTP launch and lease procedure is obsolete. Aether serve requires a compatible isolated transport, a read-only weights mapping outside disposable scratch, trusted full backend and weights hashes, independent GPU and gameplay monitoring, coordinated resource release and fresh review. Signed guard input tests use simulated telemetry only. The CPU path neither queries nor reserves GPU resources. There are no host firewall changes, loopback exemptions or privileged operations.
 
 ## Numeric compatibility
 
