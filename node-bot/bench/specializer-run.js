@@ -10,13 +10,27 @@ const { hash, promptFor, budget, variants, tasks, validateInputs, verify, baseli
 
 async function localAnswer(model, prompt) {
   validateInputs([], model);
+  assert.equal(model.name, "model.gguf");
+  assert.equal(model.port, 57670);
   const reason = await bench.blocker({ isGaming: () => bench.isGamingNow(path.resolve(__dirname, "../..")),
     ramPercent: require("../self-work").systemRamPercent,
     backendModelUp: () => fetch("http://127.0.0.1:8090/health", {
       redirect: "error", signal: AbortSignal.timeout(2000),
-    }).then(r => r.ok, () => false) });
+    }).then(() => true, e => e.cause?.code !== "ECONNREFUSED") });
   if (reason) throw new Error(reason);
-  return requestValue(model, prompt);
+  const probe = async () => {
+    const reads = [];
+    for (const route of ["health", "props", "v1/models"]) {
+      const r = await fetch("http://127.0.0.1:57670/" + route, { redirect: "error", signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new Error("HEALTH");
+      reads.push(await r.json());
+    }
+    require("./specializer-live").identity(...reads);
+  };
+  await probe();
+  const answer = await requestValue(model, prompt);
+  await probe();
+  return answer;
 }
 
 async function requestValue(model, prompt) {
@@ -29,13 +43,9 @@ async function requestValue(model, prompt) {
     body: JSON.stringify({ model: name, seed, temperature, max_tokens, messages: [{ role: "user", content: prompt }] }),
   });
   assert(response.ok, "local endpoint failed");
-  const reply = await response.json();
-  assert.equal(reply.model, name);
-  assert.equal(reply.choices?.length, 1);
-  assert.equal(reply.choices[0].finish_reason, "stop");
-  const value = reply.choices?.[0]?.message?.content?.trim();
-  assert(/^(0|[1-9]\d{0,5})$/.test(value), "invalid local response");
-  return Number(value);
+  const parsed = require("./specializer-live").parse(await response.text(), name);
+  if (parsed.error) throw new Error(parsed.error);
+  return parsed.value;
 }
 
 function fixtureAnswer(prompt) {
@@ -59,13 +69,14 @@ async function compare(task, ids, model) {
     fs.mkdirSync(path.join(repoRoot, "node-bot"), { recursive: true });
     fs.mkdirSync(path.join(hiddenFrom, "node-bot/test"), { recursive: true });
     fs.writeFileSync(path.join(repoRoot, file), "module.exports = -1;\n");
-    fs.writeFileSync(path.join(hiddenFrom, test),
-      "const value = require('../" + task.group + ".js'); console.log('observed=' + value); process.exitCode = value === " + task.expected + " ? 0 : 1;\n");
+    fs.copyFileSync(path.join(__dirname, "specializer-check.cjs"), path.join(hiddenFrom, test));
+    const check = "node-bot/test/check.json";
+    fs.writeFileSync(path.join(hiddenFrom, check), JSON.stringify({ file: path.basename(file), expected: task.expected }));
     git("init", "-q");
     git("add", "-A");
     git("-c", "user.name=Bench", "-c", "user.email=bench@localhost", "-c", "commit.gpgSign=false", "commit", "-qm", "base");
     const c = { id: task.group, title: task.group, body: task.body, issue: task.issue, base: git("rev-parse", "HEAD"),
-      hiddenFrom, hiddenTests: [test], fixFiles: [file], testCommand: "node test/check.js" };
+      hiddenFrom, hiddenTests: [test, check], fixFiles: [file], testCommand: "node test/check.js" };
     const rows = [];
     for (const id of ids) {
       let hidden, value;
@@ -121,6 +132,7 @@ async function experiment(signals, model) {
   if (winner) for (const task of tasks.slice(2)) run.held.push(...await compare(task, [baseline, winner], model));
   const held = winner ? rank(run.held, [baseline, winner]) : null;
   run.decision = { dev, held, eligible: held?.winner || null };
+  run.receipt = require("./specializer-receipt").mac("execution", run, true);
   verify(run);
   return run;
 }

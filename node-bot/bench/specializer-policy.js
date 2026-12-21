@@ -31,18 +31,28 @@ function classify(row, trace = []) {
 }
 
 function ingest(dir) {
-  const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json")));
+  const decode = text => {
+    try { return JSON.parse(text); } catch { throw new Error("INVALID_TRACE_JSON"); }
+  };
+  const report = decode(fs.readFileSync(path.join(dir, "report.json")));
   const unique = new Map();
   for (const row of report.results) {
-    assert(/^[\w-]+$/.test(row.id) && typeof row.id === "string");
+    assert(typeof row.id === "string" && /^[\w-]{1,160}$/.test(row.id), "INVALID_TRACE_ID");
+    const normalize = text => String(text).toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
+    for (const task of tasks) {
+      if ([row.group, row.family, row.id.split("-")[0]].some(g => normalize(g) === normalize(task.group)) ||
+          [row.body, row.prompt, row.question].some(q => normalize(q).includes(normalize(task.body)))) {
+        throw new Error("SOURCE_OVERLAP");
+      }
+    }
     const repeat = row.repeat ?? 1;
     assert(Number.isSafeInteger(repeat) && repeat > 0);
     const file = path.join(dir, row.id + (report.repeats > 1 ? "-r" + repeat : "") + ".trace.jsonl");
-    const trace = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line)) : [];
+    const trace = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean).map(decode) : [];
     const signal = classify(row, trace);
     if (signal) unique.set(hash(signal), signal);
   }
-  return [...unique.values()];
+  return [...unique.values()].sort((a, b) => hash(a).localeCompare(hash(b)));
 }
 
 const hints = {
@@ -51,7 +61,7 @@ const hints = {
   "check-v1": "Check units and recompute the requested value independently. Do not repeat an unchanged action.",
 };
 function variants(signals) {
-  const trigger = signals.find(s => s.route === "prompt");
+  const trigger = signals.find(s => s.reason === "repeat") || signals.find(s => s.route === "prompt");
   if (!trigger) return [];
   return trigger.reason === "repeat" ? ["check-v1", "focus-v1"] : ["budget-v1", "check-v1"];
 }
@@ -126,6 +136,8 @@ function validateInputs(signals, model) {
 }
 
 function verify(run) {
+  const { receipt, ...body } = run;
+  assert(typeof receipt === "string" && receipt === require("./specializer-receipt").mac("execution", body), "UNTRUSTED_EXECUTION");
   validateInputs(run.signals, run.model);
   assert.equal(run.version, 1);
   const ids = [baseline, ...variants(run.signals)];
@@ -134,7 +146,7 @@ function verify(run) {
   const held = dev.winner ? score(run.held, tasks.slice(2), [baseline, dev.winner], run.model) : null;
   if (!held) assert.deepEqual(run.held, []);
   const decision = { dev, held, eligible: held?.winner || null };
-  assert.deepEqual(run, { version: 1, signals: run.signals, model: run.model, dev: run.dev, held: run.held, decision });
+  assert.deepEqual(body, { version: 1, signals: run.signals, model: run.model, dev: run.dev, held: run.held, decision });
   return decision;
 }
 module.exports = { classify, ingest, hash, variants, tasks, hints, baseline, budget, promptFor, score, verify, validateInputs, proposals };

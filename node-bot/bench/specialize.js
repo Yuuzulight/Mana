@@ -5,6 +5,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const { createApprovalGate } = require("../approval-gate");
 const { createLessons } = require("../self-work-lessons");
+const { mac } = require("./specializer-receipt");
 const { hints, hash, verify, ingest, variants, promptFor, baseline, validateInputs, proposals } = require("./specializer-policy");
 
 function read(dir) {
@@ -15,10 +16,18 @@ function read(dir) {
 function store(dir, approvalGate) {
   return createLessons({ file: path.join(dir, "specialist-lessons.json"), approvalGate });
 }
+function binding(dir, run) {
+  return [fs.realpathSync(dir), hash(run), hints[run.decision.eligible]];
+}
+function revoked(dir, run) {
+  return path.join(require("node:os").homedir(), ".mana", "specializer", mac("revoked", binding(dir, run)));
+}
 function active(dir, model) {
   try {
     const run = read(dir);
     assert.deepEqual(run.model, model);
+    if (fs.existsSync(revoked(dir, run))) return baseline;
+    assert.equal(fs.readFileSync(path.join(dir, "approval.mac"), "utf8"), mac("approved", binding(dir, run)));
     const lessons = store(dir);
     const id = run.decision.eligible;
     const [entry] = lessons.list();
@@ -27,10 +36,12 @@ function active(dir, model) {
   return baseline;
 }
 function rollback(dir) {
+  const run = read(dir);
+  fs.writeFileSync(revoked(dir, run), "revoked");
   const lessons = store(dir);
   const [entry] = lessons.list();
   assert(entry, "No specialist lesson in this directory");
-  if (entry?.status === "promoted") {
+  if (entry.status === "promoted" || entry.status === "open") {
     const reversal = lessons.record({ issue: 2, title: "Return to baseline" }, "needs-you", "Operator rollback");
     assert(lessons.supersede(entry.id, reversal.id).ok);
   }
@@ -54,8 +65,12 @@ async function start(dir, signals, model, confirm) {
     assert.equal(pending.status, "pending");
     const allowed = await confirm({ model, decision: run.decision, hint: hints[id], digest: hash(run) });
     assert.deepEqual(read(dir), run);
-    const result = await gate.decide(pending.requestId, allowed === true ? "allow-once" : "deny");
-    assert.equal(result.status, allowed === true ? "approved" : "denied");
+    const approve = allowed === true && !fs.existsSync(revoked(dir, run));
+    const result = await gate.decide(pending.requestId, approve ? "allow-once" : "deny");
+    assert.equal(result.status, approve ? "approved" : "denied");
+    if (approve && !fs.existsSync(revoked(dir, run))) {
+      fs.writeFileSync(path.join(dir, "approval.mac"), mac("approved", binding(dir, run)), { flag: "wx" });
+    }
   }
   return { decision: run.decision, active: active(dir, model) };
 }
@@ -75,6 +90,7 @@ async function main([command, dir, input, port, name, option]) {
     return { signals, proposals: proposals(signals), candidates: variants(signals) };
   }
   if (command === "verify") return read(dir).decision;
+  if (command === "self-work") return require("./specializer-self-work").measureAetherWork(dir);
   if (command === "rollback") return rollback(dir);
   if (command === "demo") {
     const trace = [{ name: "self_work__files", args: "fixture" }];
@@ -93,10 +109,10 @@ async function main([command, dir, input, port, name, option]) {
     const value = await require("./specializer-run").localAnswer(model, promptFor({ body: input }, id));
     return { id, value };
   }
-  throw new Error("Expected inspect, demo, run, verify, solve or rollback");
+  throw new Error("Expected inspect, demo, run, verify, solve, self-work or rollback");
 }
 if (require.main === module) main(process.argv.slice(2)).then(console.log).catch(error => {
-  console.error(error.message);
+  console.error(/^[A-Z_]{2,40}$/.test(error.message) ? error.message : "SPECIALIZER_FAILED");
   process.exitCode = 1;
 });
 module.exports = { start, active, rollback, read, main };
