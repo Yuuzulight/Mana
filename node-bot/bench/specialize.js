@@ -1,0 +1,102 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const { createApprovalGate } = require("../approval-gate");
+const { createLessons } = require("../self-work-lessons");
+const { hints, hash, verify, ingest, variants, promptFor, baseline, validateInputs, proposals } = require("./specializer-policy");
+
+function read(dir) {
+  const run = JSON.parse(fs.readFileSync(path.join(dir, "execution.json")));
+  verify(run);
+  return run;
+}
+function store(dir, approvalGate) {
+  return createLessons({ file: path.join(dir, "specialist-lessons.json"), approvalGate });
+}
+function active(dir, model) {
+  try {
+    const run = read(dir);
+    assert.deepEqual(run.model, model);
+    const lessons = store(dir);
+    const id = run.decision.eligible;
+    const [entry] = lessons.list();
+    if (id && entry.title === hash(run) && entry.status === "promoted" && entry.rule === hints[id]) return id;
+  } catch { /* Missing or damaged evidence always falls back. */ }
+  return baseline;
+}
+function rollback(dir) {
+  const lessons = store(dir);
+  const [entry] = lessons.list();
+  assert(entry, "No specialist lesson in this directory");
+  if (entry?.status === "promoted") {
+    const reversal = lessons.record({ issue: 2, title: "Return to baseline" }, "needs-you", "Operator rollback");
+    assert(lessons.supersede(entry.id, reversal.id).ok);
+  }
+  return baseline;
+}
+
+async function start(dir, signals, model, confirm) {
+  validateInputs(signals, model);
+  fs.mkdirSync(dir); // New private experiment only. Never overwrite a decision.
+  fs.writeFileSync(path.join(dir, "routes.json"), JSON.stringify({ signals, proposals: proposals(signals) }, null, 2));
+  if (!variants(signals).length) return { active: baseline, signals };
+  const run = await require("./specializer-run").experiment(signals, model);
+  fs.writeFileSync(path.join(dir, "execution.json"), JSON.stringify(run, null, 2));
+  assert.deepEqual(read(dir), run);
+  const gate = createApprovalGate({ dataDir: dir, contentScanEnabled: true });
+  const lessons = store(dir, gate);
+  const lesson = lessons.record({ issue: 1, title: hash(run) }, "needs-you", JSON.stringify(run.decision));
+  const id = run.decision.eligible;
+  if (id && confirm) {
+    const pending = await lessons.promote(lesson.id, hints[id]);
+    assert.equal(pending.status, "pending");
+    const allowed = await confirm({ model, decision: run.decision, hint: hints[id], digest: hash(run) });
+    assert.deepEqual(read(dir), run);
+    const result = await gate.decide(pending.requestId, allowed === true ? "allow-once" : "deny");
+    assert.equal(result.status, allowed === true ? "approved" : "denied");
+  }
+  return { decision: run.decision, active: active(dir, model) };
+}
+
+async function review(details) {
+  assert(process.stdin.isTTY && process.stdout.isTTY, "Interactive approval required");
+  console.log(details);
+  const terminal = require("node:readline/promises").createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await terminal.question("Type ACTIVATE for this local numeric specialist only > ") === "ACTIVATE";
+  } finally { terminal.close(); }
+}
+
+async function main([command, dir, input, port, name, option]) {
+  if (command === "inspect") {
+    const signals = ingest(dir);
+    return { signals, proposals: proposals(signals), candidates: variants(signals) };
+  }
+  if (command === "verify") return read(dir).decision;
+  if (command === "rollback") return rollback(dir);
+  if (command === "demo") {
+    const trace = [{ name: "self_work__files", args: "fixture" }];
+    const signal = require("./specializer-policy").classify({ id: "100-demo", passed: false }, trace.concat(trace));
+    const result = await start(dir, [signal], "fixture", async () => true);
+    assert.equal(result.active, "check-v1");
+    rollback(dir);
+    assert.equal(active(dir, "fixture"), baseline);
+    return { fixture: result, afterRollback: baseline };
+  }
+  const model = { port: Number(port), name };
+  if (command === "run") return start(dir, ingest(input), model, option === "--review" ? review : null);
+  if (command === "solve") {
+    validateInputs([], model);
+    const id = active(dir, model);
+    const value = await require("./specializer-run").localAnswer(model, promptFor({ body: input }, id));
+    return { id, value };
+  }
+  throw new Error("Expected inspect, demo, run, verify, solve or rollback");
+}
+if (require.main === module) main(process.argv.slice(2)).then(console.log).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
+module.exports = { start, active, rollback, read, main };

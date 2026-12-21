@@ -258,7 +258,7 @@ function runHiddenTests(wt, c, timeoutMs = HIDDEN_TEST_TIMEOUT_MS) {
     };
   }
   const output = `${r.stdout || ""}${r.stderr || ""}`;
-  return { passed: r.status === 0, timedOut: false, ms: Date.now() - started, tail: output.slice(-1500) };
+  return { passed: r.status === 0, status: r.status, timedOut: r.error?.code === "ETIMEDOUT", ms: Date.now() - started, tail: output.slice(-1500) };
 }
 
 // Everything she changed against the base, as the PR would carry it.
@@ -378,6 +378,7 @@ async function runCase(c, deps) {
     const allowed = new Set([...c.fixFiles, ...c.hiddenTests]);
     copyHiddenTests(repoRoot, wt, c);
     const hidden = runHiddenTests(wt, c);
+    deps.observeHidden?.(hidden);
     const result = {
       id: c.id,
       kind: c.kind || "",
