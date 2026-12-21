@@ -20,9 +20,20 @@ function validateLease(config, lease, now, interfaces, starting) {
   const all = Object.values(interfaces).flat();
   assert(all.length && all.every(n => n.internal && (n.address === "::1" || n.address.startsWith("127."))));
 }
+function validateCpuLease(config, lease, now, starting) {
+  assert(lease.domain === "mana-coding-cpu-v1" && lease.runId === config.runId && lease.release === true);
+  assert(lease.bundlePin === config.bundlePin && lease.schedulePin === config.schedulePin);
+  assert(lease.isolation === "AppContainer-stdio" && lease.gameplay === false && lease.stop === false);
+  assert(Number.isSafeInteger(lease.issuedMs) && now >= lease.issuedMs && now - lease.issuedMs < 1000);
+  assert(Number.isSafeInteger(lease.expiresMs) && now < lease.expiresMs && lease.expiresMs - now <= 1200000);
+  assert(Number.isFinite(lease.cpuCeiling) && lease.cpuCeiling > 0 && lease.cpuCeiling <= 100);
+  assert(Number.isFinite(lease.cpuPercent) && lease.cpuPercent >= 0 && lease.cpuPercent < lease.cpuCeiling);
+  assert(Number.isFinite(lease.ramPercent) && lease.ramPercent >= 0 &&
+    (starting ? lease.ramPercent <= 67.67 : lease.ramPercent < 78));
+}
 // Accept a single operator-pinned signer for an individual run. The producer
 // must atomically replace the file. Missing heartbeats fail closed.
-function externalGuard(config) {
+function externalGuard(config, coding = false) {
   const crypto = require("node:crypto");
   const { protectedPath } = require("./specializer-launch");
   const key = crypto.createPublicKey(config.guardKey);
@@ -35,6 +46,13 @@ function externalGuard(config) {
     const { payload, signature } = JSON.parse(fs.readFileSync(config.guardFile));
     assert(crypto.verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64")), "UNTRUSTED_GUARD");
     const lease = JSON.parse(payload);
+    if (coding) {
+      validateCpuLease(config, lease, now, starting);
+      assert(lease.issuedMs > last || (lease.issuedMs === last && payload === previous));
+      last = lease.issuedMs;
+      previous = payload;
+      return { payload, signature };
+    }
     assert(lease.domain === "mana-resource-v1" && lease.device === "RTX 5080" && lease.competingJobs === 0);
     assert(/^GPU-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(lease.uuid));
     for (const percent of [lease.cpuPercent, lease.gpuPercent]) assert(Number.isFinite(percent) && percent >= 0 && percent <= 100);
@@ -81,7 +99,7 @@ async function watch(mode, dir, configFile, bridge = false) {
     assert(fs.statSync(configFile).size <= 8192);
     config = JSON.parse(fs.readFileSync(configFile));
     if (mode === "coding") require("./specializer-capture").preflight(config);
-    if (["guardKey", "guardFile", "runId"].some(k => Object.hasOwn(config, k))) guard = externalGuard(config);
+    if (["guardKey", "guardFile", "runId"].some(k => Object.hasOwn(config, k))) guard = externalGuard(config, mode === "coding");
   } else assert(!configFile);
   const pinFile = out + ".pin";
   assert(path.isAbsolute(pinFile) && !fs.existsSync(pinFile) && !fs.existsSync(out));
@@ -106,7 +124,7 @@ async function watch(mode, dir, configFile, bridge = false) {
   const timer = setInterval(() => {
     try {
       fs.appendFileSync(samples, JSON.stringify(read(false)) + "\n");
-      assert(Date.now() - started < 180000);
+      assert(Date.now() - started < (mode.startsWith("coding") ? require("./specializer-capture").limits.totalMs : 180000));
     } catch { stop(); }
   }, 250);
   process.once("SIGINT", stop);
@@ -136,4 +154,4 @@ async function watch(mode, dir, configFile, bridge = false) {
     process.off("SIGTERM", stop);
   }
 }
-module.exports = { externalGuard, sample, validateLease, anchor, watch };
+module.exports = { validateCpuLease, externalGuard, sample, validateLease, anchor, watch };

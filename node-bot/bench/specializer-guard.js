@@ -71,6 +71,26 @@ function cpuDelta(first, last) {
   return 100 * (total - idle) / total;
 }
 
+async function measureCpu(gameFile) {
+  const first = sample(false);
+  const watched = games(gameFile);
+  const listing = await query("tasklist.exe", ["/fo", "csv", "/nh"]);
+  const last = sample(false);
+  return { issuedMs: first.at, gameplay: gaming(listing, watched), cpuPercent: cpuDelta(first, last),
+    ramPercent: Math.max(first.ramPercent, last.ramPercent) };
+}
+function cpuDecision(reading, grant, now) {
+  const { runId, expiresMs, cpuCeiling, bundlePin, schedulePin } = grant;
+  const stop = grant.scope !== "coding-cpu" || grant.release !== true || grant.stop !== false ||
+    grant.isolation !== "AppContainer-stdio" || !Number.isSafeInteger(expiresMs) || now >= expiresMs ||
+    expiresMs - now > 1200000 || !Number.isFinite(cpuCeiling) || cpuCeiling <= 0 || cpuCeiling > 100 ||
+    !Number.isSafeInteger(reading.issuedMs) || now < reading.issuedMs || now - reading.issuedMs >= 1000 ||
+    reading.gameplay !== false || !Number.isFinite(reading.cpuPercent) || reading.cpuPercent < 0 ||
+    reading.cpuPercent >= cpuCeiling || !Number.isFinite(reading.ramPercent) || reading.ramPercent < 0 ||
+    reading.ramPercent >= 78 || ![bundlePin, schedulePin].every(pin => /^[a-f0-9]{64}$/.test(pin));
+  return { ...reading, domain: "mana-coding-cpu-v1", runId, expiresMs, cpuCeiling, bundlePin, schedulePin,
+    isolation: grant.isolation, release: grant.release, stop };
+}
 async function measure(gameFile) {
   const first = sample(false);
   const watched = games(gameFile);
@@ -110,7 +130,9 @@ async function produce(out, gameFile, grantFile) {
     assert(fs.statSync(grantFile).size <= 4096);
     return JSON.parse(fs.readFileSync(grantFile));
   }
-  const runId = grantFile ? readGrant().runId : crypto.randomBytes(24).toString("hex");
+  const initial = grantFile ? readGrant() : { runId: crypto.randomBytes(24).toString("hex") };
+  const { runId } = initial;
+  const cpu = initial.scope === "coding-cpu";
   assert(/^[0-9a-f]{48}$/.test(runId));
   const pin = { guardKey, guardFile, runId };
   fs.writeFileSync(path.join(out, "public.json"), JSON.stringify(pin), { flag: "wx" });
@@ -118,13 +140,16 @@ async function produce(out, gameFile, grantFile) {
   const start = Date.now();
   let starting = true;
   do {
-    const reading = await measure(gameFile);
+    const reading = await (cpu ? measureCpu(gameFile) : measure(gameFile));
     let grant = { runId };
     if (grantFile) {
       grant = readGrant();
       assert.equal(grant.runId, runId);
     }
-    const row = decide(reading, grant, starting, Date.now());
+    if (cpu) {
+      for (const key of ["expiresMs", "bundlePin", "schedulePin", "cpuCeiling"]) assert.equal(grant[key], initial[key]);
+    }
+    const row = cpu ? cpuDecision(reading, grant, Date.now()) : decide(reading, grant, starting, Date.now());
     const payload = JSON.stringify(row);
     const signed = JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), privateKey).toString("base64") });
     const tmp = guardFile + ".new";
@@ -138,10 +163,10 @@ async function produce(out, gameFile, grantFile) {
     }
     starting = false;
     await delay(200);
-  } while (Date.now() - start < 180000);
+  } while (Date.now() - start < (cpu ? 1200000 : 180000));
 }
 if (require.main === module) produce(...process.argv.slice(2)).catch(e => {
   console.error("TELEMETRY_UNAVAILABLE", /^[A-Z_]+$/.test(e.message) ? e.message : "INVALID_INPUT");
   process.exitCode = 1;
 });
-module.exports = { parseGpu, gaming, cpuDelta, decide, measure };
+module.exports = { parseGpu, gaming, cpuDelta, decide, measure, cpuDecision, measureCpu };

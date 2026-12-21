@@ -40,7 +40,7 @@ socket.once("error", error => {
     fds.forEach(fd => fs.closeSync(fd));
     child.once("close", code => {
       const [stdout, stderr] = names.map(name => {
-        if (fs.statSync(name).size > 16384) process.exit(75);
+        if (fs.statSync(name).size > (coding ? 32768 : 16384)) process.exit(75);
         return fs.readFileSync(name, "base64");
       });
       console.log(JSON.stringify({ pid: child.pid, code, stdout, stderr }));

@@ -369,7 +369,14 @@ test("coding schedule keeps byte-identical rollback, separated families and boun
 });
 
 test("scripted CLI actions traverse coding policy and independent AppContainer scorer", { skip: !native }, async () => {
-  const { score, schedule } = require("../bench/specializer-coding");
+  const { normalize, schedule, score: verifiedScore } = require("../bench/specializer-coding");
+  assert.throws(() => verifiedScore(0, {}, 123), /SIGNED_CAPTURE_REQUIRED/);
+  async function score(index, result, bytes) {
+    const input = { mode: "coding", index, nonce: "a".repeat(48), raw: normalize(index, result, bytes) };
+    const row = await require("../bench/specializer-judge").judge(input);
+    require("../bench/specializer-supervisor").checkOutcome(input, row);
+    return row;
+  }
   const response = (index, content, length = 4) => ({
     args: schedule()[index].args, stderr: "", code: 0, ms: 10,
     stdout: Buffer.from(JSON.stringify({ prompt_tokens: [1], generated_tokens: Array(length).fill(2), generated_text: content,
@@ -406,6 +413,20 @@ test("signed scripted coding capture enforces matrix, holdout reservation and ro
   const pin = /^SUPERVISOR_PIN ([0-9a-f]{64})$/m.exec(log)[1];
   const rows = authenticate(mode, out, pin);
   assert.equal(rows.length, 12);
+  const { summary } = require("../bench/specializer-capture");
+  const mismatch = structuredClone(rows);
+  mismatch[2].result.stdout = rows[1].result.stdout;
+  assert.equal(summary(mismatch).verdict, "rollback-mismatch");
+  assert.equal(summary(mismatch).active, "baseline");
+  const tie = structuredClone(rows);
+  for (const row of tie) row.outcome.passed = true;
+  assert.equal(summary(tie).verdict, "no-strict-gain");
+  assert.equal(summary(tie).active, "baseline");
+  const rawFile = path.join(out, "responses.jsonl");
+  const signed = fs.readFileSync(rawFile);
+  fs.writeFileSync(rawFile, signed.toString().replace("generate", "serve"));
+  assert.throws(() => authenticate(mode, out, pin));
+  fs.writeFileSync(rawFile, signed);
   const marker = path.join(out, "closed");
   const closed = fs.readFileSync(marker, "utf8");
   const decision = JSON.parse(JSON.parse(closed).payload).decision;
@@ -429,4 +450,53 @@ test("signed scripted coding capture enforces matrix, holdout reservation and ro
     fs.writeFileSync(file, changed.join("\n") + "\n");
     assert.throws(() => authenticate(mode, out, pin));
   }
+});
+
+test("coding CPU authorization requires explicit unexpired release and measured safe CPU, RAM and gameplay", { skip: !windows }, t => {
+  const { cpuDecision } = require("../bench/specializer-guard");
+  const { externalGuard } = require("../bench/specializer-watchdog");
+  const crypto = require("node:crypto");
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const config = { runId: "1".repeat(48), bundlePin: "2".repeat(64), schedulePin: "3".repeat(64),
+    guardFile: path.join(scratch(t), "heartbeat"), guardKey: publicKey.export({ type: "spki", format: "pem" }) };
+  const grant = { ...config, scope: "coding-cpu", release: true, isolation: "AppContainer-stdio",
+    expiresMs: 3000, cpuCeiling: 75, stop: false };
+  const measured = { issuedMs: 1000, gameplay: false, cpuPercent: 20, ramPercent: 50 };
+  const read = externalGuard(config, true);
+  function publish(row) {
+    const payload = JSON.stringify(row);
+    const signature = crypto.sign(null, Buffer.from(payload), privateKey).toString("base64");
+    fs.writeFileSync(config.guardFile, JSON.stringify({ payload, signature }));
+  }
+  assert.throws(() => read(true, 1000));
+  const good = cpuDecision(measured, grant, 1000);
+  publish(good);
+  assert.equal(JSON.parse(read(true, 1000).payload).domain, "mana-coding-cpu-v1");
+  assert.throws(() => read(false, 2000));
+  assert.throws(() => externalGuard(config)(true, 1000));
+  for (const change of [{ release: false }, { expiresMs: 1100 }, { gameplay: true }, { cpuPercent: 75 },
+    { ramPercent: 78 }, { bundlePin: "wrong" }, { isolation: undefined }, { runId: "wrong" }, { stop: true }]) {
+    publish({ ...good, issuedMs: 1100, ...change });
+    assert.throws(() => read(false, 1100));
+  }
+  assert(cpuDecision(measured, { ...grant, release: false }, 1100).stop);
+  assert(cpuDecision({ ...measured, cpuPercent: 90 }, grant, 1100).stop);
+});
+
+test("disjoint compatibility probe fails on wrong tokenization, missing EOS, cap, non-CPU and timeout", () => {
+  const { model, checkTokens, diagnostic, limits, frozen } = require("../bench/specializer-capture");
+  const args = diagnostic();
+  assert(!frozen().some(t => t.args[4] === args[4]));
+  const base = { prompt_tokens: [151644, 882, 198, 22, 151645, 198, 151644, 77091, 198],
+    generated_tokens: [22, 151645], generated_text: "7", device: "Aether CPU Reference Backend",
+    mapped_model_bytes: model.bytes, vram_allocated_bytes: 0, moe_h2d_transfers: 0 };
+  const result = changes => ({ args, code: 0, stderr: "", ms: 12, stdout: Buffer.from(JSON.stringify({ ...base, ...changes })).toString("base64") });
+  checkTokens(result({}), true);
+  for (const changes of [{ prompt_tokens: [22] }, { generated_tokens: [22] }, { generated_tokens: Array(64).fill(22) },
+    { device: "CUDA" }, { vram_allocated_bytes: 1 }, { mapped_model_bytes: 4 }]) {
+    assert.throws(() => checkTokens(result(changes), true));
+  }
+  assert.throws(() => checkTokens({ ...result({}), ms: limits.armMs }, true));
+  assert.equal(limits.totalMs, limits.setupMs + limits.diagnosticMs + 12 * (limits.armMs + limits.judgeMs) +
+    limits.cleanupMs + limits.closeMs);
 });

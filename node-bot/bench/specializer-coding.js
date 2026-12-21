@@ -2,7 +2,6 @@
 
 // Review-only plan. No launch, trust provisioning, holdout reservation or activation.
 const assert = require("node:assert/strict");
-const crypto = require("node:crypto");
 const { plan } = require("./specializer-trials");
 const { digest } = require("./specializer-launch");
 function schedule() {
@@ -33,12 +32,10 @@ function normalize(index, result, expectedBytes) {
   return JSON.stringify({ model: "model.gguf", choices: [{ finish_reason: r.generated_tokens.length === 64 ? "length" : "stop",
     message: { content: r.generated_text } }] });
 }
-async function score(index, result, expectedBytes) {
-  const raw = normalize(index, result, expectedBytes);
-  const input = { mode: "coding", index, nonce: crypto.randomBytes(24).toString("hex"), raw };
-  const row = await require("./specializer-judge").judge(input);
-  require("./specializer-supervisor").checkOutcome(input, row);
-  return row;
+// Only authenticated, closed and independently replayed runs can be scored.
+function score(mode, out, pin) {
+  assert(["coding", "coding-fixture"].includes(mode), "SIGNED_CAPTURE_REQUIRED");
+  return require("./specializer-capture").replay(mode, out, pin);
 }
 if (require.main === module) {
   const tasks = schedule();

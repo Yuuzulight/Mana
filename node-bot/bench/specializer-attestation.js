@@ -50,14 +50,39 @@ function holdouts(suite, trial, reserve) {
   assert(/^[a-f0-9]{48}$/.test(trial));
   const ledger = path.join(root(), "used-holdouts");
   if (reserve) fs.mkdirSync(ledger, { recursive: true });
+  const keys = [];
   for (const { group, body } of suite) {
     const normalize = v => v.normalize("NFKC").toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
     assert(normalize(group) && normalize(body));
     for (const key of [normalize(group), normalize(body)]) {
-      const name = crypto.createHash("sha256").update(key).digest("hex");
-      if (reserve) fs.writeFileSync(path.join(ledger, name), trial, { flag: "wx" });
-      else assert.equal(fs.readFileSync(path.join(ledger, name), "utf8"), trial);
+      keys.push(crypto.createHash("sha256").update(key).digest("hex"));
     }
+  }
+  assert.equal(new Set(keys).size, keys.length);
+  const files = keys.sort().map(key => path.join(ledger, key));
+  const commit = path.join(ledger, "batch-" + crypto.createHash("sha256").update(JSON.stringify(keys)).digest("hex"));
+  if (!reserve) {
+    for (const file of files) assert.equal(fs.readFileSync(file, "utf8"), trial);
+    if (suite.some(t => t.coding)) assert.equal(fs.readFileSync(commit, "utf8"), trial);
+    return;
+  }
+  const owned = [];
+  try {
+    for (const file of files) {
+      fs.writeFileSync(file, trial, { flag: "wx" });
+      owned.push(file);
+    }
+    // One atomic publication point for both families. A crash before commit
+    // leaves conservative claims, never a usable partial reservation.
+    if (suite.some(t => t.coding)) {
+      const tmp = path.join(ledger, trial + ".pending");
+      fs.writeFileSync(tmp, trial, { flag: "wx" });
+      fs.linkSync(tmp, commit);
+      try { fs.unlinkSync(tmp); } catch { /* committed */ }
+    }
+  } catch (error) {
+    for (const file of owned) if (fs.readFileSync(file, "utf8") === trial) fs.unlinkSync(file);
+    throw error;
   }
 }
 module.exports = { authority, rememberCurrent, verifyIdentity, verifyExchange, reserveHoldouts: (suite, trial) => holdouts(suite, trial, true),

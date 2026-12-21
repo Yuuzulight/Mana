@@ -97,6 +97,7 @@ async function withBackend(mode, out, config, fn) {
     }
     if (coding || config.codingFixture) {
       const hashes = require("./specializer-capture").frozen().map(t => digest(JSON.stringify(t.args)));
+      if (coding) hashes.unshift(digest(JSON.stringify(require("./specializer-capture").diagnostic())));
       const file = path.join(work, "order.json");
       fs.writeFileSync(file, JSON.stringify(hashes), { flag: "wx" });
       targets.push(file);
@@ -127,7 +128,7 @@ async function withBackend(mode, out, config, fn) {
         return line.value;
       } finally { clearTimeout(timer); }
     }
-    const { pid, denied, descendant, exe, model, image, writeDenied } = JSON.parse(await read());
+    const { pid, denied, descendant, exe, model, image, writeDenied } = JSON.parse(await read(coding ? 60000 : 10000));
     if (cpu) {
       assert(exe === targets[3] && image === backendPin && backendSha256 === image && writeDenied === true);
       assert(model === weightsSha256 && model === (coding ? require("./specializer-capture").model.sha256 : digest(tiny())));

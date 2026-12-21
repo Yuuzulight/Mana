@@ -24,6 +24,32 @@ function frozen() {
   assert.equal(hash(tasks), schedulePin, "UNREVIEWED_ORDER");
   return tasks;
 }
+const limits = Object.freeze({ setupMs: 90000, diagnosticMs: 60000, armMs: 60000, attempts: 1, stdoutBytes: 32768,
+  cleanupMs: 15000, judgeMs: 20000, closeMs: 15000, totalMs: 1140000 });
+function diagnostic() {
+  const args = [...frozen()[0].args];
+  args[4] = "<|im_start|>user\n7<|im_end|>\n<|im_start|>assistant\n";
+  return args;
+}
+function checkTokens(result, probe = false) {
+  const reply = JSON.parse(Buffer.from(result.stdout, "base64"));
+  const { prompt_tokens: input, generated_tokens: output } = reply;
+  const prefix = [151644, 882, 198], suffix = [151645, 198, 151644, 77091, 198];
+  if (probe) {
+    assert.deepEqual(result.args, diagnostic());
+    assert.deepEqual(input, [...prefix, 22, ...suffix], "TOKENIZER_MISMATCH");
+  } else {
+    assert.deepEqual(input.slice(0, 3), prefix);
+    assert.deepEqual(input.slice(-5), suffix);
+  }
+  assert(output.length > 0 && output.length < 64 && output.at(-1) === 151645 &&
+    !output.slice(0, -1).some(n => n >= 151643), "MISSING_EOS_OR_TRUNCATED");
+  assert(reply.device === "Aether CPU Reference Backend" && reply.vram_allocated_bytes === 0 &&
+    reply.moe_h2d_transfers === 0 && reply.mapped_model_bytes === model.bytes);
+  assert(result.code === 0 && result.stderr === "" && Number.isFinite(result.ms) && result.ms > 0 && result.ms < limits.armMs);
+  assert(Buffer.from(result.stdout, "base64").length <= limits.stdoutBytes);
+  assert(typeof reply.generated_text === "string" && reply.generated_text.trim());
+}
 function preflight(config) {
   assert(/^[a-f0-9]{48}$/.test(config.runId) && process.env.MANA_SUPERVISED_HANDOFF === config.runId, "HANDOFF_REQUIRED");
   assert.equal(config.schedulePin, schedulePin);
@@ -31,7 +57,7 @@ function preflight(config) {
   assert.equal(config.backendSha256, backendPin);
   assert.equal(config.guardPin, hash({ guardKey: config.guardKey, guardFile: config.guardFile, runId: config.runId }));
   assert.equal(process.env.MANA_CODING_CONFIG_SHA256, hash(config), "OPERATOR_CONFIG_REQUIRED");
-  require("./specializer-watchdog").externalGuard(config)(true);
+  require("./specializer-watchdog").externalGuard(config, true)(true);
   assert.equal(path.basename(config.weights), model.file);
   assert.equal(path.basename(path.dirname(config.weights)), model.revision);
   protectedPath(config.weights);
@@ -41,7 +67,7 @@ function preflight(config) {
 function held(mode) {
   const prefix = mode === "coding-fixture" ? "scripted-control-" : "";
   return frozen().filter(t => t.split === "held" && t.arm === "baseline")
-    .map(t => ({ group: prefix + t.family, body: prefix + t.args[4] }));
+    .map(t => ({ coding: true, group: prefix + t.family, body: prefix + t.args[4] }));
 }
 function inspect(mode, launch) {
   const live = mode === "coding";
@@ -62,6 +88,7 @@ function reconstruct(mode, index, result, nonce) {
   const live = mode === "coding";
   assert(Number.isSafeInteger(result.pid) && result.pid > 0 && Number.isFinite(result.ms));
   assert.equal(result.scripted, !live);
+  if (live) checkTokens(result);
   const raw = normalize(index, result, live ? model.bytes : 1);
   return { mode: "coding", index, raw, nonce };
 }
@@ -83,13 +110,19 @@ function summary(rows) {
   const improved = ["development", "held"].every(split =>
     groups.some(g => g.split === split && g.candidate && !g.baseline));
   const regression = groups.some(g => g.baseline && !g.candidate);
-  return { groups, complete, improved, regression, rollbackMatched: groups.every(g => g.restored), active: "baseline" };
+  const rollbackMatched = groups.every(g => g.restored);
+  return { groups, complete, improved, regression, rollbackMatched,
+    verdict: !complete ? "incomplete" : !rollbackMatched ? "rollback-mismatch" : regression ? "regression" :
+      !improved ? "no-strict-gain" : "review-only", active: "baseline" };
 }
 
 async function capture(mode, out, config) {
   const live = mode === "coding";
   assert(process.connected && (live || mode === "coding-fixture"));
+  const began = performance.now();
   if (live) preflight(config);
+  const guard = live ? require("./specializer-watchdog").externalGuard(config, true) : null;
+  const health = () => guard ? { observedMs: Date.now(), ...guard(false) } : null;
   const bundle = require("./specializer-bundle").verify();
   if (live) assert.equal(config.bundlePin, bundle);
   const run = live ? config.runId : random();
@@ -98,11 +131,14 @@ async function capture(mode, out, config) {
   const ledger = require("./specializer-attestation");
   ledger.reserveHoldouts(held(mode), run);
   const file = path.join(out, "capture.jsonl");
+  let cleanupStart;
   const finish = await withBackend(live ? mode : "fixture", out, live ? config : { codingFixture: true }, async ({ launch, exchange }) => {
     inspect(mode, launch);
     const pair = crypto.generateKeyPairSync("ed25519");
     const key = pair.publicKey.export({ type: "spki", format: "pem" });
-    const manifest = { domain: "mana-coding-v1", mode, run, bundle, key, launch, schedulePin,
+    const setupMs = performance.now() - began;
+    assert(setupMs < limits.setupMs);
+    const manifest = { setupMs, limits, guardKey: live ? config.guardKey : null, diagnostic: live ? diagnostic() : null, domain: "mana-coding-v1", mode, run, bundle, key, launch, schedulePin,
       model: live ? model : "scripted", configPin: live ? hash(config) : null, reservations: hash(held(mode)) };
     const pin = hash(manifest);
     fs.writeFileSync(file, JSON.stringify(manifest) + "\n", { flag: "wx" });
@@ -111,27 +147,55 @@ async function capture(mode, out, config) {
       const payload = JSON.stringify(value);
       return JSON.stringify({ payload, signature: crypto.sign(null, Buffer.from(payload), pair.privateKey).toString("base64") }) + "\n";
     };
-    let prior = pin;
-    const rows = [];
-    for (const task of tasks) {
-      const nonce = random();
+    const request = async args => {
+      const before = health();
       const start = performance.now();
-      const response = await exchange("generate", JSON.stringify(task.args));
+      const response = await exchange("generate", JSON.stringify(args));
       const ms = performance.now() - start;
-      const result = { ...JSON.parse(response), args: task.args, ms, scripted: !live };
-      const input = reconstruct(mode, task.index, result, nonce);
-      const outcome = require("./specializer-supervisor").judge(input);
-      const row = { pin, prior, run, task, nonce, result, outcome };
-      fs.appendFileSync(file, sign(row));
-      prior = hash(row);
-      rows.push(row);
+      return { ...JSON.parse(response), args, ms, scripted: !live, before, after: health() };
+    };
+    const compatibility = live ? await request(diagnostic()) : null;
+    if (live) checkTokens(compatibility, true);
+    const pending = [];
+    for (const task of tasks) {
+      const result = await request(task.args);
+      const nonce = random();
+      reconstruct(mode, task.index, result, nonce);
+      const record = sign({ pin, run, task, nonce, result });
+      fs.appendFileSync(path.join(out, "responses.jsonl"), record);
+      pending.push(record);
     }
+    cleanupStart = performance.now();
     return () => {
+      const cleanupMs = performance.now() - cleanupStart;
+      assert(cleanupMs < limits.cleanupMs && !fs.existsSync(path.dirname(launch.backend)));
+      const cleanedAt = health();
+      const signed = fs.readFileSync(path.join(out, "responses.jsonl"));
+      assert.equal(signed.toString(), pending.join(""));
+      const rows = [];
+      let prior = pin;
+      for (const record of pending) {
+        const { payload, signature } = JSON.parse(record);
+        assert(crypto.verify(null, Buffer.from(payload), key, Buffer.from(signature, "base64")));
+        const { task, nonce, result } = JSON.parse(payload);
+        const input = reconstruct(mode, task.index, result, nonce);
+        const start = performance.now();
+        const outcome = require("./specializer-supervisor").judge(input);
+        const judgeMs = performance.now() - start;
+        assert(judgeMs < limits.judgeMs);
+        const row = { pin, prior, run, task, nonce, result, outcome, judgeMs };
+        fs.appendFileSync(file, sign(row));
+        prior = hash(row);
+        rows.push(row);
+      }
+      const closeStart = performance.now();
       ledger.verifyHoldouts(held(mode), run);
       assert.equal(require("./specializer-bundle").verify(), bundle);
       const decision = summary(rows);
-      fs.writeFileSync(path.join(out, "closed"), sign({ pin, prior, run, count: rows.length,
-        log: digest(fs.readFileSync(file)), cleaned: true, decision }), { flag: "wx" });
+      const finalSample = health();
+      assert(performance.now() - closeStart < limits.closeMs && performance.now() - began < limits.totalMs);
+      fs.writeFileSync(path.join(out, "closed"), sign({ pin, prior, run, count: rows.length, compatibility,
+        cleanupMs, cleanedAt, finalSample, responses: digest(signed), log: digest(fs.readFileSync(file)), cleaned: true, decision }), { flag: "wx" });
       return decision;
     };
   });
@@ -154,7 +218,14 @@ function authenticate(mode, out, pin) {
   inspect(mode, launch);
   require("./specializer-attestation").verifyHoldouts(held(mode), run);
   const tasks = frozen();
+  assert.deepEqual(manifest.limits, limits);
+  assert(manifest.setupMs > 0 && manifest.setupMs < limits.setupMs);
+  assert.deepEqual(manifest.diagnostic, mode === "coding" ? diagnostic() : null);
   assert.equal(lines.length, tasks.length);
+  const signed = fs.readFileSync(path.join(out, "responses.jsonl"));
+  const records = signed.toString().split("\n");
+  assert.equal(records.pop(), "");
+  assert.equal(records.length, tasks.length);
   const verify = line => {
     const { payload, signature } = JSON.parse(line);
     assert.equal(line, JSON.stringify({ payload, signature }));
@@ -165,8 +236,10 @@ function authenticate(mode, out, pin) {
   const seen = new Set();
   const rows = lines.map((line, index) => {
     const row = verify(line);
-    const { nonce, result, outcome } = row;
-    assert.deepEqual(row, { pin, prior, run, task: tasks[index], nonce, result, outcome });
+    const { nonce, result, outcome, judgeMs } = row;
+    assert(judgeMs > 0 && judgeMs < limits.judgeMs);
+    assert.deepEqual(verify(records[index]), { pin, run, task: tasks[index], nonce, result });
+    assert.deepEqual(row, { pin, prior, run, task: tasks[index], nonce, result, outcome, judgeMs });
     assert(!seen.has(nonce));
     seen.add(nonce);
     require("./specializer-supervisor").checkOutcome(reconstruct(mode, index, result, nonce), outcome);
@@ -175,7 +248,22 @@ function authenticate(mode, out, pin) {
   });
   const marker = fs.readFileSync(path.join(out, "closed"), "utf8");
   assert(marker.endsWith("\n"));
-  assert.deepEqual(verify(marker.slice(0, -1)), { pin, prior, run, count: rows.length,
+  const close = verify(marker.slice(0, -1));
+  const { cleanupMs, cleanedAt, finalSample, compatibility } = close;
+  assert(cleanupMs > 0 && cleanupMs < limits.cleanupMs);
+  if (mode === "coding") {
+    checkTokens(compatibility, true);
+    let last = -1;
+    for (const sample of [compatibility, ...rows.map(row => row.result)].flatMap(r => [r.before, r.after]).concat(cleanedAt, finalSample)) {
+      const { payload, signature, observedMs } = sample;
+      assert(crypto.verify(null, Buffer.from(payload), manifest.guardKey, Buffer.from(signature, "base64")));
+      const lease = JSON.parse(payload);
+      assert(lease.issuedMs >= last);
+      require("./specializer-watchdog").validateCpuLease({ runId: run, bundlePin: manifest.bundle, schedulePin }, lease, observedMs, false);
+      last = lease.issuedMs;
+    }
+  } else assert.equal(compatibility, null);
+  assert.deepEqual(close, { pin, prior, run, count: rows.length, compatibility, cleanupMs, cleanedAt, finalSample, responses: digest(signed),
     log: digest(bytes), cleaned: true, decision: summary(rows) });
   return rows;
 }
@@ -188,4 +276,4 @@ function replay(mode, out, pin) {
   }
   return summary(rows);
 }
-module.exports = { capture, replay, authenticate, frozen, held, reconstruct, preflight, model, schedulePin };
+module.exports = { capture, replay, authenticate, frozen, held, reconstruct, preflight, model, schedulePin, limits, diagnostic, checkTokens, summary };
