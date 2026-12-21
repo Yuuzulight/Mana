@@ -65,3 +65,39 @@ test('stopped self-work cannot execute through a retained approval', async t => 
   assert.equal(await gate.decide(id, 'allow-once'), null);
   assert.equal(gate.denialCount('self-work-sandbox-tests'), 0);
 });
+
+for (const cancel of [false, true]) {
+  test("consumed approval is withdrawn on " + (cancel ? "in-flight cancellation" : "executor failure"), async t => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-consumed-"));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const gate = createApprovalGate({ dataDir });
+    const entered = Promise.withResolvers(), cleanup = Promise.withResolvers();
+    let stopped = false, runs = 0;
+    const common = { gate, command: "node --test a.test.js", cwd: "/workspace" };
+    const first = approveSelfWorkTests({ ...common, cancelled: () => stopped, run: async () => {
+      runs++;
+      entered.resolve();
+      await cleanup.promise;
+      throw Error(stopped ? "native cancellation after cleanup" : "native failure");
+    } });
+    const other = approveSelfWorkTests({ ...common, cancelled: () => false, run: () => ({ exitCode: 0 }) });
+    await new Promise(resolve => setImmediate(resolve));
+    const [one, two] = gate.listPending();
+    const failure = cancel ? /native cancellation/ : /native failure/;
+    const rejected = assert.rejects(first, failure);
+    const decision = assert.rejects(gate.decide(one.id, "allow-once"), failure);
+    await entered.promise;
+    stopped = cancel;
+    assert.deepEqual(gate.listPending(), [two]);
+    assert.equal(await gate.decide(one.id, "allow-once"), null);
+    cleanup.resolve();
+    await Promise.all([decision, rejected]);
+    assert.equal(await gate.decide(one.id, "deny"), null);
+    assert.deepEqual(gate.listPending(), [two]);
+    await gate.decide(two.id, "allow-once");
+    assert.deepEqual(await other, { exitCode: 0 });
+    assert.deepEqual(gate.listPending(), []);
+    assert.equal(runs, 1);
+    assert.equal(gate.denialCount(one.actionType), 0);
+  });
+}

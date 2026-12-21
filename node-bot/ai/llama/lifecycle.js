@@ -11,10 +11,28 @@ function stop() {
     context.state.mmproj = null;
     context.state.port = null;
     if (child) {
-      context.killProcessTree(child, { platform: context.platform, execFile: context.execFile, env: context.env });
+      // Observe exit before requesting termination, even for an immediate exit.
       context.state.stopping = context.waitForExit(child, "llama-server");
+      if (child.pid !== undefined && child.exitCode == null && child.signalCode == null) {
+        const pending = context.state.stopping;
+        child.once("exit", () => {
+          // A later retry can succeed even if the original bounded wait expired.
+          if (context.state.stopping === pending) context.state.stopping = Promise.resolve(true);
+        });
+      }
+      context.killProcessTree(child, { platform: context.platform, execFile: context.execFile, env: context.env });
     }
     return child;
+  }
+
+// Keep stop() synchronous for process-exit handlers and existing callers.
+async function stopAndWait() {
+    stop();
+    if (!await context.state.stopping) {
+      const error = new Error("Timed out waiting for llama-server to exit");
+      error.code = "LLAMA_STOP_TIMEOUT";
+      throw error;
+    }
   }
 
 function scheduleIdleShutdown() {
@@ -289,7 +307,7 @@ function getStatus() {
     return Boolean(context.state.port && context.state.model && context.findLlamaModel(profile) === context.state.model);
   }
 
-  return { stop, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
+  return { stop, stopAndWait, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
 }
 
 module.exports = { createLifecycle };

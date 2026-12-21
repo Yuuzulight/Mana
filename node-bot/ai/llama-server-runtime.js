@@ -739,6 +739,7 @@ function createLlamaServerRuntime(options = {}) {
     scheduleIdleShutdown,
     setGaming,
     stop,
+    stopAndWait: lifecycle.stopAndWait,
     supportsLoadMode,
     get systemPrompt() {
       return systemPromptOf();

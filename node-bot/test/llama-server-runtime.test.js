@@ -3770,3 +3770,41 @@ test("withLocalTimeouts gives only her own llama-server the long wait", async ()
   assert.equal(seen[0][1].opts.headersTimeout, 30 * 60 * 1000);
   assert.equal(seen[1][1], undefined);
 });
+
+test("stopAndWait waits for actual delayed exit and joins an existing stop", async t => {
+  const { createLifecycle } = require("../ai/llama/lifecycle");
+  const { waitForExit } = require("../utils/kill-process-tree");
+  const child = require("node:child_process").spawn(process.execPath, ["-e",
+    "process.stdin.once('data', () => setTimeout(() => process.exit(0), 100))"],
+    { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { if (child.exitCode == null) child.kill(); });
+  let calls = 0;
+  const lifecycle = createLifecycle({ state: { child }, waitForExit,
+    killProcessTree(proc) { calls++; proc.stdin.end("stop"); } });
+  let completed = false;
+  const pending = lifecycle.stopAndWait().then(() => { completed = true; });
+  const again = lifecycle.stopAndWait();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(completed, false);
+  await Promise.all([pending, again]);
+  assert.equal(child.exitCode, 0);
+  assert.equal(calls, 1);
+  await lifecycle.stopAndWait();
+  const exited = createLifecycle({ state: { child }, waitForExit,
+    killProcessTree: require("../utils/kill-process-tree").killProcessTree });
+  await exited.stopAndWait();
+});
+
+test("runtime stopAndWait rejects on timeout and recovers after late exit", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { runtime, models, children, taskkills } = makeStopHarness({ exitOnKill: false });
+  await runtime.stopAndWait();
+  await runtime.ensureServerConfig(models[0]);
+  const pending = assert.rejects(runtime.stopAndWait(), { code: "LLAMA_STOP_TIMEOUT" });
+  t.mock.timers.tick(15000);
+  await pending;
+  await assert.rejects(runtime.stopAndWait(), { code: "LLAMA_STOP_TIMEOUT" });
+  children[0].exit(0);
+  await runtime.stopAndWait();
+  assert.equal(taskkills.length, 1);
+});

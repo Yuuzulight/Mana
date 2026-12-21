@@ -10,7 +10,9 @@ function registry(gate) {
     if (!entry || entry.cancelled()) throw new Error('This self-work test approval expired or was stopped');
     entry.started = true;
     requests.delete(nonce);
+    // A consumed nonce must not leave a retryable-looking row on failure.
     try {
+      entry.withdraw();
       const result = await entry.run();
       entry.resolve(result);
       return result;
@@ -34,6 +36,11 @@ async function approveSelfWorkTests({ gate, command, cwd, estimate, unrestricted
   requests.set(nonce, entry);
   let poll, requestId;
   const payload = { nonce, command, cwd, recommendation, unrestricted };
+  entry.withdraw = () => {
+    if (!requestId) return;
+    gate.withdraw?.(requestId, payload);
+    requestId = undefined;
+  };
   try {
     const decision = await gate.requestApproval('self-work-sandbox-tests', {
       forceReview: true, wait: false,
@@ -54,7 +61,7 @@ async function approveSelfWorkTests({ gate, command, cwd, estimate, unrestricted
     return await completed;
   } finally {
     clearInterval(poll);
-    if (requestId && !entry.started) gate.withdraw?.(requestId, payload);
+    entry.withdraw();
     requests.delete(nonce);
   }
 }

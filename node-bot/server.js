@@ -3723,9 +3723,11 @@ function registerRoutes(app, upload, deps = {}) {
     try { await app.locals.localAgentHost?.close(); }
     catch { return res.status(503).json({ error: "Local agent shutdown failed" }); }
     try {
-      await llamaServerRuntime.stop();
+      await llamaServerRuntime.stopAndWait();
     } catch (e) {
       console.error("Error stopping llama-server during shutdown:", e?.message || e);
+      return res.status(503).json({ error: e?.code === "LLAMA_STOP_TIMEOUT"
+        ? "Timed out waiting for llama-server to exit" : "llama-server shutdown failed" });
     }
     try { await browserAutomationPlugin.closeSession(); }
     catch (e) { console.error("Error closing browser during shutdown:", e?.message || e); }
