@@ -1,12 +1,22 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import CompanionApp from "../companion/CompanionApp";
 
+const action = vi.hoisted(() => vi.fn());
+const touch = vi.hoisted(() => vi.fn((_phase: string) => true));
+vi.mock("../contentPacks", async (original) => ({
+  ...await original<typeof import("../contentPacks")>(),
+  usePacks: () => ({ active: {
+    id: "winter", revision: "1",
+    manifest: { actions: ["nod", "hop"], voice: "reaction.wav" },
+  } }),
+}));
 const gameMode = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const events = vi.hoisted(() => new Map<string, (event: { payload: unknown }) => void>());
 vi.mock("@tauri-apps/api/event", () => ({
+  emit: async () => {},
   listen: async (name: string, handler: (event: { payload: unknown }) => void) => {
     events.set(name, handler);
     return () => events.delete(name);
@@ -19,7 +29,7 @@ vi.mock("../api/tauriBridge", () => ({
 }));
 vi.mock("../avatar", () => ({
   defaultManaPuppetDef: () => ({}),
-  createAvatarBackend: () => ({ setGameMode: gameMode, touch: vi.fn(), setParams: vi.fn(), mount: vi.fn(), load: vi.fn(), dispose: vi.fn() }),
+  createAvatarBackend: () => ({ setGameMode: gameMode, touch, act: action, canvasToModel: (x: number, y: number) => [x, y], setParams: vi.fn(), mount: vi.fn(), load: vi.fn(), dispose: vi.fn() }),
 }));
 
 function confirm(version: number, compact: boolean) {
@@ -87,6 +97,52 @@ it("suspends meter IPC during native foreground gaming and resumes with a fresh 
     expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
     view.unmount();
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a new voice and both pack actions alive across suspended probes", async () => {
+  vi.useFakeTimers();
+  const play = vi.fn(async () => {});
+  const pause = vi.fn();
+  vi.stubGlobal("Audio", class { play = play; pause = pause; });
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:voice", revokeObjectURL: vi.fn() });
+  invoke.mockReset().mockImplementation(async (cmd: string) => {
+    if (cmd === "companion_region_snapshot") return { version: 1, compact: false };
+    if (cmd === "pack_audio") return new ArrayBuffer(46);
+    return [0, 0, true];
+  });
+  const view = render(<CompanionApp />);
+  try {
+    await act(async () => {});
+    await vi.advanceTimersByTimeAsync(66);
+    events.get("presence-game")!({ payload: true });
+    invoke.mockClear();
+    touch.mockClear();
+    const root = view.container.firstElementChild as HTMLElement;
+    vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 400));
+    const pointer = (type: string) => fireEvent(root, new MouseEvent(type, {
+      bubbles: true, button: 0, clientX: 150, clientY: 170,
+    }));
+    pointer("pointerdown");
+    await vi.advanceTimersByTimeAsync(800);
+    pointer("pointerup");
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(touch.mock.calls.map(call => call[0])).toEqual(["down", "up"]);
+    expect(action.mock.calls).toEqual([["nod"], ["hop"]]);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(pause).not.toHaveBeenCalled();
+    expect(invoke.mock.calls.map(call => call[0])).toEqual(["pack_audio"]);
+    events.get("presence-game")!({ payload: false });
+    await vi.advanceTimersByTimeAsync(850);
+    expect(gameMode).toHaveBeenLastCalledWith(false);
+    expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
+    expect(pause).not.toHaveBeenCalled();
+    events.get("presence-game")!({ payload: true });
+    expect(pause).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   }
 });

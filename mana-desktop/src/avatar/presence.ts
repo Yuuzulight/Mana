@@ -81,7 +81,8 @@ export function startPresence(
   cancelTouch: () => void = () => {},
 ) {
   let motion = new Motion();
-  let active = false,
+  let suspended = false,
+    active = false,
     busy = false,
     stopped = false,
     music = false;
@@ -91,7 +92,13 @@ export function startPresence(
     generation = 0;
   let x = 0,
     y = 0;
+  // A game event and subsequent null probes describe the same suspension.
+  // Keep explicit hide and disposal cleanup unconditional.
+  function suspend() {
+    if (!suspended) reset();
+  }
   function reset() {
+    suspended = true;
     generation++;
     active = music = false;
     motion = new Motion();
@@ -118,10 +125,11 @@ export function startPresence(
           busy = false;
           if (token !== generation || stopped) return;
           if (!result) {
-            reset();
+            suspend();
             next = performance.now() + 750;
             return;
           }
+          suspended = false;
           active = true;
           [x, y] = result;
           if (result[2] !== null) music = result[2];
@@ -147,6 +155,7 @@ export function startPresence(
   document.addEventListener("visibilitychange", reset);
   return {
     reset,
+    suspend,
     react(zone: Zone) {
       motion.react(zone);
     },
