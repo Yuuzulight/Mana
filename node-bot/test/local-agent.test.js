@@ -593,3 +593,165 @@ test("server local agent host is strictly opt-in and local-only", () => {
     else process.env.MANA_LOCAL_ONLY = prior;
   }
 });
+
+test("combined host persists one failure draft through restart, repair, review and revocation", async t => {
+  process.env.MANA_LOCAL_ONLY = "1";
+  require("../local-only").installLocalOnlyGuard();
+  const { createApp } = require("../server");
+  const { ACTION } = require("../agent-failure-proposals");
+  const ctx = fixture(t), req = ctx.request();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "combined-agent-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const requests = [], approvals = new Set();
+  function open(runToolAwareReply) {
+    const gate = require("../approval-gate").createApprovalGate({ dataDir });
+    const ask = gate.requestApproval;
+    gate.requestApproval = async (name, options) => {
+      requests.push(name);
+      assert.ok([ACTION, "self-work-sandbox-tests"].includes(name));
+      assert.equal(options.forceReview, true);
+      if (name === ACTION) return ask(name, options);
+      const pending = await ask(name, options);
+      approvals.add(options.payload.nonce);
+      return gate.decide(pending.requestId, "allow-once");
+    };
+    const app = createApp({
+      approvalGate: gate, localAgentDataDir: dataDir, localAgentRuntime: { runToolAwareReply }, isGaming: () => false,
+      env: { ...process.env, MANA_LOCAL_ONLY: "1", MANA_LOCAL_AGENT: "1" }, reviewEdit: async () => ({ verdict: "holds" }),
+    });
+    const host = app.locals.localAgentHost;
+    t.after(() => host.close());
+    return { ...host, gate };
+  }
+  const bad = [edit[0], { ...edit[1], new_text: "a * b" }];
+  const first = open(async (_, policy) => drive(policy, [read, plan, bad, verify]));
+  const job = first.localAgent(req);
+  assert.equal((await job.result).status, "paused");
+  await tick();
+  const checkpoint = JSON.parse(fs.readFileSync(job.checkpoint));
+  const [row] = first.proposals.list();
+  assert.equal(row.evidence.code, "test_failed");
+  assert.equal(row.status, "needs-review");
+  assert.deepEqual(row.evidence.refs, [1, 2, 3]);
+  assert.equal(first.proposals.reviewedDraft(row.id), null);
+  const [stale] = first.gate.listPending();
+  assert.equal(stale.actionType, ACTION);
+  const repair = [edit[0], { ...edit[1], old_text: "a * b" }];
+  // A fresh process must be refused while the server owns the store. After
+  // shutdown it must see the persisted draft and no inherited decision.
+  const probe = () => JSON.parse(execFileSync(process.execPath, ["-e",
+    "const dataDir = process.argv[1];" +
+    "const approvalGate = require('./approval-gate').createApprovalGate({dataDir});" +
+    "try { const host = require('./local-agent-host').createLocalAgentHost({dataDir,approvalGate});" +
+    "console.log(JSON.stringify([host.proposals.list()[0].status,approvalGate.listPending().length]));" +
+    "host.proposals.close(); } catch(e) {console.log(JSON.stringify(e.message));}", dataDir],
+    { cwd: path.join(__dirname, ".."), encoding: "utf8", windowsHide: true, timeout: 15000 }));
+  assert.equal(probe(), "AGENT_DIRECTORY_BUSY");
+  await first.close();
+  assert.throws(() => first.proposals.list(), /AGENT_HOST_CLOSED/);
+  assert.throws(() => first.localAgent(req), /closed/);
+  assert.deepEqual(first.gate.listPending(), []);
+  assert.deepEqual(probe(), ["needs-review", 0]);
+  const next = open(scripted([read, plan, repair, verify, ...reviews, finish]));
+  const replay = { runId: checkpoint.id, stepId: checkpoint.id + "/4", phase: "terminal",
+    code: "test_failed", evidenceRefs: checkpoint.history.slice(0, 3).map(h => h.id) };
+  assert.equal((await next.proposals.onAgentFailure(replay)).status, "duplicate");
+  assert.deepEqual(next.gate.listPending(), []);
+  assert.equal((await next.localAgent({ ...req, resume: true }).result).status, "done");
+  assert.equal(approvals.size, 2);
+  assert.equal(next.proposals.list().length, 1);
+  assert.equal(next.proposals.reviewedDraft(row.id), null);
+  const fixed = fs.readFileSync(path.join(req.worktree, target), "utf8");
+  assert.equal(fixed, source.replace("-", "+"));
+  assert.equal(next.proposals.review(row.id), true);
+  await tick();
+  const [review] = next.gate.listPending();
+  assert.equal(review.actionType, ACTION);
+  assert.notEqual(review.payload.generation, stale.payload.generation);
+  await next.gate.decide(review.id, "allow-once");
+  assert.ok(next.proposals.reviewedDraft(row.id));
+  assert.equal(await next.proposals.rollback(row.id), true);
+  assert.equal(next.proposals.reviewedDraft(row.id), null);
+  assert.equal(await first.gate.decide(stale.id, "allow-once"), null);
+  assert.equal((await next.proposals.onAgentFailure(replay)).status, "duplicate");
+  assert.equal(next.proposals.list()[0].status, "revoked");
+  assert.equal(fs.readFileSync(path.join(req.worktree, target), "utf8"), fixed);
+  assert.deepEqual(requests, ["self-work-sandbox-tests", ACTION, "self-work-sandbox-tests", ACTION]);
+  assert.deepEqual(next.gate.listPending(), []);
+  assert.equal(probe(), "AGENT_DIRECTORY_BUSY");
+  await next.close();
+  assert.deepEqual(probe(), ["revoked", 0]);
+  assert.deepEqual(fs.readdirSync(dataDir).filter(n => !/audit|sqlite/i.test(n)), ["agent-failure-proposals.json"]);
+});
+
+test("loopback shutdown waits for cancelled approval, ownership and cleanup before exit", async t => {
+  process.env.MANA_LOCAL_ONLY = "1";
+  const local = require("../local-only");
+  local.installLocalOnlyGuard();
+  const admin = require("./helpers").useTestAdminToken();
+  const { createApp, createManaHttpServer } = require("../server");
+  const { request } = fixture(t);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-listener-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const gate = realGate(t), paused = Promise.withResolvers(), release = Promise.withResolvers();
+  const events = [];
+  const app = createApp({
+    env: { ...process.env, MANA_LOCAL_AGENT: "1" }, localAgentDataDir: dataDir, approvalGate: gate,
+    isGaming: () => false, reviewEdit: async () => assert.fail("must not review"),
+    localAgentRuntime: { async runToolAwareReply(_, policy, opts) {
+      opts.extraMessages.signal.addEventListener("abort", paused.resolve, { once: true });
+      await drive(policy, [read, plan, edit]);
+      await assert.rejects(policy.executeTool(...verify), /failed/);
+      await release.promise;
+      events.push("settled");
+    } },
+  });
+  const host = app.locals.localAgentHost;
+  const server = createManaHttpServer(app);
+  t.after(async () => {
+    release.resolve();
+    await host.close();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+  });
+  const closeStore = host.proposals.close;
+  host.proposals.close = () => { events.push("released"); closeStore(); };
+  t.mock.method(require("../../plugins/browser-automation"), "closeSession", async () => events.push("browser"));
+  const exited = Promise.withResolvers();
+  t.mock.method(process, "exit", code => { events.push("exit"); exited.resolve(code); });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const req = request();
+  const fetch = globalThis.fetch;
+  try {
+    globalThis.fetch = () => assert.fail("no fetch");
+    assert.throws(() => host.localAgent(req), /network guard/);
+  } finally { globalThis.fetch = fetch; }
+  const run = host.localAgent(req);
+  for (let i = 0; !gate.listPending().length && i < 200; i++) await new Promise(resolve => setTimeout(resolve, 25));
+  const [pending] = gate.listPending();
+  assert.equal(pending.actionType, "self-work-sandbox-tests");
+  const response = admin("http://127.0.0.1:" + server.address().port + "/admin/shutdown", { method: "POST" });
+  await Promise.race([paused.promise, response.then(r => { throw Error("Early response " + r.status); })]);
+  const closing = host.close();
+  assert.equal(host.close(), closing);
+  assert.throws(() => host.localAgent(req), /closed/);
+  const listener = () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  const listeners = [listener(), listener()];
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(gate.listPending(), []);
+  assert.equal(await gate.decide(pending.id, "allow-once"), null);
+  assert.deepEqual(events, []);
+  assert.deepEqual(host.proposals.list(), []);
+  release.resolve();
+  await closing;
+  assert.equal((await run.result).status, "paused");
+  assert.equal((await response).status, 200);
+  await Promise.all(listeners);
+  assert.equal(await exited.promise, 0);
+  assert.deepEqual(events, ["settled", "released", "browser", "exit"]);
+  assert.throws(() => host.proposals.list(), /AGENT_HOST_CLOSED/);
+  const again = createApp({ env: { ...process.env, MANA_LOCAL_AGENT: "1" },
+    localAgentDataDir: dataDir, approvalGate: realGate(t) });
+  assert.deepEqual(again.locals.localAgentHost.proposals.list(), []);
+  await again.locals.localAgentHost.close();
+});
