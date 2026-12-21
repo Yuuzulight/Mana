@@ -14,24 +14,48 @@ function serverPort() {
     return Number(context.env.LLAMA_SERVER_PORT || 8090);
   }
 
-async function isHealthy(port) {
+  // Native fetch aborts both the request and response stream. Also detach
+  // callers from injected transports or body readers that ignore the signal.
+  async function untilShutdown(operation) {
+    shutdown.throwIfAborted();
+    const cancelled = Promise.withResolvers();
+    const abort = () => cancelled.reject(shutdown.reason);
+    shutdown.addEventListener("abort", abort, { once: true });
     try {
-      const resp = await context.fetchImpl(`http://127.0.0.1:${port}/health`);
-      return Boolean(resp && resp.ok);
-    } catch (e) {
-      return false;
+      return await Promise.race([cancelled.promise, operation()]);
+    } finally {
+      shutdown.removeEventListener("abort", abort);
+      shutdown.throwIfAborted();
     }
   }
 
-async function getRunningModelPath(port) {
-    try {
-      const resp = await context.fetchImpl(`http://127.0.0.1:${port}/props`);
-      if (!resp || !resp.ok) return null;
-      const props = await resp.json();
-      return props && props.model_path ? String(props.model_path) : null;
-    } catch (e) {
-      return null;
-    }
+  function isHealthy(port) {
+    return untilShutdown(async () => {
+      try {
+        const resp = await context.fetchImpl(`http://127.0.0.1:${port}/health`, { signal: shutdown });
+        // This probe uses only the status. Release even a stalled body.
+        resp?.body?.cancel?.()?.catch(() => {});
+        return Boolean(resp?.ok);
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  function getRunningModelPath(port) {
+    return untilShutdown(async () => {
+      try {
+        const resp = await context.fetchImpl(`http://127.0.0.1:${port}/props`, { signal: shutdown });
+        if (!resp?.ok || shutdown.aborted) {
+          resp?.body?.cancel?.()?.catch(() => {});
+          return null;
+        }
+        const props = await resp.json();
+        return props?.model_path ? String(props.model_path) : null;
+      } catch {
+        return null;
+      }
+    });
   }
 
 function sameModelPath(a, b) {
@@ -202,7 +226,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
           `llama-server did not become healthy within ${timeoutMs}ms: ${stderrTail.slice(-1000)}`,
         );
       }
-      await context.sleep(750);
+      await untilShutdown(() => context.sleep(750, null, { signal: shutdown }));
     }
 
     shutdown.throwIfAborted();
@@ -442,7 +466,9 @@ function chatMmprojToLoad(model) {
         const waitMs = Math.max(delayMs, e.retryAfterMs || 0);
         if (e?.code !== 'RESOURCE_WAIT_TIMEOUT' && context.nowMs() + waitMs <= deadline) {
           notify();
-          await context.sleep(waitMs, null, { signal });
+          await untilShutdown(() => context.sleep(waitMs, null, {
+            signal: signal ? AbortSignal.any([signal, shutdown]) : shutdown,
+          }));
           continue;
         }
         const fallback = context.backupProfileFor(profile);
@@ -451,6 +477,7 @@ function chatMmprojToLoad(model) {
           const fallbackModel = context.findLlamaModel(fallback);
           await ensureServerConfig(fallbackModel, chatMmprojToLoad(fallbackModel), fallback, notify, signal);
         } catch {
+          shutdown.throwIfAborted();
           throw e;
         }
         return fallback;
