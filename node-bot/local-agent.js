@@ -14,16 +14,14 @@ const RECALL = "run__recall";
 const hash = value => createHash("sha256").update(value).digest("hex");
 function check(ok, message) { if (!ok) throw new Error(message); }
 
-// Every acquire, stale-owner decision and release takes the same short mutex.
-// A crash inside this critical section leaves the guard for manual inspection.
+// SQLite holds an OS file lock for the run. A killed process cannot strand it.
+// Preserve the PID/token file for compatibility with earlier checkpoints.
 function acquireLock(lock, resume) {
+  const { DatabaseSync } = require("node:sqlite");
+  const db = new DatabaseSync(lock + ".sqlite");
   const token = process.pid + ":" + randomUUID();
-  function serialized(fn) {
-    const guard = lock + ".guard";
-    fs.mkdirSync(guard);
-    try { return fn(); } finally { fs.rmdirSync(guard); }
-  }
-  serialized(() => {
+  try {
+    db.exec("BEGIN EXCLUSIVE");
     if (resume && fs.existsSync(lock)) {
       const pid = Number(fs.readFileSync(lock, "utf8").split(":")[0]);
       check(Number.isSafeInteger(pid) && pid > 0, "Invalid owner");
@@ -33,10 +31,39 @@ function acquireLock(lock, resume) {
         fs.unlinkSync(lock);
       }
     }
+    if (resume && !fs.existsSync(lock) && fs.existsSync(lock + ".guard"))
+      fs.rmdirSync(lock + ".guard"); // only an empty legacy guard
     fs.writeFileSync(lock, token, { flag: "wx" });
-  });
+  } catch (error) {
+    db.close();
+    if (error.errcode === 5) throw new Error("EEXIST: competing local run");
+    throw error;
+  }
   function assertOwner() { check(fs.readFileSync(lock, "utf8") === token, "Lost lock ownership"); }
-  return { assertOwner, release: () => serialized(() => { assertOwner(); fs.unlinkSync(lock); }) };
+  return { assertOwner, release() {
+    try { assertOwner(); fs.unlinkSync(lock); } finally { db.close(); }
+  } };
+}
+
+const CLICK = "run__press_button";
+const ACTION = "local-agent-interaction";
+const registered = new WeakSet();
+async function askOnce(gate, action, signal, until) {
+  if (!registered.has(gate)) {
+    gate.registerExecutor(ACTION, async ({ nonce }) => nonce);
+    registered.add(gate);
+  }
+  const nonce = randomUUID();
+  const timeout = AbortSignal.timeout(Math.max(1, until - Date.now()));
+  const result = await gate.requestApproval(ACTION, {
+    wait: true, forceReview: true, signal: AbortSignal.any([signal, timeout]),
+    payload: { nonce }, details: { ...action, until },
+    summary: "Press " + action.button + " once in " + action.profile + " " + action.target +
+      " for run " + action.run.slice(0, 8) + " before " + new Date(until).toISOString(),
+  });
+  if (signal.aborted) return "cancelled";
+  if (timeout.aborted || Date.now() >= until) return "approval_expired";
+  return result.status === "approved" && result.result === nonce ? null : "approval_denied";
 }
 
 // Replay every hunk against both complete texts. Refuse unsupported formats
@@ -101,6 +128,13 @@ function startAgent(request, deps) {
   const binding = observe && Object.freeze({ ...sources?.binding });
   if (observe) check(schema() && typeof source.observeBound === "function" && sources.sessionId &&
     typeof binding.id === "string" && binding.id.trim() && binding.id === request.observationTarget, "Observation adapter unavailable");
+  const button = request.button;
+  if (button !== undefined) check(observe && typeof button === "string" && /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(button) &&
+    /^[a-zA-Z0-9_-]{1,64}$/.test(binding.id) && button === binding.button &&
+    typeof source.prepareBoundButton === "function" && typeof deps.approvalGate?.registerExecutor === "function",
+    "Bound button unavailable");
+  const ttl = request.approvalMs ?? 60000;
+  check(Number.isSafeInteger(ttl) && ttl >= 50 && ttl <= 120000, "Invalid approval lifetime");
   const secret = text => findSecret(String(text).split(/\r?\n/).map(l => "+ " + l).join("\n"), env);
   check(Number.isSafeInteger(issue.number) && typeof issue.title === "string" && typeof issue.body === "string" &&
     ("#" + issue.number + ": " + issue.title + "\n" + issue.body).length <= 1500 &&
@@ -121,7 +155,9 @@ function startAgent(request, deps) {
   const file = path.join(dir, "mana-agent.json");
   const lock = file + ".lock";
   const head = git("rev-parse", "HEAD");
-  const key = hash(JSON.stringify([root, head, issue, target, test, plan, observe, binding?.id, binding?.url, sources?.sessionId]));
+  const identity = [root, head, issue, target, test, plan, observe, binding?.id, binding?.url, sources?.sessionId];
+  if (button) identity.push(button);
+  const key = hash(JSON.stringify(identity));
   function content(rel) {
     const full = path.join(root, rel);
     check(fs.realpathSync.native(full) === full && fs.statSync(full).nlink === 1, "Unsafe file");
@@ -149,6 +185,11 @@ function startAgent(request, deps) {
   if (s.pending === EDIT && fingerprint === s.expected) s.tree = fingerprint;
   check(s.tree === fingerprint, "Tree drift, reconcile manually");
   check(!s.pending || s.pending === EDIT || reconciled, "Confirm outstanding operation has settled before resume");
+  if (s.pending === CLICK) {
+    check(request.interactionResolution === "applied" || request.interactionResolution === "not-applied",
+      "Inspect the target and resolve the uncertain interaction");
+    s.pressed = request.interactionResolution === "applied";
+  }
   const owner = acquireLock(lock, resume);
   try {
     check((fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null) === previous, "Checkpoint changed while opening");
@@ -192,6 +233,15 @@ function startAgent(request, deps) {
   const stop = () => interrupt("stopped");
   let busy = false, recalled = 0, tested, reviewed = new Set(), complete = false, accepted = false;
   let phase = observe ? "observe" : plan[0].id;
+  function notifyFailure(code, failedPhase = phase) {
+    if (typeof deps.onAgentFailure !== "function") return;
+    const event = { runId: s.id, stepId: s.id + "/" + s.steps, phase: failedPhase, code,
+      evidenceRefs: s.history.map(h => h.id).filter(id => typeof id === "string" &&
+        id.startsWith(s.id + "/") && /^[1-9][0-9]?$/.test(id.slice(s.id.length + 1)) &&
+        Number(id.slice(s.id.length + 1)) < s.steps).slice(-6) };
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(s.id)) return;
+    Promise.resolve().then(() => deps.onAgentFailure(event)).catch(() => {});
+  }
   function allowed() {
     return {
       observe: [OBSERVE[observe]], read: [READ], plan: [READ, PLAN], edit: [READ, EDIT],
@@ -224,6 +274,9 @@ function startAgent(request, deps) {
       if (fn.name === EDIT) params.required.push("old_text");
       if ([TEST, EDIT, READ].includes(fn.name)) params.properties.path.enum = [fn.name === TEST ? test : target];
     }
+    const press = { type: "function", function: { name: CLICK,
+      description: "Ask the owner to press the bound " + button + " button once.",
+      parameters: { type: "object", properties: {}, additionalProperties: false } } };
     const policy = {
       goalTools: base.tools,
       recoveredEvidence: s.tree === s.initial ? [] : [{ name: EDIT, args: { path: target }, ok: true,
@@ -232,11 +285,12 @@ function startAgent(request, deps) {
         accepted = complete && review?.complete === true;
         if (complete && !accepted) {
           complete = false;
+          notifyFailure("review_failed", "finish");
           repair();
         }
       },
       get tools() {
-        const visible = phase === "observe" ? [schema()].filter(Boolean) :
+        const visible = phase === "interact" ? [press] : phase === "observe" ? [schema()].filter(Boolean) :
           scoped.filter(t => allowed().includes(t.function.name));
         if (s.history.length && recalled < 2 && phase !== "done") visible.push(recall);
         return visible;
@@ -245,6 +299,8 @@ function startAgent(request, deps) {
       async executeTool(name, args) {
         check(!busy && s.status === "running" && s.steps < 32 && !s.pending, "Run unavailable");
         busy = true;
+        const startedPhase = phase;
+        let failure = "action_failed";
         try {
           s.steps++;
           save();
@@ -284,21 +340,52 @@ function startAgent(request, deps) {
           if (observing || [EDIT, TEST, FINISH].includes(name)) { s.pending = name; save(); }
           let raw;
           try {
-            if (observing) {
+            if (name === CLICK) {
+              failure = "target_changed";
+              check(!s.pressed && schema() && Object.keys(args).length === 0, "Invalid button request");
+              const prepared = await source.prepareBoundButton(binding, sources.sessionId, controller.signal);
+              const until = Date.now() + ttl;
+              const decision = await askOnce(deps.approvalGate, { button, profile: observe, target: binding.id, run: s.id },
+                controller.signal, until);
+              if (decision) { failure = decision; throw new Error("Approval refused"); }
+              const authorize = () => {
+                owner.assertOwner();
+                r.checkLocalTree();
+                if (Date.now() >= until) { failure = "approval_expired"; throw new Error("Expired"); }
+                check(schema() && !controller.signal.aborted, "Revoked");
+              };
+              authorize();
+              const outcome = await prepared(activate => {
+                authorize();
+                check(!s.pending, "Duplicate activation");
+                s.pending = CLICK;
+                save();
+                return activate();
+              });
+              check(s.pending === CLICK && outcome?.status === "ok" && outcome.target === binding.id && outcome.button === button, "Uncertain press");
+              s.pressed = true;
+              raw = "Bound button pressed";
+              phase = "read";
+            } else if (observing) {
               const response = await source.observeBound(binding, sources.sessionId);
               check(schema() && response?.status === "ok" && response.target === binding.id &&
                 response.source === observe && typeof response.text === "string" && response.text.trim() &&
                 !response.screenshot && !response.screenshotSummary, "Observation refused");
               raw = response.text;
             } else raw = await base.executeTool(name, input);
-          } catch {
+          } catch (error) {
+            if (controller.signal.aborted) failure = "cancelled";
+            else if (name === TEST && /denied|not approved|approval expired/i.test(error.message)) failure = "approval_denied";
+            else if (name === FINISH) failure = "review_failed";
+            else if (observing) failure = "target_changed";
             if (name === FINISH && !r.staging && !r.finished && !r.halt) { delete s.pending; repair(); }
-            else if (s.pending) pause();
+            else if (s.pending || name === CLICK) pause();
             throw new Error("Action failed or denied, next phase " + phase);
           }
           let result = {};
           try { result = JSON.parse(raw); } catch {}
           if (["blocked", "pending", "error", "stalled"].includes(result?.status)) {
+            notifyFailure(["blocked", "pending"].includes(result.status) ? "approval_denied" : "action_failed");
             pause();
             return '{"status":"blocked"}';
           }
@@ -306,7 +393,7 @@ function startAgent(request, deps) {
           check(now === (name === EDIT ? s.expected : s.tree), "Unexpected side effect");
           s.tree = now;
           if (name !== FINISH) delete s.pending;
-          if (observing) phase = "read";
+          if (observing) phase = button && !s.pressed ? "interact" : "read";
           if (name === READ) phase = "plan";
           if (name === PLAN) phase = s.tree !== s.initial && !s.repair ? "terminal" : "edit";
           if (name === EDIT) {
@@ -320,7 +407,7 @@ function startAgent(request, deps) {
                 result.command === "node --test " + test.slice(9) && r.lastTestPassed) {
               tested = now;
               phase = "review";
-            } else repair();
+            } else { notifyFailure("test_failed"); repair(); }
           }
           if (name === REVIEW) {
             reviewed.add(args.pass);
@@ -347,6 +434,9 @@ function startAgent(request, deps) {
             status: "ok", passed: result.passed, output: clean, next: phase, history: id,
           });
           return name === FINISH ? clean : clean + "\nNext " + phase + " | history " + id;
+        } catch (error) {
+          notifyFailure(failure, startedPhase);
+          throw error;
         } finally {
           busy = false;
           save();

@@ -415,6 +415,32 @@ function createDesktopControlToolSource({
   return {
     listToolSchemas,
     executeTool: (name, args) => executeTool(name, args),
+    async prepareBoundButton(binding, requestedSession) {
+      const { id, button } = binding;
+      const verify = async () => {
+        if (sessionId !== requestedSession || isGaming() || !sessionControl.isEnabled(sessionId) ||
+            !driver.isAvailable() || await driver.verifyWindow(id) !== true) throw new Error("Inactive target");
+        const state = await driver.readScreenForWindow(id, {});
+        if (state.status !== "ok" || !state.app || state.windowId !== id || state.source !== "accessibility_tree" ||
+            checkProtectedWindow(state).blocked || state.screenshot || state.screenshotSummary ||
+            state.elements.filter(el => el.role === "button" && el.name === button && el.enabled === true &&
+              !checkProtectedElement(el).blocked).length !== 1) throw new Error("Unexpected control");
+        return state.app;
+      };
+      const app = await verify();
+      if (!driver.pressButtonForWindow || !sessionControl.isAppAllowed(sessionId, app))
+        throw new Error("App approval required");
+      return async dispatch => {
+        const handle = sessionControl.beginAction(sessionId);
+        try {
+          if (await verify() !== app || !sessionControl.isAppAllowed(sessionId, app) || handle.signal.aborted)
+            throw new Error("Desktop approval revoked");
+          const result = await dispatch(() => driver.pressButtonForWindow(id, button, { signal: handle.signal }));
+          if (handle.signal.aborted || await driver.verifyWindow(id) !== true) throw new Error("Window changed");
+          return result;
+        } finally { handle.finish(); }
+      };
+    },
     async observeBound(binding, requestedSession) {
       if (requestedSession !== sessionId || !binding?.id || !driver?.readScreenForWindow || !driver.verifyWindow)
         throw new Error("Targeted accessibility unavailable");

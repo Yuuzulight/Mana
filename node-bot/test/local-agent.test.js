@@ -429,3 +429,131 @@ test("Git binary, custom and oversized review inputs never reach staging", async
   assert.equal((await handle.result).status, "paused");
   assert.equal(reviewed, 0);
 });
+
+function realGate(t) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-approvals-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  return require("../approval-gate").createApprovalGate({ dataDir });
+}
+
+async function pendingButton(gate) {
+  for (let i = 0; i < 200; i++) {
+    const pending = gate.listPending().find(p => p.actionType === "local-agent-interaction");
+    if (pending) return pending;
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  throw Error("Approval did not arrive");
+}
+
+function buttonRun(ctx, req, sources, gate, events) {
+  return ctx.worker(async (_, policy) => {
+    await policy.executeTool(policy.tools[0].function.name, {});
+    assert.equal(policy.tools[0].function.name, "run__press_button");
+    try {
+      await policy.executeTool("run__press_button", {});
+      assert.equal(policy.tools[0].function.name, read[0]);
+    } catch (error) {
+      assert.match(error.message, /Action failed/);
+    }
+  }, { approvalGate: gate, localSources: sources, onAgentFailure: async event => {
+    events.push(event);
+    throw Error("observer isolated");
+  } }).localAgent(req);
+}
+
+const liveFixture = process.env.MANA_OWNED_FIXTURES === "1" ? test : nodeTest.skip;
+liveFixture("owned HWND accepts only one explicitly approved activation", async t => {
+  const ctx = fixture(t), gate = realGate(t), events = [];
+  const window = await require("./fixtures/owned-window").ownedWindow();
+  t.after(() => window.close());
+  const sessionControl = require("../desktop-control-session").createDesktopControlSession({ approvalGate: gate });
+  sessionControl.setEnabled("fixture", true);
+  sessionControl.allowApp("fixture", "OwnedFixture");
+  const desktop = require("../ai/desktop-control-tool-source").createDesktopControlToolSource({
+    driver: window.driver, sessionControl, sessionId: "fixture",
+  });
+  const binding = { id: window.id, button: "Increment" };
+  const handle = buttonRun(ctx, { ...ctx.request(), observe: "desktop", observationTarget: binding.id,
+    button: binding.button }, { sessionId: "fixture", desktop, binding }, gate, events);
+  const item = await pendingButton(gate);
+  assert.equal(item.forceReview, true);
+  assert.equal(await window.count(), 0);
+  await assert.rejects(gate.decide(item.id, "always-allow"), /one-time/);
+  await gate.decide(item.id, "allow-once");
+  await handle.result;
+  assert.deepEqual(events, []);
+  assert.equal(await window.count(), 1);
+  assert.equal(await gate.decide(item.id, "allow-once"), null);
+});
+
+liveFixture("fresh headless browser uses exact approved DOM node, expiry and cancellation", async t => {
+  const ctx = fixture(t), gate = realGate(t), events = [];
+  const chromium = require("playwright-core").chromium;
+  const chrome = await chromium.launch({ headless: true, chromiumSandbox: true,
+    executablePath: process.env.MANA_FIXTURE_CHROME || "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    args: ["--disable-gpu", "--disable-background-networking", "--disable-sync", "--disable-extensions",
+      "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => chrome.close());
+  const context = await chrome.newContext({ offline: true, serviceWorkers: "block" });
+  await context.route("**/*", route => route.abort());
+  const page = await context.newPage();
+  const session = require("../../plugins/browser-automation/browser-automation").createBrowserSession({ page, localAgentTarget: "page" });
+  const { createBrowserAutomationToolSource, APPROVAL_ACTION_TYPE } = require("../../plugins/browser-automation/browser-automation-tool-source");
+  const browser = createBrowserAutomationToolSource({ getSession: async () => session, approvalGate: gate });
+  const grant = await gate.requestApproval(APPROVAL_ACTION_TYPE, { summary: "Disposable fixture browser" });
+  await gate.decide(grant.requestId, "allow-session");
+  const binding = { id: "page", button: "Increment", url: "about:blank", session };
+  for (const mode of ["deny", "cancel", "expire", "replace", "allow"]) {
+    await page.setContent('<button type="button" id="Increment" onclick="window.count++">Increment</button><script>window.count=0</script>');
+    const handle = buttonRun(ctx, { ...ctx.request(), observe: "browser", observationTarget: "page",
+      button: "Increment", approvalMs: mode === "expire" ? 300 : 10000 }, { sessionId: "fixture", browser, binding }, gate, events);
+    const item = await pendingButton(gate);
+    if (mode === "replace") await page.evaluate(() => { const b = document.querySelector("button"); b.replaceWith(b.cloneNode(true)); });
+    if (mode === "cancel") handle.stop();
+    else if (mode !== "expire") await gate.decide(item.id, mode === "deny" ? "deny" : "allow-once");
+    await handle.result;
+    assert.equal(await gate.decide(item.id, "allow-once"), null);
+    assert.equal(await page.evaluate(() => window.count), mode === "allow" ? 1 : 0);
+  }
+  assert.deepEqual(events.map(e => e.code), ["approval_denied", "cancelled", "approval_expired", "target_changed"]);
+  for (const e of events) {
+    assert.deepEqual(Object.keys(e).sort(), ["code", "evidenceRefs", "phase", "runId", "stepId"]);
+    assert.equal(e.phase, "interact");
+    assert.equal(e.stepId, e.runId + "/2");
+    assert.deepEqual(e.evidenceRefs, [e.runId + "/1"]);
+  }
+});
+
+test("process death after dispatch releases OS lock and requires explicit resolution before restart", async t => {
+  const ctx = fixture(t);
+  const req = { ...ctx.request(), observe: "browser", observationTarget: "page", button: "Increment" };
+  const binding = { id: "page", button: "Increment" };
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "agent-crash-"));
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const config = path.join(data, "config");
+  fs.writeFileSync(config, JSON.stringify({ req, binding }));
+  const child = require("node:child_process").spawnSync(process.execPath,
+    [path.join(__dirname, "fixtures/agent-crash.js"), config, data], { windowsHide: true, timeout: 20000, encoding: "utf8" });
+  assert.equal(child.status, 76, child.stderr);
+  const checkpoint = fs.readFileSync(path.join(data, "checkpoint"), "utf8");
+  assert.equal(JSON.parse(fs.readFileSync(checkpoint)).pending, "run__press_button");
+  const lock = checkpoint + ".lock";
+  fs.mkdirSync(lock + ".guard");
+  const browser = {
+    listToolSchemas: () => [{ function: { name: "browser_automation__snapshot" } }],
+    observeBound: async () => ({ status: "ok", target: binding.id, source: "browser", text: "fixture" }),
+    prepareBoundButton: async () => assert.fail("must not replay"),
+  };
+  const sw = ctx.worker(async (_, policy) => {
+    await policy.executeTool("browser_automation__snapshot", {});
+    assert.equal(policy.tools[0].function.name, read[0]);
+    await assert.rejects(policy.executeTool("run__press_button", {}), /unavailable/);
+  }, { localSources: { browser, binding, sessionId: "fixture" } });
+  const resume = { ...req, resume: true, reconciled: true };
+  assert.throws(() => sw.localAgent(resume), /uncertain/);
+  assert.equal(fs.readFileSync(path.join(data, "effect"), "utf8"), "once");
+  const recovered = sw.localAgent({ ...resume, interactionResolution: "applied" });
+  assert.equal((await recovered.result).status, "paused");
+  assert.equal(fs.existsSync(lock + ".guard"), false);
+  assert.equal(fs.existsSync(lock), false);
+});

@@ -482,6 +482,22 @@ function createBrowserAutomationToolSource(options = {}) {
   return {
     listToolSchemas,
     executeTool,
+    async prepareBoundButton(binding, sessionId, signal) {
+      async function verify() {
+        if (!approvalGate.isGranted(APPROVAL_ACTION_TYPE) || binding.url !== "about:blank" ||
+            binding.session?.personal || !/^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(binding.button) ||
+            await getSession({ ...sessionDeps, sessionId, isWatched: () => false, onScreencastFrame: () => {} }) !== binding.session)
+          throw new Error("Browser target unavailable");
+      }
+      await verify();
+      const press = await binding.session.prepareFixtureButton(binding.id, binding.button, signal);
+      return async dispatch => {
+        await verify();
+        const result = await press(dispatch);
+        await verify();
+        return result;
+      };
+    },
     observeBound: (binding, sessionId) => executeTool(BROWSER_TOOL_PREFIX + "snapshot", {}, sessionId, binding),
     isKnownToolName: isBrowserAutomationToolName,
     activityLog,

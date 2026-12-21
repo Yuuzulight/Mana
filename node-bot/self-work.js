@@ -2190,6 +2190,7 @@ Before it can be a PR:
     return require("./local-agent").startAgent(request, {
       env, findSecret, r, passes: Object.keys(reviewPasses),
       run: (runner) => loop(r, issue, false, runner),
+      approvalGate: options.approvalGate, onAgentFailure: options.onAgentFailure,
       runtime: options.localRuntime, sources: options.localSources, isGaming,
     });
   }

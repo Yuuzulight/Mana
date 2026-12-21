@@ -96,7 +96,7 @@ internal sealed class WaitingPanel : Panel
         return value switch
         {
             // An agent write is decided once: no session or standing grants.
-            ManaPendingWrite => [Act("", "Allow once", "allow-once"), Act("", "Deny", "deny")],
+            ManaPendingApproval { ActionType: "local-agent-interaction" } or ManaPendingWrite => [Act("", "Allow once", "allow-once"), Act("", "Deny", "deny")],
             ManaPendingApproval => ApprovalChoices.Select(c => Act(c.Glyph, c.Name, c.Decision)).ToList(),
             ManaProposalSummary edit => [new("", "Review", () => { review(edit); return Task.CompletedTask; })],
             _ => [],
@@ -150,6 +150,7 @@ internal sealed class WaitingPanel : Panel
             "mana-update-pull-main" => "Update Mana",
             "improvement-issue" => "File an issue",
             "self-work-lesson" => "Self-work lesson",
+            "local-agent-interaction" => "Local agent button",
             "coding-run-tests" or "self-work-sandbox-tests" => "Run tests",
             "resource-cpu-execution" => "Heavy work",
             "project-reference-link" => "Link a project",
