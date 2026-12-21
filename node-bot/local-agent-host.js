@@ -7,8 +7,13 @@ function createLocalAgentHost({ dataDir, ...options }) {
   const proposals = createAgentFailureProposals({
     file: path.join(dataDir, "agent-failure-proposals.json"), approvalGate: options.approvalGate,
   });
-  const { localAgent } = createSelfWork({ ...options, localAgentOnly: true, onAgentFailure: proposals.onAgentFailure });
-  if (typeof localAgent !== "function") throw new Error("Local agent unavailable");
-  return { localAgent, proposals };
+  try {
+    const { localAgent } = createSelfWork({ ...options, localAgentOnly: true, onAgentFailure: proposals.onAgentFailure });
+    if (typeof localAgent !== "function") throw new Error("Local agent unavailable");
+    return { localAgent, proposals };
+  } catch (error) {
+    proposals.close();
+    throw error;
+  }
 }
 module.exports = { createLocalAgentHost };

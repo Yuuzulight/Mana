@@ -44,11 +44,38 @@ function draft(e) {
   return { id, signal, evidence: e, payload };
 }
 
-// One trusted host per private data directory. No prompt, path, reply or tool arguments enter this store.
+// Hold SQLite's OS-backed writer lock for the host lifetime, including human review.
+// No PID checks, stale timeouts or lock-file deletion. Process death releases the lock.
+const owners = new WeakSet();
+function acquire(file, gate) {
+  if (owners.has(gate)) throw new Error("AGENT_GATE_IN_USE");
+  const lock = path.join(path.dirname(file), ".agent-proposals-owner.sqlite");
+  const db = new (require("node:sqlite").DatabaseSync)(lock);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    owners.add(gate);
+  } catch {
+    db.close();
+    throw new Error("AGENT_DIRECTORY_BUSY");
+  }
+  return () => { db.close(); owners.delete(gate); };
+}
 function createAgentFailureProposals({ file, approvalGate }) {
   if (!path.isAbsolute(file)) throw new Error("Private absolute proposal path required");
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  file = path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  const release = acquire(file, approvalGate);
+  let closed = false;
   const pending = new Map();
+  function close() {
+    if (closed) return;
+    closed = true;
+    for (const request of pending.values()) withdraw(request).catch(() => {});
+    pending.clear();
+    release();
+  }
   function list() {
+    if (closed) throw new Error("AGENT_HOST_CLOSED");
     if (!fs.existsSync(file)) return [];
     let rows;
     try {
@@ -77,36 +104,50 @@ function createAgentFailureProposals({ file, approvalGate }) {
     save(rows);
     return true;
   }
-  approvalGate.registerExecutor(ACTION, payload => {
+  function approve(payload) {
+    if (closed) throw new Error("STALE_AGENT_PROPOSAL");
     const row = list().find(r => r.id === payload?.id);
-    if (!row || !pending.has(row.id) || !equal(payload, { id: row.id, ...row.payload }) || !update(row.id, "reviewed"))
+    const current = pending.get(row?.id);
+    if (!current || !equal(payload, { id: row.id, generation: current.generation, ...row.payload }) ||
+        !update(row.id, "reviewed"))
       throw new Error("STALE_AGENT_PROPOSAL");
     return "Reviewed locally. No action taken.";
-  });
+  }
+  try { approvalGate.registerExecutor(ACTION, approve); }
+  catch (error) { close(); throw error; }
   function review(id) {
     const row = list().find(r => r.id === id);
     if (!row || row.status !== "needs-review" || pending.has(id)) return false;
     const key = ACTION + ":" + row.payload.digest;
-    pending.set(id, key);
+    const request = { key, generation: randomUUID(), controller: new AbortController() };
+    pending.set(id, request);
     // Keep the decision waiter off the agent's critical path. Restart requires explicit re-review.
     Promise.resolve().then(() => {
-      if (pending.get(id) !== key) return;
+      if (pending.get(id) !== request) return;
       return approvalGate.requestApproval(ACTION, {
         summary: "Review local draft only. " + row.payload.title + "\n" + row.payload.body,
-        payload: { id, ...row.payload }, grantKey: key, forceReview: true, wait: true,
+        payload: { id, generation: request.generation, ...row.payload }, signal: request.controller.signal,
+        grantKey: key, forceReview: true, wait: true,
       });
     }).then(result => {
+      if (pending.get(id) !== request) return;
       if (result?.denied || ["blocked", "denied"].includes(result?.status)) update(id, "denied");
     }).catch(() => { /* Store remains needs-review if the gate is unavailable. */ })
-      .finally(() => pending.delete(id));
+      .finally(() => { if (pending.get(id) === request) pending.delete(id); });
     return true;
+  }
+  async function withdraw(current) {
+    current.controller.abort();
+    // Older approval gates ignore signal. Withdraw the exact pending generation there too.
+    const request = approvalGate.listPending().find(r =>
+      r.actionType === ACTION && r.grantKey === current.key && r.payload?.generation === current.generation);
+    if (request) await approvalGate.decide(request.id, "deny");
   }
   async function rollback(id) {
     if (!update(id, "revoked")) return false;
-    const key = pending.get(id);
+    const current = pending.get(id);
     pending.delete(id);
-    const request = key && approvalGate.listPending().find(r => r.actionType === ACTION && r.grantKey === key);
-    if (request) await approvalGate.decide(request.id, "deny");
+    if (current) await withdraw(current);
     return true;
   }
   async function onAgentFailure(event) {
@@ -129,6 +170,6 @@ function createAgentFailureProposals({ file, approvalGate }) {
     const [{ proposal: body }] = proposals([row.signal]);
     return { title: row.payload.title, body, evidence: [proofOf(row.evidence)] };
   }
-  return { onAgentFailure, list, review, rollback, reviewedDraft };
+  return { onAgentFailure, list, review, rollback, reviewedDraft, close };
 }
 module.exports = { createAgentFailureProposals, ACTION };
