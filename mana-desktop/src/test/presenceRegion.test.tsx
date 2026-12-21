@@ -101,7 +101,7 @@ it("suspends meter IPC during native foreground gaming and resumes with a fresh 
   }
 });
 
-it("keeps a new voice and both pack actions alive across suspended probes", async () => {
+it("keeps a new voice and both pack actions alive across suspended probes and stale recovery", async () => {
   vi.useFakeTimers();
   const play = vi.fn(async () => {});
   const pause = vi.fn();
@@ -133,6 +133,27 @@ it("keeps a new voice and both pack actions alive across suspended probes", asyn
     expect(play).toHaveBeenCalledTimes(1);
     expect(pause).not.toHaveBeenCalled();
     expect(invoke.mock.calls.map(call => call[0])).toEqual(["pack_audio"]);
+    // A rapid return to gaming must invalidate the first recovery peak.
+    let resolvePeak!: (sample: [number, number, boolean]) => void;
+    invoke.mockImplementationOnce(() => new Promise(resolve => { resolvePeak = resolve; }));
+    events.get("presence-game")!({ payload: false });
+    await vi.advanceTimersByTimeAsync(850);
+    expect(invoke).toHaveBeenLastCalledWith("sample_presence", { meter: true });
+    events.get("presence-game")!({ payload: true });
+    expect(pause).not.toHaveBeenCalled();
+    pointer("pointerdown");
+    pointer("pointerup");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(pause).toHaveBeenCalledTimes(1); // Replaced the first voice.
+    expect(play).toHaveBeenCalledTimes(2);
+    pause.mockClear();
+    invoke.mockClear();
+    resolvePeak([0, 0, true]);
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(pause).not.toHaveBeenCalled();
+    expect(action.mock.calls).toEqual([["nod"], ["hop"], ["nod"], ["hop"]]);
+    expect(invoke).not.toHaveBeenCalled();
+
     events.get("presence-game")!({ payload: false });
     await vi.advanceTimersByTimeAsync(850);
     expect(gameMode).toHaveBeenLastCalledWith(false);

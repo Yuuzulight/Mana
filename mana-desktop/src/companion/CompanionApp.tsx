@@ -96,7 +96,7 @@ export default function CompanionApp() {
     const hidden = listen("presence-hidden", () => presence.current ? presence.current.reset() : cancel());
 
     const game = listen<boolean>("presence-game", ({ payload }) => {
-      if (payload && !gaming.current) presence.current?.suspend();
+      if (payload) presence.current?.suspend();
       gaming.current = payload;
       backendRef.current?.setGameMode?.(payload);
     });
@@ -153,7 +153,7 @@ export default function CompanionApp() {
       const client = new ManaBackendClient(baseUrl, launcherKey);
       return (await client.getGamingStatus(signal)).gamingAppRunning;
     }, (running) => {
-      if (running && !remoteGame.current) presence.current?.suspend();
+      if (running) presence.current?.suspend();
       remoteGame.current = running;
     });
   }, [settings?.gamingModeDetection]);

@@ -95,7 +95,10 @@ export function startPresence(
   // A game event and subsequent null probes describe the same suspension.
   // Keep explicit hide and disposal cleanup unconditional.
   function suspend() {
-    if (!suspended) reset();
+    // A recovery probe can still be outstanding when gaming resumes.
+    // Invalidate its result without cancelling interactions started while paused.
+    if (suspended) generation++;
+    else reset();
   }
   function reset() {
     suspended = true;
@@ -125,7 +128,7 @@ export function startPresence(
           busy = false;
           if (token !== generation || stopped) return;
           if (!result) {
-            suspend();
+            if (!suspended) reset();
             next = performance.now() + 750;
             return;
           }
