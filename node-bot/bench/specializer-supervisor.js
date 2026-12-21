@@ -147,6 +147,11 @@ if (require.main === module) {
       return console.log(digest(JSON.stringify({ files: reviewedFiles(), suite: plan("review") })));
     }
     if (command === "capture" && !process.connected) return require("./specializer-watchdog").watch(mode, file, extra);
+    if (["coding", "coding-fixture"].includes(mode)) {
+      const coding = require("./specializer-capture");
+      if (command === "capture") return console.log(JSON.stringify(await coding.capture(mode, file, extra ? JSON.parse(fs.readFileSync(extra)) : {})));
+      if (command === "replay") return console.log(JSON.stringify(coding.replay(mode, file, extra)));
+    }
     if (mode === "cpu" && command === "capture") return require("./specializer-runtime").capture(file, JSON.parse(fs.readFileSync(extra)));
     if (mode === "cpu" && command === "replay") return console.log(JSON.stringify(await require("./specializer-runtime").replay(file, extra)));
     if (command === "capture") return capture(mode, file, extra ? JSON.parse(fs.readFileSync(extra, "utf8")) : {});
@@ -154,4 +159,4 @@ if (require.main === module) {
     throw new Error("BAD_COMMAND");
   }).catch(() => { console.error("SUPERVISOR_FAILED"); process.exitCode = 1; });
 }
-module.exports = { replay, checkOutcome, reviewedFiles };
+module.exports = { replay, checkOutcome, reviewedFiles, judge };

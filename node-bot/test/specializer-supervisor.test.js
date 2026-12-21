@@ -382,3 +382,51 @@ test("scripted CLI actions traverse coding policy and independent AppContainer s
   assert.equal((await score(0, response(0, "F P E1; exit"), 123)).error, "INVALID_ACTION");
   await assert.rejects(score(0, response(1, "F P E1"), 123));
 });
+
+test("frozen coding schedule and trusted upstream model reject drift before launch", () => {
+  const { frozen, schedulePin, preflight, model, reconstruct } = require("../bench/specializer-capture");
+  assert.equal(digest(JSON.stringify(frozen())), schedulePin);
+  assert.equal(schedulePin, "942fcc24d22afa4dcfb57ceb755217582f2dd37e83a65b6f066a0f9c8d0e7301");
+  const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:" + model.sha256 + "\nsize " + model.bytes + "\n";
+  assert.equal(require("node:crypto").createHash("sha1").update("blob " + pointer.length + "\0" + pointer).digest("hex"), model.blob);
+  assert.throws(() => preflight({}), /HANDOFF_REQUIRED/);
+  const result = { args: frozen()[0].args, ms: 60000, pid: 1, scripted: true, stderr: "", code: 0 };
+  assert.throws(() => reconstruct("coding-fixture", 0, result, "a".repeat(48)));
+  assert.throws(() => reconstruct("coding", 0, { ...result, ms: 1 }, "a".repeat(48)));
+});
+
+test("signed scripted coding capture enforces matrix, holdout reservation and rollback", { skip: !native }, t => {
+  const { authenticate, held } = require("../bench/specializer-capture");
+  const home = scratch(t);
+  t.mock.method(os, "homedir", () => home);
+  const out = path.join(home, "coding");
+  const mode = "coding-fixture";
+  const log = execFileSync(process.execPath, [require.resolve("../bench/specializer-supervisor"), "capture", mode, out],
+    { encoding: "utf8", env: { ...process.env, USERPROFILE: home }, windowsHide: true, timeout: 120000 });
+  const pin = /^SUPERVISOR_PIN ([0-9a-f]{64})$/m.exec(log)[1];
+  const rows = authenticate(mode, out, pin);
+  assert.equal(rows.length, 12);
+  const marker = path.join(out, "closed");
+  const closed = fs.readFileSync(marker, "utf8");
+  const decision = JSON.parse(JSON.parse(closed).payload).decision;
+  assert(decision.rollbackMatched && decision.regression && decision.active === "baseline");
+  assert.throws(() => require("../bench/specializer-attestation").reserveHoldouts(held(mode), "e".repeat(48)), /EEXIST/);
+  assert.throws(() => authenticate("coding", out, pin));
+  assert.throws(() => authenticate(mode, out, "0".repeat(64)));
+  fs.writeFileSync(marker, closed.replace("baseline", "candidate"));
+  assert.throws(() => authenticate(mode, out, pin));
+  fs.writeFileSync(marker, closed);
+  const file = path.join(out, "capture.jsonl");
+  const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+  for (const mutate of [
+    a => a.pop(), a => a[2] = a[1], a => [a[1], a[2]] = [a[2], a[1]],
+    a => a[1] = a[1].replace("60000", "60001"),
+    a => a[1] = a[1].replace(rows[0].result.stdout, rows[1].result.stdout),
+  ]) {
+    const changed = [...lines];
+    mutate(changed);
+    assert.notDeepEqual(changed, lines);
+    fs.writeFileSync(file, changed.join("\n") + "\n");
+    assert.throws(() => authenticate(mode, out, pin));
+  }
+});

@@ -68,18 +68,19 @@ async function anchor({ pin, run, mode, out }) {
   process.channel.unref();
 }
 async function watch(mode, dir, configFile, bridge = false) {
-  assert(["review", "fixture", "cpu"].includes(mode));
-  assert(mode === "fixture" || (mode === "cpu" && !bridge), "ISOLATED_AETHER_TRANSPORT_REQUIRED");
+  assert(["review", "fixture", "cpu", "coding", "coding-fixture"].includes(mode));
+  assert(mode === "fixture" || (["cpu", "coding", "coding-fixture"].includes(mode) && !bridge), "ISOLATED_AETHER_TRANSPORT_REQUIRED");
   const out = path.resolve(dir);
   assert.equal(out, dir);
   require("./specializer-launch").protectedPath(path.dirname(out));
   assert(!path.basename(out).includes(":") && !/[. ]$/.test(out));
   assert(!process.env.NODE_OPTIONS && !process.env.NODE_PATH, "CLEAN_NODE_REQUIRED");
   let guard, config;
-  if (mode === "cpu") {
+  if (mode === "cpu" || mode === "coding") {
     require("./specializer-launch").protectedPath(configFile);
     assert(fs.statSync(configFile).size <= 8192);
     config = JSON.parse(fs.readFileSync(configFile));
+    if (mode === "coding") require("./specializer-capture").preflight(config);
     if (["guardKey", "guardFile", "runId"].some(k => Object.hasOwn(config, k))) guard = externalGuard(config);
   } else assert(!configFile);
   const pinFile = out + ".pin";
