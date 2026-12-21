@@ -74,6 +74,9 @@ function variants(signals) {
 
 function proposals(signals) {
   const actions = {
+    "native-test": "Reproduce the failing scoped test and inspect the edit before proposing a regression fix.",
+    "native-review": "Reproduce the rejected change and add a focused check for the review finding.",
+    "native-action": "Reproduce the failed action in isolation and inspect its preconditions and error handling.",
     edit: "Reproduce the rejected edit and add argument validation or context diagnostics to the edit tool.",
     scope: "Reproduce the out-of-scope edit and check plan path validation before writes.",
     harness: "Reproduce the sandbox failure with the known-good oracle before evaluating the model.",

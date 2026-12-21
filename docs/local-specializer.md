@@ -69,3 +69,20 @@ The compact action harness in bench/specializer-actions.js is a separate opt-in 
 ## CPU requalification after review
 
 A temporary copy of the existing Windows native helper ran both sides of a scripted coding control. The approved fixture hint selected a correct edit and the hidden AppContainer check exited 0. The same scripted responder after rollback proposed a wrong integer and the check exited 1. This deliberately constructed control tests enforcement and revocation only. It does not measure coding improvement. The earlier numeric evidence remains measurement-only and was replayed unchanged. The next live qualification needs a separately supervised signed backend, fresh sealed task families, coordinated hardware access, actual model-selected policy calls and independent sandbox checks across paired rollback controls. No real rule was approved.
+
+## Native task failure drafts
+
+With the local-agent changes present, compose the dedicated host once per private Mana data directory and approval gate. Keep dataDir outside the agent worktree. The ordinary server and trained trial paths are unchanged.
+
+~~~js
+const { createLocalAgentHost } = require("./local-agent-host");
+const host = createLocalAgentHost({ ...localSelfWorkOptions, dataDir, approvalGate });
+const result = await host.localAgent(request).result;
+const drafts = host.proposals.list();
+~~~
+
+The trusted agent callback supplies only its UUID, failed step, phase, code and up to six earlier same-run step IDs. A test, review or action failure with ordered references creates one local Specializer tool/code draft per run, phase and code. The first occurrence supplies the evidence even if later repairs succeed. Empty evidence, invalid events, target changes, cancellations and permission decisions are ignored. The store uses a SHA-256 digest of the JSON-encoded UUID and step numbers. These are references to observations, not independent proof of a cause. Raw traces, model text, paths and tool arguments stay out of proposals.
+
+The approval card reviews only the exact local draft. It cannot grant future review, run code, file issues, activate lessons or start evaluation. Review does not block the agent. On restart, inspect list() and call review(id) explicitly for a needs-review draft. An interrupted decision never grants approval. Denied and revoked drafts remain deduplication records. rollback(id) invalidates a pending or reviewed draft and withdraws any pending card. reviewedDraft(id) returns a local copy only while reviewed. Any later issue filing still requires the separate duplicate search, filing approval and issue lifecycle. Revocation cannot retract previously copied text.
+
+Use a single trusted process and private storage. The JSON file is atomically replaced and capped at 200 records without automatic eviction. A full or corrupt store stops new proposals and needs operator attention. Callback failures do not interrupt task recovery. Run the lightweight tests from node-bot with `node --test --test-concurrency=1 test/agent-failure-proposals.test.js test/issue-proposals.test.js`.

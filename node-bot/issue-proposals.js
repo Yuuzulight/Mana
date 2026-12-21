@@ -47,6 +47,12 @@ function overlap(a, b) {
 const digestOf = (p) => crypto.createHash("sha256").update(JSON.stringify({ title: p.title, body: p.body, labels: p.labels })).digest("hex");
 const isOpen = (m) => m.state !== "closed" && m.state !== "merged";
 
+// The local review and the separate filing gate both bind the complete visible text.
+function proposalPayload(title, body, labels = []) {
+  const payload = { title, body, labels };
+  return { ...payload, digest: digestOf(payload) };
+}
+
 function ghRunner(repoRoot) {
   return async (args) => {
     const r = await runCommand("gh", args, { cwd: repoRoot, env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeoutMs: 60000 });
@@ -186,8 +192,7 @@ function createIssueProposals({ gh, repoRoot = path.join(__dirname, ".."), appro
         ].join("\n"),
         MAX_BODY,
       );
-      const payload = { title: t, body: full, labels };
-      payload.digest = digestOf(payload);
+      const payload = proposalPayload(t, full, labels);
       const outcome = await approvalGate.requestApproval(IMPROVEMENT_ISSUE_ACTION, {
         summary: `Open an improvement issue labelled ${TASK_LABEL}, so she may work on it: "${t}" (${proof.length} evidence item(s), ${matches.length} related checked)`,
         payload,
@@ -253,6 +258,7 @@ function createImprovementToolSource(proposals) {
 }
 
 module.exports = {
+  proposalPayload,
   IMPROVEMENT_ISSUE_ACTION,
   IMPROVEMENT_TOOL,
   createImprovementToolSource,
