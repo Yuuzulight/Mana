@@ -37,7 +37,13 @@ async function withBackend(mode, out, config, fn) {
   assert.equal(process.platform, "win32");
   const fixture = mode === "fixture";
   const coding = mode === "coding";
-  const cpu = mode === "cpu" || coding;
+  const digit = ["probe", "probe-fixture", "probe-files"].includes(mode);
+  const trained = coding || mode === "probe" || mode === "probe-files";
+  const cpu = mode === "cpu" || coding || digit;
+  if (digit) {
+    assert(process.connected);
+    require("./specializer-probe").preflight(config, mode);
+  }
   if (coding) {
     assert(process.connected);
     require("./specializer-capture").preflight(config);
@@ -50,13 +56,13 @@ async function withBackend(mode, out, config, fn) {
   const helper = require("../tools/analysis-sandbox").HELPER_PATH;
   for (const name of [out, helper, fs.realpathSync.native(process.execPath), os.tmpdir()]) protectedPath(name);
   protectedPath(__dirname);
-  const weights = coding ? config.weights : path.join(out, "model.gguf");
+  const weights = trained ? config.weights : path.join(out, "model.gguf");
   const { tiny, backendPin } = require("./specializer-tiny");
   if (cpu) {
     protectedPath(config.backend);
-    assert(fs.statSync(config.backend).size === 1406976 && await fullHash(config.backend) === backendPin, "UNREVIEWED_BACKEND");
+    assert(fs.statSync(config.backend).nlink === 1 && fs.statSync(config.backend).size === 1406976 && await fullHash(config.backend) === backendPin, "UNREVIEWED_BACKEND");
   }
-  if (!coding) fs.writeFileSync(weights, cpu ? tiny() : JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
+  if (!trained) fs.writeFileSync(weights, cpu ? tiny() : JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
   const script = path.join(__dirname, cpu ? "specializer-cpu.cjs" : "specializer-fixture.cjs");
   const files = [fs.realpathSync.native(process.execPath), weights, script];
   if (cpu) files.push(config.backend, path.join(__dirname, "specializer-tiny.js"));
@@ -74,6 +80,13 @@ async function withBackend(mode, out, config, fn) {
     const lines = createInterface({ input: lock.stdout });
     const [ready] = await once(lines, "line", { signal: AbortSignal.timeout(10000) });
     assert.equal(ready, "LOCKED");
+    if (cpu) {
+      for (const file of [weights, config.backend]) {
+        protectedPath(file);
+        assert(fs.statSync(file).isFile() && fs.statSync(file).nlink === 1);
+      }
+      assert.equal(await fullHash(config.backend), backendPin);
+    }
     sentinel.listen(0, "127.0.0.1");
     await once(sentinel, "listening");
     const connected = once(sentinel, "connection", { signal: AbortSignal.timeout(2000) });
@@ -89,7 +102,7 @@ async function withBackend(mode, out, config, fn) {
     if (cpu) targets.push(path.join(work, "aether-cli.exe"), path.join(work, "specializer-tiny.js"));
     for (const [i, target] of targets.entries()) {
       if (cpu && i === 1) {
-        await require("./specializer-scope").stageModel(files[i], work, coding ? require("./specializer-capture").model : { bytes: tiny().length, sha256: digest(tiny()) });
+        await require("./specializer-scope").stageModel(files[i], work, trained ? require("./specializer-digit").model : { bytes: tiny().length, sha256: digest(tiny()) });
       } else fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
       // Windows preserves read-only attributes. Only the disposable copy
       // may be changed so the native helper can remove it on shutdown.
@@ -97,9 +110,13 @@ async function withBackend(mode, out, config, fn) {
     }
     if (coding || config.codingFixture) {
       const hashes = require("./specializer-capture").frozen().map(t => digest(JSON.stringify(t.args)));
-      if (coding) hashes.unshift(digest(JSON.stringify(require("./specializer-capture").diagnostic())));
       const file = path.join(work, "order.json");
       fs.writeFileSync(file, JSON.stringify(hashes), { flag: "wx" });
+      targets.push(file);
+    }
+    if (digit) {
+      const file = path.join(work, "order.json");
+      fs.writeFileSync(file, JSON.stringify([digest(JSON.stringify(require("./specializer-digit").diagnostic()))]), { flag: "wx" });
       targets.push(file);
     }
     if (cpu) {
@@ -110,7 +127,12 @@ async function withBackend(mode, out, config, fn) {
     const backendSha256 = await fullHash(cpu ? targets[3] : backend);
     const weightsSha256 = await fullHash(path.join(work, "model.gguf"));
     const scriptSha256 = await fullHash(path.join(work, "fixture.cjs"));
-    const args = ["fixture.cjs", cpu ? "model.gguf" : weights, String(sentinel.address().port), coding || config.codingFixture ? "coding" : config.tree === true ? "tree" : "single"];
+    if (digit) {
+      assert.equal(backendSha256, backendPin);
+      assert.equal(weightsSha256, trained ? require("./specializer-digit").model.sha256 : digest(tiny()));
+    }
+    const args = ["fixture.cjs", cpu ? "model.gguf" : weights, String(sentinel.address().port), digit ? mode : coding || config.codingFixture ? "coding" : config.tree === true ? "tree" : "single"];
+    if (mode === "probe-fixture" && config.bad === true) args.push("bad");
     fs.writeFileSync(path.join(work, "launch.json"), JSON.stringify({
       executable: backend, arguments: args, cwd: work, mode: "test", profile: "standard"
     }), { flag: "wx" });
@@ -128,10 +150,10 @@ async function withBackend(mode, out, config, fn) {
         return line.value;
       } finally { clearTimeout(timer); }
     }
-    const { pid, denied, descendant, exe, model, image, writeDenied } = JSON.parse(await read(coding ? 60000 : 10000));
+    const { pid, denied, descendant, exe, model, image, writeDenied } = JSON.parse(await read(coding || digit ? 60000 : 10000));
     if (cpu) {
       assert(exe === targets[3] && image === backendPin && backendSha256 === image && writeDenied === true);
-      assert(model === weightsSha256 && model === (coding ? require("./specializer-capture").model.sha256 : digest(tiny())));
+      assert(model === weightsSha256 && model === (trained ? require("./specializer-digit").model.sha256 : digest(tiny())));
     }
     assert(["EACCES", "ETIMEDOUT"].includes(denied) && Number.isSafeInteger(pid) && pid > 0);
     const launch = { mode, backend: cpu ? exe : backend, ...(cpu ? { writeDenied } : {}), backendSha256, weights, weightsSha256, scriptSha256, pid, port: null,
@@ -140,10 +162,15 @@ async function withBackend(mode, out, config, fn) {
       if (cpu) assert(staged.exitCode === null && staged.signalCode === null);
       assert(!breached && child.exitCode === null && child.signalCode === null && lock.exitCode === null && lock.signalCode === null);
     };
+    let sent = false;
     async function exchange(route, body) {
+      if (digit) {
+        assert(mode !== "probe-files" && !sent && route === "generate" && body === JSON.stringify(require("./specializer-digit").diagnostic()));
+        sent = true;
+      }
       check();
       child.stdin.write(JSON.stringify({ route, body }) + "\n");
-      const raw = await read(coding || config.codingFixture ? 60000 : 10000);
+      const raw = await read(coding || digit || config.codingFixture ? 60000 : 10000);
       check();
       return raw;
     }

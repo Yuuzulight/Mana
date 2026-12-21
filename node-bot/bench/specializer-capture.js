@@ -9,14 +9,7 @@ const { digest, withBackend, protectedPath } = require("./specializer-launch");
 const { schedule, normalize } = require("./specializer-coding");
 const { backendPin } = require("./specializer-tiny");
 const schedulePin = "942fcc24d22afa4dcfb57ceb755217582f2dd37e83a65b6f066a0f9c8d0e7301";
-const model = Object.freeze({
-  repo: "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
-  revision: "9217f5db79a29953eb74d5343926648285ec7e67",
-  file: "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-  blob: "a0ee18ee2bcb22c2b6c95360b292c2c40a2d7a03",
-  sha256: "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
-  bytes: 491400032,
-});
+const { model, diagnostic, checkTokens } = require("./specializer-digit");
 const random = () => crypto.randomBytes(24).toString("hex");
 const hash = value => digest(JSON.stringify(value));
 function frozen() {
@@ -26,33 +19,13 @@ function frozen() {
 }
 const limits = Object.freeze({ setupMs: 90000, diagnosticMs: 60000, armMs: 60000, attempts: 1, stdoutBytes: 32768,
   cleanupMs: 15000, judgeMs: 20000, closeMs: 15000, totalMs: 1140000 });
-function diagnostic() {
-  const args = [...frozen()[0].args];
-  args[4] = "<|im_start|>user\n7<|im_end|>\n<|im_start|>assistant\n";
-  return args;
-}
-function checkTokens(result, probe = false) {
-  const reply = JSON.parse(Buffer.from(result.stdout, "base64"));
-  const { prompt_tokens: input, generated_tokens: output } = reply;
-  const prefix = [151644, 882, 198], suffix = [151645, 198, 151644, 77091, 198];
-  if (probe) {
-    assert.deepEqual(result.args, diagnostic());
-    assert.deepEqual(input, [...prefix, 22, ...suffix], "TOKENIZER_MISMATCH");
-  } else {
-    assert.deepEqual(input.slice(0, 3), prefix);
-    assert.deepEqual(input.slice(-5), suffix);
-  }
-  assert(output.length > 0 && output.length < 64 && output.at(-1) === 151645 &&
-    !output.slice(0, -1).some(n => n >= 151643), "MISSING_EOS_OR_TRUNCATED");
-  assert(reply.device === "Aether CPU Reference Backend" && reply.vram_allocated_bytes === 0 &&
-    reply.moe_h2d_transfers === 0 && reply.mapped_model_bytes === model.bytes);
-  assert(result.code === 0 && result.stderr === "" && Number.isFinite(result.ms) && result.ms > 0 && result.ms < limits.armMs);
-  assert(Buffer.from(result.stdout, "base64").length <= limits.stdoutBytes);
-  assert(typeof reply.generated_text === "string" && reply.generated_text.trim());
-}
 function preflight(config) {
   assert(/^[a-f0-9]{48}$/.test(config.runId) && process.env.MANA_SUPERVISED_HANDOFF === config.runId, "HANDOFF_REQUIRED");
   assert.equal(config.schedulePin, schedulePin);
+  assert.equal(config.authorization, "separate-scoring-release");
+  const proof = require("./specializer-probe").verify(config.probeDir, config.probeRunPin);
+  assert(proof.passed && proof.mode === "probe" && proof.runId !== config.runId, "INDEPENDENT_PROBE_REQUIRED");
+  assert.equal(proof.bundlePin, config.probeBundlePin);
   assert.equal(config.weightsSha256, model.sha256);
   assert.equal(config.backendSha256, backendPin);
   assert.equal(config.guardPin, hash({ guardKey: config.guardKey, guardFile: config.guardFile, runId: config.runId }));
@@ -138,7 +111,7 @@ async function capture(mode, out, config) {
     const key = pair.publicKey.export({ type: "spki", format: "pem" });
     const setupMs = performance.now() - began;
     assert(setupMs < limits.setupMs);
-    const manifest = { setupMs, limits, guardKey: live ? config.guardKey : null, diagnostic: live ? diagnostic() : null, domain: "mana-coding-v1", mode, run, bundle, key, launch, schedulePin,
+    const manifest = { setupMs, limits, guardKey: live ? config.guardKey : null, diagnostic: null, probeRunPin: live ? config.probeRunPin : null, domain: "mana-coding-v1", mode, run, bundle, key, launch, schedulePin,
       model: live ? model : "scripted", configPin: live ? hash(config) : null, reservations: hash(held(mode)) };
     const pin = hash(manifest);
     fs.writeFileSync(file, JSON.stringify(manifest) + "\n", { flag: "wx" });
@@ -154,8 +127,7 @@ async function capture(mode, out, config) {
       const ms = performance.now() - start;
       return { ...JSON.parse(response), args, ms, scripted: !live, before, after: health() };
     };
-    const compatibility = live ? await request(diagnostic()) : null;
-    if (live) checkTokens(compatibility, true);
+    const compatibility = live ? config.probeRunPin : null;
     const pending = [];
     for (const task of tasks) {
       const result = await request(task.args);
@@ -220,7 +192,7 @@ function authenticate(mode, out, pin) {
   const tasks = frozen();
   assert.deepEqual(manifest.limits, limits);
   assert(manifest.setupMs > 0 && manifest.setupMs < limits.setupMs);
-  assert.deepEqual(manifest.diagnostic, mode === "coding" ? diagnostic() : null);
+  assert.equal(manifest.diagnostic, null);
   assert.equal(lines.length, tasks.length);
   const signed = fs.readFileSync(path.join(out, "responses.jsonl"));
   const records = signed.toString().split("\n");
@@ -252,9 +224,9 @@ function authenticate(mode, out, pin) {
   const { cleanupMs, cleanedAt, finalSample, compatibility } = close;
   assert(cleanupMs > 0 && cleanupMs < limits.cleanupMs);
   if (mode === "coding") {
-    checkTokens(compatibility, true);
+    assert(/^[a-f0-9]{64}$/.test(compatibility) && manifest.probeRunPin === compatibility);
     let last = -1;
-    for (const sample of [compatibility, ...rows.map(row => row.result)].flatMap(r => [r.before, r.after]).concat(cleanedAt, finalSample)) {
+    for (const sample of rows.map(row => row.result).flatMap(r => [r.before, r.after]).concat(cleanedAt, finalSample)) {
       const { payload, signature, observedMs } = sample;
       assert(crypto.verify(null, Buffer.from(payload), manifest.guardKey, Buffer.from(signature, "base64")));
       const lease = JSON.parse(payload);

@@ -81,14 +81,16 @@ async function measureCpu(gameFile) {
 }
 function cpuDecision(reading, grant, now) {
   const { runId, expiresMs, cpuCeiling, bundlePin, schedulePin } = grant;
-  const stop = grant.scope !== "coding-cpu" || grant.release !== true || grant.stop !== false ||
+  const probe = ["probe", "probe-fixture", "probe-files"].includes(grant.scope);
+  const stop = (!probe && grant.scope !== "coding-cpu") || grant.release !== true || grant.stop !== false ||
     grant.isolation !== "AppContainer-stdio" || !Number.isSafeInteger(expiresMs) || now >= expiresMs ||
     expiresMs - now > 1200000 || !Number.isFinite(cpuCeiling) || cpuCeiling <= 0 || cpuCeiling > 100 ||
     !Number.isSafeInteger(reading.issuedMs) || now < reading.issuedMs || now - reading.issuedMs >= 1000 ||
     reading.gameplay !== false || !Number.isFinite(reading.cpuPercent) || reading.cpuPercent < 0 ||
     reading.cpuPercent >= cpuCeiling || !Number.isFinite(reading.ramPercent) || reading.ramPercent < 0 ||
-    reading.ramPercent >= 78 || ![bundlePin, schedulePin].every(pin => /^[a-f0-9]{64}$/.test(pin));
-  return { ...reading, domain: "mana-coding-cpu-v1", runId, expiresMs, cpuCeiling, bundlePin, schedulePin,
+    reading.ramPercent >= 78 || ![bundlePin, probe ? grant.probePin : schedulePin].every(pin => /^[a-f0-9]{64}$/.test(pin));
+  return { ...reading, domain: probe ? "mana-" + grant.scope + "-cpu-v1" : "mana-coding-cpu-v1", runId, expiresMs, cpuCeiling, bundlePin,
+    ...(probe ? { probePin: grant.probePin } : { schedulePin }),
     isolation: grant.isolation, release: grant.release, stop };
 }
 async function measure(gameFile) {
@@ -132,7 +134,7 @@ async function produce(out, gameFile, grantFile) {
   }
   const initial = grantFile ? readGrant() : { runId: crypto.randomBytes(24).toString("hex") };
   const { runId } = initial;
-  const cpu = initial.scope === "coding-cpu";
+  const cpu = ["coding-cpu", "probe", "probe-fixture", "probe-files"].includes(initial.scope);
   assert(/^[0-9a-f]{48}$/.test(runId));
   const pin = { guardKey, guardFile, runId };
   fs.writeFileSync(path.join(out, "public.json"), JSON.stringify(pin), { flag: "wx" });
@@ -147,7 +149,7 @@ async function produce(out, gameFile, grantFile) {
       assert.equal(grant.runId, runId);
     }
     if (cpu) {
-      for (const key of ["expiresMs", "bundlePin", "schedulePin", "cpuCeiling"]) assert.equal(grant[key], initial[key]);
+      for (const key of ["scope", "expiresMs", "bundlePin", "schedulePin", "probePin", "cpuCeiling"]) assert.equal(grant[key], initial[key]);
     }
     const row = cpu ? cpuDecision(reading, grant, Date.now()) : decide(reading, grant, starting, Date.now());
     const payload = JSON.stringify(row);

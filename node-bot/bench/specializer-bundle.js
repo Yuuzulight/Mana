@@ -28,16 +28,25 @@ function inventory(dir) {
   const rows = tree(dir).filter(f => f !== manifest).sort();
   return Object.fromEntries(rows.map(f => [f, hash(fs.readFileSync(path.join(dir, f)))]));
 }
-function verify(dir = base, expected) {
+const probeFiles = ["game-wikis.js", "tools/analysis-sandbox.js", "tools/analysis-results.js",
+  ...["bundle.js", "launch.js", "scope.js", "tiny.js", "lock.ps1", "cpu.cjs", "probe.js", "digit.js",
+    "guard.js", "watchdog.js"].map(name => "bench/specializer-" + name)];
+function verify(dir = base, expected, probeOnly = false) {
   if (process.platform === "win32") require("./specializer-launch").protectedPath(dir);
   const raw = fs.readFileSync(path.join(dir, manifest), "utf8");
   if (expected) assert.equal(hash(raw), expected, "BUNDLE_PIN");
   const files = inventory(dir);
   assert.equal(raw, JSON.stringify(files) + "\n", "BUNDLE_CHANGED");
-  for (const name of ["node-bot/bench/specializer-attestation.js", "node-bot/bench/specializer-watchdog.js",
+  if (probeOnly) {
+    const sources = Object.keys(files).filter(f => !f.startsWith("tools/analysis-sandbox/bundle/"));
+    assert.deepEqual(sources, probeFiles.map(name => "node-bot/" + name).sort(), "PROBE_ONLY_EXPORT_REQUIRED");
+  }
+  for (const name of [probeOnly ? "node-bot/bench/specializer-probe.js" : "node-bot/bench/specializer-attestation.js",
+    "node-bot/bench/specializer-watchdog.js",
     "tools/analysis-sandbox/bundle/Mana.AnalysisSandbox.exe", "tools/analysis-sandbox/bundle/Mana.AnalysisSandbox.dll"]) {
     assert(files[name], "INCOMPLETE_BUNDLE");
   }
+  if (probeOnly) return hash(raw);
   const resolve = require("node:module").createRequire(path.join(dir, "node-bot/package.json")).resolve;
   for (const dep of ["node-gyp-build", "tree-sitter", "tree-sitter-javascript", "diff", "undici"]) {
     const entry = fs.realpathSync(resolve(dep));
@@ -46,7 +55,7 @@ function verify(dir = base, expected) {
   }
   return hash(raw);
 }
-function build(dir, helper, deps) {
+function build(dir, helper, deps, probeOnly = false) {
   const bot = path.join(base, "node-bot");
   const git = args => execFileSync("git", args, { cwd: bot, encoding: "utf8", windowsHide: true });
   assert(!git(["status", "--porcelain", "--untracked-files=no"]).trim(), "DIRTY_TREE");
@@ -65,8 +74,8 @@ function build(dir, helper, deps) {
       fs.writeFileSync(target, str.replace(/\r\n/g, "\n"), { flag: "wx" });
     } else fs.writeFileSync(target, bytes, { flag: "wx" });
   }
-  for (const name of sources) put("node-bot/" + name, path.join(bot, name), true);
-  for (const lib of ["node-gyp-build", "tree-sitter", "tree-sitter-javascript", "diff", "undici"]) {
+  for (const name of probeOnly ? probeFiles : sources) put("node-bot/" + name, path.join(bot, name), true);
+  for (const lib of probeOnly ? [] : ["node-gyp-build", "tree-sitter", "tree-sitter-javascript", "diff", "undici"]) {
     const folder = path.join(deps, lib);
     for (const name of tree(folder)) {
       if (!/\.(js|cjs|json)$/.test(name) && !/^prebuilds\/win32-x64\/.*\.node$/.test(name)) continue;
@@ -80,11 +89,13 @@ function build(dir, helper, deps) {
   }
   const raw = JSON.stringify(inventory(dir)) + "\n";
   fs.writeFileSync(path.join(dir, manifest), raw, { flag: "wx" });
-  return verify(dir);
+  return verify(dir, undefined, probeOnly);
 }
 if (require.main === module) {
   const [command, dir, helperOrPin, deps] = process.argv.slice(2);
-  if (command === "build") console.log(build(path.resolve(dir), path.resolve(helperOrPin), path.resolve(deps)));
+  if (command === "build-probe") console.log(build(path.resolve(dir), path.resolve(helperOrPin), null, true));
+  else if (command === "verify-probe" && /^[a-f0-9]{64}$/.test(helperOrPin)) console.log(verify(path.resolve(dir), helperOrPin, true));
+  else if (command === "build") console.log(build(path.resolve(dir), path.resolve(helperOrPin), path.resolve(deps)));
   else if (command === "verify" && /^[a-f0-9]{64}$/.test(helperOrPin)) console.log(verify(path.resolve(dir), helperOrPin));
   else throw new Error("Use build OUT HELPER_DIR NODE_MODULES or verify OUT PIN");
 }

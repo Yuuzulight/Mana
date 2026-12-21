@@ -21,8 +21,11 @@ function validateLease(config, lease, now, interfaces, starting) {
   assert(all.length && all.every(n => n.internal && (n.address === "::1" || n.address.startsWith("127."))));
 }
 function validateCpuLease(config, lease, now, starting) {
-  assert(lease.domain === "mana-coding-cpu-v1" && lease.runId === config.runId && lease.release === true);
-  assert(lease.bundlePin === config.bundlePin && lease.schedulePin === config.schedulePin);
+  assert(lease.runId === config.runId && lease.release === true && lease.bundlePin === config.bundlePin);
+  if (config.probePin) {
+    assert(["probe", "probe-fixture", "probe-files"].includes(config.mode) && !config.schedulePin);
+    assert(lease.domain === "mana-" + config.mode + "-cpu-v1" && lease.probePin === config.probePin && !lease.schedulePin);
+  } else assert(lease.domain === "mana-coding-cpu-v1" && lease.schedulePin === config.schedulePin);
   assert(lease.isolation === "AppContainer-stdio" && lease.gameplay === false && lease.stop === false);
   assert(Number.isSafeInteger(lease.issuedMs) && now >= lease.issuedMs && now - lease.issuedMs < 1000);
   assert(Number.isSafeInteger(lease.expiresMs) && now < lease.expiresMs && lease.expiresMs - now <= 1200000);
