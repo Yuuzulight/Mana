@@ -3720,8 +3720,13 @@ function registerRoutes(app, upload, deps = {}) {
   // actually exit.
   app.post("/admin/shutdown", async (req, res) => {
     if (!checkAdminAuth(req, res)) return;
-    try { await app.locals.localAgentHost?.close(); }
-    catch { return res.status(503).json({ error: "Local agent shutdown failed" }); }
+    // Fence new starts synchronously before waiting for any agent to pause.
+    try {
+      await Promise.all([llamaServerRuntime.beginShutdown(), app.locals.localAgentHost?.close()]);
+    } catch (error) {
+      return res.status(503).json({ error: error?.code === "LLAMA_STOP_TIMEOUT"
+        ? "Timed out draining llama-server startup" : "Local agent shutdown failed" });
+    }
     try {
       await llamaServerRuntime.stopAndWait();
     } catch (e) {

@@ -1,4 +1,15 @@
 function createServerStartup(context) {
+  const shutdown = (context.state.shutdown ??= new AbortController()).signal;
+  const pending = (context.state.pendingStarts ??= new Set());
+
+  async function startServer(...args) {
+    shutdown.throwIfAborted();
+    const job = launch(...args);
+    pending.add(job);
+    try { return await job; }
+    finally { pending.delete(job); }
+  }
+
 function serverPort() {
     return Number(context.env.LLAMA_SERVER_PORT || 8090);
   }
@@ -32,7 +43,7 @@ function sameModelPath(a, b) {
     }
   }
 
-async function startServer(model, mmproj = null, profile = null, signal = null) {
+async function launch(model, mmproj = null, profile = null, signal = null) {
     context.state.lastStartBin = null;
     context.state.ctx = context.configuredContext();
     const bin = context.findLlamaServerBin();
@@ -42,6 +53,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     // new one spawned before that fails to bind, which #693 would count
     // against the build.
     const stopped = await context.state.stopping;
+    shutdown.throwIfAborted();
     if (context.resourceCoordinator && stopped === false) {
       const error = new Error('Previous llama-server has not exited; its resources and port remain reserved.');
       error.code = 'RESOURCE_CLEANUP_FAILED';
@@ -54,6 +66,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     // model instead of failing to bind.
     if (await isHealthy(port)) {
       const runningModel = await getRunningModelPath(port);
+      shutdown.throwIfAborted();
       if (sameModelPath(runningModel, model)) {
         context.state.child = null;
         context.state.model = model;
@@ -70,6 +83,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       );
     }
 
+    shutdown.throwIfAborted();
     const args = context.buildServerArgs(model, port, mmproj, profile, bin);
     let lease;
     if (context.resourceCoordinator) {
@@ -95,7 +109,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       const reserve = (hostCache, timeoutMs) => context.resourceCoordinator.acquire({ owner: `Chat model: ${context.path.basename(model)}`, kind: 'residency',
         estimate: { ramMb: memory + hostCache, vramMb: cpuOnly ? 0 : memory },
         cpuAlternative: !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
-        background: !!request.background, signal, cancelled: request.cancelled,
+        background: !!request.background, signal: signal ? AbortSignal.any([signal, shutdown]) : shutdown, cancelled: request.cancelled,
         timeoutMs,
         onWait: request.onWait || (event => console.log(`[resources] ${event.reason}`)),
         evictIdle: async () => {
@@ -109,6 +123,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       } catch (error) {
         if (request.background || cacheIndex < 0 || cache <= 0 || error?.code !== 'RESOURCE_WAIT_TIMEOUT'
           || !error.message.startsWith('Waiting for ramMb:')) throw error;
+        shutdown.throwIfAborted();
         signal?.throwIfAborted();
         // The optional host prompt cache can be disabled without reducing the
         // context window or changing the model. Re-admit the smaller request.
@@ -126,6 +141,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     let child;
     try {
       if (signal?.aborted && context.state.busy <= 1) signal.throwIfAborted();
+      shutdown.throwIfAborted();
       child = context.spawn(bin, args, {
       // bin always names a Windows llama-server.exe -- path.win32 so this
       // resolves the same way regardless of which OS Node itself is
@@ -165,6 +181,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     const timeoutMs = Number(context.env.LLAMA_SERVER_STARTUP_TIMEOUT_MS || 180000);
     const startedWaitingAt = context.nowMs();
     for (;;) {
+      shutdown.throwIfAborted();
       if (signal?.aborted && context.state.busy <= 1) {
         context.stop();
         await context.state.stopping;
@@ -188,9 +205,11 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       await context.sleep(750);
     }
 
+    shutdown.throwIfAborted();
     context.state.model = model;
     context.state.mmproj = mmproj;
     await context.refreshLoraAdapters();
+    shutdown.throwIfAborted();
     context.registerExit();
     console.log(
       `llama-server ready on port ${port} (model: ${model}${mmproj ? `, mmproj: ${mmproj}` : ""})`,
@@ -216,6 +235,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
   // onWait (#666) is called whenever this call is about to wait on a
   // (re)start, so a chat turn can tell the user it's waking up.
   async function ensureServerConfig(model, mmproj = null, profile = null, onWait = null, signal = null) {
+    shutdown.throwIfAborted();
     signal?.throwIfAborted();
     // After a failed start (missing binary, port conflict, out of memory),
     // don't re-pay the startup wait on every reply; let the llama-cli
@@ -251,6 +271,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
           await starting;
         }
       } catch (e) {
+        shutdown.throwIfAborted();
         signal?.throwIfAborted();
         // Previous start failed; fall through and retry below.
       } finally {
@@ -265,9 +286,11 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
       context.state.port &&
       (await isHealthy(context.state.port))
     ) {
+      shutdown.throwIfAborted();
       return;
     }
 
+    shutdown.throwIfAborted();
     // Live run (2026-09-29): a call that got past the checks above while
     // another one was already restarting started a second server; the one
     // that lost the state.child slot kept running untracked, so idle
@@ -311,10 +334,12 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
     }
 
     signal?.throwIfAborted();
+    shutdown.throwIfAborted();
     context.state.loading = { model, since: context.nowMs() };
     context.state.starting = startServer(model, mmproj, profile, signal);
     try {
       await context.state.starting;
+      shutdown.throwIfAborted();
       context.state.startFailures.delete(model);
       context.state.loadedAt = context.nowMs();
       // #693: only a process this runtime spawned proves the new build
@@ -335,6 +360,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
         console.log(`llama-server: swap completed in ${context.state.lastSwapMs}ms${vramNote}`);
       }
     } catch (e) {
+      shutdown.throwIfAborted();
       if (signal?.aborted) throw signal.reason;
       if (e?.code?.startsWith('RESOURCE_')) throw e;
       const count = (context.state.startFailures.get(model)?.count || 0) + 1;
@@ -377,6 +403,7 @@ async function startServer(model, mmproj = null, profile = null, signal = null) 
   // restarts the chat server with its mmproj; later turns keep it until
   // unloadVision().
   async function ensureServer(profile, images = null, { signal = null } = {}) {
+    shutdown.throwIfAborted();
     if (images?.length) context.noteImageTurn();
     const model = context.findLlamaModel(profile);
     return ensureServerConfig(model, chatMmprojToLoad(model), profile, null, signal);
@@ -393,6 +420,7 @@ function chatMmprojToLoad(model) {
   // first time the turn actually has to wait. Resolves to the profile that
   // is ready; rejects with the primary's error when nothing came up.
   async function waitForServer(profile, onWait = null, images = null, { signal = null } = {}) {
+    shutdown.throwIfAborted();
     if (images?.length) context.noteImageTurn();
     let waited = false;
     const notify = () => {
@@ -405,9 +433,11 @@ function chatMmprojToLoad(model) {
     for (let delayMs = 2000; ; delayMs *= 3) {
       try {
         await ensureServerConfig(model, chatMmprojToLoad(model), profile, notify, signal);
+        shutdown.throwIfAborted();
         signal?.throwIfAborted();
         return profile;
       } catch (e) {
+        shutdown.throwIfAborted();
         signal?.throwIfAborted();
         const waitMs = Math.max(delayMs, e.retryAfterMs || 0);
         if (e?.code !== 'RESOURCE_WAIT_TIMEOUT' && context.nowMs() + waitMs <= deadline) {

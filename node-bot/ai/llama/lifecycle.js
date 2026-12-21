@@ -1,4 +1,27 @@
 function createLifecycle(context) {
+// Terminal shutdown only. Model swaps and idle unloads remain restartable.
+async function beginShutdown() {
+    const state = context.state;
+    state.shutdown ??= new AbortController();
+    state.shutdown.abort(Object.assign(new Error("llama-server is shutting down"), {
+      code: "LLAMA_SHUTTING_DOWN",
+    }));
+    if (!state.pendingStarts?.size) return;
+    let timer;
+    try {
+      await Promise.race([
+        Promise.allSettled([...state.pendingStarts]),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Object.assign(
+            new Error("Timed out draining llama-server startup"), { code: "LLAMA_STOP_TIMEOUT" },
+          )), 15000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
 function stop() {
     if (context.state.idleTimer) {
       clearTimeout(context.state.idleTimer);
@@ -307,7 +330,7 @@ function getStatus() {
     return Boolean(context.state.port && context.state.model && context.findLlamaModel(profile) === context.state.model);
   }
 
-  return { stop, stopAndWait, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
+  return { beginShutdown, stop, stopAndWait, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
 }
 
 module.exports = { createLifecycle };
