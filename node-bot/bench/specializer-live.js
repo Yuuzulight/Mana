@@ -20,9 +20,11 @@ const cases = [
 function schedule(suite = cases) {
   const families = new Set(), contents = new Set();
   return suite.flatMap(([split, family, question], i) => {
-    const content = question.toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
-    assert(!families.has(family) && !contents.has(content), "leaked family or content");
-    families.add(family);
+    const normalize = value => value.normalize("NFKC").toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
+    const content = normalize(question);
+    const group = normalize(family).replace(/v?#$/, "");
+    assert(/[a-z]/.test(content) && /[a-z]/.test(group) && !families.has(group) && !contents.has(content), "leaked family or content");
+    families.add(group);
     contents.add(content);
     const arms = i % 2 ? ["check-v1", "baseline"] : ["baseline", "check-v1"];
     return arms.map(arm => ({ split, family, arm, body: JSON.stringify({
@@ -133,8 +135,13 @@ if (require.main === module) {
   const [mode, file, pin] = process.argv.slice(2);
   if (mode === "capture") measure().catch(e => { console.error("STOP", e.code || e.name, Date.now()); process.exitCode = 1; });
   else if (mode === "replay") {
-    const records = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(l => l.startsWith("CAPTURE ")).map(l => JSON.parse(l.slice(8)));
-    console.log(JSON.stringify(replay(records, pin), null, 2));
+    try {
+      const records = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(l => l.startsWith("CAPTURE ")).map(l => JSON.parse(l.slice(8)));
+      console.log(JSON.stringify(replay(records, pin), null, 2));
+    } catch {
+      console.error("INVALID_REPLAY");
+      process.exitCode = 1;
+    }
   } else throw new Error("Use capture inside isolated namespace or replay LOG TRUSTED_PIN");
 }
 module.exports = { identity, schedule, parse, replay, exchange, probe };

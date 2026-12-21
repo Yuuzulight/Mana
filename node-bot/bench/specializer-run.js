@@ -8,7 +8,7 @@ const { execFileSync } = require("node:child_process");
 const bench = require("./self-work-bench");
 const { hash, promptFor, budget, variants, tasks, validateInputs, verify, baseline } = require("./specializer-policy");
 
-async function localAnswer(model, prompt) {
+async function localAnswer(model, prompt, capture) {
   validateInputs([], model);
   assert.equal(model.name, "model.gguf");
   assert.equal(model.port, 57670);
@@ -21,29 +21,42 @@ async function localAnswer(model, prompt) {
   const probe = async () => {
     const reads = [];
     for (const route of ["health", "props", "v1/models"]) {
-      const r = await fetch("http://127.0.0.1:57670/" + route, { redirect: "error", signal: AbortSignal.timeout(5000) });
+      const nonce = require("node:crypto").randomBytes(24).toString("hex");
+      const headers = capture && route === "health" ? { "X-Mana-Nonce": nonce, "X-Mana-Trial": capture.trial } : {};
+      const r = await fetch("http://127.0.0.1:57670/" + route, { headers, redirect: "error", signal: AbortSignal.timeout(5000) });
       if (!r.ok) throw new Error("HEALTH");
-      reads.push(await r.json());
+      const raw = await r.text();
+      if (capture && route === "health") require("./specializer-attestation").verifyIdentity(
+        capture.identity, capture.trial, nonce, raw, r.headers.get("X-Mana-Signature"));
+      reads.push(JSON.parse(raw));
     }
     require("./specializer-live").identity(...reads);
   };
   await probe();
-  const answer = await requestValue(model, prompt);
+  const answer = await requestValue(model, prompt, capture);
   await probe();
   return answer;
 }
 
-async function requestValue(model, prompt) {
+async function requestValue(model, prompt, capture) {
   validateInputs([], model);
   const { port, name } = model;
-  const { seed, temperature, max_tokens } = budget;
-  const response = await fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
+  const body = require("./specializer-policy").wireBody(model, prompt);
+  const nonce = require("node:crypto").randomBytes(24).toString("hex");
+  const headers = { "Content-Type": "application/json" };
+  if (capture) Object.assign(headers, { "X-Mana-Trial": capture.trial, "X-Mana-Nonce": nonce });
+  const send = require("../ai/llama-server-runtime").withLocalTimeouts(globalThis.fetch);
+  const response = await send("http://127.0.0.1:" + port + "/v1/chat/completions", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(budget.timeout),
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: name, seed, temperature, max_tokens, messages: [{ role: "user", content: prompt }] }),
+    headers, body,
   });
   assert(response.ok, "local endpoint failed");
-  const parsed = require("./specializer-live").parse(await response.text(), name);
+  const raw = await response.text();
+  if (capture) {
+    capture.record = { nonce, raw, body, trial: capture.trial, signature: response.headers.get("X-Mana-Signature") };
+    return require("./specializer-attestation").verifyExchange(capture.record, capture.identity, body, capture.trial);
+  }
+  const parsed = require("./specializer-live").parse(raw, name);
   if (parsed.error) throw new Error(parsed.error);
   return parsed.value;
 }
@@ -57,7 +70,8 @@ function fixtureAnswer(prompt) {
   return 1 + 16;
 }
 
-async function compare(task, ids, model) {
+async function compare(task, ids, run) {
+  const { model } = run;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mana-specialize-"));
   const repoRoot = path.join(root, "repo");
   const worktreesDir = path.join(root, "worktrees");
@@ -79,6 +93,7 @@ async function compare(task, ids, model) {
       hiddenFrom, hiddenTests: [test, check], fixFiles: [file], testCommand: "node test/check.js" };
     const rows = [];
     for (const id of ids) {
+      const capture = { identity: run.identity, trial: run.trial + "." + task.group + "." + id };
       let hidden, value;
       const prompt = promptFor(task, id);
       const result = await bench.runCase(c, {
@@ -86,7 +101,7 @@ async function compare(task, ids, model) {
         observeHidden: h => { hidden = h; },
         async runLoop(_, policy, opts) {
           assert.equal(value, undefined);
-          value = model === "fixture" ? fixtureAnswer(prompt) : await localAnswer(model, prompt);
+          value = model === "fixture" ? fixtureAnswer(prompt) : await localAnswer(model, prompt, capture);
           const calls = [
             ["self_work__files", { contains: task.group + ".js" }],
             ["self_work__plan", { steps: ["Set constant", "Verify value"], files: [file + ": requested constant"], no_test: "Bench supplies a hidden check" }],
@@ -104,7 +119,7 @@ async function compare(task, ids, model) {
       assert.equal(hidden.tail.trim(), "observed=" + value);
       rows.push({ group: task.group, id, model, budget, prompt: hash(prompt), value, file: result.diff.files[0],
         observed: hidden.tail.trim(), change: result.patch.split(/\r?\n/).filter(line => /^[+-](?![+-])/.test(line)),
-        tools: result.trace.map(t => t.name), exit: hidden.status });
+        tools: result.trace.map(t => t.name), exit: hidden.status, ...(capture.record ? { capture: capture.record } : {}) });
     }
     return rows;
   } finally {
@@ -121,15 +136,18 @@ function rank(rows, ids) {
   return { totals, regressions, winner: best.length === 1 && best[0] !== baseline ? best[0] : null };
 }
 
-async function experiment(signals, model) {
+async function experiment(signals, model, scope = "numeric") {
   validateInputs(signals, model);
   const ids = [baseline, ...variants(signals)];
   assert(ids.length > 1, "no evidence for prompt work");
-  const run = { version: 1, signals, model, dev: [], held: [] };
-  for (const task of tasks.slice(0, 2)) run.dev.push(...await compare(task, ids, model));
+  const { authority, reserveHoldouts } = require("./specializer-attestation");
+  const run = { version: 2, scope, trial: require("node:crypto").randomBytes(24).toString("hex"),
+    identity: model === "fixture" ? null : authority(), signals, model, dev: [], held: [] };
+  if (model !== "fixture") reserveHoldouts(tasks.slice(2), run.trial);
+  for (const [i, task] of tasks.slice(0, 2).entries()) run.dev.push(...await compare(task, i ? [...ids].reverse() : ids, run));
   const dev = rank(run.dev, ids);
   const { winner } = dev;
-  if (winner) for (const task of tasks.slice(2)) run.held.push(...await compare(task, [baseline, winner], model));
+  if (winner) for (const [i, task] of tasks.slice(2).entries()) run.held.push(...await compare(task, i ? [winner, baseline] : [baseline, winner], run));
   const held = winner ? rank(run.held, [baseline, winner]) : null;
   run.decision = { dev, held, eligible: held?.winner || null };
   run.receipt = require("./specializer-receipt").mac("execution", run, true);

@@ -17,15 +17,16 @@ function store(dir, approvalGate) {
   return createLessons({ file: path.join(dir, "specialist-lessons.json"), approvalGate });
 }
 function binding(dir, run) {
-  return [fs.realpathSync(dir), hash(run), hints[run.decision.eligible]];
+  return [fs.realpathSync(dir), run.scope, run.identity, hash(run), hints[run.decision.eligible]];
 }
 function revoked(dir, run) {
   return path.join(require("node:os").homedir(), ".mana", "specializer", mac("revoked", binding(dir, run)));
 }
-function active(dir, model) {
+function active(dir, model, scope = "numeric") {
   try {
     const run = read(dir);
     assert.deepEqual(run.model, model);
+    if (run.scope !== scope) return baseline;
     if (fs.existsSync(revoked(dir, run))) return baseline;
     assert.equal(fs.readFileSync(path.join(dir, "approval.mac"), "utf8"), mac("approved", binding(dir, run)));
     const lessons = store(dir);
@@ -48,12 +49,14 @@ function rollback(dir) {
   return baseline;
 }
 
-async function start(dir, signals, model, confirm) {
+async function start(dir, signals, model, confirm, scope = "numeric") {
+  if (model !== "fixture" && confirm && confirm !== review) throw new Error("HUMAN_REVIEW_REQUIRED");
+  if (scope !== "numeric" && !(model === "fixture" && scope === "coding")) throw new Error("WRONG_SCOPE");
   validateInputs(signals, model);
   fs.mkdirSync(dir); // New private experiment only. Never overwrite a decision.
   fs.writeFileSync(path.join(dir, "routes.json"), JSON.stringify({ signals, proposals: proposals(signals) }, null, 2));
   if (!variants(signals).length) return { active: baseline, signals };
-  const run = await require("./specializer-run").experiment(signals, model);
+  const run = await require("./specializer-run").experiment(signals, model, scope);
   fs.writeFileSync(path.join(dir, "execution.json"), JSON.stringify(run, null, 2));
   assert.deepEqual(read(dir), run);
   const gate = createApprovalGate({ dataDir: dir, contentScanEnabled: true });
@@ -63,7 +66,7 @@ async function start(dir, signals, model, confirm) {
   if (id && confirm) {
     const pending = await lessons.promote(lesson.id, hints[id]);
     assert.equal(pending.status, "pending");
-    const allowed = await confirm({ model, decision: run.decision, hint: hints[id], digest: hash(run) });
+    const allowed = await confirm({ scope, model, identity: run.identity, decision: run.decision, hint: hints[id], digest: hash(run) });
     assert.deepEqual(read(dir), run);
     const approve = allowed === true && !fs.existsSync(revoked(dir, run));
     const result = await gate.decide(pending.requestId, approve ? "allow-once" : "deny");
@@ -72,7 +75,7 @@ async function start(dir, signals, model, confirm) {
       fs.writeFileSync(path.join(dir, "approval.mac"), mac("approved", binding(dir, run)), { flag: "wx" });
     }
   }
-  return { decision: run.decision, active: active(dir, model) };
+  return { decision: run.decision, active: active(dir, model, scope) };
 }
 
 async function review(details) {
@@ -80,7 +83,8 @@ async function review(details) {
   console.log(details);
   const terminal = require("node:readline/promises").createInterface({ input: process.stdin, output: process.stdout });
   try {
-    return await terminal.question("Type ACTIVATE for this local numeric specialist only > ") === "ACTIVATE";
+    const challenge = "ACTIVATE numeric " + details.digest.slice(0, 16);
+    return await terminal.question("Type " + challenge + " to approve this model and backend > ") === challenge;
   } finally { terminal.close(); }
 }
 
@@ -106,7 +110,8 @@ async function main([command, dir, input, port, name, option]) {
   if (command === "solve") {
     validateInputs([], model);
     const id = active(dir, model);
-    const value = await require("./specializer-run").localAnswer(model, promptFor({ body: input }, id));
+    const capture = id === baseline ? null : { identity: read(dir).identity, trial: require("node:crypto").randomBytes(24).toString("hex") + ".solve." + id };
+    const value = await require("./specializer-run").localAnswer(model, promptFor({ body: input }, id), capture);
     return { id, value };
   }
   throw new Error("Expected inspect, demo, run, verify, solve, self-work or rollback");

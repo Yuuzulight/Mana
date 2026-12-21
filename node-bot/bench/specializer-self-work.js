@@ -4,7 +4,7 @@
 const { active } = require("./specialize");
 const { baseline, hints, hash } = require("./specializer-policy");
 function prepare(dir, model, prompt) {
-  const id = active(dir, model);
+  const id = active(dir, model, "coding");
   return { id, prompt: id === baseline ? prompt : prompt + "\nLocal experiment lesson: " + hints[id] };
 }
 function scopedLoop(dir, model, runLoop, observe) {
@@ -14,23 +14,64 @@ function scopedLoop(dir, model, runLoop, observe) {
       "coding__propose_edit", "coding__run_tests", "self_work__review", "session_goal__finish"]);
     const tools = policy.tools.filter(t => allowed.has(t.function.name));
     const actions = [];
+    let failed = false, edit, closed = false;
     const reply = await runLoop(applied.prompt, {
       ...policy, tools,
       async executeTool(name, args) {
-        if (!allowed.has(name) || args?.execution === "unrestricted") throw new Error("DENIED_ACTION");
-        if (name === "coding__propose_edit" && (args.path !== "node-bot/value.js" ||
-          !/^module\.exports = (0|[1-9]\d{0,5});\n?$/.test(args.new_text) ||
-          Object.keys(args).some(k => !["path", "new_text", "summary"].includes(k)))) throw new Error("DENIED_EDIT");
-        if (name === "coding__run_tests" && args.path !== "node-bot/test/value.test.js") throw new Error("DENIED_TEST");
-        actions.push(name);
-        return policy.executeTool(name, args);
+        if (closed) throw new Error("LOOP_CLOSED");
+        try {
+          if (!allowed.has(name) || args?.execution === "unrestricted") throw new Error("DENIED_ACTION");
+          if (name === "coding__propose_edit" && (args.path !== "node-bot/value.js" ||
+            !/^module\.exports = (0|[1-9]\d{0,5});\n?$/.test(args.new_text) ||
+            Object.keys(args).some(k => !["path", "new_text", "summary"].includes(k)))) throw new Error("DENIED_EDIT");
+          if (name === "coding__run_tests" && args.path !== "node-bot/test/value.test.js") throw new Error("DENIED_TEST");
+          const result = await policy.executeTool(name, args);
+          let data;
+          try { data = JSON.parse(result); } catch { /* plain text inspection */ }
+          if (data?.error || (data?.status && data.status !== "ok") || data?.passed === false) throw new Error("TOOL_FAILED");
+          if (name === "coding__propose_edit") {
+            if (data?.status !== "ok" || data.relativePath !== "node-bot/value.js" || !data.diff) throw new Error("UNVERIFIED_EDIT");
+            edit = args.new_text;
+          }
+          if (name === "coding__run_tests" && (data?.status !== "ok" || data.passed !== true)) throw new Error("UNVERIFIED_TEST");
+          actions.push(name);
+          return result;
+        } catch (error) { failed = true; throw error; }
       },
     }, opts);
-    observe({ id: applied.id, prompt: hash(applied.prompt), actions });
+    closed = true;
+    observe({ id: applied.id, prompt: hash(applied.prompt), actions, failed, edit });
     return reply;
   };
 }
 module.exports = { prepare, scopedLoop };
+
+async function finalCheck(root, source, observation) {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const crypto = require("node:crypto");
+  const snapshot = fs.readFileSync(source, "utf8");
+  if (observation.failed || !observation.edit || snapshot.trimEnd() !== observation.edit.trimEnd()) {
+    return { passed: false, reason: "NO_VERIFIED_EDIT" };
+  }
+  if (process.platform !== "win32") throw new Error("NATIVE_SANDBOX_REQUIRED");
+  const cwd = fs.mkdtempSync(path.join(root, "bench-oracle-"));
+  const challenge = crypto.randomBytes(24).toString("hex");
+  const digest = crypto.createHash("sha256").update(snapshot).digest("hex");
+  fs.writeFileSync(path.join(cwd, "value.js"), snapshot);
+  fs.writeFileSync(path.join(cwd, "challenge"), challenge);
+  fs.copyFileSync(path.join(__dirname, "specializer-oracle.cjs"), path.join(cwd, "check.cjs"));
+  const gate = require("./self-work-bench").benchTestGate(root);
+  const type = "self-work-sandbox-tests";
+  gate.registerExecutor(type, () => require("../tools/native-execution").runSandboxedTestCommand("node check.cjs", cwd));
+  const { status, result } = await gate.requestApproval(type, { payload: { cwd, unrestricted: false } });
+  const ok = snapshot.trim() === "module.exports = 36;";
+  if (status !== "approved" || result?.timedOut !== false || result.exitCode !== (ok ? 0 : 1) ||
+      result.output.trim() !== JSON.stringify({ challenge, digest, ok }) || fs.readFileSync(source, "utf8") !== snapshot) {
+    throw new Error("INVALID_SANDBOX_RESULT");
+  }
+  return { passed: ok, sandbox: "AppContainer", digest, exitCode: result.exitCode };
+}
 
 // Exercise the actual self-work policy with an injected local tool-aware loop.
 // A fresh scratch repo per arm prevents prior edits appearing in the rollback arm.
@@ -48,7 +89,7 @@ async function measureWork(dir, model, runLoop) {
     fs.mkdirSync(path.join(repo, "node-bot/test"), { recursive: true });
     fs.writeFileSync(source, "module.exports = -1;\n");
     fs.writeFileSync(path.join(repo, "node-bot/test/value.test.js"),
-      "const text = require('node:fs').readFileSync('value.js','utf8'); require('node:assert/strict').equal(text.trim(), 'module.exports = 36;');\n");
+      "const text = require('node:fs').readFileSync('value.js','utf8'); require('node:assert/strict').match(text.trim(), /^module\\.exports = \\d+;$/);\n");
     git("init", "-q");
     git("add", ".");
     git("-c", "user.name=Fixture", "-c", "user.email=test@localhost", "-c", "commit.gpgSign=false", "commit", "-qm", "base");
@@ -60,7 +101,7 @@ async function measureWork(dir, model, runLoop) {
     const result = await runner.bench({ number: 935, title: "Correct value",
       body: "Set node-bot/value.js to export the count of hours in one and a half days. Keep the test unchanged." }, repo);
     if (result.error || !observation) throw new Error("POLICY_FAILED");
-    return { ...observation, passed: fs.readFileSync(source, "utf8").trim() === "module.exports = 36;" };
+    return { ...observation, ...await finalCheck(root, source, observation) };
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

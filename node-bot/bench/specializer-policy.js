@@ -38,10 +38,16 @@ function ingest(dir) {
   const unique = new Map();
   for (const row of report.results) {
     assert(typeof row.id === "string" && /^[\w-]{1,160}$/.test(row.id), "INVALID_TRACE_ID");
-    const normalize = text => String(text).toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
+    const normalize = text => String(text ?? "").normalize("NFKC").toLowerCase().replace(/\d+/g, "#").replace(/[^a-z#]/g, "");
+    const canonical = path.join(__dirname, "cases", row.id + ".json");
+    const original = fs.existsSync(canonical) ? decode(fs.readFileSync(canonical, "utf8")) : {};
+    const content = [row.body, row.prompt, row.question, original.body].filter(v => typeof v === "string" && /[a-z]/.test(normalize(v)));
+    if (!content.length) throw new Error("MISSING_SOURCE_CONTENT");
     for (const task of tasks) {
-      if ([row.group, row.family, row.id.split("-")[0]].some(g => normalize(g) === normalize(task.group)) ||
-          [row.body, row.prompt, row.question].some(q => normalize(q).includes(normalize(task.body)))) {
+      const labels = [row.group, row.family, row.id, row.issue, original.issue, original.family];
+      if (labels.some(g => normalize(g).includes(task.group) ||
+          String(g ?? "").normalize("NFKC").split(/\D+/).some(n => Number(n) === task.issue)) ||
+          content.some(q => normalize(q).includes(normalize(task.body)))) {
         throw new Error("SOURCE_OVERLAP");
       }
     }
@@ -84,7 +90,11 @@ const tasks = [
   { group: "timeout", issue: 903, body: "Set timeout in milliseconds for a quarter second.", expected: 250 },
   { group: "mask", issue: 904, body: "Set mask to the decimal value with only bits 0 and 4 set.", expected: 17 },
 ];
-const budget = Object.freeze({ seed: 42, temperature: 0, max_tokens: 64, attempts: 1, tools: 3, timeout: 30000 });
+const budget = Object.freeze({ seed: 42, temperature: 0, max_tokens: 64, attempts: 1, tools: 3, timeout: 540000 });
+function wireBody(model, prompt) {
+  const { seed, temperature, max_tokens } = budget;
+  return JSON.stringify({ model: model.name, seed, temperature, max_tokens, messages: [{ role: "user", content: prompt }] });
+}
 const baseline = "baseline";
 function promptFor(task, id) {
   return [task.body, hints[id], "Reply only with the decimal integer literal for the JavaScript constant."].filter(Boolean).join("\n");
@@ -98,17 +108,24 @@ function evidence(task, id, value, model) {
 }
 
 // Reconstruct the exact matrix and every expected test result from numeric edits.
-function score(rows, suite, ids, model) {
+function score(rows, suite, ids, model, run) {
   assert.equal(rows.length, suite.length * ids.length);
   const totals = ids.map(() => 0);
   const regressions = new Set();
   for (const [i, task] of suite.entries()) {
     const start = i * ids.length;
     for (const [j, id] of ids.entries()) {
-      const row = rows[start + j];
-      assert.deepEqual(row, evidence(task, id, row.value, model));
+      const row = rows[start + (i % 2 ? ids.length - 1 - j : j)];
+      const expected = evidence(task, id, row.value, model);
+      if (model !== "fixture") {
+        const trial = run.trial + "." + task.group + "." + id;
+        const value = require("./specializer-attestation").verifyExchange(row.capture, run.identity, wireBody(model, promptFor(task, id)), trial);
+        assert.equal(value, row.value);
+        expected.capture = row.capture;
+      }
+      assert.deepEqual(row, expected);
       if (row.value === task.expected) totals[j]++;
-      else if (rows[start].value === task.expected) regressions.add(id);
+      else if (rows[start + (i % 2 ? ids.length - 1 : 0)].value === task.expected) regressions.add(id);
     }
   }
   const winners = ids.filter((id, j) => !regressions.has(id) && totals[j] > totals[0] && totals[j] === Math.max(...totals));
@@ -139,14 +156,21 @@ function verify(run) {
   const { receipt, ...body } = run;
   assert(typeof receipt === "string" && receipt === require("./specializer-receipt").mac("execution", body), "UNTRUSTED_EXECUTION");
   validateInputs(run.signals, run.model);
-  assert.equal(run.version, 1);
+  assert.equal(run.version, 2);
+  assert(run.scope === "numeric" || (run.model === "fixture" && run.scope === "coding"));
+  assert(/^[a-f0-9]{48}$/.test(run.trial));
+  if (run.model === "fixture") assert.equal(run.identity, null);
+  else {
+    assert.deepEqual(run.model, { name: "model.gguf", port: 57670 });
+    require("./specializer-attestation").verifyHoldouts(tasks.slice(2), run.trial);
+  }
   const ids = [baseline, ...variants(run.signals)];
   assert.equal(ids.length, 3);
-  const dev = score(run.dev, tasks.slice(0, 2), ids, run.model);
-  const held = dev.winner ? score(run.held, tasks.slice(2), [baseline, dev.winner], run.model) : null;
+  const dev = score(run.dev, tasks.slice(0, 2), ids, run.model, run);
+  const held = dev.winner ? score(run.held, tasks.slice(2), [baseline, dev.winner], run.model, run) : null;
   if (!held) assert.deepEqual(run.held, []);
   const decision = { dev, held, eligible: held?.winner || null };
-  assert.deepEqual(body, { version: 1, signals: run.signals, model: run.model, dev: run.dev, held: run.held, decision });
+  assert.deepEqual(body, { version: 2, scope: run.scope, trial: run.trial, identity: run.identity, signals: run.signals, model: run.model, dev: run.dev, held: run.held, decision });
   return decision;
 }
-module.exports = { classify, ingest, hash, variants, tasks, hints, baseline, budget, promptFor, score, verify, validateInputs, proposals };
+module.exports = { classify, ingest, hash, variants, tasks, hints, baseline, budget, wireBody, promptFor, score, verify, validateInputs, proposals };

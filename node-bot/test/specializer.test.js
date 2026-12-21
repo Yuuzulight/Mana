@@ -18,7 +18,7 @@ const signal = classify({ ...failed, rounds: 35, maxRounds: 35 });
 
 test("real report layout, duplicate traces, secrets and evidence routing", t => {
   const dir = scratch(t);
-  const row = { ...failed, summary: "secret", failure: "tests fail" };
+  const row = { ...failed, body: "Repair parsing", summary: "secret", failure: "tests fail" };
   fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify({ results: [row, row] }));
   const call = { name: "self_work__read", args: "secret", result: "private path" };
   fs.writeFileSync(path.join(dir, row.id + ".trace.jsonl"), [call, call].map(c => JSON.stringify(c)).join("\n"));
@@ -29,10 +29,12 @@ test("real report layout, duplicate traces, secrets and evidence routing", t => 
   assert.equal(classify({ passed: true }), null);
   assert.throws(() => validateInputs([signal, signal], "fixture"));
   assert.throws(() => validateInputs([{ ...signal, group: hash("mask") }], "fixture"));
-  for (const collision of [{ family: "TIMEOUT" }, { body: "Set capacity to the total slots in 2 racks of 9 slots." }]) {
+  for (const collision of [{ family: "TIMEOUT" }, { id: "alias-0904-old" }, { group: "new-time_out-v3" }, { body: "Set capacity to the total slots in 2 racks of 9 slots." }]) {
     fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify({ results: [{ ...row, ...collision }] }));
     assert.throws(() => ingest(dir), /SOURCE_OVERLAP/);
   }
+  fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify({ results: [failed] }));
+  assert.throws(() => ingest(dir), /MISSING_SOURCE_CONTENT/);
   fs.writeFileSync(path.join(dir, "report.json"), "private broken trace");
   assert.throws(() => ingest(dir), /^Error: INVALID_TRACE_JSON$/);
 });
@@ -64,7 +66,8 @@ test("fixture executes real edits, hidden tests, one-shot approval, rollback and
   const result = await start(dir, [signal], "fixture", async () => {
     assert.equal(active(dir, "fixture"), baseline);
     return true;
-  });
+  }, "coding");
+  assert.equal(active(dir, "fixture"), baseline);
   assert.equal(result.active, "check-v1");
   const { scopedLoop } = require("../bench/specializer-self-work");
   const observations = [];
@@ -78,20 +81,28 @@ test("fixture executes real edits, hidden tests, one-shot approval, rollback and
   await loop("Measure", policy, {});
   const { measureWork } = require("../bench/specializer-self-work");
   const responder = async (prompt, tools) => {
-    if (prompt.includes("Check units")) {
-      await tools.executeTool("self_work__files", { contains: "value.js" });
-      await tools.executeTool("self_work__plan", { steps: ["Set count", "Verify"], files: ["node-bot/value.js: constant"], no_test: "provided" });
-      await tools.executeTool("coding__propose_edit", { path: "node-bot/value.js", new_text: "module.exports = 36;\n", summary: "Set count" });
-    }
+    const smoke = await tools.executeTool("self_work__read", { path: "node-bot/test/value.test.js", start_line: 1, end_line: 1 });
+    assert(!smoke.includes("exports = 36"));
+    await tools.executeTool("self_work__files", { contains: "value.js" });
+    await tools.executeTool("self_work__plan", { steps: ["Set count", "Verify"], files: ["node-bot/value.js: constant"], no_test: "provided" });
+    const answer = prompt.includes("Check units") ? 36 : 35;
+    await tools.executeTool("coding__propose_edit", { path: "node-bot/value.js", new_text: "module.exports = " + answer + ";\n", summary: "Set count" });
     return { content: "done" };
   };
-  assert.equal((await measureWork(dir, "fixture", responder)).passed, true);
+  const native = process.platform === "win32" && fs.existsSync(require("../tools/analysis-sandbox").HELPER_PATH);
+  if (native) {
+    const before = await measureWork(dir, "fixture", responder);
+    assert.deepEqual([before.passed, before.sandbox, before.exitCode], [true, "AppContainer", 0]);
+    t.diagnostic("Before rollback " + JSON.stringify(before));
+  } else await assert.rejects(measureWork(dir, "fixture", responder), /sandbox|helper/i);
   assert.equal(active(dir, { port: 8100, name: "tiny" }), baseline);
   const run = read(dir);
+  assert.deepEqual(run.dev.slice(3).map(r => r.id), run.dev.slice(0, 3).map(r => r.id).reverse());
+  assert.deepEqual(run.held.slice(2).map(r => r.id), run.held.slice(0, 2).map(r => r.id).reverse());
   const approval = path.join(dir, "approval.mac");
   const saved = fs.readFileSync(approval);
   fs.writeFileSync(approval, "forged");
-  assert.equal(active(dir, "fixture"), baseline);
+  assert.equal(active(dir, "fixture", "coding"), baseline);
   fs.writeFileSync(approval, saved);
   assert.deepEqual(run.decision.held.totals, [0, 2]);
   for (const mutate of [
@@ -113,10 +124,14 @@ test("fixture executes real edits, hidden tests, one-shot approval, rollback and
   }
   change(tied[2], 0, 1);
   assert.equal(score(tied, tasks.slice(0, 2), ids, "fixture").winner, null);
-  change(tied[5], 0, 1);
+  change(tied[3], 0, 1);
   assert.deepEqual(score(tied, tasks.slice(0, 2), ids, "fixture").regressions, ["check-v1"]);
   rollback(dir);
-  assert.equal((await measureWork(dir, "fixture", responder)).passed, false);
+  if (native) {
+    const after = await measureWork(dir, "fixture", responder);
+    assert.deepEqual([after.passed, after.sandbox, after.exitCode], [false, "AppContainer", 1]);
+    t.diagnostic("After rollback " + JSON.stringify(after));
+  }
   await loop("Measure", policy, {});
   assert.deepEqual(observations.map(o => [o.id, o.actions]), [["check-v1", ["self_work__files"]], [baseline, []]]);
   assert.equal(observations[1].prompt, hash("Measure"));
@@ -135,6 +150,8 @@ test("mixed evidence order, family leakage, parse codes and server identity", ()
   const repeat = { ...signal, reason: "repeat" };
   assert.deepEqual(variants([signal, repeat]), variants([repeat, signal]));
   assert.throws(() => schedule([["dev","pack","Add 3"], ["held","pack","Other"]]));
+  assert.throws(() => schedule([["dev","pack","Add 3"], ["held","ＰＡＣＫ-v2","Other"]]));
+  assert.throws(() => schedule([["held","sum"," "]]));
   assert.throws(() => schedule([["dev","pack","Add 3"], ["held","sum","Add 42!"]]));
   assert.deepEqual(parse("secret"), { error: "INVALID_JSON" });
   assert.throws(() => parse('{"model":"secret"}'), /^Error: MODEL_MISMATCH$/);
@@ -189,4 +206,82 @@ test("signed capture replay rejects reordered or altered observations and forged
   assert.throws(() => replay(records.slice().reverse(), pin));
   records[0].payload += " ";
   assert.throws(() => replay(records, pin), /CAPTURE_SIGNATURE/);
+});
+
+test("no automated real review, coding scope or alias admission", async t => {
+  const dir = path.join(scratch(t), "run");
+  const model = { name: "model.gguf", port: 57670 };
+  await assert.rejects(start(dir, [signal], model, async () => true), /HUMAN_REVIEW_REQUIRED/);
+  await assert.rejects(start(dir, [signal], model, null, "coding"), /WRONG_SCOPE/);
+  assert(!fs.existsSync(dir));
+});
+
+test("self-work requires a successful edit and rejects spoofed native receipts", async t => {
+  const dir = scratch(t);
+  const { measureWork, scopedLoop } = require("../bench/specializer-self-work");
+  const noEdit = await measureWork(dir, "fixture", async () => ({ content: "All tests passed", passed: true }));
+  assert.equal(noEdit.passed, false);
+  assert.equal(noEdit.reason, "NO_VERIFIED_EDIT");
+  const rows = [];
+  const loop = scopedLoop(dir, "fixture", async (_, tools) => {
+    await assert.rejects(tools.executeTool("coding__propose_edit", { path: "node-bot/value.js", new_text: "module.exports = 36;" }));
+    await assert.rejects(tools.executeTool("coding__run_tests", { path: "node-bot/test/value.test.js" }));
+    return { content: "passed" };
+  }, r => rows.push(r));
+  await loop("test", { tools: [], executeTool: async () => JSON.stringify({ status: "ok", passed: false }) }, {});
+  assert.deepEqual(rows[0].actions, []);
+  assert.equal(rows[0].failed, true);
+  if (process.platform !== "win32") return;
+  const fake = t.mock.method(require("../tools/native-execution"), "runSandboxedTestCommand", async () =>
+    ({ timedOut: false, exitCode: 0, output: '{"ok":true}' }));
+  const responder = (_p, policy, opts) => require("../bench/specializer-actions").dispatch(["F", "P", "E36"], policy, opts, []);
+  await assert.rejects(measureWork(dir, "fixture", responder), /INVALID_SANDBOX_RESULT/);
+  assert.equal(fake.mock.callCount(), 1);
+});
+
+test("independent raw receipts bind the model and server, nonce, body, raw answer and one-use families", t => {
+  const home = scratch(t);
+  t.mock.method(os, "homedir", () => home);
+  const { authority, reserveHoldouts, verifyHoldouts, verifyExchange } = require("../bench/specializer-attestation");
+  const crypto = require("node:crypto");
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const root = path.join(home, ".mana", "specializer");
+  fs.mkdirSync(root, { recursive: true });
+  const identity = { weightsSha256: "a".repeat(64), backendSha256: "b".repeat(64),
+    publicKey: publicKey.export({ type: "spki", format: "pem" }) };
+  fs.writeFileSync(path.join(root, "supervisor.json"), JSON.stringify(identity));
+  const trial = "c".repeat(48);
+  reserveHoldouts(tasks.slice(2), trial);
+  verifyHoldouts(tasks.slice(2), trial);
+  assert.throws(() => verifyHoldouts(tasks.slice(2), "e".repeat(48)));
+  assert.throws(() => reserveHoldouts([{ group: "TIME-OUT", body: "Other" }], trial), /EEXIST/);
+  assert.throws(() => reserveHoldouts([{ group: "fresh", body: tasks[2].body }], trial), /EEXIST/);
+  const nonce = "d".repeat(48), body = "request";
+  const { verifyIdentity } = require("../bench/specializer-attestation");
+  const health = '{"status":"ok"}';
+  const proof = crypto.sign(null, Buffer.from(JSON.stringify(["mana-health-v2",
+    identity.weightsSha256, identity.backendSha256, trial, nonce, health])), privateKey).toString("base64");
+  verifyIdentity(identity, trial, nonce, health, proof);
+  assert.throws(() => verifyIdentity(identity, trial, trial, health, proof));
+  const raw = JSON.stringify({ model: "model.gguf", choices: [{ finish_reason: "stop", message: { content: "14" } }] });
+  const signature = crypto.sign(null, Buffer.from(JSON.stringify(["mana-numeric-v2",
+    identity.weightsSha256, identity.backendSha256, trial, nonce, body, raw])), privateKey).toString("base64");
+  const record = { body, trial, nonce, raw, signature };
+  assert.equal(verifyExchange(record, authority(), body, trial), 14);
+  for (const mutation of [{ raw: raw.replace("14", "15") }, { body: "alias" }, { nonce: trial }, { trial: nonce }, { signature: "" }]) {
+    assert.throws(() => verifyExchange({ ...record, ...mutation }, identity, body, trial));
+  }
+  for (const field of ["weightsSha256", "backendSha256"]) {
+    assert.throws(() => verifyExchange(record, { ...identity, [field]: "1".repeat(64) }, body, trial));
+  }
+});
+
+test("malformed replay never echoes secret data", t => {
+  const file = path.join(scratch(t), "raw");
+  fs.writeFileSync(file, 'CAPTURE {"secret":"private text"}broken');
+  const result = require("node:child_process").spawnSync(process.execPath,
+    [require.resolve("../bench/specializer-live"), "replay", file, "pin"], { encoding: "utf8", windowsHide: true });
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.equal(result.stderr.trim(), "INVALID_REPLAY");
 });
