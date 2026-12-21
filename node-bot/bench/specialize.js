@@ -59,14 +59,14 @@ function rollback(dir) {
   return baseline;
 }
 
-async function start(dir, signals, model, confirm, scope = "numeric") {
-  if (model !== "fixture" && confirm && confirm !== review) throw new Error("HUMAN_REVIEW_REQUIRED");
+async function start(dir, signals, model, confirm, scope = "numeric", bridge) {
+  if (model !== "fixture" && model.name !== "cpu-fixture" && confirm && confirm !== review) throw new Error("HUMAN_REVIEW_REQUIRED");
   if (scope !== "numeric" && !(model === "fixture" && scope === "coding")) throw new Error("WRONG_SCOPE");
   validateInputs(signals, model);
   fs.mkdirSync(dir); // New private experiment only. Never overwrite a decision.
   fs.writeFileSync(path.join(dir, "routes.json"), JSON.stringify({ signals, proposals: proposals(signals) }, null, 2));
   if (!variants(signals).length) return { active: baseline, signals };
-  const run = await require("./specializer-run").experiment(signals, model, scope);
+  const run = await require("./specializer-run").experiment(signals, model, scope, bridge);
   fs.writeFileSync(path.join(dir, "execution.json"), JSON.stringify(run, null, 2));
   assert.deepEqual(read(dir), run);
   const gate = createApprovalGate({ dataDir: dir, contentScanEnabled: true });
@@ -99,7 +99,7 @@ async function review(details) {
   } finally { terminal.close(); }
 }
 
-async function main([command, dir, input, port, name, option]) {
+async function main([command, dir, input, port, name, option, bridgeDir, pin]) {
   if (command === "inspect") {
     const signals = ingest(dir);
     return { signals, proposals: proposals(signals), candidates: variants(signals) };
@@ -117,7 +117,7 @@ async function main([command, dir, input, port, name, option]) {
     return { fixture: result, afterRollback: baseline };
   }
   const model = { port: Number(port), name };
-  if (command === "run") return start(dir, ingest(input), model, option === "--review" ? review : null);
+  if (command === "run") return start(dir, ingest(input), model, option === "--review" ? review : null, "numeric", { out: bridgeDir, pin });
   if (command === "solve") {
     validateInputs([], model);
     const fixture = name === "cpu-fixture";

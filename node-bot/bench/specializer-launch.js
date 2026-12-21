@@ -3,11 +3,11 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
-const http = require("node:http");
+const net = require("node:net");
 const path = require("node:path");
-const { spawn, execFileSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { setTimeout: delay } = require("node:timers/promises");
+const os = require("node:os");
 const { createInterface } = require("node:readline");
 
 const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -19,39 +19,6 @@ async function fullHash(file) {
   const hash = crypto.createHash("sha256");
   for await (const chunk of fs.createReadStream(file, { highWaterMark: 1024 * 1024 })) hash.update(chunk);
   return hash.digest("hex");
-}
-
-function owner(port) {
-  const table = execFileSync(path.join(system, "netstat.exe"), ["-ano", "-p", "TCP"],
-    { encoding: "utf8", windowsHide: true, timeout: 5000 });
-  const rows = table.split(/\r?\n/).map(s => s.trim().split(/\s+/)).filter(r =>
-    r[1] === "127.0.0.1:" + port && r[2] === "0.0.0.0:0");
-  assert(rows.length <= 1);
-  return rows.length ? Number(rows[0][4]) : null;
-}
-
-function request(port, route, body) {
-  return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path: route, agent: false,
-      method: body ? "POST" : "GET", signal: AbortSignal.timeout(body ? 540000 : 5000),
-      headers: body ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } : {} }, res => {
-      const chunks = [];
-      let length = 0;
-      res.on("error", reject);
-      res.on("data", chunk => {
-        length += chunk.length;
-        if (length > 65536) res.destroy(new Error("OVERSIZE"));
-        else chunks.push(chunk);
-      });
-      res.on("end", () => {
-        if (!res.complete || res.statusCode !== 200) return reject(new Error("BAD_HTTP"));
-        try { resolve(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))); }
-        catch { reject(new Error("INVALID_UTF8")); }
-      });
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
 }
 
 function verifyProbe(reads, launch) {
@@ -71,51 +38,68 @@ async function withBackend(mode, out, config, fn) {
   const fixture = mode === "fixture";
   assert(fixture || (mode === "review" && process.env.MANA_SUPERVISED_HANDOFF === config.runId &&
     /^[0-9a-f]{48}$/.test(config.runId)), "EXTERNAL_GUARD_REQUIRED");
-  if (fixture) fs.writeFileSync(path.join(out, "model.gguf"), JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
-  const backend = fs.realpathSync(fixture ? process.execPath : config.backend);
-  const weights = fs.realpathSync(fixture ? path.join(out, "model.gguf") : config.weights);
-  assert.equal(path.basename(weights), "model.gguf");
+  // Aether serve needs sockets and a large mapped file. No host fallback.
+  assert(fixture, "ISOLATED_AETHER_TRANSPORT_REQUIRED");
+  const helper = require("../tools/analysis-sandbox").HELPER_PATH;
+  for (const name of [out, helper, fs.realpathSync.native(process.execPath), os.tmpdir()]) protectedPath(name);
+  const weights = path.join(out, "model.gguf");
+  fs.writeFileSync(weights, JSON.stringify(["F P E1", "F R P E0"]), { flag: "wx" });
   const script = path.join(__dirname, "specializer-fixture.cjs");
-  const files = [backend, weights, ...(fixture ? [script] : [])];
-  assert(files.every(f => fs.statSync(f).isFile()));
+  const files = [fs.realpathSync.native(process.execPath), weights, script];
   const lock = spawn(powershell, ["-NoProfile", "-NonInteractive", "-File", path.join(__dirname, "specializer-lock.ps1")],
     { windowsHide: true, env: { ...env, MANA_CAPTURE_FILES: JSON.stringify(files) }, stdio: ["pipe", "pipe", "ignore"] });
-  let child, port;
+  const sentinel = net.createServer();
+  let breached = false, child, closed, work;
   try {
     const lines = createInterface({ input: lock.stdout });
     const [ready] = await once(lines, "line", { signal: AbortSignal.timeout(10000) });
     assert.equal(ready, "LOCKED");
+    sentinel.listen(0, "127.0.0.1");
+    await once(sentinel, "listening");
+    const connected = once(sentinel, "connection", { signal: AbortSignal.timeout(2000) });
+    const control = net.connect(sentinel.address().port, "127.0.0.1");
+    const [peer] = await connected;
+    control.destroy();
+    peer.destroy();
+    sentinel.on("connection", socket => { socket.destroy(); breached = true; });
+    work = path.join(os.tmpdir(), "Mana.Execution." + crypto.randomBytes(16).toString("hex"));
+    fs.mkdirSync(work);
+    const backend = path.join(work, "node.exe");
+    for (const [i, target] of [backend, path.join(work, "model.gguf"), path.join(work, "fixture.cjs")].entries()) {
+      fs.copyFileSync(files[i], target, fs.constants.COPYFILE_EXCL);
+    }
     const backendSha256 = await fullHash(backend);
-    const weightsSha256 = await fullHash(weights);
-    if (!fixture) {
-      assert.equal(backendSha256, config.backendSha256);
-      assert.equal(weightsSha256, config.weightsSha256);
+    const weightsSha256 = await fullHash(path.join(work, "model.gguf"));
+    const scriptSha256 = await fullHash(path.join(work, "fixture.cjs"));
+    const args = ["fixture.cjs", weights, String(sentinel.address().port), config.tree === true ? "tree" : "single"];
+    fs.writeFileSync(path.join(work, "launch.json"), JSON.stringify({
+      executable: backend, arguments: args, cwd: work, mode: "test", profile: "standard"
+    }), { flag: "wx" });
+    child = spawn(helper, ["--process", work], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
+      env: { ...env, MANA_SANDBOX_PARENT_PID: String(process.pid) } });
+    closed = once(child, "close");
+    const reader = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    async function read() {
+      let timer;
+      try {
+        const line = await Promise.race([reader.next(), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("PIPE_TIMEOUT")), 10000);
+        })]);
+        assert(!line.done && Buffer.byteLength(line.value) <= 65536);
+        return line.value;
+      } finally { clearTimeout(timer); }
     }
-    port = crypto.randomInt(30000, 48000);
-    assert.equal(owner(port), null);
-    const args = fixture ? [script, weights, String(port)] : ["serve", "--model", weights, "--host", "127.0.0.1",
-      "--port", String(port), "--device", "cuda", "--ctx", "4096", "--threads", "2",
-      "--vram-budget-mb", "3328", "--ram-budget-mb", "1", "--no-prefix-cache"];
-    child = spawn(backend, args, { cwd: out, windowsHide: true, env, stdio: "ignore" });
-    await once(child, "spawn");
-    const running = () => {
-      assert(lock.exitCode === null && lock.signalCode === null && child.exitCode === null && child.signalCode === null);
+    const { pid, denied, descendant } = JSON.parse(await read());
+    assert(["EACCES", "ETIMEDOUT"].includes(denied) && Number.isSafeInteger(pid) && pid > 0);
+    const launch = { mode, backend, backendSha256, weights, weightsSha256, scriptSha256, pid, port: null,
+      transport: "AppContainer-stdio", denied, helperPid: child.pid, args, ...(descendant ? { descendant } : {}) };
+    const check = () => {
+      assert(!breached && child.exitCode === null && child.signalCode === null && lock.exitCode === null && lock.signalCode === null);
     };
-    const start = Date.now();
-    while (!owner(port)) {
-      running();
-      assert(Date.now() - start < 90000);
-      await delay(300);
-    }
-    const image = execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command",
-      "(Get-Process -Id " + child.pid + ").Path"], { encoding: "utf8", windowsHide: true, timeout: 10000 }).trim();
-    assert.equal(fs.realpathSync(image).toLowerCase(), backend.toLowerCase());
-    const launch = { mode, backend, backendSha256, weights, weightsSha256, pid: child.pid, port, args,
-      ...(fixture ? { scriptSha256: await fullHash(script) } : {}) };
-    const check = () => { running(); assert.equal(owner(port), child.pid, "LISTENER_CHANGED"); };
     async function exchange(route, body) {
       check();
-      const raw = await request(port, route, body);
+      child.stdin.write(JSON.stringify({ route, body }) + "\n");
+      const raw = await read();
       check();
       return raw;
     }
@@ -131,16 +115,25 @@ async function withBackend(mode, out, config, fn) {
     return result;
   } finally {
     try {
-      if (child?.pid && child.exitCode === null && child.signalCode === null) {
-        const stopped = once(child, "exit", { signal: AbortSignal.timeout(15000) });
-        child.kill();
-        await stopped;
+      if (child) {
+        child.stdin.end();
+        const [code] = await closed;
+        assert.equal(code, 0);
+        assert(!fs.existsSync(work));
       }
-      if (child?.pid) assert.equal(owner(port), null, "LISTENER_REMAINS");
     } finally {
+      if (sentinel.listening) await new Promise(resolve => sentinel.close(resolve));
       lock.stdin.end("\n");
       if (lock.exitCode === null && lock.signalCode === null) await once(lock, "exit", { signal: AbortSignal.timeout(5000) });
     }
   }
 }
-module.exports = { digest, verifyProbe, withBackend };
+
+function protectedPath(name) {
+  assert(/^[A-Za-z]:\\/.test(name) && path.normalize(name) === name && !name.slice(2).includes(":"), "LOCAL_ABSOLUTE_PATH");
+  for (let cur = name; path.dirname(cur) !== cur; cur = path.dirname(cur)) {
+    assert(!fs.lstatSync(cur).isSymbolicLink(), "REDIRECTED_PATH");
+  }
+  assert.equal(fs.realpathSync.native(name).toLowerCase(), name.toLowerCase());
+}
+module.exports = { digest, verifyProbe, withBackend, protectedPath };

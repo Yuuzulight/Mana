@@ -119,7 +119,7 @@ function score(rows, suite, ids, model, run) {
       const expected = evidence(task, id, row.value, model);
       if (model !== "fixture") {
         const trial = run.trial + "." + task.group + "." + id;
-        const value = require("./specializer-attestation").verifyExchange(row.capture, run.identity, wireBody(model, promptFor(task, id)), trial, true);
+        const value = require("./specializer-attestation").verifyExchange(row.capture, run.identity, wireBody({ name: "model.gguf" }, promptFor(task, id)), trial, true);
         assert.equal(value, row.value);
         expected.capture = row.capture;
       }
@@ -161,8 +161,11 @@ function verify(run) {
   assert(/^[a-f0-9]{48}$/.test(run.trial));
   if (run.model === "fixture") assert.equal(run.identity, null);
   else {
-    assert.deepEqual(run.model, { name: "model.gguf", port: 57670 });
-    require("./specializer-attestation").verifyHoldouts(tasks.slice(2), run.trial);
+    require("./specializer-bridge").verifyTrial(run);
+    if (run.model.name !== "cpu-fixture") {
+      assert.deepEqual(run.model, { name: "model.gguf", port: 57670 });
+      require("./specializer-attestation").verifyHoldouts(tasks.slice(2), run.trial);
+    }
   }
   const ids = [baseline, ...variants(run.signals)];
   assert.equal(ids.length, 3);
@@ -170,7 +173,7 @@ function verify(run) {
   const held = dev.winner ? score(run.held, tasks.slice(2), [baseline, dev.winner], run.model, run) : null;
   if (!held) assert.deepEqual(run.held, []);
   const decision = { dev, held, eligible: held?.winner || null };
-  assert.deepEqual(body, { version: 2, scope: run.scope, trial: run.trial, identity: run.identity, signals: run.signals, model: run.model, dev: run.dev, held: run.held, decision });
+  assert.deepEqual(body, { version: 2, scope: run.scope, trial: run.trial, identity: run.identity, signals: run.signals, model: run.model, dev: run.dev, held: run.held, ...(run.model !== "fixture" ? { closure: run.closure } : {}), decision });
   return decision;
 }
 module.exports = { classify, ingest, hash, variants, tasks, hints, baseline, budget, wireBody, promptFor, score, verify, validateInputs, proposals };

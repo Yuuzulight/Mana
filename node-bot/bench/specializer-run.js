@@ -100,7 +100,7 @@ async function compare(task, ids, run) {
       hiddenFrom, hiddenTests: [test, check], fixFiles: [file], testCommand: "node test/check.js" };
     const rows = [];
     for (const id of ids) {
-      const capture = { identity: run.identity, trial: run.trial + "." + task.group + "." + id };
+      const capture = { fixture: model.name === "cpu-fixture", identity: run.identity, trial: run.trial + "." + task.group + "." + id };
       let hidden, value;
       const prompt = promptFor(task, id);
       const result = await bench.runCase(c, {
@@ -108,7 +108,7 @@ async function compare(task, ids, run) {
         observeHidden: h => { hidden = h; },
         async runLoop(_, policy, opts) {
           assert.equal(value, undefined);
-          value = model === "fixture" ? fixtureAnswer(prompt) : await localAnswer(model, prompt, capture);
+          value = model === "fixture" ? fixtureAnswer(prompt) : await localAnswer(capture.fixture ? { ...model, name: "model.gguf" } : model, prompt, capture);
           const calls = [
             ["self_work__files", { contains: task.group + ".js" }],
             ["self_work__plan", { steps: ["Set constant", "Verify value"], files: [file + ": requested constant"], no_test: "Bench supplies a hidden check" }],
@@ -143,19 +143,37 @@ function rank(rows, ids) {
   return { totals, regressions, winner: best.length === 1 && best[0] !== baseline ? best[0] : null };
 }
 
-async function experiment(signals, model, scope = "numeric") {
+async function experiment(signals, model, scope = "numeric", bridge) {
   validateInputs(signals, model);
   const ids = [baseline, ...variants(signals)];
   assert(ids.length > 1, "no evidence for prompt work");
   const { rememberCurrent, reserveHoldouts } = require("./specializer-attestation");
   const run = { version: 2, scope, trial: require("node:crypto").randomBytes(24).toString("hex"),
     identity: model === "fixture" ? null : rememberCurrent(), signals, model, dev: [], held: [] };
-  if (model !== "fixture") reserveHoldouts(tasks.slice(2), run.trial);
+  if (model !== "fixture") {
+    assert(bridge && /^[a-f0-9]{64}$/.test(bridge.pin), "BRIDGE_PIN_REQUIRED");
+    require("./specializer-launch").protectedPath(bridge.out);
+    const manifest = fs.readFileSync(path.join(bridge.out, "bridge.json"));
+    assert.equal(require("./specializer-launch").digest(manifest), bridge.pin);
+    assert.deepEqual(JSON.parse(manifest).identity, run.identity);
+    assert.equal(JSON.parse(manifest).mode, model.name === "cpu-fixture" ? "fixture" : "review");
+    if (model.name !== "cpu-fixture") reserveHoldouts(tasks.slice(2), run.trial);
+  }
   for (const [i, task] of tasks.slice(0, 2).entries()) run.dev.push(...await compare(task, i ? [...ids].reverse() : ids, run));
   const dev = rank(run.dev, ids);
   const { winner } = dev;
   if (winner) for (const [i, task] of tasks.slice(2).entries()) run.held.push(...await compare(task, i ? [winner, baseline] : [baseline, winner], run));
   const held = winner ? rank(run.held, [baseline, winner]) : null;
+  if (model !== "fixture") {
+    if (model.name === "cpu-fixture") await bridge.finish();
+    else {
+      console.log("Close the dedicated bridge now");
+      for (let i = 0; i < 240 && !fs.existsSync(path.join(bridge.out, "closed")); i++)
+        await require("node:timers/promises").setTimeout(250);
+    }
+    run.closure = require("./specializer-bridge").snapshot(bridge.out, bridge.pin);
+    require("./specializer-bridge").verifyTrial(run);
+  }
   run.decision = { dev, held, eligible: held?.winner || null };
   run.receipt = require("./specializer-receipt").mac("execution", run, true);
   verify(run);

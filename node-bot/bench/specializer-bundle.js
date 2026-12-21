@@ -29,6 +29,7 @@ function inventory(dir) {
   return Object.fromEntries(rows.map(f => [f, hash(fs.readFileSync(path.join(dir, f)))]));
 }
 function verify(dir = base, expected) {
+  if (process.platform === "win32") require("./specializer-launch").protectedPath(dir);
   const raw = fs.readFileSync(path.join(dir, manifest), "utf8");
   if (expected) assert.equal(hash(raw), expected, "BUNDLE_PIN");
   const files = inventory(dir);
@@ -36,6 +37,12 @@ function verify(dir = base, expected) {
   for (const name of ["node-bot/bench/specializer-attestation.js", "node-bot/bench/specializer-watchdog.js",
     "tools/analysis-sandbox/bundle/Mana.AnalysisSandbox.exe", "tools/analysis-sandbox/bundle/Mana.AnalysisSandbox.dll"]) {
     assert(files[name], "INCOMPLETE_BUNDLE");
+  }
+  const resolve = require("node:module").createRequire(path.join(dir, "node-bot/package.json")).resolve;
+  for (const dep of ["node-gyp-build", "tree-sitter", "tree-sitter-javascript", "diff", "undici"]) {
+    const entry = fs.realpathSync(resolve(dep));
+    const name = path.relative(dir, entry).split(path.sep).join("/");
+    assert(name.startsWith("node-bot/node_modules/" + dep + "/") && files[name], "EXTERNAL_DEPENDENCY");
   }
   return hash(raw);
 }

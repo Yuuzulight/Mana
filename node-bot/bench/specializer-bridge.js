@@ -10,15 +10,27 @@ const { once } = require("node:events");
 const assert = require("node:assert/strict");
 const { digest, withBackend } = require("./specializer-launch");
 
+function snapshot(out, pin) {
+  const { protectedPath } = require("./specializer-launch");
+  const read = name => {
+    const file = path.join(out, name);
+    protectedPath(file);
+    assert(fs.statSync(file).size <= 8 * 1024 * 1024);
+    return fs.readFileSync(file, "utf8");
+  };
+  return { pin, manifest: read("bridge.json"), text: read("closed"), log: read("receipts.jsonl") };
+}
 function verifyClosed(out, pin) {
-  const manifest = fs.readFileSync(path.join(out, "bridge.json"));
+  return authenticate(snapshot(out, pin)).length;
+}
+function authenticate({ pin, manifest, text, log }) {
   assert.equal(digest(manifest), pin);
   const { identity } = JSON.parse(manifest);
-  const text = fs.readFileSync(path.join(out, "closed"), "utf8");
+
   const { payload, signature } = JSON.parse(text);
   assert.equal(text, JSON.stringify({ payload, signature }) + "\n");
   assert(crypto.verify(null, Buffer.from(payload), identity.publicKey, Buffer.from(signature, "base64")));
-  const log = fs.readFileSync(path.join(out, "receipts.jsonl"));
+
   const lines = log.toString().split("\n");
   assert(lines.pop() === "" && lines.length > 0);
   assert.equal(payload, JSON.stringify({ domain: "mana-bridge-close-v2", pin, log: digest(log), count: lines.length,
@@ -32,7 +44,29 @@ function verifyClosed(out, pin) {
       trial, nonce, ...(body ? [body] : []), raw]);
     assert(crypto.verify(null, Buffer.from(bytes), identity.publicKey, Buffer.from(signature, "base64")));
   }
-  return lines.length;
+  return lines.map(JSON.parse);
+}
+function verifyTrial(run) {
+  const rows = authenticate(run.closure);
+  const manifest = JSON.parse(run.closure.manifest);
+  assert.deepEqual(manifest.identity, run.identity);
+  assert.equal(manifest.mode, run.model.name === "cpu-fixture" ? "fixture" : "review");
+  assert.equal(manifest.launch.mode, manifest.mode);
+  assert.equal(manifest.port, run.model.port);
+  assert.equal(manifest.launch.weightsSha256, run.identity.weightsSha256);
+  assert.equal(manifest.launch.backendSha256, run.identity.backendSha256);
+  const expected = [...run.dev, ...run.held];
+  assert(rows.length > 0 && rows.length === expected.length * 3, "INCOMPLETE_BRIDGE");
+  for (const [i, item] of expected.entries()) {
+    const [before, answer, after] = rows.slice(i * 3, i * 3 + 3);
+    assert.deepEqual(answer, item.capture);
+    assert.equal(answer.trial, run.trial + "." + item.group + "." + item.id);
+    for (const health of [before, after]) {
+      assert(health.trial === answer.trial && !Object.hasOwn(health, "body"));
+      const data = JSON.parse(health.raw);
+      assert(data.model_loaded === true && data.model === "model.gguf" && data.status === "ok");
+    }
+  }
 }
 
 async function serve(mode, out, config) {
@@ -103,8 +137,7 @@ async function serve(mode, out, config) {
       const record = { mode, port: server.address().port, launch, identity };
       fs.writeFileSync(path.join(out, "bridge.json"), JSON.stringify(record), { mode: 0o600, flag: "wx" });
       const pin = digest(JSON.stringify(record));
-      if (mode === "review") await require("./specializer-watchdog").anchor({ pin, run: config.runId, mode, out });
-      else console.log("BRIDGE_PIN", pin);
+      await require("./specializer-watchdog").anchor({ pin, run: mode === "fixture" ? crypto.randomBytes(24).toString("hex") : config.runId, mode, out });
       busy = false;
       // The external supervisor owns this process and holds its stdin open.
       await new Promise(resolve => {
@@ -131,9 +164,9 @@ async function serve(mode, out, config) {
 }
 if (require.main === module) {
   const [mode, out, file] = process.argv.slice(2);
-  Promise.resolve().then(() => mode === "verify" ? console.log(verifyClosed(out, file)) : mode === "review" && !process.connected
+  Promise.resolve().then(() => mode === "verify" ? console.log(verifyClosed(out, file)) : !process.connected
     ? require("./specializer-watchdog").watch(mode, out, file, true)
     : serve(mode, out, file ? JSON.parse(fs.readFileSync(file)) : {}))
     .catch(() => { console.error("BRIDGE_FAILED"); process.exitCode = 1; });
 }
-module.exports = { verifyClosed };
+module.exports = { verifyClosed, snapshot, verifyTrial };

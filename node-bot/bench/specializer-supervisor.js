@@ -34,7 +34,7 @@ function checkOutcome(input, row) {
     exitCode: row.passed ? 0 : 1, output: output + "\n", passed: row.passed });
 }
 function judge(input) {
-  const env = Object.fromEntries(["SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "ComSpec", "USERPROFILE", "NODE_PATH"]
+  const env = Object.fromEntries(["SystemRoot", "WINDIR", "PATH", "TEMP", "TMP", "ComSpec", "USERPROFILE"]
     .map(k => [k, process.env[k]]));
   const data = execFileSync(process.execPath, [path.join(__dirname, "specializer-judge.js")],
     { input: JSON.stringify(input), encoding: "utf8", env, windowsHide: true, timeout: 90000, maxBuffer: 65536 });

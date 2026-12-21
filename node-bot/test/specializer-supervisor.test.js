@@ -157,3 +157,97 @@ test("lease rejects stale, online and unsafe resources", () => {
   assert.throws(() => validateLease(config, lease, 600, { ...loop, eth: [{ internal: false }] }, false));
   assert.throws(() => validateLease(config, { ...lease, ramPercent: 78 }, 600, loop, false));
 });
+
+test("resource sampler rejects invalid counters and enforces both thresholds", () => {
+  const { sample } = require("../bench/specializer-watchdog");
+  const system = free => ({ totalmem: () => 10000, freemem: () => free });
+  assert.equal(sample(true, system(3233)).ramPercent, 67.67);
+  assert.throws(() => sample(true, system(3232)));
+  assert.throws(() => sample(false, system(2200)));
+  assert.throws(() => sample(false, system(NaN)));
+  assert.throws(() => require("../bench/specializer-launch").protectedPath("relative"));
+});
+
+test("native helper drains offline backend and its descendant on owner death", { skip: !native }, async t => {
+  const dir = scratch(t);
+  const owner = spawn(process.execPath, ["-e",
+    "require(process.argv[1]).withBackend('fixture', process.argv[2], {tree:true}, async ({launch}) => {" +
+    "console.log(JSON.stringify(launch));await new Promise(()=>{});})", require.resolve("../bench/specializer-launch"), dir],
+    { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  const exit = once(owner, "exit");
+  t.after(() => { if (owner.exitCode === null && owner.signalCode === null) owner.kill(); });
+  const [line] = await once(createInterface({ input: owner.stdout }), "line", { signal: AbortSignal.timeout(15000) });
+  const launch = JSON.parse(line);
+  const alive = pid => {
+    try { process.kill(pid, 0); return true; } catch (error) { assert.equal(error.code, "ESRCH"); return false; }
+  };
+  const pids = [launch.pid, launch.descendant, launch.helperPid];
+  assert(pids.every(pid => Number.isInteger(pid) && pid > 0 && alive(pid)));
+  assert(["EACCES", "ETIMEDOUT"].includes(launch.denied));
+  owner.kill();
+  await exit;
+  for (let i = 0; i < 100 && pids.some(alive); i++) await require("node:timers/promises").setTimeout(100);
+  assert(!pids.some(alive));
+  assert(!fs.existsSync(path.dirname(launch.backend)));
+  console.log("TREE_DRAINED", JSON.stringify({ pids, denied: launch.denied }));
+});
+
+test("dedicated closed CPU bridge, genuine rotation, offline rollback and restored trust", { skip: !native, timeout: 90000 }, async t => {
+  const home = scratch(t);
+  t.mock.method(os, "homedir", () => home);
+  const root = path.join(home, ".mana", "specializer");
+  fs.mkdirSync(root, { recursive: true });
+  const trust = identity => fs.writeFileSync(path.join(root, "supervisor.json"), JSON.stringify(identity));
+  const { start, active, rollback, read } = require("../bench/specialize");
+  const { classify, verify } = require("../bench/specializer-policy");
+  const { verifyClosed, verifyTrial } = require("../bench/specializer-bridge");
+  async function launch(name) {
+    const out = path.join(process.env.MANA_CPU_PROOF || home, name);
+    const child = spawn(process.execPath, [require.resolve("../bench/specializer-bridge"), "fixture", out],
+      { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
+    const exit = once(child, "exit");
+    t.after(async () => { child.stdin.end(); await exit; });
+    const [line] = await once(createInterface({ input: child.stdout }), "line", { signal: AbortSignal.timeout(15000) });
+    const pin = JSON.parse(fs.readFileSync(out + ".pin")).pin;
+    assert.equal(line, "BRIDGE_PIN " + pin);
+    const { identity, port } = JSON.parse(fs.readFileSync(path.join(out, "bridge.json")));
+    trust(identity);
+    return { identity, out, pin, port, finish: async () => {
+      assert.throws(() => verifyClosed(out, pin));
+      child.stdin.end();
+      const [code] = await exit;
+      assert.equal(code, 0);
+    } };
+  }
+  const old = await launch("original");
+  const model = { name: "cpu-fixture", port: old.port };
+  const dir = path.join(home, "experiment");
+  const signal = classify({ id: "101-demo", passed: false, rounds: 35, maxRounds: 35 });
+  const result = await start(dir, [signal], model, async () => {
+    assert.equal(verifyClosed(old.out, old.pin), 30);
+    return true;
+  }, "numeric", old);
+  assert.equal(result.active, "check-v1");
+  const run = read(dir);
+  assert.equal(verify(run).eligible, "check-v1");
+  for (const change of [{ text: "" }, { pin: "0".repeat(64) }, { log: run.closure.log.trimEnd() }]) {
+    assert.throws(() => verifyTrial({ ...run, closure: { ...run.closure, ...change } }));
+  }
+  assert.throws(() => verifyTrial({ ...run, held: [] }));
+  assert.throws(() => verifyTrial({ ...run, trial: "f".repeat(48) }));
+  const rotated = await launch("rotated");
+  assert.notEqual(old.identity.publicKey, rotated.identity.publicKey);
+  assert.equal(active(dir, model), "baseline");
+  const { main } = require("../bench/specialize");
+  await main(["solve", dir, "Compute 7 + 7.", String(rotated.port), "cpu-fixture"]);
+  await rotated.finish();
+  assert.equal(verifyClosed(rotated.out, rotated.pin), 3);
+  assert.equal(read(dir).decision.eligible, "check-v1");
+  const backup = fs.readFileSync(path.join(dir, "specialist-lessons.json"));
+  fs.unlinkSync(path.join(root, "supervisor.json"));
+  assert.equal(rollback(dir), "baseline");
+  trust(old.identity);
+  fs.writeFileSync(path.join(dir, "specialist-lessons.json"), backup);
+  assert.equal(active(dir, model), "baseline");
+  assert.equal(read(dir).decision.eligible, "check-v1");
+});
