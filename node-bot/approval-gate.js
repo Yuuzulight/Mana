@@ -241,7 +241,7 @@ function createApprovalGate(options = {}) {
   //                  immediate pending and resume later).
   async function requestApproval(
     actionType,
-    { summary, payload, scanText, grantKey, forceReview = false, details, wait } = {},
+    { summary, payload, scanText, grantKey, forceReview = false, details, wait, signal } = {},
   ) {
     if (!actionType) throw new Error("actionType is required");
     const key = grantKey || actionType;
@@ -330,7 +330,18 @@ function createApprovalGate(options = {}) {
       ...(guardian ? { guardian } : {}),
     };
     if (!(wait ?? Boolean(origin.getStore()?.sessionId))) return pendingOutcome;
-    return new Promise((resolve) => waiters.set(id, resolve));
+    return new Promise(resolve => {
+      const withdraw = () => {
+        pending.delete(id);
+        settleWaiter(id, { status: "blocked", requestId: id, reason: "withdrawn" });
+      };
+      waiters.set(id, outcome => {
+        signal?.removeEventListener("abort", withdraw);
+        resolve(outcome);
+      });
+      if (signal?.aborted) withdraw();
+      else signal?.addEventListener("abort", withdraw, { once: true });
+    });
   }
 
   function listPending() {
@@ -349,6 +360,8 @@ function createApprovalGate(options = {}) {
   async function decide(requestId, decision) {
     const entry = pending.get(requestId);
     if (!entry) return null;
+    if (entry.actionType === "local-agent-interaction" && !["allow-once", "deny"].includes(decision))
+      throw new Error("Local agent actions require a one-time decision");
 
     if (decision === "deny" || decision === "never") {
       pending.delete(requestId);
@@ -429,6 +442,15 @@ function createApprovalGate(options = {}) {
     requestApproval,
     withOrigin,
     listPending,
+    // Withdrawal is not a user denial. Match both the gate ID and original
+    // payload identity so a stale owner cannot cancel a replacement.
+    withdraw(requestId, payload) {
+      const entry = pending.get(requestId);
+      if (!entry || !payload || entry.payload !== payload) return false;
+      pending.delete(requestId);
+      settleWaiter(requestId, { status: "blocked", requestId, reason: "withdrawn" });
+      return true;
+    },
     decide,
     denialCount,
     resetDenials,

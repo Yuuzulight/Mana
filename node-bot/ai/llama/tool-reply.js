@@ -184,7 +184,7 @@ async function runToolAwareReply(
     const executedToolCalls = [];
     // #787: what each call returned, for the goal review only -- kept out of
     // executedToolCalls, which the caller persists with the turn.
-    const reviewLog = [];
+    const reviewLog = [...(toolPolicy.recoveredEvidence || [])];
     let message = {};
     let rounds = 0;
     let consecutiveToolErrors = 0;
@@ -227,11 +227,12 @@ async function runToolAwareReply(
         prompt,
         goal: goalText,
         toolCalls: reviewLog,
-        toolNames: toolPolicy.tools.map((t) => t.function.name),
+        toolNames: (toolPolicy.goalTools || toolPolicy.tools).map((t) => t.function.name),
         draft: context.stripThinking(message.content),
         maxTokens,
         profile,
       });
+      toolPolicy.onGoalReview?.(review);
       notDone = "";
       if (!review || review.complete) return false;
       if (

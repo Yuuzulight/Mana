@@ -74,10 +74,16 @@ function localOnlyRefusal(url, what, env = process.env) {
 // wrapped so its callers see the explanation rather than "fetch failed".
 // Child processes (MCP servers, git, yt-dlp, the browser) are outside
 // this; the tools that start them check refuseIfLocalOnly themselves.
-let installed = false;
+let installed;
+function hasLocalOnlyGuard() {
+  return Boolean(installed && net.Socket.prototype.connect === installed.connect &&
+    globalThis.fetch === installed.fetch);
+}
 function installLocalOnlyGuard() {
-  if (installed) return;
-  installed = true;
+  if (installed) {
+    if (!hasLocalOnlyGuard()) throw new Error("Local-only network guard was replaced");
+    return;
+  }
 
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function guardedConnect(...args) {
@@ -102,11 +108,13 @@ function installLocalOnlyGuard() {
     assertLocalUrl(url, "the request to", { MANA_LOCAL_ONLY: "1" });
     return realFetch.call(this, input, init);
   };
+  installed = { connect: net.Socket.prototype.connect, fetch: globalThis.fetch };
 }
 
 module.exports = {
   assertLocalUrl,
   installLocalOnlyGuard,
+  hasLocalOnlyGuard,
   isLocalHost,
   isLocalOnly,
   localOnlyRefusal,

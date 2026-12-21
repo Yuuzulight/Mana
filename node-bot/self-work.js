@@ -430,6 +430,7 @@ function createSelfWork(options = {}) {
       cancelled,
       onWaiting: recommendation => log(owner, `Waiting for your approval: ${recommendation.minutes}-minute test profile (${recommendation.reason})`, true),
       run: async recommendation => {
+        owner.checkLocalTree?.();
         const result = await executeTests(command, cwd, { ...testOptions, cancelled, unrestricted, copySources, workspaceRoot: owner.worktree, resourceProfile: recommendation.id });
         if (!unrestricted) executionPolicy.record(command, cwd, owner.worktree, result);
         return result;
@@ -1917,7 +1918,7 @@ Before it can be a PR:
       return JSON.stringify({ status: "ok", relativePath: relPath, deleted: true, plan: r.plan ? planText() : undefined });
     }
 
-    const diffNow = (...paths) => worktreeDiff(root, ...paths);
+    const diffNow = (...paths) => r.localAgent ? r.localDiff() : worktreeDiff(root, ...paths);
 
     async function review({ pass }) {
       setPhase("finish", `review pass: ${pass}`);
@@ -1954,6 +1955,7 @@ Before it can be a PR:
           throw new Error(`Before you finish, review your diff with self_work__review: ${left.join(", then ")}. Fix what you find.`);
         }
       }
+      if (r.localAgent && !r.lastTestPassed) throw new Error("Missing current test evidence");
       if (edited.size && !r.lastTestPassed) {
         r.finishBlocked = true;
         // Keep this attempt eligible for the existing closest-failure report.
@@ -1971,10 +1973,14 @@ Before it can be a PR:
           }),
         });
       }
-      await git(["add", "-A", "-N"], root);
+      if (!r.localAgent) await git(["add", "-A", "-N"], root);
+      let reviewedDiff;
       const changed = isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
+      if (r.localAgent && (changed.length !== 1 || changed[0] !== r.target)) throw new Error("Missing scoped diff");
       for (const relPath of reviewEdit ? changed : []) {
         const diff = await diffNow(relPath);
+        if (r.localAgent) reviewedDiff = diff;
+        if (r.localAgent && (!diff || diff.length > 6000 || findSecret(diff, env))) throw new Error("Unsafe or incomplete review input");
         if (!diff) continue;
         const last = refutations.get(relPath);
         const cached = last?.diff === diff;
@@ -1989,6 +1995,9 @@ Before it can be a PR:
         if (verdict?.verdict === "note") {
           log(r, `My reviewer's note on ${relPath}: ${verdict.reason}`);
           (r.reviewNotes ||= []).push(`Note on \`${relPath}\`: ${verdict.reason}`);
+        }
+        if (r.localAgent && verdict?.verdict !== "holds" && !(verdict?.verdict === "refuted" && verdict.concrete === true)) {
+          throw new Error("Independent review inconclusive");
         }
         if (verdict?.verdict !== "refuted") continue;
         const count = (last?.count || 0) + 1;
@@ -2005,7 +2014,7 @@ Before it can be a PR:
       }
       // #1249: the exact tree she finished with (binary and whitespace
       // changes included), which a PR has to match. A refresh never opens one.
-      if (!isRefresh(r)) r.reviewedTree = await stagedTree(root);
+      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : await stagedTree(root);
       r.finished = true;
       return goal.executeTool(SESSION_GOAL_FINISH_TOOL_NAME, args);
     }
@@ -2136,6 +2145,7 @@ Before it can be a PR:
         }
         stepsWithoutProgress += 1;
         progressed = false;
+        if (name === CODING_EDIT_TOOL_NAME) r.checkLocalTree?.();
         const result = await dispatch(name, args);
         const key = `${name}:${JSON.stringify(args || {})}`;
         if (name.startsWith("self_work__") && !looked.has(key)) {
@@ -2164,10 +2174,28 @@ Before it can be a PR:
           lastProgress: phaseState.lastProgress,
           duplicate: phaseState.duplicate,
         };
-        return note && typeof result === "string" ? result + note : result;
+        return !r.localAgent && note && typeof result === "string" ? result + note : result;
       },
     };
   }
+
+  // Opt-in, isolated local work only. Never enters bestOf, handoff or publication.
+  function localAgent(request) {
+    if (typeof reviewEdit !== "function" || !options.approvalGate || typeof options.localRuntime?.runToolAwareReply !== "function" ||
+        !require("./local-only").isLocalOnly(env) || !nativeTests) {
+      throw new Error("Local agent requires local-only runtime, reviewer and gated Windows sandbox");
+    }
+    const { issue, worktree } = request;
+    const r = newRun({ issue: issue.number, title: issue.title, worktree, branch: "bench", maxRounds: 24, localAgent: true, target: request.target });
+    return require("./local-agent").startAgent(request, {
+      env, findSecret, r, passes: Object.keys(reviewPasses),
+      run: (runner) => loop(r, issue, false, runner),
+      approvalGate: options.approvalGate, onAgentFailure: options.onAgentFailure,
+      runtime: options.localRuntime, sources: options.localSources, isGaming,
+    });
+  }
+
+  if (options.localAgentOnly === true) return { localAgent };
 
   // #1008: "work on #N" in the chat. Only a number from my own message.
   // #1194: "update your PR #N", the same way.

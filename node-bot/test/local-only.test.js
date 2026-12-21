@@ -76,3 +76,22 @@ test("bridges say they're blocked in local-only mode; a LAN Matrix homeserver st
   const lan = { ...matrix, MANA_MATRIX_HOMESERVER_URL: "http://192.168.1.5:8008", MANA_LOCAL_ONLY: "1" };
   assert.equal(require("../../plugins/matrix-bridge").getHealth({ env: lan }).status, "configured");
 });
+
+test("proof of local network enforcement requires both live guard wrappers", () => {
+  const local = require("../local-only");
+  const net = require("node:net");
+  local.installLocalOnlyGuard();
+  assert.equal(local.hasLocalOnlyGuard(), true);
+  const fetch = globalThis.fetch, connect = net.Socket.prototype.connect;
+  try {
+    globalThis.fetch = () => assert.fail("no network");
+    assert.equal(local.hasLocalOnlyGuard(), false);
+    globalThis.fetch = fetch;
+    net.Socket.prototype.connect = () => assert.fail("no socket");
+    assert.equal(local.hasLocalOnlyGuard(), false);
+    assert.throws(() => local.installLocalOnlyGuard(), /replaced/);
+  } finally {
+    globalThis.fetch = fetch;
+    net.Socket.prototype.connect = connect;
+  }
+});

@@ -599,7 +599,45 @@ function createBrowserSession(options = {}) {
     return buffer.toString("base64");
   }
 
-  return { navigate, click, type, select, scroll, hover, press, drag, upload, lookAndClick, devtools, testPage, back, find, snapshot, screenshot, url: () => page.url() };
+  // This session closes over one page. No active-tab lookup or screenshots.
+  async function observeFixture() {
+    if (await page.url() !== "about:blank") throw new Error("Unexpected fixture page");
+    const result = await snapshot();
+    if (result.url !== "about:blank" || await page.url() !== result.url || result.sensitive)
+      throw new Error("Fixture page changed");
+    return { status: "ok", ...result };
+  }
+  // Only a host-owned, fixed blank page can opt into this path. Resolve the
+  // exact DOM node before approval. Replacing it invalidates the action.
+  async function prepareFixtureButton(id, button, signal) {
+    if (!options.localAgentTarget || options.localAgentTarget !== id || await page.url() !== "about:blank")
+      throw new Error("Unexpected fixture");
+    const node = await page.$("button#" + button);
+    const valid = (el, name) => location.href === "about:blank" && el.isConnected &&
+      el === document.getElementById(name) && el.type === "button" && !el.disabled &&
+      el.innerText === name && el.getClientRects().length > 0;
+    if (!node) throw new Error("Missing button");
+    const dispose = () => node.dispose().catch(() => {});
+    signal?.addEventListener("abort", dispose, { once: true });
+    if (signal?.aborted || !await node.evaluate(valid, button)) {
+      await dispose();
+      throw new Error("Unexpected button");
+    }
+    return async dispatch => {
+      try {
+        if (!await node.evaluate(valid, button)) throw new Error("Button changed");
+        const ok = await dispatch(() => node.evaluate((el, name) => {
+          if (location.href !== "about:blank" || !el.isConnected || el !== document.getElementById(name) ||
+              el.type !== "button" || el.disabled || el.innerText !== name || !el.getClientRects().length) return false;
+          el.click();
+          return true;
+        }, button));
+        if (!ok || await page.url() !== "about:blank") throw new Error("Unverified action");
+        return { status: "ok", target: id, button };
+      } finally { signal?.removeEventListener("abort", dispose); await dispose(); }
+    };
+  }
+  return { navigate, click, type, select, scroll, hover, press, drag, upload, lookAndClick, devtools, testPage, back, find, snapshot, observeFixture, prepareFixtureButton, screenshot, url: () => page.url() };
 }
 
 function formatJsResult(value) {

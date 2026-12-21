@@ -1,7 +1,7 @@
 const { createModelDiscovery } = require('./llama/model-discovery');
 const { createServerConfig } = require('./llama/server-config');
 const { createServerStartup } = require('./llama/server-startup');
-const { createLifecycle } = require('./llama/lifecycle');
+const { createLifecycle, acquireAdmission } = require('./llama/lifecycle');
 const { createCompletions } = require('./llama/completions');
 const { createToolCalls } = require('./llama/tool-calls');
 const { createGoalReview } = require('./llama/goal-review');
@@ -189,9 +189,16 @@ function createLlamaServerRuntime(options = {}) {
     if (!resourceCoordinator) return fn();
     if (resourceCoordinator.currentContext()?.modelOperation) return fn();
     const request = resourceContext.getStore() || {};
-    const lease = await resourceCoordinator.acquire({ owner: request.background ? 'Self-work inference' : 'Chat model operation',
-      background: !!request.background, cancelled: request.cancelled, onWait: request.onWait, signal: request.signal,
+    const shutdown = state.shutdown.signal;
+    shutdown.throwIfAborted();
+    const admission = request.signal ? AbortSignal.any([shutdown, request.signal]) : shutdown;
+    const lease = await acquireAdmission(resourceCoordinator, { owner: request.background ? 'Self-work inference' : 'Chat model operation',
+      background: !!request.background, cancelled: request.cancelled, onWait: request.onWait, signal: admission,
       exclusive: 'chat-model', estimate: { cpu }, timeoutMs: request.background ? 1000 : 5000 });
+    if (admission.aborted) {
+      lease.release();
+      admission.throwIfAborted();
+    }
     let transferred = false;
     const finish = () => {
       state.resourceExecuting -= 1;
@@ -294,6 +301,7 @@ function createLlamaServerRuntime(options = {}) {
   const sleep = options.sleep || defaultSleep;
 
   const state = {
+    shutdown: new AbortController(),
     child: null,
     model: null,
     mmproj: null,
@@ -739,6 +747,8 @@ function createLlamaServerRuntime(options = {}) {
     scheduleIdleShutdown,
     setGaming,
     stop,
+    beginShutdown: lifecycle.beginShutdown,
+    stopAndWait: lifecycle.stopAndWait,
     supportsLoadMode,
     get systemPrompt() {
       return systemPromptOf();

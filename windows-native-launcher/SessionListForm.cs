@@ -1694,6 +1694,8 @@ internal sealed partial class SessionListForm : Form
             new(label, primary, () => AnswerAsync(approval, decision),
                 Menu: more.Length == 0 ? null : more.Select(d => new ChatView.ChatMenuItem(
                     WaitingPanel.ApprovalChoices.First(c => c.Decision == d).Name, true, () => AnswerAsync(approval, d))).ToList());
+        if (approval.ActionType == "local-agent-interaction")
+            return [Answer("Allow once", true, "allow-once"), Answer(UiLocalization.Get("Chat_Approval_Deny"), false, "deny")];
         return [Answer(UiLocalization.Get("Chat_Approval_Allow"), true, "allow-once", "allow-session", "always-allow"), Answer(UiLocalization.Get("Chat_Approval_Deny"), false, "deny", "never")];
     }
 

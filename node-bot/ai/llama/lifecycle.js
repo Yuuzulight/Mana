@@ -1,4 +1,51 @@
+// Admission precedes startup tracking. Let a draining agent settle even if
+// a coordinator ignores cancellation, and return any late grant unused.
+async function acquireAdmission(coordinator, request) {
+  const { signal } = request;
+  signal?.throwIfAborted();
+  if (!coordinator) return;
+  if (!signal) return coordinator.acquire(request);
+  const cancelled = Promise.withResolvers();
+  const abort = () => cancelled.reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const grant = (async () => coordinator.acquire(request))().then(lease => {
+      if (signal.aborted) {
+        lease.release();
+        signal.throwIfAborted();
+      }
+      return lease;
+    });
+    return await Promise.race([cancelled.promise, grant]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 function createLifecycle(context) {
+// Terminal shutdown only. Model swaps and idle unloads remain restartable.
+async function beginShutdown() {
+    const state = context.state;
+    state.shutdown ??= new AbortController();
+    state.shutdown.abort(Object.assign(new Error("llama-server is shutting down"), {
+      code: "LLAMA_SHUTTING_DOWN",
+    }));
+    if (!state.pendingStarts?.size) return;
+    let timer;
+    try {
+      await Promise.race([
+        Promise.allSettled([...state.pendingStarts]),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Object.assign(
+            new Error("Timed out draining llama-server startup"), { code: "LLAMA_STOP_TIMEOUT" },
+          )), 15000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
 function stop() {
     if (context.state.idleTimer) {
       clearTimeout(context.state.idleTimer);
@@ -10,11 +57,32 @@ function stop() {
     context.state.model = null;
     context.state.mmproj = null;
     context.state.port = null;
+    context.state.hasLoraAdapters = false;
+    context.state.activeLoraAdapter = null;
+    context.state.loraIds = {};
     if (child) {
-      context.killProcessTree(child, { platform: context.platform, execFile: context.execFile, env: context.env });
+      // Observe exit before requesting termination, even for an immediate exit.
       context.state.stopping = context.waitForExit(child, "llama-server");
+      if (typeof child.once === "function" && child.pid !== undefined && child.exitCode == null && child.signalCode == null) {
+        const pending = context.state.stopping;
+        child.once("exit", () => {
+          // A later retry can succeed even if the original bounded wait expired.
+          if (context.state.stopping === pending) context.state.stopping = Promise.resolve(true);
+        });
+      }
+      context.killProcessTree(child, { platform: context.platform, execFile: context.execFile, env: context.env });
     }
     return child;
+  }
+
+// Keep stop() synchronous for process-exit handlers and existing callers.
+async function stopAndWait() {
+    stop();
+    if (!await context.state.stopping) {
+      const error = new Error("Timed out waiting for llama-server to exit");
+      error.code = "LLAMA_STOP_TIMEOUT";
+      throw error;
+    }
   }
 
 function scheduleIdleShutdown() {
@@ -160,15 +228,17 @@ function registerExit() {
       context.state.busy += 1;
       const signal = args.find(value => value?.signal)?.signal || args.find(value => value?.extraMessages?.signal)?.extraMessages.signal;
       const request = context.resourceContext?.getStore() || {};
-      request.signal = signal;
+      const shutdown = context.state.shutdown?.signal;
+      request.signal = shutdown && signal ? AbortSignal.any([shutdown, signal]) : shutdown || signal;
       let lease;
       const cancelOwned = () => { if (!context.resourceCoordinator && context.state.busy === 1 && context.state.child) stop(); };
       signal?.addEventListener('abort', cancelOwned, { once: true });
       try {
-        lease = await context.resourceCoordinator?.acquire({ owner: request.background ? 'Self-work model turn' : 'Interactive chat',
-          background: request.background, signal, cancelled: request.cancelled, onWait: request.onWait,
+        shutdown?.throwIfAborted();
+        lease = await acquireAdmission(context.resourceCoordinator, { owner: request.background ? 'Self-work model turn' : 'Interactive chat',
+          background: request.background, signal: request.signal, cancelled: request.cancelled, onWait: request.onWait,
           estimate: {} });
-        signal?.throwIfAborted();
+        request.signal?.throwIfAborted();
         if (fn.name !== 'runToolAwareReply' && context.resourceCoordinator) return await context.withModelOperation(() => fn(...args), Math.max(1, Number(context.threads) || 1));
         return await fn(...args);
       } finally {
@@ -289,7 +359,7 @@ function getStatus() {
     return Boolean(context.state.port && context.state.model && context.findLlamaModel(profile) === context.state.model);
   }
 
-  return { stop, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
+  return { beginShutdown, stop, stopAndWait, scheduleIdleShutdown, registerExit, noteImageTurn, unloadVision, setGaming, inTurn, withContextSize, getStatus, isProfileAlreadyLoaded };
 }
 
-module.exports = { createLifecycle };
+module.exports = { createLifecycle, acquireAdmission };

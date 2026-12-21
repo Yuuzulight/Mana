@@ -381,9 +381,16 @@ const {
   summarizeSalesHistory,
 } = ffxivMarketPlugin;
 
+function requireAgentGuard(env) {
+  const local = require("./local-only");
+  if (!local.isLocalOnly(env) || !local.isLocalOnly(process.env) || !local.hasLocalOnlyGuard())
+    throw new Error("Local agent requires local-only mode and an installed process network guard");
+}
+
 function createApp(deps = {}) {
   const app = express();
   const appEnv = deps.env || process.env;
+  if (appEnv.MANA_LOCAL_AGENT === "1") requireAgentGuard(appEnv);
   const deviceStore = deps.deviceStore || new MobileDeviceStore();
   const activeVoiceDevice =
     deps.activeVoiceDevice ||
@@ -3294,6 +3301,46 @@ function registerRoutes(app, upload, deps = {}) {
         onFiled: (filed) => selfImprovement.onFiled(filed),
       }),
     );
+  // Native callers only. Neither chat nor an HTTP request can opt the host in.
+  const agentEnv = deps.env || process.env;
+  if (agentEnv.MANA_LOCAL_AGENT === "1") {
+    requireAgentGuard(agentEnv);
+    const { createLocalAgentHost } = require("./local-agent-host");
+    const host = createLocalAgentHost({
+      dataDir: deps.localAgentDataDir || path.join((deps.acpMemoryStore || acpMemoryStore).dataDir, "local-agent"),
+      approvalGate: activeApprovalGate, env: agentEnv, reviewEdit, resourceCoordinator,
+      localRuntime: deps.localAgentRuntime || llamaServerRuntime,
+      localSources: deps.localAgentSources, isGaming: deps.isGaming || gamingWatch.isGaming,
+    });
+    let closing;
+    const runs = new Set();
+    app.locals.localAgentHost = {
+      proposals: host.proposals,
+      localAgent(request) {
+        if (closing) throw new Error("Local agent host closed");
+        requireAgentGuard(agentEnv);
+        const run = host.localAgent(request);
+        runs.add(run);
+        run.result.then(() => runs.delete(run), () => runs.delete(run));
+        return run;
+      },
+      close() {
+        if (closing) return closing;
+        const deferred = Promise.withResolvers();
+        closing = deferred.promise;
+        const drain = async () => {
+          const active = [...runs];
+          const pauses = active.map(async run => run.pause());
+          const results = await Promise.allSettled([...pauses, ...active.map(run => run.result)]);
+          await host.proposals.close();
+          const failed = results.slice(0, pauses.length).find(result => result.status === "rejected");
+          if (failed) throw failed.reason;
+        };
+        drain().then(deferred.resolve, deferred.reject);
+        return closing;
+      },
+    };
+  }
   // #1006: Mana works one of my issues in her own worktree and opens a PR.
   const selfWork =
     deps.selfWork ||
@@ -3673,10 +3720,19 @@ function registerRoutes(app, upload, deps = {}) {
   // actually exit.
   app.post("/admin/shutdown", async (req, res) => {
     if (!checkAdminAuth(req, res)) return;
+    // Fence new starts synchronously before waiting for any agent to pause.
     try {
-      llamaServerRuntime.stop();
+      await Promise.all([llamaServerRuntime.beginShutdown(), app.locals.localAgentHost?.close()]);
+    } catch (error) {
+      return res.status(503).json({ error: error?.code === "LLAMA_STOP_TIMEOUT"
+        ? "Timed out draining llama-server startup" : "Local agent shutdown failed" });
+    }
+    try {
+      await llamaServerRuntime.stopAndWait();
     } catch (e) {
       console.error("Error stopping llama-server during shutdown:", e?.message || e);
+      return res.status(503).json({ error: e?.code === "LLAMA_STOP_TIMEOUT"
+        ? "Timed out waiting for llama-server to exit" : "llama-server shutdown failed" });
     }
     try { await browserAutomationPlugin.closeSession(); }
     catch (e) { console.error("Error closing browser during shutdown:", e?.message || e); }
@@ -4701,6 +4757,27 @@ async function waitForPythonService(
   return false;
 }
 
+// EventEmitter does not await an async close listener. Drain the host before
+// the listener emits close, including callers using the Node callback API.
+function createManaHttpServer(app) {
+  const server = require("node:http").createServer(app);
+  const host = app.locals.localAgentHost;
+  if (host) {
+    const close = server.close.bind(server);
+    let closing;
+    server.close = callback => {
+      closing ??= host.close().then(() => new Promise((resolve, reject) =>
+        close(error => error ? reject(error) : resolve())));
+      closing.then(() => callback?.(), error => {
+        if (callback) callback(error);
+        else console.error("Local agent shutdown failed");
+      });
+      return server;
+    };
+  }
+  return server;
+}
+
 async function startServer() {
   const port = process.env.PORT || 5005;
   const sweptTmpFiles = sweepStaleTmpFiles();
@@ -4727,8 +4804,7 @@ async function startServer() {
   // Ensure admin account exists on first startup
   authStore.ensureAdminAccount();
 
-  const http = require("http");
-  const server = http.createServer(app);
+  const server = createManaHttpServer(app);
   // Issue #670: WebSocket upgrades skip express, so each ws server checks
   // Host/Origin itself. Reuse app's requestGuard so paired devices work on WS too.
   const requestGuard = app.locals.requestGuard || createRequestGuard(process.env, { deviceStore: app.locals.deviceStore });
@@ -4825,6 +4901,7 @@ if (require.main === module) {
 
 module.exports = {
   createApp,
+  createManaHttpServer,
   manaProcessesUnder,
   buildMemoryNotes,
   buildVaultViews,

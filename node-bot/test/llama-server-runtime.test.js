@@ -3770,3 +3770,90 @@ test("withLocalTimeouts gives only her own llama-server the long wait", async ()
   assert.equal(seen[0][1].opts.headersTimeout, 30 * 60 * 1000);
   assert.equal(seen[1][1], undefined);
 });
+
+test("stopAndWait waits for actual delayed exit and joins an existing stop", async t => {
+  const { createLifecycle } = require("../ai/llama/lifecycle");
+  const { waitForExit } = require("../utils/kill-process-tree");
+  const child = require("node:child_process").spawn(process.execPath, ["-e",
+    "process.stdin.once('data', () => setTimeout(() => process.exit(0), 100))"],
+    { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+  t.after(() => { if (child.exitCode == null) child.kill(); });
+  let calls = 0;
+  const lifecycle = createLifecycle({ state: { child }, waitForExit,
+    killProcessTree(proc) { calls++; proc.stdin.end("stop"); } });
+  let completed = false;
+  const pending = lifecycle.stopAndWait().then(() => { completed = true; });
+  const again = lifecycle.stopAndWait();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(completed, false);
+  await Promise.all([pending, again]);
+  assert.equal(child.exitCode, 0);
+  assert.equal(calls, 1);
+  await lifecycle.stopAndWait();
+  const exited = createLifecycle({ state: { child }, waitForExit,
+    killProcessTree: require("../utils/kill-process-tree").killProcessTree });
+  await exited.stopAndWait();
+});
+
+test("runtime stopAndWait rejects on timeout and recovers after late exit", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { runtime, models, children, taskkills } = makeStopHarness({ exitOnKill: false });
+  await runtime.stopAndWait();
+  await runtime.ensureServerConfig(models[0]);
+  const pending = assert.rejects(runtime.stopAndWait(), { code: "LLAMA_STOP_TIMEOUT" });
+  t.mock.timers.tick(15000);
+  await pending;
+  await assert.rejects(runtime.stopAndWait(), { code: "LLAMA_STOP_TIMEOUT" });
+  children[0].exit(0);
+  await runtime.stopAndWait();
+  assert.equal(taskkills.length, 1);
+});
+
+for (const timeout of [false, true]) {
+  test("terminal shutdown fences concurrent startups through " + (timeout ? "timeout and late release" : "delayed reservation"), async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const entered = Promise.withResolvers(), reservation = Promise.withResolvers();
+    const state = { busy: 2, startFailures: new Map(), stopping: Promise.resolve(true) };
+    let spawns = 0, releases = 0, acquisitions = 0;
+    const context = {
+      state, env: {}, path: require("node:path"), resourceRequest: {},
+      configuredContext: () => 4096, findLlamaServerBin: () => "fixture",
+      fetchImpl: async () => ({ ok: false }), nowMs: () => 0,
+      buildServerArgs: () => ["-ngl", "0"], estimateLoadFootprintMb: () => 1,
+      kvCacheMb: () => 1, buildServerEnv: () => ({}),
+      spawn() { spawns++; throw Error("unexpected spawn"); },
+      resourceCoordinator: {
+        acquire({ signal }) {
+          acquisitions++;
+          entered.resolve(signal);
+          return reservation.promise; // Simulate a dependency that ignores cancellation.
+        },
+      },
+    };
+    const startup = createServerStartup(context);
+    const lifecycle = require("../ai/llama/lifecycle").createLifecycle(context);
+    const start = () => startup.ensureServerConfig("fixture");
+    const cancelled = { code: "LLAMA_SHUTTING_DOWN" };
+    const first = assert.rejects(start(), cancelled);
+    const signal = await entered.promise;
+    const second = assert.rejects(start(), cancelled);
+    let settled = false;
+    const drain = lifecycle.beginShutdown().finally(() => { settled = true; });
+    assert.equal(signal.aborted, true);
+    await assert.rejects(start(), cancelled);
+    assert.equal(settled, false);
+    if (timeout) {
+      const failure = assert.rejects(drain, { code: "LLAMA_STOP_TIMEOUT" });
+      t.mock.timers.tick(15000);
+      await failure;
+      await assert.rejects(startup.startServer("late"), cancelled);
+    }
+    reservation.resolve({ mode: "fixture", release() { releases++; } });
+    await Promise.all([first, second]);
+    if (!timeout) await drain;
+    await lifecycle.beginShutdown();
+    await lifecycle.stopAndWait();
+    await assert.rejects(start(), cancelled);
+    assert.deepEqual([acquisitions, releases, spawns, state.startFailures.size, state.pendingStarts.size], [1, 1, 0, 0, 0]);
+  });
+}
