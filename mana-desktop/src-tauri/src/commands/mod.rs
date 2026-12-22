@@ -274,11 +274,22 @@ pub fn restore_portable_backup_cmd(
 }
 
 #[tauri::command]
+pub fn companion_region_snapshot() -> serde_json::Value {
+    #[cfg(windows)]
+    return serde_json::json!(crate::presence::snapshot());
+    #[cfg(not(windows))]
+    serde_json::json!({ "version": 0, "compact": false })
+}
+
+#[tauri::command]
 pub fn set_companion_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("companion") {
         if visible {
-            win.show().map_err(|e| e.to_string())?;
+            crate::show_companion(&win).map_err(|e| e.to_string())?;
         } else {
+            #[cfg(windows)]
+            crate::presence::hide(&app);
+            #[cfg(not(windows))]
             win.hide().map_err(|e| e.to_string())?;
         }
     }
@@ -293,9 +304,16 @@ pub fn set_companion_visible(app: AppHandle, visible: bool) -> Result<(), String
 #[tauri::command]
 pub fn set_companion_click_through(app: AppHandle, ignore: bool) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("companion") {
+        #[cfg(windows)]
+        {
+            win.state::<AppState>().settings.lock().unwrap().avatar_click_through = ignore;
+            return Ok(true);
+        }
+        #[cfg(not(windows))]
         if win.set_ignore_cursor_events(ignore).is_err() {
             return Ok(false);
         }
+        #[cfg(not(windows))]
         return Ok(true);
     }
     Ok(false)

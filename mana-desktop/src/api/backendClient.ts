@@ -114,12 +114,17 @@ export class ManaBackendClient {
     return this.requestJson(`/perf/status${q}`);
   }
 
+  async getDesktopHud(sessionId: string | undefined, signal: AbortSignal) {
+    const query = sessionId ? '?' + new URLSearchParams({ sessionId }) : '';
+    return this.requestJson<import("../components/DesktopHud").HudData>("/resources/hud" + query, { signal });
+  }
+
   async getResourcesStatus(): Promise<Record<string, unknown>> {
     return this.requestJson("/resources/status");
   }
 
-  async getGamingStatus(): Promise<{ gamingAppRunning: boolean; matchedProcesses?: string[] }> {
-    return this.requestJson("/gaming/status");
+  async getGamingStatus(signal?: AbortSignal): Promise<{ gamingAppRunning: boolean; matchedProcesses?: string[] }> {
+    return this.requestJson("/gaming/status", { signal });
   }
 
   async listSessions(query = ""): Promise<ManaSessionSummary[]> {

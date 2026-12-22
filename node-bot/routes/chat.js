@@ -58,18 +58,18 @@ async function runInputHooks(text, source, sessionId, hasImages) {
     return input;
   }
 
-async function prepareImageTurn(text, images, modelProfile) {
+async function prepareImageTurn(text, images, modelProfile, sessionId) {
     if (typeof context.chatAcceptsImages === "function" && context.chatAcceptsImages(modelProfile)) {
       return { text: text || "(shared an image)", images };
     }
     let description;
     try {
-      description = await context.runVisionReply(
+      description = await require('../utils/desktop-hud').usage.run(sessionId, () => context.runVisionReply(
         joinPromptParts(IMAGE_DESCRIBE_PROMPT, text && `Their message: ${text}`),
         images,
         512,
         IMAGE_DESCRIBE_SYSTEM_PROMPT,
-      );
+      ));
     } catch (e) {
       if (e.code !== "VISION_PAUSED_GAMING") throw e;
       // #889: the chat model still answers, and says why it can't see it.
@@ -244,7 +244,7 @@ context.app.post("/reply", async (req, res) => {
         voice: req.body?.source === "voice",
       };
       const turn = image
-        ? await prepareImageTurn(input.text, [image], modelProfile)
+        ? await prepareImageTurn(input.text, [image], modelProfile, sessionId)
         : { text: input.text, images: [] };
       replyMeta.images = turn.images;
       const reply = await context.buildAssistantReply(
@@ -455,7 +455,7 @@ context.app.post("/reply/stream", async (req, res) => {
         voice: req.body?.source === "voice",
       };
       const turn = images.length
-        ? await prepareImageTurn(input.text, images, modelProfile)
+        ? await prepareImageTurn(input.text, images, modelProfile, sessionId)
         : { text: input.text, images: [] };
       replyMeta.images = turn.images;
 

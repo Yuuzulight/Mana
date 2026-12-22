@@ -1,3 +1,4 @@
+import { frameDue } from "./presence";
 import {
   SoftPartsRig,
   restOn,
@@ -283,7 +284,6 @@ function paintProceduralLayer(def: PuppetLayerDef): HTMLCanvasElement {
 export class ManaPuppet2DBackend implements ManaAvatarBackend {
   readonly format = "mana2d" as const;
 
-  private container: HTMLElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private prog: WebGLProgram | null = null;
@@ -313,13 +313,11 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
   private rollSin = 0;
 
   mount(container: HTMLElement): void {
-    this.container = container;
     const canvas = document.createElement("canvas");
     canvas.style.width = "100%";
     canvas.style.height = "100%";
     canvas.style.display = "block";
     canvas.style.touchAction = "none";
-    container.innerHTML = "";
     container.appendChild(canvas);
     this.canvas = canvas;
 
@@ -374,6 +372,7 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
     let baseUrl = "";
     if (typeof source === "string") {
       const resp = await fetch(source);
+      if (this.disposed) return;
       if (!resp.ok) throw new Error(`Failed to load puppet model: HTTP ${resp.status}`);
       def = (await resp.json()) as ManaPuppetModelDef;
       baseUrl = source.slice(0, source.lastIndexOf("/") + 1);
@@ -381,13 +380,22 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
       def = source;
     }
 
+    if (this.disposed) return;
     this.clearLayers();
     this.model = def;
     const cell = def.rig?.lattice ?? 16;
     const sorted = [...def.layers].sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
 
-    const built: LatticeLayer[] = [];
+    const images = [];
     for (const layerDef of sorted) {
+      const image = layerDef.src
+        ? await this.loadImage(baseUrl + layerDef.src).catch(() => paintProceduralLayer(layerDef))
+        : paintProceduralLayer(layerDef);
+      if (this.disposed) return;
+      images.push(image);
+    }
+    // Allocate GL resources only after asynchronous texture loading is complete.
+    for (const [index, layerDef] of sorted.entries()) {
       const { rest, uv, tri } = buildLatticeMesh(
         layerDef.x,
         layerDef.y,
@@ -395,12 +403,8 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
         layerDef.h,
         cell
       );
-      const imgSource = layerDef.src
-        ? await this.loadImage(baseUrl + layerDef.src).catch(() => paintProceduralLayer(layerDef))
-        : paintProceduralLayer(layerDef);
-      built.push(this.createGlLayer(layerDef, rest, uv, tri, imgSource));
+      this.layers.push(this.createGlLayer(layerDef, rest, uv, tri, images[index]));
     }
-    this.layers = built;
 
     const eyes = def.anchors.eyes ?? [];
     const midX =
@@ -575,10 +579,20 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
     this.draw();
   }
 
+  private gaming = false;
+
+  setGameMode(active: boolean) {
+    this.gaming = active;
+  }
+
   private startLoop(): void {
     this.lastFrameMs = performance.now();
     const tick = (nowMs: number) => {
       if (this.disposed) return;
+      if (!frameDue(this.gaming, nowMs - this.lastFrameMs)) {
+        this.rafId = requestAnimationFrame(tick);
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
       this.lastFrameMs = nowMs;
       this.time += dt;
@@ -592,7 +606,7 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
 
   private stepSimulation(dt: number): void {
     // Idle breathing & subtle sway
-    this.params.breath = 0.5 + 0.5 * Math.sin(this.time * 1.8);
+    if (!this.gaming) this.params.breath = 0.5 + 0.5 * Math.sin(this.time * 1.8);
     if (this.actionState) {
       this.actionState.t += dt;
       const u = this.actionState.t;
@@ -613,7 +627,7 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
     this.hairKick.x += this.hairKick.vx * dt;
 
     // Soft cheeks + gesture reactions
-    this.soft?.step(dt, this.time, 1);
+    if (!this.gaming) this.soft?.step(dt, this.time, 1);
     const hasUserExpr = Object.values(this.userExpr).some((v) => v > 0.01);
     const reactFaces = this.reactions.step(
       dt,
@@ -652,14 +666,21 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
           const dy = y - hc.cy;
           x = hc.cx + dx * this.rollCos - dy * this.rollSin + headShiftX;
           y = hc.cy + dx * this.rollSin + dy * this.rollCos + headShiftY;
-          if (L.def.group === "hair") {
+          if (L.def.group === "eyes") {
+            x += this.params.eyeBallX * 4;
+            y -= this.params.eyeBallY * 3 + (x < hc.cx ? this.params.browLY : this.params.browRY) * 4;
+          } else if (L.def.group === "hair") {
             const lower = Math.max(0, (y - hc.cy) / 220);
             x += this.hairKick.x * lower;
           } else if (L.def.group === "mouth") {
+            const mx = L.def.x + L.def.w * 0.5 + headShiftX;
+            x += (x - mx) * (this.params.vowel * 0.18 + this.params.smile * 0.2);
+            y -= this.params.smile * Math.abs(x - mx) * 0.18;
             const my = L.def.y + L.def.h * 0.5;
             y = my + (y - my) * mouthScale;
           }
         } else {
+          x += this.params.bodyX + this.params.bodyZ * (this.model.canvas[1] - y) * 0.009;
           y -= this.params.breath * 3.0;
         }
         out[2 * i] = x;
@@ -705,6 +726,7 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
   }
 
   dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.clearLayers();
@@ -713,6 +735,7 @@ export class ManaPuppet2DBackend implements ManaAvatarBackend {
     }
     this.prog = null;
     this.gl = null;
-    if (this.container) this.container.innerHTML = "";
+    this.canvas?.remove();
+    this.canvas = null;
   }
 }

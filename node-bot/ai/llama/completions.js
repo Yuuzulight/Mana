@@ -60,9 +60,11 @@ function buildMessages(systemContent, prompt, extraMessages) {
   // so a caller can tell "a completion ran since I last looked" by identity.
   function logPromptCache(label, timings) {
     if (!timings || typeof timings.prompt_n !== "number") return;
+    const latest = require('../../utils/desktop-hud').usage.record(timings, configuredContext());
     const cacheN = Number(timings.cache_n) || 0;
     console.log(`${label}: prompt cache_n=${cacheN} prompt_n=${timings.prompt_n}`);
     context.state.lastPromptUsage = { promptTokens: cacheN + timings.prompt_n, promptN: timings.prompt_n, cacheN };
+    if (latest) Object.defineProperty(context.state.lastPromptUsage, 'hudSample', { value: latest });
   }
 
 function getLastPromptUsage() {
@@ -349,6 +351,7 @@ async function runLocalAssistantReply(
         );
       }
       const json = await resp.json();
+      logPromptCache("llama-server-best-of-n", json?.timings);
       if (context.stripThinking(json?.choices?.[0]?.message?.content)?.trim()) onReplyStarted?.();
       const content =
         json && json.choices && json.choices[0] && json.choices[0].message
@@ -485,6 +488,7 @@ async function runLocalAssistantReply(
       );
     }
     const json = await resp.json();
+    logPromptCache("llama-server-vision", json?.timings);
     const replyContent =
       json && json.choices && json.choices[0] && json.choices[0].message
         ? String(json.choices[0].message.content || "")

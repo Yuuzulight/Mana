@@ -3438,6 +3438,7 @@ function registerRoutes(app, upload, deps = {}) {
     if (!checkAdminAuth(req, res)) return;
     return res.json(selfWork.status());
   });
+  require('./utils/desktop-hud').registerHud(app, checkAdminAuth, resourceCoordinator, modelManagement);
   app.get('/resources/status', (req, res) => {
     if (!checkAdminAuth(req, res)) return;
     res.json(resourceCoordinator?.status() || { active: [], queued: [], history: [] });

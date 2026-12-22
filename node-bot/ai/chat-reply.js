@@ -951,7 +951,8 @@ async function buildAssistantReply(
       context.activeBrowserAutomationToolSource.activityLog.recordTurnPages(context.untrustedLinks(promptText));
       let reply;
       try {
-        reply = await replyMaybeWithToolsUnmetered(promptText);
+        reply = await require('../utils/desktop-hud').usage.run(sessionId,
+          () => replyMaybeWithToolsUnmetered(promptText));
       } finally {
         context.agentActivity.finish(activityRun);
         // #1159: her task is over; only the tab she's on stays open.
@@ -1533,14 +1534,14 @@ async function buildAssistantReply(
       ) {
         try {
           const n = Number(process.env.MANA_BEST_OF_N_COUNT || 3);
-          const result = await context.runBestOfNReply(promptText, {
+          const result = await require('../utils/desktop-hud').usage.run(sessionId, () => context.runBestOfNReply(promptText, {
             signal: memoryExtraMessages.signal,
             onReplyStarted: memoryExtraMessages.onReplyStarted,
             n,
             maxTokens: effectiveMaxTokens,
             profile: normalizedModelProfile,
             overrideSystemPrompt: selectedSystemPrompt + flatMemorySuffix,
-          });
+          }));
           if (result.content && result.content.trim()) {
             // Issue #159: rather than trusting the judge's pick blindly,
             // prefer whichever already-generated candidate is least
@@ -1882,6 +1883,9 @@ async function buildAssistantReply(
     // changed reply) and after the turn went to memory. Rides on a reply
     // the user asked for, so it's fine while gaming too.
     const contextSize = turnPromptUsage ? await context.activeLlamaServerRuntime.getContextSize?.() : null;
+    if (turnPromptUsage?.hudSample && Number.isSafeInteger(contextSize) && contextSize > 0) {
+      turnPromptUsage.hudSample.limit = contextSize;
+    }
     const fullNote = turnPromptUsage && typeof reply === "string"
       ? context.contextFullNote(sessionId, turnPromptUsage.promptTokens, contextSize)
       : "";

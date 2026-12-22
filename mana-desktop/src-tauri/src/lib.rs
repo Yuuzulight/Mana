@@ -1,7 +1,11 @@
+#[cfg(windows)]
+mod presence;
 pub mod commands;
+mod reactivity;
 pub mod hardware;
 pub mod live2d;
 pub mod migration;
+mod packs;
 pub mod platform;
 pub mod services;
 pub mod settings;
@@ -16,6 +20,13 @@ use services::ServiceManager;
 use settings::ManaSettings;
 use std::sync::{Arc, Mutex};
 use tauri::{http::Response, Manager, WindowEvent};
+
+fn show_companion(win: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    return presence::show(win);
+    #[cfg(not(windows))]
+    win.show()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -87,15 +98,17 @@ pub fn run() {
                 eprintln!("[mana-desktop] tray init warning: {e}");
             }
 
+            #[cfg(windows)]
+            presence::start(handle.clone());
             let svc = Arc::clone(&services);
             let startup_settings = settings.clone();
             tauri::async_runtime::spawn(async move {
                 svc.start_all(handle, startup_settings).await;
             });
 
-            if settings.show_avatar && !settings.avatar_hides_with_chat {
+            if settings.has_companion_layer() && !settings.avatar_hides_with_chat {
                 if let Some(comp) = app.get_webview_window("companion") {
-                    let _ = comp.show();
+                    let _ = crate::show_companion(&comp);
                 }
             }
 
@@ -106,6 +119,11 @@ pub fn run() {
                 let label = window.label();
                 if matches!(label, "main" | "companion" | "captions" | "quick-entry" | "artifact-viewer") {
                     api.prevent_close();
+                    #[cfg(windows)]
+                    if label == "companion" {
+                        presence::hide(window.app_handle());
+                        return;
+                    }
                     let _ = window.hide();
                 }
             }
@@ -120,8 +138,11 @@ pub fn run() {
             commands::validate_gguf_model,
             commands::scan_local_ggufs,
             commands::get_settings,
+            reactivity::sample_presence,
             commands::save_settings,
             commands::get_audio_devices,
+            packs::content_packs,
+            packs::pack_audio,
             commands::get_live2d_status_cmd,
             commands::import_avatar_zip_cmd,
             commands::import_cubism_core_cmd,
@@ -129,6 +150,7 @@ pub fn run() {
             commands::run_v1_migration_cmd,
             commands::export_portable_backup_cmd,
             commands::restore_portable_backup_cmd,
+            commands::companion_region_snapshot,
             commands::set_companion_visible,
             commands::set_companion_click_through,
             commands::open_quick_entry,

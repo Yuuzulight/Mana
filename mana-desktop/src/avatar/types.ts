@@ -185,6 +185,7 @@ export interface TouchReactionConfig {
 }
 
 export interface ManaAvatarBackend {
+  setGameMode?(active: boolean): void;
   readonly format: AvatarFormat;
   mount(container: HTMLElement): void;
   load(source: string | ManaPuppetModelDef): Promise<void>;

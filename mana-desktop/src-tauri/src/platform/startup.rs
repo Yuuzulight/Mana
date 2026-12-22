@@ -57,9 +57,16 @@ pub fn build_system_tray(app: &AppHandle) -> tauri::Result<()> {
                     if let Some(win) = app.get_webview_window("companion") {
                         let visible = win.is_visible().unwrap_or(false);
                         if visible {
+                            #[cfg(windows)]
+                            crate::presence::hide(win.app_handle());
+                            #[cfg(not(windows))]
                             let _ = win.hide();
                         } else {
-                            let _ = win.show();
+                            let state = app.state::<crate::AppState>();
+                            let enabled = state.settings.lock().unwrap().has_companion_layer();
+                            if !enabled || crate::show_companion(&win).is_err() {
+                                return;
+                            }
                         }
                         let _ = app.emit("tray-action", serde_json::json!({ "action": "companion_toggled", "visible": !visible }));
                     }

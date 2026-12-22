@@ -1,3 +1,4 @@
+import { gameController } from "./presence";
 import { TouchReactionController } from "./touchReactions";
 import {
   clampAvatarParams,
@@ -43,6 +44,7 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
 
   private container: HTMLElement | null = null;
   private webCoreUrl: string;
+  setGameMode?: (active: boolean) => void;
   private destroyPixi: (() => void) | null = null;
   private params: AvatarParams = defaultAvatarParams();
   private expr: Record<string, number> = {};
@@ -72,6 +74,7 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
       PIXI.Ticker
     );
 
+    if (!this.container) return;
     this.destroyPixi?.();
     const width = Math.max(240, this.container.clientWidth || 310);
     const height = Math.max(320, this.container.clientHeight || 420);
@@ -83,35 +86,65 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
       autoDensity: true,
       resolution: window.devicePixelRatio || 1,
     });
+    const destroy = () => {
+      if (this.destroyPixi !== destroy) return;
+      this.destroyPixi = null;
+      this.setGameMode = undefined;
+      app.destroy(true, { children: true });
+    };
+    this.destroyPixi = destroy;
     this.container.innerHTML = "";
     this.container.appendChild(app.view as HTMLCanvasElement);
 
-    const model = await Live2DModel.from(source, { autoInteract: true });
+    const model = await Live2DModel.from(source, { autoInteract: false, autoUpdate: false })
+      .catch((error) => {
+        destroy();
+        throw error;
+      });
+    if (this.destroyPixi !== destroy) {
+      model.destroy();
+      return;
+    }
     const scale = Math.min((width - 10) / model.width, (height - 20) / model.height);
     model.scale.set(scale);
     model.x = (width - model.width) / 2;
     model.y = height - model.height;
     app.stage.addChild(model);
 
+    this.setGameMode = gameController(app.ticker, model.internalModel);
     app.ticker.add((delta: number) => {
+      model.update(app.ticker.deltaMS);
       const dt = Math.min(0.05, delta / 60);
       this.time += dt;
       this.reactions.step(dt, this.time, this.touchTimes, this.held, false);
+    });
+    // Cubism emits this after motion evaluation, before saving the rendered frame.
+    const internal = model.internalModel as unknown as {
+      on(event: "beforeModelUpdate", listener: () => void): void;
+    };
+    internal.on("beforeModelUpdate", () => {
       const core = (
         model.internalModel as {
-          coreModel?: { setParameterValueById?: (id: string, v: number) => void };
+          coreModel?: {
+            setParameterValueById(id: string, v: number): void;
+            addParameterValueById(id: string, v: number): void;
+          };
         }
       )?.coreModel;
-      if (core?.setParameterValueById) {
-        core.setParameterValueById("ParamMouthOpenY", this.params.mouthOpen);
-        core.setParameterValueById("ParamMouthForm", this.params.vowel);
-        if (this.params.angleX !== 0) core.setParameterValueById("ParamAngleX", this.params.angleX);
-        if (this.params.angleY !== 0) core.setParameterValueById("ParamAngleY", this.params.angleY);
-        if (this.params.angleZ !== 0) core.setParameterValueById("ParamAngleZ", this.params.angleZ);
+      if (core) {
+        const p = this.params;
+        core.setParameterValueById("ParamMouthOpenY", p.mouthOpen);
+        core.setParameterValueById("ParamMouthForm", p.mouthOpen > 0 ? p.vowel : p.smile);
+        // Add to the motion pose. Cubism restores it after the frame.
+        const controls = {
+          ParamBrowLY: p.browLY, ParamBrowRY: p.browRY,
+          ParamEyeBallX: p.eyeBallX, ParamEyeBallY: p.eyeBallY,
+          ParamAngleX: p.angleX, ParamAngleY: p.angleY, ParamAngleZ: p.angleZ,
+          ParamBodyAngleX: p.bodyX, ParamBodyAngleZ: p.bodyZ,
+        };
+        for (const [id, value] of Object.entries(controls)) core.addParameterValueById(id, value);
       }
     });
-
-    this.destroyPixi = () => app.destroy(true);
   }
 
   setParams(partial: Partial<AvatarParams>): void {
@@ -181,6 +214,6 @@ export class Live2DAvatarBackend implements ManaAvatarBackend {
   dispose(): void {
     this.destroyPixi?.();
     this.destroyPixi = null;
-    if (this.container) this.container.innerHTML = "";
+    this.container = null;
   }
 }

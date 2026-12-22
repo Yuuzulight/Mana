@@ -23,7 +23,14 @@ pub struct ManaSettings {
     pub voiceprint_gate: Option<String>,
     pub speaker_threshold: Option<f32>,
     pub active_preset_id: Option<String>,
+    pub companion_anchor: String,
+    pub companion_offsets: HashMap<String, i32>,
+    pub companion_auto_pass: bool,
+    pub game_processes: Vec<String>,
     pub avatar_click_through: bool,
+    pub music_enabled: bool,
+    pub music_apps: String,
+    pub music_threshold: u8,
     pub avatar_left: Option<i32>,
     pub avatar_top: Option<i32>,
     pub hotkeys: HashMap<String, String>,
@@ -34,6 +41,8 @@ pub struct ManaSettings {
     pub dictate_hold_threshold_ms: Option<i32>,
     pub avatar_hides_with_chat: bool,
     pub show_avatar: bool,
+    pub show_hud_rings: bool,
+    pub rings_only: bool,
     pub gaming_mode_detection: bool,
     pub hold_speech_during_audio: bool,
     pub camera_snapshots: bool,
@@ -82,7 +91,14 @@ impl Default for ManaSettings {
             voiceprint_gate: None,
             speaker_threshold: None,
             active_preset_id: None,
+            companion_anchor: "free".into(),
+            companion_offsets: HashMap::new(),
+            companion_auto_pass: false,
+            game_processes: vec![],
             avatar_click_through: false,
+            music_enabled: false,
+            music_apps: String::new(),
+            music_threshold: 15,
             avatar_left: None,
             avatar_top: None,
             hotkeys: HashMap::from([
@@ -96,6 +112,8 @@ impl Default for ManaSettings {
             dictate_hold_threshold_ms: None,
             avatar_hides_with_chat: true,
             show_avatar: true,
+            show_hud_rings: false,
+            rings_only: false,
             gaming_mode_detection: true,
             hold_speech_during_audio: true,
             camera_snapshots: false,
@@ -128,6 +146,10 @@ impl Default for ManaSettings {
 }
 
 impl ManaSettings {
+    pub fn has_companion_layer(&self) -> bool {
+        self.show_avatar || self.show_hud_rings || self.rings_only
+    }
+
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
@@ -168,4 +190,17 @@ mod tests {
         let fallback = ManaSettings::load(&path);
         assert_eq!(fallback.theme_preset, "mana");
     }
+}
+
+#[test]
+fn tray_requires_a_visible_companion_layer() {
+    let mut settings = ManaSettings::default();
+    assert!(settings.has_companion_layer());
+    settings.show_avatar = false;
+    assert!(!settings.has_companion_layer());
+    settings.show_hud_rings = true;
+    assert!(settings.has_companion_layer());
+    settings.show_hud_rings = false;
+    settings.rings_only = true;
+    assert!(settings.has_companion_layer());
 }

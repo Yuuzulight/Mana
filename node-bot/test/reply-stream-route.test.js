@@ -186,6 +186,7 @@ test("POST /reply/stream: #679 a text-only chat model gets the image described f
       assert.match(prompt, /Their message: what am I looking at\?$/);
       assert.equal(images.length, 1);
       assert.match(systemPrompt, /cannot see them/);
+      require("../utils/desktop-hud").usage.record({ prompt_n: 10, cache_n: 5 });
       return "A market board.";
     },
     buildAssistantReply: async (transcript, screenText, marketText, profile, sessionId, mode, preset, replyMeta) => {
@@ -196,12 +197,14 @@ test("POST /reply/stream: #679 a text-only chat model gets the image described f
 
   await withServer(app, async (baseUrl) => {
     const { response, events } = await postNdjson(baseUrl, "/reply/stream", {
+      sessionId: "hud-stream-vision",
       text: "what am I looking at?",
       image: "data:image/png;base64,iVBORw0KGgo=",
     });
 
     assert.equal(response.status, 200);
     assert.equal(events.at(-1).type, "final");
+    assert.equal(require("../utils/desktop-hud").usage.read("hud-stream-vision").session.requests, 1);
     assert.equal(events.at(-1).reply, "That's the market board, obviously.");
   });
   assert.deepEqual(chatCall, { transcript: "[Image: A market board.]\n\nwhat am I looking at?", images: [] });
