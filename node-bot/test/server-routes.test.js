@@ -1252,6 +1252,7 @@ test("best-of-N stays off by default even when a runBestOfNReply is provided", a
 
 test("best-of-N activates for coding-mode replies when enabled and llama-server is available", async () => {
   await withBestOfNEnv("1", async () => {
+    const sessionId = "hud-best-route-" + require("node:crypto").randomUUID();
     let capturedOptions = null;
     const app = createApp({
       isLlamaServerEnabled: () => true,
@@ -1271,9 +1272,9 @@ test("best-of-N activates for coding-mode replies when enabled and llama-server 
       const { payload } = await postJson(`${baseUrl}/reply`, {
         text: "debug this function",
         modelProfile: "coding",
-        sessionId: "hud-best-route",
+        sessionId,
       });
-      assert.equal(require("../utils/desktop-hud").usage.read("hud-best-route").session.requests, 1);
+      assert.equal(require("../utils/desktop-hud").usage.read(sessionId).session.requests, 1);
       assert.equal(payload.reply, "the judged best fix");
       assert.equal(capturedOptions.profile, "coding");
     });
