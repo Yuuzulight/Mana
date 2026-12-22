@@ -351,6 +351,7 @@ async function runLocalAssistantReply(
         );
       }
       const json = await resp.json();
+      logPromptCache("llama-server-best-of-n", json?.timings);
       if (context.stripThinking(json?.choices?.[0]?.message?.content)?.trim()) onReplyStarted?.();
       const content =
         json && json.choices && json.choices[0] && json.choices[0].message
@@ -487,6 +488,7 @@ async function runLocalAssistantReply(
       );
     }
     const json = await resp.json();
+    logPromptCache("llama-server-vision", json?.timings);
     const replyContent =
       json && json.choices && json.choices[0] && json.choices[0].message
         ? String(json.choices[0].message.content || "")

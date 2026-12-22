@@ -80,3 +80,46 @@ test('HUD route authenticates, coalesces windows and returns only aggregate leas
   assert.equal(result.ramReserved, 3072);
   assert.ok(!JSON.stringify(result).includes('private-owner'));
 });
+
+function meteredRuntime(replies) {
+  return createCompletions({
+    state: { port: 1234 }, env: {}, nowMs: Date.now, isEnabled: () => true,
+    findVisionModel: () => 'vision', findVisionMmproj: () => 'projector',
+    noteImageTurn() {}, async ensureServerConfig() {}, async ensureServer() {},
+    systemPromptOf: () => 'test', buildSamplingParams: () => ({ params: {} }),
+    stripThinking: text => text, scheduleIdleShutdown() {}, logPerf() {},
+    fetchImpl: async () => ({ ok: true, json: async () => ({
+      choices: [{ message: { content: replies.shift() } }],
+      timings: { prompt_n: 12, cache_n: 4, n_ctx: 4096 },
+    }) }),
+  });
+}
+
+test('best-of-N meters both candidates and the judge exactly once', async () => {
+  const runtime = meteredRuntime(['one', 'two', '2']);
+  const result = await usage.run('hud-best', () => runtime.runBestOfNReply('code', { n: 2 }));
+  assert.equal(result.content, 'two');
+  const { requests, fresh, cached } = usage.read('hud-best').session;
+  assert.deepEqual({ requests, fresh, cached }, { requests: 3, fresh: 36, cached: 12 });
+});
+
+test('vision records one timed response per request regardless of image count', async () => {
+  const runtime = meteredRuntime(['two images']);
+  const result = await usage.run('hud-vision', () => runtime.runVisionReply('describe', ['abc', 'def']));
+  assert.equal(result, 'two images');
+  assert.equal(usage.read('hud-vision').session.requests, 1);
+  assert.deepEqual(usage.read('hud-vision').latest, { fresh: 12, cached: 4, limit: 4096 });
+});
+
+test('extreme reference rates fall back before multiplication and survive JSON serialization', () => {
+  for (const rate of ['1e308', 'Infinity', 'NaN', '10001', Infinity, NaN]) {
+    const meter = createUsage({ MANA_REFERENCE_INPUT_USD_PER_M: rate, MANA_REFERENCE_CACHED_USD_PER_M: rate });
+    meter.run('x', () => meter.record({ prompt_n: 20, cache_n: 30 }));
+    const data = JSON.parse(JSON.stringify(meter.read('x')));
+    assert.deepEqual(data.rates, { input: 1, cached: 0.1 });
+    for (const row of [data.session, data.rolling]) {
+      assert.equal(row.apiUsd, 0.000023);
+      assert.equal(row.kvUsd, 0.000027);
+    }
+  }
+});

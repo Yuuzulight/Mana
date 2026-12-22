@@ -1257,9 +1257,10 @@ test("best-of-N activates for coding-mode replies when enabled and llama-server 
       isLlamaServerEnabled: () => true,
       runBestOfNReply: async (prompt, options) => {
         capturedOptions = options;
+        require("../utils/desktop-hud").usage.record({ prompt_n: 10, cache_n: 5 });
         return {
           content: "the judged best fix",
-          candidates: ["a", "b", "c"],
+          candidates: ["a", "the judged best fix", "c"],
           judgeIndex: 1,
         };
       },
@@ -1270,7 +1271,9 @@ test("best-of-N activates for coding-mode replies when enabled and llama-server 
       const { payload } = await postJson(`${baseUrl}/reply`, {
         text: "debug this function",
         modelProfile: "coding",
+        sessionId: "hud-best-route",
       });
+      assert.equal(require("../utils/desktop-hud").usage.read("hud-best-route").session.requests, 1);
       assert.equal(payload.reply, "the judged best fix");
       assert.equal(capturedOptions.profile, "coding");
     });

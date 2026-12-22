@@ -19,6 +19,10 @@ export function displayMode(settings?: Partial<ManaSettings> | null) {
   return { pet, rings, visible: pet || rings };
 }
 
+export function visibleDuringChat(settings: Partial<ManaSettings>) {
+  return !settings.avatarHidesWithChat && displayMode(settings).visible;
+}
+
 export const sessionKey = "mana.hud.session";
 export function useHud(client: ManaBackendClient | null, session: string | undefined, paused: boolean) {
   const [data, setData] = useState<HudData>();
@@ -74,11 +78,14 @@ function Ring({ name, value }: { name: string; value: number | null }) {
   </svg><b>{label(value)}</b><span>{name}</span></span>;
 }
 
+const money = (amount: unknown) => typeof amount === "number" && Number.isFinite(amount) && amount >= 0
+  ? "$" + amount.toFixed(5) : "—";
+
 export function HudRings({ data, paused }: { data?: HudData; paused: boolean }) {
   const [open, setOpen] = useState(false);
   const latest = data?.latest;
   const tokens = latest && latest.fresh + latest.cached;
-  const gpu = data?.memory.vram;
+  const gpu = data?.memory?.vram;
   return <div className="mana-hud" onPointerDown={e => e.stopPropagation()}>
     <button type="button" aria-label="Context and memory details" aria-expanded={open}
       onClick={() => setOpen(v => !v)}>
@@ -87,14 +94,14 @@ export function HudRings({ data, paused }: { data?: HudData; paused: boolean }) 
       <span>{paused ? "Paused" : "KV hit " + label(percent(latest?.cached, tokens))}</span>
     </button>
     {open && <section aria-label="Local inference details">
-      {!data ? "Waiting for local telemetry" : <>
+      {!data?.session || !data.rolling || !data.memory || !data.rates ? "Waiting for local telemetry" : <>
         <div>Context {latest ? tokens + " / " + (latest.limit ?? "—") : "—"}</div>
         <div>VRAM {mb(gpu)} · RAM {mb(data.memory.ram)}</div>
         <div>Reserved VRAM / RAM {Math.round(data.vramReserved)} / {Math.round(data.ramReserved)} MiB</div>
         {([["Session", data.session], ["Last hour", data.rolling]] as const).map(([title, row]) =>
           <div key={title}><strong>{title}</strong> · {row.fresh} fresh + {row.cached} reused
-            <br />API ${row.apiUsd.toFixed(5)} · KV saved ${row.kvUsd.toFixed(5)}</div>)}
-        <small>Estimated input only at ${data.rates.input} / ${data.rates.cached} per 1M fresh / cached tokens.
+            <br />API {money(row.apiUsd)} · KV saved {money(row.kvUsd)}</div>)}
+        <small>Estimated input only at {money(data.rates.input)} / {money(data.rates.cached)} per 1M fresh / cached tokens.
           Local API bill $0. Excludes power and output.</small>
       </>}
     </section>}

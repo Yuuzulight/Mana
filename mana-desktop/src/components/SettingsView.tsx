@@ -1,4 +1,4 @@
-import { displayMode } from "./DesktopHud";
+import { visibleDuringChat } from "./DesktopHud";
 import { ContentPacks } from "./ContentPacks";
 import type { GitMode, GitTier, ToolMode } from "../api/backendClient";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -263,7 +263,7 @@ export function SettingsView({
                   <Toggle checked={!!settings[key]} onChange={async value => {
                     const patch = { [key]: value };
                     await commit(patch);
-                    await setCompanionVisible(displayMode({ ...settings, ...patch }).visible && !settings.avatarHidesWithChat);
+                    await setCompanionVisible(visibleDuringChat({ ...settings, ...patch }));
                   }} />
                 </Row>
               ))}
@@ -291,7 +291,7 @@ export function SettingsView({
                   checked={settings.avatarHidesWithChat}
                   onChange={async v => {
                     await commit({ avatarHidesWithChat: v });
-                    await setCompanionVisible(!v && displayMode(settings).visible);
+                    await setCompanionVisible(visibleDuringChat({ ...settings, avatarHidesWithChat: v }));
                   }}
                 />
               </Row>

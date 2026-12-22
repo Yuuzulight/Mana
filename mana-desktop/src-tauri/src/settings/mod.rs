@@ -146,6 +146,10 @@ impl Default for ManaSettings {
 }
 
 impl ManaSettings {
+    pub fn has_companion_layer(&self) -> bool {
+        self.show_avatar || self.show_hud_rings || self.rings_only
+    }
+
     pub fn load(path: &Path) -> Self {
         match std::fs::read_to_string(path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
@@ -186,4 +190,17 @@ mod tests {
         let fallback = ManaSettings::load(&path);
         assert_eq!(fallback.theme_preset, "mana");
     }
+}
+
+#[test]
+fn tray_requires_a_visible_companion_layer() {
+    let mut settings = ManaSettings::default();
+    assert!(settings.has_companion_layer());
+    settings.show_avatar = false;
+    assert!(!settings.has_companion_layer());
+    settings.show_hud_rings = true;
+    assert!(settings.has_companion_layer());
+    settings.show_hud_rings = false;
+    settings.rings_only = true;
+    assert!(settings.has_companion_layer());
 }

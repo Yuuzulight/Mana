@@ -2,7 +2,11 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 
 const empty = () => ({ fresh: 0, cached: 0, requests: 0 });
 const count = n => Number.isSafeInteger(n) && n >= 0;
-const rate = (value, fallback) => value?.trim() && Number.isFinite(+value) && +value >= 0 ? +value : fallback;
+// USD per million input tokens. Reject implausible overrides before multiplication.
+function rate(value, fallback) {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 10000 ? n : fallback;
+}
 
 // In-memory only. Attribute overlapping tool rounds by async call chain, never
 // by whichever session most recently opened a desktop window.

@@ -20,7 +20,7 @@ all local workloads in the current and previous 59 minute buckets. Restarting th
 
 Reference prices are illustrative USD per million input tokens. Set
 MANA_REFERENCE_INPUT_USD_PER_M (default 1) and MANA_REFERENCE_CACHED_USD_PER_M (default 0.10)
-before starting node-bot. Cached price is capped at the fresh price. API value applies the
+before starting node-bot. Values outside 0–10,000 or non-finite values use the defaults. Cached price is capped at the fresh price. API value applies the
 corresponding rate to each token category. KV saved compares that estimate with charging
 all inputs at the fresh rate. These figures exclude generation, electricity and hardware costs
 and do not represent actual API invoices.

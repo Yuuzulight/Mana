@@ -62,7 +62,11 @@ pub fn build_system_tray(app: &AppHandle) -> tauri::Result<()> {
                             #[cfg(not(windows))]
                             let _ = win.hide();
                         } else {
-                            let _ = crate::show_companion(&win);
+                            let state = app.state::<crate::AppState>();
+                            let enabled = state.settings.lock().unwrap().has_companion_layer();
+                            if !enabled || crate::show_companion(&win).is_err() {
+                                return;
+                            }
                         }
                         let _ = app.emit("tray-action", serde_json::json!({ "action": "companion_toggled", "visible": !visible }));
                     }

@@ -1534,14 +1534,14 @@ async function buildAssistantReply(
       ) {
         try {
           const n = Number(process.env.MANA_BEST_OF_N_COUNT || 3);
-          const result = await context.runBestOfNReply(promptText, {
+          const result = await require('../utils/desktop-hud').usage.run(sessionId, () => context.runBestOfNReply(promptText, {
             signal: memoryExtraMessages.signal,
             onReplyStarted: memoryExtraMessages.onReplyStarted,
             n,
             maxTokens: effectiveMaxTokens,
             profile: normalizedModelProfile,
             overrideSystemPrompt: selectedSystemPrompt + flatMemorySuffix,
-          });
+          }));
           if (result.content && result.content.trim()) {
             // Issue #159: rather than trusting the judge's pick blindly,
             // prefer whichever already-generated candidate is least

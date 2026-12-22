@@ -55,7 +55,7 @@ import { MemoryAndResearchPanel } from "./components/MemoryAndResearchPanel";
 import { TasksAndProposalsPanel } from "./components/TasksAndProposalsPanel";
 import { DoctorPanel } from "./components/DoctorPanel";
 import { SettingsView } from "./components/SettingsView";
-import { SidebarHud, sessionKey, displayMode } from "./components/DesktopHud";
+import { SidebarHud, sessionKey, displayMode, visibleDuringChat } from "./components/DesktopHud";
 import { HomeWallpaper } from "./components/HomeWallpaper";
 import { watchGaming } from "./companion/watchGaming";
 import { AvatarCard } from "./components/AvatarCard";
@@ -628,7 +628,7 @@ export default function App() {
                 onClick={() => {
                   if (!settings) return;
                   const next = { ...settings, showAvatar: !displayMode(settings).pet, ringsOnly: false };
-                  void handleUpdateSettings(next).then(() => setCompanionVisible(displayMode(next).visible));
+                  void handleUpdateSettings(next).then(() => setCompanionVisible(visibleDuringChat(next)));
                 }}
                 className="px-2 py-1 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[10px] shrink-0"
                 title="Toggle floating companion"

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { displayMode, HudRings, SidebarHud, type HudData } from "../components/DesktopHud";
+import { displayMode, visibleDuringChat, HudRings, SidebarHud, type HudData } from "../components/DesktopHud";
 import { HomeWallpaper } from "../components/HomeWallpaper";
 import { AvatarStateArbiter } from "../companion/avatarState";
 import { ManaBackendClient } from "../api/backendClient";
@@ -127,4 +127,27 @@ it("applies profile pose through the existing motion ticker and clears it during
     run.suspend();
     expect(backend.getPose().params).toMatchObject({ angleZ: 0, smile: 0 });
   } finally { run.stop(); }
+});
+
+it("honors hide-with-chat when toggling the pet while rings remain enabled", () => {
+  for (const showAvatar of [true, false]) {
+    const settings = { showHudRings: true, showAvatar };
+    expect(visibleDuringChat({ ...settings, avatarHidesWithChat: true })).toBe(false);
+    expect(visibleDuringChat({ ...settings, avatarHidesWithChat: false })).toBe(true);
+  }
+  expect(visibleDuringChat({ showAvatar: false, showHudRings: false })).toBe(false);
+});
+
+it("keeps details readable with null, missing and non-finite pricing payloads", () => {
+  const view = render(<HudRings paused={false} />);
+  fireEvent.click(screen.getByRole("button"));
+  for (const value of [null, undefined, NaN, Infinity, "bad", -1]) {
+    const row = { ...totals, apiUsd: value, kvUsd: value };
+    const invalid = { ...data, session: row, rolling: row, rates: { input: value, cached: value } };
+    view.rerender(<HudRings paused={false} data={invalid as HudData} />);
+    expect(screen.getByText("Session").parentElement).toHaveTextContent("API — · KV saved —");
+    expect(screen.getByText("Last hour").parentElement).toHaveTextContent("API — · KV saved —");
+  }
+  view.rerender(<HudRings paused={false} data={{} as HudData} />);
+  expect(screen.getByText("Waiting for local telemetry")).toBeVisible();
 });

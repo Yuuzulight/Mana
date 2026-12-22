@@ -106,7 +106,7 @@ pub fn run() {
                 svc.start_all(handle, startup_settings).await;
             });
 
-            if (settings.show_avatar || settings.show_hud_rings || settings.rings_only) && !settings.avatar_hides_with_chat {
+            if settings.has_companion_layer() && !settings.avatar_hides_with_chat {
                 if let Some(comp) = app.get_webview_window("companion") {
                     let _ = crate::show_companion(&comp);
                 }
