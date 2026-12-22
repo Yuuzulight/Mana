@@ -1,3 +1,4 @@
+import { displayMode } from "./DesktopHud";
 import { ContentPacks } from "./ContentPacks";
 import type { GitMode, GitTier, ToolMode } from "../api/backendClient";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -253,15 +254,19 @@ export function SettingsView({
                   ))}
                 </select>
               </Row>
-              <Row label="Show desktop companion" desc="Unified transparent Live2D companion window">
-                <Toggle
-                  checked={settings.showAvatar}
-                  onChange={async (v) => {
-                    await commit({ showAvatar: v });
-                    await setCompanionVisible(v && !settings.avatarHidesWithChat);
-                  }}
-                />
-              </Row>
+              {([
+                ["showAvatar", "Show Pet", "Display Mana in the floating companion."],
+                ["showHudRings", "Show HUD Rings", "Add context and GPU memory rings to the desktop."],
+                ["ringsOnly", "Rings-Only", "Hide the pet and keep the rings. Your other choices are preserved."],
+              ] as const).map(([key, label, desc]) => (
+                <Row key={key} label={label} desc={desc}>
+                  <Toggle checked={!!settings[key]} onChange={async value => {
+                    const patch = { [key]: value };
+                    await commit(patch);
+                    await setCompanionVisible(displayMode({ ...settings, ...patch }).visible && !settings.avatarHidesWithChat);
+                  }} />
+                </Row>
+              ))}
               <Row label="Music sway (Windows)" desc="Read peak levels from listed playback apps only. No audio is recorded.">
                 <Toggle checked={settings.musicEnabled ?? false} onChange={(musicEnabled) => void commit({ musicEnabled })} />
               </Row>
@@ -284,7 +289,10 @@ export function SettingsView({
               <Row label="Companion hides while chat is open" desc="Steps aside automatically when main window is active">
                 <Toggle
                   checked={settings.avatarHidesWithChat}
-                  onChange={(v) => void commit({ avatarHidesWithChat: v })}
+                  onChange={async v => {
+                    await commit({ avatarHidesWithChat: v });
+                    await setCompanionVisible(!v && displayMode(settings).visible);
+                  }}
                 />
               </Row>
               <Row label="Companion click-through" desc="Let mouse clicks pass through the avatar window">

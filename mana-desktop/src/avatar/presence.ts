@@ -79,6 +79,8 @@ export function startPresence(
   state: () => AvatarStateName,
   lip: () => Partial<LipSyncSample>,
   cancelTouch: () => void = () => {},
+  idleCue?: () => { tilt: number; smile: number },
+  onSuspension?: (value: boolean) => void,
 ) {
   let motion = new Motion();
   let suspended = false,
@@ -101,6 +103,7 @@ export function startPresence(
     else reset();
   }
   function reset() {
+    if (!suspended && !stopped) onSuspension?.(true);
     suspended = true;
     generation++;
     active = music = false;
@@ -132,6 +135,7 @@ export function startPresence(
             next = performance.now() + 750;
             return;
           }
+          if (suspended) onSuspension?.(false);
           suspended = false;
           active = true;
           [x, y] = result;
@@ -143,16 +147,14 @@ export function startPresence(
     if (!active) return;
     const emotion = state();
     const expression = face(emotion, lip());
-    backend.setParams({
-      ...expression,
-      ...motion.step(
-        x,
-        y,
-        music && emotion === "idle" && expression.mouthOpen === 0,
-        dt,
-        now / 1000,
-      ),
-    });
+    const idle = emotion === "idle" && expression.mouthOpen === 0;
+    const pose = motion.step(x, y, music && idle, dt, now / 1000);
+    const cue = idle && idleCue?.();
+    if (cue) {
+      pose.angleZ += cue.tilt;
+      expression.smile += cue.smile;
+    }
+    backend.setParams({ ...expression, ...pose });
   }
   const timer = window.setInterval(tick, 33);
   document.addEventListener("visibilitychange", reset);

@@ -114,6 +114,11 @@ export class ManaBackendClient {
     return this.requestJson(`/perf/status${q}`);
   }
 
+  async getDesktopHud(sessionId: string | undefined, signal: AbortSignal) {
+    const query = sessionId ? '?' + new URLSearchParams({ sessionId }) : '';
+    return this.requestJson<import("../components/DesktopHud").HudData>("/resources/hud" + query, { signal });
+  }
+
   async getResourcesStatus(): Promise<Record<string, unknown>> {
     return this.requestJson("/resources/status");
   }

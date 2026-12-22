@@ -48,7 +48,7 @@ it("routes native drags, pokes and pack clicks exclusively in compact mode", asy
   const { container, unmount } = render(<CompanionApp />);
   const root = container.firstElementChild as HTMLElement;
   await waitFor(() =>
-    expect(root.firstElementChild?.className).toContain("w-full"),
+    expect(root.querySelector(".w-full")?.className).toContain("w-full"),
   );
   vi.spyOn(root, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 300, 400),

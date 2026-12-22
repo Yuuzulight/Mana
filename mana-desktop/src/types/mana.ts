@@ -84,6 +84,8 @@ export interface ManaSettings {
   dictateHoldThresholdMs: number | null;
   avatarHidesWithChat: boolean;
   showAvatar: boolean;
+  showHudRings?: boolean;
+  ringsOnly?: boolean;
   gamingModeDetection: boolean;
   holdSpeechDuringAudio: boolean;
   cameraSnapshots: boolean;

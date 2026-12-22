@@ -55,6 +55,9 @@ import { MemoryAndResearchPanel } from "./components/MemoryAndResearchPanel";
 import { TasksAndProposalsPanel } from "./components/TasksAndProposalsPanel";
 import { DoctorPanel } from "./components/DoctorPanel";
 import { SettingsView } from "./components/SettingsView";
+import { SidebarHud, sessionKey, displayMode } from "./components/DesktopHud";
+import { HomeWallpaper } from "./components/HomeWallpaper";
+import { watchGaming } from "./companion/watchGaming";
 import { AvatarCard } from "./components/AvatarCard";
 import { TaskProgressCard, normalizeChecklistSteps } from "./components/TaskProgressCard";
 import { PinnedTaskCard } from "./components/LiveTaskCard";
@@ -536,7 +539,27 @@ export default function App() {
       ) ?? live2dStatus.avatars[0]
     );
   }, [live2dStatus, settings?.activeAvatarSlug]);
-  const activeAvatarPreviewUrl = activeAvatar?.previewImageUrl ?? null;
+  const [hidden, setHidden] = useState(document.hidden);
+  const [nativeGame, setNativeGame] = useState(false);
+  const [remoteGame, setRemoteGame] = useState(false);
+  const paused = hidden || nativeGame || remoteGame;
+  useEffect(() => {
+    localStorage.setItem(sessionKey, activeSessionId ?? "");
+  }, [activeSessionId]);
+  useEffect(() => {
+    const visibility = () => setHidden(document.hidden);
+    document.addEventListener("visibilitychange", visibility);
+    const stop = isTauriRuntime() ? listen<boolean>("presence-game", e => setNativeGame(e.payload)) : null;
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      void stop?.then(unlisten => unlisten());
+    };
+  }, []);
+  useEffect(() => {
+    setRemoteGame(false);
+    if (settings?.gamingModeDetection) return watchGaming(
+      async signal => (await clientRef.current.getGamingStatus(signal)).gamingAppRunning, setRemoteGame);
+  }, [settings?.gamingModeDetection]);
 
   const framing = settings?.avatarFraming || "waist";
   const sidebarAvatarImgClass =
@@ -568,10 +591,10 @@ export default function App() {
       )}
 
       {/* Left Sidebar: Live Avatar Mini-Card + Session List */}
-      <aside className="w-64 shrink-0 border-r border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col">
+      <aside className="w-64 overflow-y-auto shrink-0 border-r border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col">
         <div className="p-2.5 border-b border-[var(--mana-border)]">
           <div className="rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel2)]/50 overflow-hidden">
-            <div className="h-44 relative flex items-end justify-center overflow-hidden bg-gradient-to-b from-[var(--mana-accent)]/15 to-[var(--mana-panel2)]">
+            {displayMode(settings).pet && <div className="h-44 relative flex items-end justify-center overflow-hidden bg-gradient-to-b from-[var(--mana-accent)]/15 to-[var(--mana-panel2)]">
               {activeAvatar ? (
                 <AvatarCard
                   status={live2dStatus}
@@ -593,7 +616,8 @@ export default function App() {
               >
                 <Maximize2 className="w-3 h-3" />
               </button>
-            </div>
+            </div>}
+            <SidebarHud client={clientRef.current} session={activeSessionId} paused={paused} />
             <div className="px-2.5 py-2 bg-[var(--mana-panel)] border-t border-[var(--mana-border)] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="font-semibold text-sm truncate">Mana</div>
@@ -603,14 +627,13 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (!settings) return;
-                  const next = !settings.showAvatar;
-                  void handleUpdateSettings({ ...settings, showAvatar: next });
-                  void setCompanionVisible(next);
+                  const next = { ...settings, showAvatar: !displayMode(settings).pet, ringsOnly: false };
+                  void handleUpdateSettings(next).then(() => setCompanionVisible(displayMode(next).visible));
                 }}
                 className="px-2 py-1 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] text-[10px] shrink-0"
                 title="Toggle floating companion"
               >
-                {settings?.showAvatar ? "Avatar On" : "Avatar Off"}
+                {displayMode(settings).pet ? "Pet On" : "Pet Off"}
               </button>
             </div>
           </div>
@@ -727,25 +750,20 @@ export default function App() {
               <option value="fast">Profile: Fast (1.7B/4B)</option>
               <option value="quality">Profile: Quality (9B/14B)</option>
               <option value="coding">Profile: Coding (14B)</option>
+              <option value="background">Profile: Background</option>
             </select>
           </div>
         </header>
 
         <div className="flex-1 flex min-h-0 relative">
+          <HomeWallpaper empty={turns.length === 0} paused={paused} />
           <div
             ref={transcriptRef}
             onScroll={updateActiveTurnFromScroll}
-            className="flex-1 overflow-y-auto p-5 space-y-4"
+            className="relative flex-1 overflow-y-auto p-5 space-y-4"
           >
             {turns.length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2">
-                {activeAvatarPreviewUrl && (
-                  <img
-                    src={activeAvatarPreviewUrl}
-                    alt={activeAvatar?.slug || "Mana avatar"}
-                    className="w-44 h-44 object-contain mb-1"
-                  />
-                )}
+              <div className="h-full flex flex-col items-center justify-center pt-[min(48vh,320px)] text-center max-w-md mx-auto space-y-2">
                 <div className="text-lg font-semibold">Good to see you{greetingName}~</div>
                 <p className="text-[var(--mana-muted)]">
                   Ask anything, paste code or HTML for Folio artifacts, run Deep Research, or talk hands-free with local Whisper &amp; Qwen3-TTS.

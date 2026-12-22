@@ -1,3 +1,5 @@
+import { displayMode, HudRings, sessionKey, useHud } from "../components/DesktopHud";
+import { applyThemePreset } from "../theme/presets";
 import { watchGaming } from "./watchGaming";
 import { ManaBackendClient } from "../api/backendClient";
 import { face, startPresence, touchZone, type Sample } from "../avatar/presence";
@@ -59,6 +61,34 @@ export default function CompanionApp() {
     isTauriRuntime() ? null : { version: 0, compact: false }
   );
   const [settings, setSettings] = useState<ManaSettings | null>(null);
+  const { pet, rings, visible } = displayMode(settings);
+  const [nativeGame, setNativeGame] = useState(false);
+  const [backendGame, setBackendGame] = useState(false);
+  const [suspended, setSuspended] = useState(false);
+  const [hiddenWindow, setHiddenWindow] = useState(false);
+  const [session, setSession] = useState(() => localStorage.getItem(sessionKey) || undefined);
+  const [client, setClient] = useState<ManaBackendClient | null>(null);
+  const paused = nativeGame || backendGame || (pet && suspended) || hiddenWindow;
+  const data = useHud(client, session, paused || !visible || !applied);
+  const [badge, setBadge] = useState("");
+  useEffect(() => {
+    arbiterRef.current.setWorkload(data?.profile ?? "default", data?.background ?? 0);
+    setBadge(arbiterRef.current.cue(paused).badge);
+  }, [data?.profile, data?.background, paused]);
+  useEffect(() => {
+    if (settings?.themePreset) applyThemePreset(settings.themePreset, settings.accentHex);
+  }, [settings?.themePreset, settings?.accentHex]);
+  useEffect(() => {
+    if (!isTauriRuntime() || !settings?.themePreset) return;
+    let disposed = false;
+    void getBackendConnection().then(({ baseUrl, launcherKey }) => {
+      if (!disposed) setClient(new ManaBackendClient(baseUrl, launcherKey));
+    }).catch(() => {});
+    const sync = () => setSession(localStorage.getItem(sessionKey) || undefined);
+    sync();
+    window.addEventListener("storage", sync);
+    return () => { disposed = true; window.removeEventListener("storage", sync); };
+  }, [settings?.backendBaseUrl, !!settings?.themePreset]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -93,11 +123,17 @@ export default function CompanionApp() {
 
     const cancel = () => cancelDrag(heldPointerRef, backendRef.current);
 
-    const hidden = listen("presence-hidden", () => presence.current ? presence.current.reset() : cancel());
+    const hidden = listen("presence-hidden", () => {
+      setHiddenWindow(true);
+      if (presence.current) presence.current.reset();
+      else cancel();
+    });
+    const shown = listen("presence-shown", () => setHiddenWindow(false));
 
     const game = listen<boolean>("presence-game", ({ payload }) => {
       if (payload) presence.current?.suspend();
       gaming.current = payload;
+      setNativeGame(payload);
       backendRef.current?.setGameMode?.(payload);
     });
     const updates = listen<ManaSettings>("settings-updated", ({ payload }) => setSettings(payload));
@@ -134,6 +170,7 @@ export default function CompanionApp() {
       window.clearTimeout(emotionTimer);
 
 
+      void shown.then(f => f());
       void hidden.then((f) => f());
       cancel();
       void game.then((f) => f());
@@ -146,6 +183,7 @@ export default function CompanionApp() {
 
   useEffect(() => {
     remoteGame.current = false;
+    setBackendGame(false);
     if (!settings?.gamingModeDetection) return;
     return watchGaming(async (signal) => {
       const { baseUrl, launcherKey } = await getBackendConnection();
@@ -155,10 +193,13 @@ export default function CompanionApp() {
     }, (running) => {
       if (running) presence.current?.suspend();
       remoteGame.current = running;
+      setBackendGame(running);
     });
   }, [settings?.gamingModeDetection]);
 
   useEffect(() => {
+    setSuspended(false);
+    if (!pet) return;
     let cancelled = false;
     let activeBackend: ManaAvatarBackend | null = null;
     let unsubTouch: (() => void) | null = null;
@@ -215,6 +256,8 @@ export default function CompanionApp() {
             if (id !== null && target?.hasPointerCapture?.(id)) target.releasePointerCapture(id);
             arbiterRef.current.cancelTouch();
           },
+          () => arbiterRef.current.cue(),
+          setSuspended,
         );
         unsubTouch =
           activeBackend.onTouchReaction?.((ev) => {
@@ -241,7 +284,7 @@ export default function CompanionApp() {
       activeBackend?.dispose();
       if (backendRef.current === activeBackend) backendRef.current = null;
     };
-  }, [live2dStatus, activeAvatar]);
+  }, [live2dStatus, activeAvatar, pet]);
 
   const toModelPoint = (e: React.PointerEvent<HTMLDivElement>): [number, number] => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -339,10 +382,14 @@ export default function CompanionApp() {
       style={!applied ? { visibility: "hidden" } : applied.compact
         ? { transform: "scale(0.66)", transformOrigin: "bottom center" } : undefined}
       onPointerCancel={(e) => handlePointerEnd(e, "cancel")}
-      className="w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
+      className="relative w-screen h-screen bg-transparent select-none cursor-grab active:cursor-grabbing flex flex-col items-center justify-end overflow-hidden"
     >
-      <div ref={canvasHostRef} className={usingWebGl ? "w-full h-full" : "hidden"} />
-      {!usingWebGl && activeAvatar?.previewImageUrl && (
+      <div className="hud-overlay">
+        {pet && badge && <div className="hud-badge">{badge}</div>}
+        {rings && <HudRings data={data} paused={paused} />}
+      </div>
+      <div ref={canvasHostRef} className={pet && usingWebGl ? "w-full h-full" : "hidden"} />
+      {pet && !usingWebGl && activeAvatar?.previewImageUrl && (
         <div className="flex flex-col items-center pb-2 pointer-events-none">
           <img
             src={activeAvatar.previewImageUrl}
@@ -354,7 +401,7 @@ export default function CompanionApp() {
           />
         </div>
       )}
-      {!usingWebGl && !activeAvatar?.previewImageUrl && (
+      {pet && !usingWebGl && !activeAvatar?.previewImageUrl && (
         <div className="flex flex-col items-center pb-3 pointer-events-none">
           <div className="w-36 h-48 rounded-3xl bg-gradient-to-b from-[#6a5fb8]/90 to-[#221f33]/90 border-2 border-[#a99ef0]/70 shadow-2xl flex flex-col items-center justify-center gap-3 backdrop-blur-md">
             <div className="flex gap-5">

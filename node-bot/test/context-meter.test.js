@@ -135,18 +135,19 @@ test("server: a tool-aware reply's meter counts tool schemas (local vs MCP), the
   process.env.MANA_TOOL_CALLING_ENABLED = "1";
   try {
     const { createApp } = require("../server");
-    let usage = null;
+    const { createCompletions } = require("../ai/llama/completions");
+    const runtime = createCompletions({ state: {}, env: { LLAMA_CONTEXT: "4096" } });
     const mcpTool = { type: "function", function: { name: "mcp__srv__lookup", parameters: {} } };
     const app = createApp({
       llamaServerRuntime: {
         isEnabled: () => true,
-        getLastPromptUsage: () => usage,
+        getLastPromptUsage: runtime.getLastPromptUsage,
         countTokens: words,
         getContextSize: async () => 16384,
       },
       runToolAwareReply: async (prompt, toolPolicy) => {
         toolPolicy.tools.push(mcpTool);
-        usage = { promptTokens: 3205, promptN: 3205, cacheN: 0 };
+        runtime.logPromptCache("tool", { prompt_n: 3205, cache_n: 0 });
         return { content: "tool-aware reply", toolCalls: [], rounds: 1 };
       },
     });
@@ -156,6 +157,9 @@ test("server: a tool-aware reply's meter counts tool schemas (local vs MCP), the
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setTimeout(resolve, 20));
 
+    const hud = require("../utils/desktop-hud").usage.read("sess-meter");
+    assert.deepEqual(hud.latest, { fresh: 3205, cached: 0, limit: 16384 });
+    assert.equal(hud.session.requests, 1);
     const record = getPromptComposition("sess-meter");
     const byName = Object.fromEntries(record.blocks.map((b) => [b.name, b]));
     assert.ok(byName["tool-schemas"].tokens > 0, "local tool schemas counted");

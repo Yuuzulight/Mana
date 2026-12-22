@@ -1,0 +1,12 @@
+.mana-wallpaper { position:absolute; inset:0; overflow:hidden; pointer-events:none; background:color-mix(in srgb,var(--mana-bg) 94%,var(--mana-panel)); }
+.mana-orbit { position:absolute; width:min(320px,82%,48vh); height:56%; bottom:40%; left:50%; transform:translateX(-50%); color:var(--mana-accent); transition:opacity .38s,transform .48s,visibility .48s; background:radial-gradient(ellipse, color-mix(in srgb,currentColor 14%, transparent),transparent 69%); }
+.mana-orbit img,.mana-orbit svg { position:absolute; width:100%; height:100%; object-fit:contain; }
+.mana-orbit img { padding:9%; }
+.mana-orbit svg { opacity:.6; animation:mana-drift 9s ease-in-out infinite alternate; }
+.mana-wallpaper[data-empty=false] .mana-orbit { opacity:0; visibility:hidden; transform:translateX(15%) scale(.9); }
+.mana-wallpaper[data-empty=false] svg,.mana-wallpaper[data-paused=true] svg { animation-play-state:paused; }
+@keyframes mana-drift { from { transform:rotate(-5deg); } to { transform:rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .mana-orbit { transition:none; }
+  .mana-orbit svg { animation:none; }
+}

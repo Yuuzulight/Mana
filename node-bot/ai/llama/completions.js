@@ -60,9 +60,11 @@ function buildMessages(systemContent, prompt, extraMessages) {
   // so a caller can tell "a completion ran since I last looked" by identity.
   function logPromptCache(label, timings) {
     if (!timings || typeof timings.prompt_n !== "number") return;
+    const latest = require('../../utils/desktop-hud').usage.record(timings, configuredContext());
     const cacheN = Number(timings.cache_n) || 0;
     console.log(`${label}: prompt cache_n=${cacheN} prompt_n=${timings.prompt_n}`);
     context.state.lastPromptUsage = { promptTokens: cacheN + timings.prompt_n, promptN: timings.prompt_n, cacheN };
+    if (latest) Object.defineProperty(context.state.lastPromptUsage, 'hudSample', { value: latest });
   }
 
 function getLastPromptUsage() {

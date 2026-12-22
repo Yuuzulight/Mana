@@ -23,9 +23,11 @@ function createHardwareTelemetry({ run = execute, platform = process.platform, e
     const options = { windowsHide: true, timeout: 3000, maxBuffer: 1024 * 1024 };
     let uuid;
     try {
-      const { stdout } = await run('nvidia-smi', ['--query-gpu=uuid,memory.free', '--format=csv,noheader,nounits'], options);
+      const { stdout } = await run('nvidia-smi', ['--query-gpu=uuid,memory.free,memory.total', '--format=csv,noheader,nounits'], options);
       const first = stdout.trim().split(/\r?\n/)[0]?.split(',').map(s => s.trim());
       const free = Number(first?.[1]);
+      const total = Number(first?.[2]);
+      if (Number.isFinite(total) && total > 0) result.vramTotalMb = total;
       if (first?.[0] && first[1] !== '' && Number.isFinite(free) && free >= 0) { uuid = first[0]; result.vramFreeMb = free; result.vramAt = now(); }
     } catch {}
     if (uuid && leases.some(e => e.pid)) {

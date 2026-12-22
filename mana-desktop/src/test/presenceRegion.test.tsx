@@ -32,6 +32,14 @@ vi.mock("../avatar", () => ({
   createAvatarBackend: () => ({ setGameMode: gameMode, touch, act: action, canvasToModel: (x: number, y: number) => [x, y], setParams: vi.fn(), mount: vi.fn(), load: vi.fn(), dispose: vi.fn() }),
 }));
 
+function game(payload: boolean) {
+  act(() => events.get("presence-game")!({ payload }));
+}
+
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+}
+
 function confirm(version: number, compact: boolean) {
   act(() => events.get("presence-region")!({ payload: { version, compact } }));
 }
@@ -85,15 +93,15 @@ it("suspends meter IPC during native foreground gaming and resumes with a fresh 
       .mockResolvedValue([0, 0, true]);
     const view = render(<CompanionApp />);
     await act(async () => {});
-    await vi.advanceTimersByTimeAsync(66);
+    await advance(66);
     expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
-    events.get("presence-game")!({ payload: true });
+    game(true);
     expect(gameMode).toHaveBeenLastCalledWith(true);
     invoke.mockClear();
-    await vi.advanceTimersByTimeAsync(1800);
+    await advance(1800);
     expect(invoke).not.toHaveBeenCalled();
-    events.get("presence-game")!({ payload: false });
-    await vi.advanceTimersByTimeAsync(850);
+    game(false);
+    await advance(850);
     expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
     view.unmount();
   } finally {
@@ -115,8 +123,8 @@ it("keeps a new voice and both pack actions alive across suspended probes and st
   const view = render(<CompanionApp />);
   try {
     await act(async () => {});
-    await vi.advanceTimersByTimeAsync(66);
-    events.get("presence-game")!({ payload: true });
+    await advance(66);
+    game(true);
     invoke.mockClear();
     touch.mockClear();
     const root = view.container.firstElementChild as HTMLElement;
@@ -125,9 +133,9 @@ it("keeps a new voice and both pack actions alive across suspended probes and st
       bubbles: true, button: 0, clientX: 150, clientY: 170,
     }));
     pointer("pointerdown");
-    await vi.advanceTimersByTimeAsync(800);
+    await advance(800);
     pointer("pointerup");
-    await vi.advanceTimersByTimeAsync(1700);
+    await advance(1700);
     expect(touch.mock.calls.map(call => call[0])).toEqual(["down", "up"]);
     expect(action.mock.calls).toEqual([["nod"], ["hop"]]);
     expect(play).toHaveBeenCalledTimes(1);
@@ -136,34 +144,64 @@ it("keeps a new voice and both pack actions alive across suspended probes and st
     // A rapid return to gaming must invalidate the first recovery peak.
     let resolvePeak!: (sample: [number, number, boolean]) => void;
     invoke.mockImplementationOnce(() => new Promise(resolve => { resolvePeak = resolve; }));
-    events.get("presence-game")!({ payload: false });
-    await vi.advanceTimersByTimeAsync(850);
+    game(false);
+    await advance(850);
     expect(invoke).toHaveBeenLastCalledWith("sample_presence", { meter: true });
-    events.get("presence-game")!({ payload: true });
+    game(true);
     expect(pause).not.toHaveBeenCalled();
     pointer("pointerdown");
     pointer("pointerup");
-    await vi.advanceTimersByTimeAsync(10);
+    await advance(10);
     expect(pause).toHaveBeenCalledTimes(1); // Replaced the first voice.
     expect(play).toHaveBeenCalledTimes(2);
     pause.mockClear();
     invoke.mockClear();
     resolvePeak([0, 0, true]);
-    await vi.advanceTimersByTimeAsync(1700);
+    await advance(1700);
     expect(pause).not.toHaveBeenCalled();
     expect(action.mock.calls).toEqual([["nod"], ["hop"], ["nod"], ["hop"]]);
     expect(invoke).not.toHaveBeenCalled();
 
-    events.get("presence-game")!({ payload: false });
-    await vi.advanceTimersByTimeAsync(850);
+    game(false);
+    await advance(850);
     expect(gameMode).toHaveBeenLastCalledWith(false);
     expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
     expect(pause).not.toHaveBeenCalled();
-    events.get("presence-game")!({ payload: true });
+    game(true);
     expect(pause).toHaveBeenCalledTimes(1);
   } finally {
     view.unmount();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("switches to rings only without routing HUD presses to pet gestures or meter IPC", async () => {
+  vi.useFakeTimers();
+  invoke.mockReset().mockResolvedValueOnce({ version: 1, compact: false }).mockResolvedValue([0, 0, false]);
+  const view = render(<CompanionApp />);
+  try {
+    await act(async () => {});
+    await advance(66);
+    act(() => events.get("settings-updated")!({ payload: { ringsOnly: true, showAvatar: true } }));
+    touch.mockClear();
+    invoke.mockClear();
+    const button = view.getByRole("button", { name: "Context and memory details" });
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    await advance(1200);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(touch).not.toHaveBeenCalled();
+    game(true);
+    expect(button).toHaveTextContent("Paused");
+    game(false);
+    act(() => events.get("settings-updated")!({ payload: { showAvatar: true } }));
+    await advance(66);
+    expect(invoke).toHaveBeenCalledWith("sample_presence", { meter: true });
+    expect(view.queryByRole("button")).toBeNull();
+  } finally {
+    view.unmount();
     vi.useRealTimers();
   }
 });

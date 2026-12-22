@@ -226,7 +226,16 @@ function createResourceCoordinator({ telemetry, now = Date.now, pollMs = 1000,
   function status() {
     const view = e => ({ id: e.id, owner: e.owner, state: e.state, reason: e.reason, estimate: { ...e.estimate },
       observed: sample?.observed?.[e.id] || null, pid: e.pid || null, mode: e.mode, background: e.background, kind: e.kind, cpuAlternative: e.cpuAlternative || null });
-    return { policy: { ramHeadroom, backgroundCpuHeadroom }, telemetryAt: sample?.at || null,
+    const memory = {};
+    for (const kind of ['ram', 'vram']) {
+      const total = sample?.[kind + 'TotalMb'], free = sample?.[kind + 'FreeMb'];
+      const age = now() - (sample?.[kind + 'At'] ?? sample?.at);
+      if (age >= 0 && age <= maxTelemetryAgeMs && Number.isFinite(total) && total > 0 &&
+          Number.isFinite(free) && free >= 0 && free <= total) {
+        memory[kind] = { used: total - free, total };
+      }
+    }
+    return { memory, policy: { ramHeadroom, backgroundCpuHeadroom }, telemetryAt: sample?.at || null,
       active: [...leases.values()].map(view), queued: queue.map(view), history: history.slice() };
   }
   function reallocate(id, donorId, estimate) {

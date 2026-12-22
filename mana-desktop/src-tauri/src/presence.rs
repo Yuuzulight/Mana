@@ -321,6 +321,7 @@ pub fn show(win: &tauri::WebviewWindow) -> tauri::Result<()> {
             return Err(std::io::Error::last_os_error().into());
         }
     }
+    let _ = win.emit("presence-shown", ());
     Ok(())
 }
 fn throttle(visible: bool, detect: impl FnOnce() -> bool) -> bool {
