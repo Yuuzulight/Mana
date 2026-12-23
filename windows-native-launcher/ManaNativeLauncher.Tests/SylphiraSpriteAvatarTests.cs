@@ -10,14 +10,11 @@ public sealed class SylphiraSpriteAvatarTests
     [Fact]
     public void PackagedLibraryReturnsPerStateFramesAndSkipsUnchangedInputs()
     {
-        // Local managed-only builds still exercise the original PNG fallback.
         // CI supplies the native DLL and must verify that it was copied.
         var libraryPath = Path.Combine(AppContext.BaseDirectory, "sylphira_ffi.dll");
-        if (!File.Exists(libraryPath) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MANA_SYLPHIRA_FFI_BINARY")))
-        {
-            return;
-        }
-        Assert.True(File.Exists(libraryPath), "The supplied Sylphira library was not copied to the test output.");
+        var packaged = File.Exists(libraryPath);
+        Assert.True(packaged || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MANA_SYLPHIRA_FFI_BINARY")),
+            "The supplied Sylphira library was not copied to the test output.");
 
         var folder = Directory.CreateTempSubdirectory("mana-sylphira-test-");
         try
@@ -27,10 +24,19 @@ public sealed class SylphiraSpriteAvatarTests
             WriteSprite(folder.FullName, "thinking", SKColors.Blue);
             WriteSprite(folder.FullName, "thinking-talking", SKColors.Yellow);
             using var avatar = SylphiraSpriteAvatar.TryOpen(folder.FullName, out var problem);
+            if (!packaged)
+            {
+                // A managed-only installation should silently retain the PNG renderer.
+                Assert.Null(avatar);
+                Assert.Null(problem);
+                return;
+            }
             Assert.True(avatar is not null, problem);
 
             Assert.False(avatar!.Update(AvatarState.Idle, 0, 0));
             Assert.Equal(new byte[] { 0, 0, 255, 255 }, Pixel(avatar));
+            Assert.True(avatar.Update(AvatarState.Idle, 1, 0));
+            Assert.Equal(new byte[] { 0, 128, 0, 255 }, Pixel(avatar));
             Assert.True(avatar.Update(AvatarState.Thinking, 0, 0));
             Assert.Equal(new byte[] { 255, 0, 0, 255 }, Pixel(avatar));
             Assert.True(avatar.Update(AvatarState.Thinking, 1, 0));
