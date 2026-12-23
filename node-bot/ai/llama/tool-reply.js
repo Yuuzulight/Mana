@@ -30,9 +30,11 @@ function rejectsConstraint(reason) {
     return /^(response_format|json_schema|tool_choice)(?:\.|$)/i.test(error.param) &&
       /unsupported|invalid|not supported/i.test(error.code || error.message || "");
   }
-  const message = error?.message || reason;
-  return /\b(?:unsupported|invalid)\s+(?:(?:parameter|field|value for)[: ]+)?["'`]?(?:response_format|json_schema|tool_choice)\b/i.test(message) ||
-    /\b(?:response_format|json_schema|tool_choice)\b["'`]?\s+(?:is\s+)?(?:unsupported|invalid|not supported)\b/i.test(message);
+  // Only the diagnostic itself may identify the rejected field. A quoted
+  // fragment of invalid message content can contain the same words.
+  const message = String(error?.message || reason).trim();
+  return /^(?:unsupported|invalid)\s+(?:(?:parameter|field|value for)[: ]+)?["'`]?(?:response_format|json_schema|tool_choice)["'`]?(?:[.:]|$)/i.test(message) ||
+    /^["'`]?(?:response_format|json_schema|tool_choice)["'`]?\s+(?:is\s+)?(?:unsupported|invalid|not supported)\b/i.test(message);
 }
 
 function createToolReply(context) {

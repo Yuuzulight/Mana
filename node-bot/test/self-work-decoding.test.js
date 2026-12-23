@@ -6,8 +6,7 @@ const { checkToolCallArgs } = require("../ai/llama-server-runtime");
 
 const supported = { json_schema: true, tool_choice: true };
 const phases = ["inspect", "edit", "verify", "repair"];
-async function run({ caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], batch, size = 800, usage = 7000 } = {}) {
-  const executed = [];
+async function run({ caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], executed = [], batch, size = 800, usage = 7000 } = {}) {
   const tools = phases.map(name => ({
     type: "function",
     function: { name, parameters: {
@@ -159,4 +158,15 @@ test("explicit parameter rejections retry once and structured errors respect the
   } });
   await assert.rejects(run({ mode: "1", requests, reject }), /messages/);
   assert.equal(requests.length, 1);
+});
+
+test("quoted constraint diagnostics in invalid message content never trigger a retry or execution", async () => {
+  const requests = [];
+  const executed = [];
+  const reject = "messages[0].content contains invalid tool_choice in quoted text";
+  await assert.rejects(run({ mode: "1", requests, executed, reject }), {
+    message: "llama-server reply failed (400): " + reject,
+  });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(executed, []);
 });
