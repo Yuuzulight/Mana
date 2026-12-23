@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Mana.NativeLauncher.Live2D;
+using ManaNativeLauncher.Tests;
 using SkiaSharp;
 using Xunit;
 
@@ -29,6 +30,15 @@ public sealed class SylphiraSpriteAvatarTests
                 // A managed-only installation should silently retain the PNG renderer.
                 Assert.Null(avatar);
                 Assert.Null(problem);
+                ToolPanelHostTests.RunSta(() =>
+                {
+                    var sprites = folder.CreateSubdirectory("windows-native-launcher/assets/avatar");
+                    WriteSprite(sprites.FullName, "idle", SKColors.Red);
+                    using var overlay = new AvatarOverlayForm(folder.FullName, partner: true, fixtureSettings: new());
+                    overlay.Show();
+                    Assert.False(overlay.UsesSylphiraSprites);
+                    Assert.True(overlay.PresentedFrames > 0);
+                });
                 return;
             }
             Assert.True(avatar is not null, problem);
@@ -46,6 +56,43 @@ public sealed class SylphiraSpriteAvatarTests
         finally
         {
             folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnchangedIdleRetriesFailedFirstPresentationOnce()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "sylphira_ffi.dll")))
+        {
+            return; // Requires the native unchanged-frame signal.
+        }
+        var root = Directory.CreateTempSubdirectory("mana-sprite-retry-");
+        try
+        {
+            var sprites = root.CreateSubdirectory("windows-native-launcher/assets/avatar");
+            WriteSprite(sprites.FullName, "idle", SKColors.Red);
+            WriteSprite(sprites.FullName, "talking", SKColors.Green);
+            ToolPanelHostTests.RunSta(() =>
+            {
+                var attempts = 0;
+                using var overlay = new AvatarOverlayForm(root.FullName, partner: true, fixtureSettings: new(),
+                    createMemoryDc: dc => ++attempts == 1 ? 0 : AvatarOverlayForm.CreateCompatibleDC(dc));
+                Assert.True(overlay.UsesSylphiraSprites);
+                Assert.Equal(1, attempts);
+                Assert.Equal(0, overlay.PresentedFrames);
+                overlay.Show();
+                Assert.Equal(0, overlay.PresentedFrames);
+                // Resolve unchanged state synchronously, just like the state timer.
+                overlay.SetActivity(AvatarState.Listening, false);
+                Assert.Equal(2, attempts);
+                Assert.Equal(1, overlay.PresentedFrames);
+                overlay.SetActivity(AvatarState.Listening, false);
+                Assert.Equal(1, overlay.PresentedFrames);
+            });
+        }
+        finally
+        {
+            root.Delete(recursive: true);
         }
     }
 

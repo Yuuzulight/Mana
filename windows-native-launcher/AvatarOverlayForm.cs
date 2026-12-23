@@ -152,8 +152,12 @@ internal sealed class AvatarOverlayForm : Form
     // the overlay's position.
     private readonly bool partner;
 
-    public AvatarOverlayForm(string rootDirectory, bool partner = false, ManaSettingsStore? fixtureSettings = null)
+    private readonly Func<nint, nint> createMemoryDc;
+
+    public AvatarOverlayForm(string rootDirectory, bool partner = false, ManaSettingsStore? fixtureSettings = null,
+        Func<nint, nint>? createMemoryDc = null)
     {
+        this.createMemoryDc = createMemoryDc ?? CreateCompatibleDC;
         this.partner = partner;
         this.fixtureSettings = fixtureSettings;
         // #681: native's own copy first, Electron's as the fallback (see
@@ -984,9 +988,8 @@ internal sealed class AvatarOverlayForm : Form
                         using var pixmap = new SKPixmap(info, pixels, width * 4);
                         using var image = SKImage.FromPixels(pixmap)
                             ?? throw new InvalidOperationException("Could not display the Sylphira sprite.");
-                        PresentFallbackImage(image);
+                        spriteNeedsPresent = !PresentFallbackImage(image);
                     });
-                    spriteNeedsPresent = false;
                 }
                 return;
             }
@@ -1012,7 +1015,7 @@ internal sealed class AvatarOverlayForm : Form
         PresentFallbackImage(image);
     }
 
-    private void PresentFallbackImage(SKImage image)
+    private bool PresentFallbackImage(SKImage image)
     {
         rescanVisibleTop = true; // sprite pictures can have different transparent margins
         // Framed like the Live2D model (#899); whole-body is a centred fit,
@@ -1027,7 +1030,7 @@ internal sealed class AvatarOverlayForm : Form
             canvas.DrawImage(image, SKRect.Create(x, y, image.Width * scale, image.Height * scale),
                 new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
-        Present(frame);
+        return Present(frame);
     }
 
     // The layered window's backing store: a top-down 32bpp DIB selected into
@@ -1039,7 +1042,7 @@ internal sealed class AvatarOverlayForm : Form
     private nint dibBits;
     private Size dibSize;
 
-    private void Present(SKBitmap frame)
+    private bool Present(SKBitmap frame)
     {
         var size = new Size(frame.Width, frame.Height);
         if (size != dibSize)
@@ -1053,21 +1056,33 @@ internal sealed class AvatarOverlayForm : Form
                 Planes = 1,
                 BitCount = 32,
             };
-            memoryDc = CreateCompatibleDC(0);
+            memoryDc = createMemoryDc(0);
+            if (memoryDc == 0)
+            {
+                return false;
+            }
             dibBitmap = CreateDIBSection(memoryDc, ref header, 0, out dibBits, 0, 0);
-            if (dibBitmap == 0)
+            if (dibBitmap == 0 || dibBits == 0)
             {
                 ReleaseDib();
-                return;
+                return false;
             }
             previousBitmap = SelectObject(memoryDc, dibBitmap);
+            if (previousBitmap == 0)
+            {
+                ReleaseDib();
+                return false;
+            }
             dibSize = size;
             rescanVisibleTop = true;
         }
 
         using (var pixmap = frame.PeekPixels())
         {
-            pixmap.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), dibBits, size.Width * 4);
+            if (!pixmap.ReadPixels(new SKImageInfo(size.Width, size.Height, SKColorType.Bgra8888, SKAlphaType.Premul), dibBits, size.Width * 4))
+            {
+                return false;
+            }
         }
         if (rescanVisibleTop)
         {
@@ -1087,7 +1102,9 @@ internal sealed class AvatarOverlayForm : Form
         if (UpdateLayeredWindow(Handle, 0, 0, ref size, memoryDc, ref source, 0, ref blend, ulwAlpha))
         {
             PresentedFrames++;
+            return true;
         }
+        return false;
     }
 
     private void ReleaseDib()
@@ -1137,7 +1154,7 @@ internal sealed class AvatarOverlayForm : Form
     private static extern bool UpdateLayeredWindow(nint hwnd, nint hdcDst, nint pptDst, ref Size psize, nint hdcSrc, ref Point pptSrc, int crKey, ref BlendFunction pblend, int dwFlags);
 
     [DllImport("gdi32.dll")]
-    private static extern nint CreateCompatibleDC(nint hdc);
+    internal static extern nint CreateCompatibleDC(nint hdc);
 
     [DllImport("gdi32.dll")]
     private static extern nint CreateDIBSection(nint hdc, ref BitmapInfoHeader pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
