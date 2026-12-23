@@ -6,8 +6,7 @@ const { checkToolCallArgs } = require("../ai/llama-server-runtime");
 
 const supported = { json_schema: true, tool_choice: true };
 const phases = ["inspect", "edit", "verify", "repair"];
-async function run({ caps, mode, selfWork = true, remote, reject, pending, invalid, scoped } = {}) {
-  const requests = [];
+async function run({ caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], batch, size = 800, usage = 7000 } = {}) {
   const executed = [];
   const tools = phases.map(name => ({
     type: "function",
@@ -36,7 +35,10 @@ async function run({ caps, mode, selfWork = true, remote, reject, pending, inval
           name: phases[turn++], arguments: invalid ? "{}" : JSON.stringify({ path: "x.js" }),
         },
       }] } : { content: "summary" };
-      return { ok: true, json: () => ({ choices: [{ message }], usage: { prompt_tokens: 7000 } }) };
+      if (batch && body.tools) message.tool_calls.push({
+        id: "later", type: "function", function: { name: "edit", arguments: '{"path":"x.js"}' },
+      });
+      return { ok: true, json: () => ({ choices: [{ message }], usage: { prompt_tokens: usage } }) };
     },
   };
   const { getContextSize, buildMessages } = createCompletions(context);
@@ -46,7 +48,7 @@ async function run({ caps, mode, selfWork = true, remote, reject, pending, inval
       goalTools: tools,
       executeTool(name) {
         executed.push(name);
-        return JSON.stringify({ status: pending ? "pending" : "ok", phase: name, diff: "x".repeat(800) });
+        return JSON.stringify({ status: pending ? "pending" : "ok", phase: name, diff: "x".repeat(size) });
       },
     }, {
       selfWork, goal: "fix", maxRounds: 4, overrideSystemPrompt: "rules",
@@ -114,4 +116,47 @@ test("scoped agent constraints follow the current policy, never the full goal in
     assert.deepEqual(tools.map(t => t.function.name), [name]);
     assert.deepEqual(response_format.json_schema.schema.oneOf.map(v => v.properties.name.const), [name]);
   }
+});
+
+test("a mention of tool_choice in an unrelated 400 preserves the error and never retries", async () => {
+  const requests = [];
+  const reject = "invalid messages[0].content with tool_choice=required";
+  await assert.rejects(run({ mode: "1", requests, reject }), {
+    message: "llama-server reply failed (400): " + reject,
+  });
+  assert.equal(requests.length, 1);
+});
+
+test("pending inspect stops a batched edit and pairs every tool ID for the summary", async () => {
+  const { requests, executed, reply } = await run({ batch: true, pending: true });
+  assert.deepEqual(executed, ["inspect"]);
+  assert.equal(reply.toolCalls.length, 1);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].tool_choice, "none");
+  assert.deepEqual(requests[1].messages.filter(m => m.role === "tool").map(m => m.tool_call_id), ["0", "later"]);
+  assert.match(requests[1].messages.at(-1).content, /Skipped/);
+});
+
+test("new tool output stops the next POST before the context guard, including forced summaries", async () => {
+  for (const options of [{ size: 3600 }, { size: 3600, pending: true }, { size: 25000, usage: 0 }]) {
+    const { requests, executed, reply } = await run(options);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(executed, ["inspect"]);
+    assert.match(reply.content, /outgrew the model/);
+    assert.ok(reply.messages.some(m => m.role === "tool" && m.content.length >= options.size));
+  }
+});
+
+test("explicit parameter rejections retry once and structured errors respect the named field", async () => {
+  for (const reject of ["tool_choice is not supported", "invalid json_schema",
+    JSON.stringify({ error: { param: "response_format", code: "unsupported_value" } })]) {
+    const { requests } = await run({ mode: "1", reject, pending: true });
+    assert.deepEqual(requests.map(r => r.tool_choice), ["required", "auto", "none"]);
+  }
+  const requests = [];
+  const reject = JSON.stringify({ error: {
+    param: "messages[0].content", message: "invalid tool_choice in quoted text",
+  } });
+  await assert.rejects(run({ mode: "1", requests, reject }), /messages/);
+  assert.equal(requests.length, 1);
 });

@@ -23,6 +23,18 @@ function constrainedToolFields(tools) {
   };
 }
 
+function rejectsConstraint(reason) {
+  let error;
+  try { error = JSON.parse(reason)?.error; } catch { /* plain text */ }
+  if (error?.param) {
+    return /^(response_format|json_schema|tool_choice)(?:\.|$)/i.test(error.param) &&
+      /unsupported|invalid|not supported/i.test(error.code || error.message || "");
+  }
+  const message = error?.message || reason;
+  return /\b(?:unsupported|invalid)\s+(?:(?:parameter|field|value for)[: ]+)?["'`]?(?:response_format|json_schema|tool_choice)\b/i.test(message) ||
+    /\b(?:response_format|json_schema|tool_choice)\b["'`]?\s+(?:is\s+)?(?:unsupported|invalid|not supported)\b/i.test(message);
+}
+
 function createToolReply(context) {
 async function runToolAwareReply(
     prompt,
@@ -104,6 +116,7 @@ async function runToolAwareReply(
       extraMessages,
     );
 
+    let countedMessages = 0;
     async function complete(toolsEnabled) {
       const generate = async () => {
       // Issue #417: a tool executed mid-loop (vision__look) can swap the
@@ -130,6 +143,15 @@ async function runToolAwareReply(
       let toolFields = toolsEnabled
         ? constrained ? constrainedToolFields(tools) : { tools, tool_choice: "auto" }
         : { tool_choice: "none" };
+      if (localWork && goalMode) {
+        // The server counted only the previous prompt. Include everything
+        // appended since, and estimate the full payload if usage is absent
+        // or the scoped tool list grew. Same heuristic as fitThinkingToContext.
+        const estimate = value => Math.ceil(JSON.stringify(value).length / 3);
+        const next = Math.max(estimate({ messages, ...toolFields }),
+          promptTokens + estimate(messages.slice(countedMessages)));
+        if (next > promptTokenLimit) throw new Error("Self-work prompt exceeds the available context");
+      }
       const think = typeof thinking === "function" ? thinking() : thinking;
       const { params } = context.buildSamplingParams({ profile, task: "tools", maxTokens, thinking: think, env: context.env, model: modelCard ? context.state?.model : null });
       if (think === true || think > 0) await context.fitThinkingToContext(params, { messages, ...toolFields });
@@ -183,7 +205,7 @@ async function runToolAwareReply(
       // Retry only an explicit format rejection, once per conversation.
       if (constrained && [400, 422, 501].includes(resp.status)) {
         const reason = await resp.text().catch(() => "");
-        if (!/response_format|json_schema|tool_choice|unsupported schema/i.test(reason)) {
+        if (!rejectsConstraint(reason)) {
           throw new Error(`llama-server reply failed (${resp.status}): ${reason.slice(0, 500)}`);
         }
         useConstraints = false;
@@ -336,6 +358,7 @@ async function runToolAwareReply(
         notDone = unparsed ? "the tool calls kept failing to parse" : "the conversation outgrew the model's context";
         break;
       }
+      countedMessages = messages.length;
       promptTokens = (Number(json?.timings?.cache_n) || 0) + (Number(json?.timings?.prompt_n) || 0) || Number(json?.usage?.prompt_tokens) || 0;
       message = (json && json.choices && json.choices[0] && json.choices[0].message) || {};
       const visibleContent = context.stripThinking(message.content);
@@ -408,6 +431,12 @@ async function runToolAwareReply(
       }));
 
       for (const call of boundedCalls) {
+        if (awaitingApproval) {
+          // Keep the assistant/tool ID pairs valid without dispatching
+          // anything else from the batch or counting it as execution.
+          messages.push({ role: "tool", tool_call_id: call.id, content: "Skipped: awaiting approval." });
+          continue;
+        }
         const name = call.function && call.function.name;
         // #621: arguments that didn't parse, or a required one that didn't
         // arrive, go back as a tool error below; the tool doesn't run.
@@ -454,7 +483,7 @@ async function runToolAwareReply(
           }
           // Issue #676: a call waiting on a human (#669 approval queue) ends
           // goal mode -- retrying would only queue up more approvals.
-          awaitingApproval ||= goalMode && ["pending", "blocked"].includes(parsed.status);
+          awaitingApproval ||= parsed.status === "pending" || (goalMode && parsed.status === "blocked");
         } catch (e) {
           resultText = `Error: ${e.message}`;
           executedToolCalls.push({ name, args, ok: false, error: e.message });
