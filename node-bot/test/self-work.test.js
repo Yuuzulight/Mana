@@ -1297,6 +1297,24 @@ test("#1467: her self-work loop thinks and asks for the model's own settings", a
   assert.equal(seen[0].opts.modelCard, true);
 });
 
+test("planning accepts a direct read of a known file only after showing lines", async () => {
+  const seen = [];
+  const path = "node-bot/util.js";
+  const calls = [
+    ["self_work__read", { path, start_line: 99999 }],
+    plan,
+    ["self_work__read", { path }],
+    plan,
+  ];
+  const { sw } = selfWork(makeRepos(), { calls, plans: false, seen });
+  await sw.start(7);
+  await sw._current().done;
+  assert.match(seen[0].prompt, /self_work__read counts/);
+  const plans = seen.filter((entry) => entry.name === "self_work__plan");
+  assert.match(plans[0].error, /find node-bot\/util.js first/);
+  assert.match(plans[1].result, /Files: node-bot\/util.js/);
+});
+
 // #1467: she names the files her change belongs in, ones she found, with
 // existing code among them; edits elsewhere (tests aside) need adding first.
 test("#1467: her plan names files she found, with real code among them, and edits stay in them", async () => {

@@ -244,7 +244,7 @@ const TOOL_SCHEMAS = [
     function: {
       name: "self_work__plan",
       description:
-        "Your plan for the issue. Before your first edit, set 2 to 6 short steps and the files the change belongs in; as you finish steps, mark them done by number. Returns the plan.",
+        "Before editing, set 2 to 6 short steps and the relevant files. Mark completed steps by number. Returns the plan.",
       parameters: {
         type: "object",
         properties: {
@@ -252,7 +252,7 @@ const TOOL_SCHEMAS = [
           files: {
             type: "array",
             items: { type: "string" },
-            description: 'The files your change belongs in, each as "path: why", found with self_work__search or self_work__files first. Adds to the list.',
+            description: 'Append "path: why" entries. Locate existing files first (self_work__read suffices).',
           },
           done: { type: "array", items: { type: "integer" }, description: "Numbers of the steps you've finished." },
           no_test: { type: "string", description: "Only when the issue has nothing a test can check: why." },
@@ -1836,7 +1836,7 @@ ${body}`;
 How to work:
 - Find code with self_work__files and self_work__search, then read the lines around what you found with self_work__read (start_line/end_line) rather than whole files: your context is limited.
 - Aim to make your first edit within ${READ_BUDGET_LINES} lines of reading: search first and read only what the change needs; then make the change.
-- Before your first edit, write a short plan with self_work__plan: 2 to 6 steps, and in files the existing files your change belongs in, each as "path: why", that you found with self_work__search or self_work__files. Mark each step done when you finish it.
+- Before your first edit, use self_work__plan with 2 to 6 short steps and files ("path: why" for each existing file you located). A self_work__read counts. Mark steps done as you finish them.
 - If a file doesn't exist yet, create it with ${CODING_EDIT_TOOL_NAME} (path and new_text, no old_text) rather than searching for it. Remove a file (a probe you're done with) with ${DELETE_TOOL_NAME}.
 - Write tests with Node's own runner, require("node:test") and require("node:assert"); chai, mocha and other test libraries aren't installed.
 - If the issue names a behaviour, first write a test for it (or find the one that covers it) and run it to see it fail before you change the code.
@@ -2008,12 +2008,12 @@ Before it can be a PR:
       phaseState.milestones.inspected = true;
       const full = inside(rel);
       if (isCredentialPath(path.basename(full))) throw new Error("refusing to read a credential file");
-      found.add(posix(full));
       const budgeted = !isRefresh(r) && !madeEdit;
       const lines = fs.readFileSync(full, "utf8").split(/\r?\n/);
       const from = Math.max(1, Number(start_line) || 1);
       const to = Math.min(lines.length, Number(end_line) || from + DEFAULT_READ_LINES - 1, from + MAX_READ_LINES - 1);
       const shown = lines.slice(from - 1, to).map((l, i) => `${from + i}: ${l}`).join("\n");
+      if (shown.length) found.add(posix(full));
       if (budgeted) readLines += Math.max(0, to - from + 1);
       const remaining = READ_BUDGET_LINES - readLines;
       let note = "";
@@ -2039,7 +2039,7 @@ Before it can be a PR:
         if (!String(why || "").trim()) throw new Error(`say why ${rel} is part of the change ("${rel}: why")`);
         const relPath = posix(inside(rel));
         if (fs.existsSync(path.join(root, relPath))) {
-          if (!found.has(relPath)) throw new Error(`find ${relPath} first with self_work__search or self_work__files, so you know it's the right place`);
+          if (!found.has(relPath)) throw new Error(`find ${relPath} first with self_work__search, self_work__files or self_work__read, so you know it's the right place`);
         } else if (!fs.existsSync(path.dirname(path.join(root, relPath)))) {
           // #1467: a new feature can need a new folder: one level, in a folder that exists, when she says it's new.
           const parent = path.dirname(path.dirname(path.join(root, relPath)));
@@ -2066,7 +2066,7 @@ Before it can be a PR:
       if (steps !== undefined) {
         const clean = [].concat(steps).map((s) => String(s).trim()).filter(Boolean);
         if (clean.length < 2 || clean.length > 6) throw new Error("a plan has 2 to 6 steps");
-        if (!r.files && !isRefresh(r)) throw new Error('name the files your change belongs in with files, each as "path: why", found with self_work__search first');
+        if (!r.files && !isRefresh(r)) throw new Error('name the files your change belongs in with files, each as "path: why", located first (self_work__read counts)');
         r.plan = clean.map((text) => ({ text, done: false }));
       }
       if (!r.plan) throw new Error("set your steps first");
