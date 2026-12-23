@@ -1,6 +1,28 @@
 const { compactToolResult } = require("../tool-context-guard");
 const CONNECTION_RESET = new Set(["ECONNRESET", "UND_ERR_SOCKET"]);
 
+// Aether converts a single required {name, arguments} object into an
+// OpenAI tool call. Match each name to its own policy schema. This only
+// constrains generation; argument checks and approval still run below.
+function constrainedToolFields(tools) {
+  const schema = {
+    oneOf: tools.map(({ function: fn }) => ({
+      type: "object",
+      properties: {
+        name: { type: "string", const: fn.name },
+        arguments: fn.parameters || { type: "object" },
+      },
+      required: ["name", "arguments"],
+      additionalProperties: false,
+    })),
+  };
+  return {
+    tools,
+    tool_choice: "required",
+    response_format: { type: "json_schema", json_schema: { name: "self_work_call", schema } },
+  };
+}
+
 function createToolReply(context) {
 async function runToolAwareReply(
     prompt,
@@ -24,6 +46,7 @@ async function runToolAwareReply(
       onRoundText = null,
       // #1467: the running model's own card settings instead of the profile's (self-work).
       modelCard = false,
+      selfWork = false,
     } = {},
   ) {
     if (typeof context.fetchImpl !== "function") {
@@ -64,7 +87,14 @@ async function runToolAwareReply(
     );
     // Issue #676: a 30-round loop can outgrow the context; stopping first
     // keeps the work instead of a llama-server error discarding it.
-    const promptTokenLimit = goalMode ? Math.floor((await context.getContextSize()) * 0.8) : Infinity;
+    const localWork = selfWork && !context.chatUrl;
+    const mode = context.env.MANA_SELF_WORK_CONSTRAINED ?? "auto";
+    let advertised = false;
+    const contextSize = goalMode ? await context.getContextSize((caps) => {
+      advertised = caps?.json_schema === true && caps?.tool_choice === true;
+    }) : Infinity;
+    const promptTokenLimit = Math.floor(contextSize * 0.8);
+    let useConstraints = localWork && (mode === "1" || (mode === "auto" && advertised));
     const deadline = startedAt + timeLimitMs;
     const MAX_CONSECUTIVE_TOOL_ERRORS = 3;
 
@@ -93,8 +123,12 @@ async function runToolAwareReply(
       // llama-server returns the reasoning apart from content and
       // tool_calls (reasoning_content); the loop below never sends it back
       // or parses it, and strips any <think> block left inside content.
-      const toolFields = toolsEnabled
-        ? { tools: toolPolicy.tools, tool_choice: "auto" }
+      // The scoped local agent exposes a phase-dependent getter. Never
+      // reuse its previous permissions or send hidden goalTools.
+      const tools = toolsEnabled ? toolPolicy.tools : null;
+      const constrained = useConstraints && tools?.length;
+      let toolFields = toolsEnabled
+        ? constrained ? constrainedToolFields(tools) : { tools, tool_choice: "auto" }
         : { tool_choice: "none" };
       const think = typeof thinking === "function" ? thinking() : thinking;
       const { params } = context.buildSamplingParams({ profile, task: "tools", maxTokens, thinking: think, env: context.env, model: modelCard ? context.state?.model : null });
@@ -142,6 +176,18 @@ async function runToolAwareReply(
       } catch (e) {
         if (context.chatUrl || !CONNECTION_RESET.has(e?.cause?.code)) throw e;
         await context.sleep(2000);
+        extraMessages?.signal?.throwIfAborted();
+        resp = await send();
+      }
+      // A proxy can advertise more than its loaded backend supports.
+      // Retry only an explicit format rejection, once per conversation.
+      if (constrained && [400, 422, 501].includes(resp.status)) {
+        const reason = await resp.text().catch(() => "");
+        if (!/response_format|json_schema|tool_choice|unsupported schema/i.test(reason)) {
+          throw new Error(`llama-server reply failed (${resp.status}): ${reason.slice(0, 500)}`);
+        }
+        useConstraints = false;
+        toolFields = { tools, tool_choice: "auto" };
         extraMessages?.signal?.throwIfAborted();
         resp = await send();
       }
@@ -269,7 +315,8 @@ async function runToolAwareReply(
       if (typeof handoff === "string" && handoff) messages.push({ role: "user", content: handoff });
       // #1214: past 60% of the context, older tool results shrink to a
       // stub she can fetch again, before the 80% guard ends the run.
-      if (goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();
+      // Local self-work preserves every emitted byte up to the same hard budget.
+      if (!localWork && goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();
       let json;
       try {
         json = await complete(true);

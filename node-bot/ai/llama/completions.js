@@ -99,13 +99,14 @@ function getLastPromptUsage() {
     return Number(context.env.LLAMA_CONTEXT || context.env.LLAMA_CONTEXT_CAP || "4096");
   }
 
-async function getContextSize() {
+async function getContextSize(onCapabilities) {
     const configured = configuredContext();
     if (!context.state.port || typeof context.fetchImpl !== "function") return configured;
     try {
       const resp = await context.fetchImpl(`http://127.0.0.1:${context.state.port}/props`);
       if (!resp || !resp.ok) return configured;
       const props = await resp.json();
+      onCapabilities?.(props?.capabilities);
       return Number(props?.default_generation_settings?.n_ctx) || configured;
     } catch (e) {
       return configured;

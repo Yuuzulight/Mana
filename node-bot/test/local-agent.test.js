@@ -120,8 +120,10 @@ test("stock and profiled serialized inputs including failed replacement, review 
       }
       assert.equal(script.length, 0);
       assert.equal(sizes.length, calls.length + 2);
-      assert.equal(sizes[0], stock ? 7569 : 2974);
-      assert.equal(sizes.reduce((a,b) => a+b), stock ? (retry ? 122945 : 89336) : (retry ? 84742 : 62795));
+      // The shared issue prefix includes the repo map and issue path hints
+      // on every request, including the final independent review.
+      assert.equal(sizes[0], stock ? 7679 : 3084);
+      assert.equal(sizes.reduce((a,b) => a+b), stock ? (retry ? 124375 : 90436) : (retry ? 86172 : 63895));
     }
   }
 });
