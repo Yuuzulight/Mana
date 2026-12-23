@@ -25,11 +25,12 @@
 // #1406: when every local attempt at an issue failed, DeepSeek may run her
 // loop on it (self-work-escalation.js), judged by her tests and reviewer.
 //
-// ponytail: one run at a time, state in memory -- a backend restart ends
-// the run and leaves the worktree for the next one to pick up.
+// One run at a time. A restart leaves unfinished model work in its worktree.
+// A reviewed commit waiting for draft publication can resume from disk.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { resolveWithinRoot, isCredentialPath } = require("./ai/tool-policy");
 const { CODING_EDIT_TOOL_NAME, CODING_TEST_TOOL_NAME, runTestCommand, TEST_ESTIMATE_SCHEMA } = require("./ai/coding-tool-source");
@@ -49,6 +50,8 @@ const { describeUsage } = require("./api-spending");
 const { stripReplyToolMarkup } = require("./utils/reply-tool-markup");
 const { searchSymbols } = require("./utils/ast-symbol-index");
 const { createPauseGate, handoffMessage } = require("./utils/pause-gate");
+const { createDraftStore, DRAFT_APPROVAL, githubRepository, matchesDraft } = require("./self-work-drafts");
+const { refuseIfLocalOnly } = require("./local-only");
 
 // The label that makes an issue hers to work on. I add it (or starting a
 // run from the launcher adds it for me).
@@ -97,7 +100,7 @@ const DEFAULT_MAX_MINUTES = 120;
 // #1259: rounds to review and finish an attempt whose tests passed unfinished.
 const REVIEW_ROUNDS = 10;
 // What an attempt starts without: the last one's outcome and plan.
-const ATTEMPT_STATE = ["finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedTree", "refutations", "conversations"];
+const ATTEMPT_STATE = ["finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
 const TEST_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_READ_LINES = 250;
 // #1214: a read without end_line shows this many lines.
@@ -458,6 +461,8 @@ function createSelfWork(options = {}) {
   const lifecycle = options.lifecycle || null;
   // #1385: what her runs that didn't end well taught her (self-work-lessons.js); none by default.
   const lessons = options.lessons || null;
+  const approvalGate = options.approvalGate;
+  const drafts = createDraftStore(options.publicationDbPath);
   let current = null;
   // #1398: after her PR opens or updates she watches its CI (opt-in: watchCi).
   // In memory like a run: a backend restart drops the watch and the tries.
@@ -471,7 +476,8 @@ function createSelfWork(options = {}) {
   async function run(cmd, args, cwd) {
     const r = await exec(cmd, args, { cwd, env: cmd === "git" ? gitEnv : env });
     if (r.code !== 0) throw new Error(`${cmd} ${args.slice(0, 2).join(" ")} failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
-    return r.stdout.trim();
+    // NUL-delimited filenames may begin with whitespace.
+    return cmd === "git" && args.includes("-z") ? r.stdout : r.stdout.trim();
   }
   const git = (args, cwd = repoRoot) => run("git", args, cwd);
   const gh = (args, cwd = repoRoot) => run("gh", args, cwd);
@@ -487,6 +493,15 @@ function createSelfWork(options = {}) {
     await assertTop(worktree, "stage it");
     await git(["add", "-A"], worktree);
     return git(["write-tree"], worktree);
+  }
+
+  // Read the actual object, including all parents, even in a shallow checkout.
+  async function matchesReview(worktree, commit, { parent, tree }) {
+    if (!parent || !tree) return false;
+    const raw = await git(["--no-replace-objects", "cat-file", "commit", commit], worktree);
+    const headers = raw.split("\n\n", 1)[0].split("\n");
+    const parents = headers.filter(line => line.startsWith("parent "));
+    return headers[0] === `tree ${tree}` && parents.length === 1 && parents[0] === `parent ${parent}`;
   }
 
   // Index- and tree-changing git (reset, clean, add -A) only runs in a
@@ -533,8 +548,13 @@ function createSelfWork(options = {}) {
     const no = escalation?.unavailable();
     const fallback = escalation ? { escalation: { enabled: !no, text: no ? `Escalation: off -- ${no}.` : `Escalation: on (${escalation.tiers.map((t) => t.label).join(", then ")}), when my own attempts fail.` } } : {};
     if (!current) return { state: "idle", ...fallback };
-    const { done, stopRequested, lastTestPassed, halt, reviewedTree, ciFix, finalWords, gate, ...shown } = current;
-    return { ...shown, ...fallback, paused: Boolean(gate?.paused), log: [...current.log] };
+    const { done, stopRequested, lastTestPassed, halt, reviewedSnapshot, ciFix, finalWords, gate, draftId, traceIssue, ...shown } = current;
+    const draftPhase = draftId && drafts.read(draftId)?.phase;
+    return {
+      ...shown, ...fallback, paused: Boolean(gate?.paused), log: [...current.log],
+      awaitingDraftApproval: draftPhase === "awaiting",
+      publishingDraft: draftPhase === "approved" || draftPhase === "creating",
+    };
   }
 
   // The worktree and branch she may use for issue n; anything that could
@@ -565,6 +585,16 @@ function createSelfWork(options = {}) {
     if (starting || current?.state === "running") return { ok: false, error: "I'm already working on an issue." };
     starting = true;
     try {
+      const unresolved = drafts.unresolved(Number(issueNumber));
+      if (unresolved) {
+        if (by === "idle") return { ok: false, error: "The earlier draft is awaiting a manual recheck." };
+        const r = restoreDraftRun(unresolved);
+        log(r, `Checking GitHub for my earlier draft PR for #${r.issue}.`);
+        const result = await reconcileDraft(r, unresolved, "needs-review", { readOnly: true });
+        return result.ok
+          ? { ok: true, recoveredPr: result.url, status: status() }
+          : { ok: false, error: result.reason };
+      }
       return await begin(issueNumber, by, by === "me" && allowGuardrails === true, sessionId);
     } finally {
       starting = false;
@@ -608,7 +638,7 @@ function createSelfWork(options = {}) {
       )
         .map((i) => i.number)
         .filter((n) => !open.some((p) => p.headRefName.startsWith(`mana/${n}-`)))
-        .filter((n) => !lifecycle?.skip(n) && !escalation?.waitingNow(n))
+        .filter((n) => !lifecycle?.skip(n) && !escalation?.waitingNow(n) && !drafts.unresolved(n) && !drafts.wasStopped(n))
         .sort((a, b) => a - b);
     } catch (e) {
       return { ok: false, error: e.message };
@@ -750,6 +780,16 @@ function createSelfWork(options = {}) {
     const watching = ciWatch !== null; // #1398
     ciWatch = null;
     if (current?.state !== "running") return watching;
+    if (current.draftId) {
+      const id = current.draftId;
+      const text = "I stopped and kept my changes in the worktree.";
+      const stopped = { state: "stopped", text, endedAt: new Date().toISOString() };
+      if (!(drafts.advance(id, "awaiting", "stopped", stopped) || drafts.advance(id, "approved", "stopped", stopped))) return watching;
+      current.stopRequested = true;
+      approvalGate.dismissPending(id);
+      end(current, "stopped", text);
+      return true;
+    }
     current.stopRequested = true;
     current.gate?.release(); // a paused run wakes up to stop
     return true;
@@ -759,7 +799,7 @@ function createSelfWork(options = {}) {
   // round; she works in the worktree herself, then resume(note) lets Mana go
   // on, told to reread what may have changed (or stop() ends it there).
   function pause() {
-    if (current?.state !== "running" || current.stopRequested || !current.gate.pause()) return false;
+    if (current?.state !== "running" || current.stopRequested || current.draftId || !current.gate.pause()) return false;
     log(current, `Paused for ${ownerName()} to take over; my worktree is ${current.worktree}.`);
     return true;
   }
@@ -774,7 +814,7 @@ function createSelfWork(options = {}) {
     return handoffMessage(note, ownerName());
   }
 
-  function end(r, state, text) {
+  function end(r, state, text, { watch = true } = {}) {
     r.state = state;
     r.endedAt = new Date().toISOString();
     // #1009: a refused guardrail write, said at the end with how to allow it.
@@ -787,7 +827,7 @@ function createSelfWork(options = {}) {
       lessons?.record(r, state, text);
     } catch {}
     log(r, text + needed + (r.fallbackNote ? ` ${r.fallbackNote}` : ""), true);
-    if (state === "pr-open" || state === "pr-updated") startCiWatch(r);
+    if (watch && (state === "pr-open" || state === "pr-updated")) startCiWatch(r);
   }
 
   // #1398: every minute for up to 30: green ends it quietly; red reads the
@@ -861,13 +901,29 @@ function createSelfWork(options = {}) {
     log(last, `I'm done watching CI on my PR #${n}: it hadn't settled in ${ciMaxPolls} checks.`);
   }
 
+  async function fetchDraftBase() {
+    // Another fetch can replace FETCH_HEAD before we resolve it. Give this
+    // run its own destination and keep only the immutable SHA after lookup.
+    const ref = `refs/mana-self-work/${randomUUID()}/base`;
+    try {
+      await git(["fetch", "--no-write-fetch-head", "origin", `+refs/heads/main:${ref}`]);
+      return await git(["rev-parse", "--verify", `${ref}^{commit}`]);
+    } finally {
+      await git(["update-ref", "-d", ref]).catch(() => {});
+    }
+  }
+
   async function work(r, issue) {
     log(r, `I'm starting on #${r.issue}: ${r.title}`, true);
     try {
       lifecycle?.onRunStart(r);
     } catch {}
-    await git(["fetch", "origin", "main"]);
-    await prepare(r, "origin/main");
+    const pinnedBaseSha = await fetchDraftBase();
+    Object.defineProperty(r, "pinnedBaseSha", { value: pinnedBaseSha });
+    await prepare(r, pinnedBaseSha);
+    if (await git(["rev-parse", "HEAD"], r.worktree) !== pinnedBaseSha) {
+      return end(r, "needs-you", "The worktree is not at the fetched main commit. I left its local work untouched.");
+    }
     // #1406: held for off-peak, the day's cap or Claude's usage limit: her
     // attempts already failed, so straight to the escalation with what they found.
     const waiting = escalation?.held(r.issue);
@@ -915,21 +971,29 @@ function createSelfWork(options = {}) {
       return end(r, "not-done", `I couldn't finish #${r.issue}. ${summary}`.trim());
     }
     // #1213: a PR only with the tree my reviewer passed when I finished.
-    if (r.reviewedTree !== (await stagedTree(r.worktree))) {
+    const reviewed = r.reviewedSnapshot;
+    if (!reviewed || reviewed.tree !== (await stagedTree(r.worktree))) {
       return end(r, "needs-you", `My diff for #${r.issue} isn't the one my reviewer passed when I finished, so no PR. It's in ${r.worktree}.`);
     }
     const vetted = await vet(r);
     if (vetted.error) return end(r, "needs-you", vetted.error);
     const { touched } = vetted;
+    if (!approvalGate) return end(r, "needs-you", "The approval gate is unavailable, so I kept my reviewed changes in the worktree.");
+    const { repository, pushUrl } = await draftOrigin(r.worktree);
+    if (reviewed.parent !== pinnedBaseSha || await git(["rev-parse", "HEAD"], r.worktree) !== pinnedBaseSha) {
+      return end(r, "needs-you", "HEAD changed during review, so I did not create a draft commit.");
+    }
     await git(["commit", "-m", r.title.slice(0, 72), "-m", `Closes #${r.issue}.`], r.worktree);
-    // Her own branch only, never main.
-    await git(["push", "-u", "origin", `${r.branch}:refs/heads/${r.branch}`], r.worktree);
+    const commit = await git(["rev-parse", "HEAD"], r.worktree);
+    if (!await matchesReview(r.worktree, commit, reviewed)) {
+      return end(r, "needs-you", "The local commit differs from the reviewed changes, so I did not prepare a draft PR.");
+    }
     // #1009: guardrail changes stand out -- a draft, labelled and titled so,
     // listing each file, that I have to mark ready myself.
     const guardrails = touched.length
       ? `\n\n## Guardrail changes\nYou flagged this run to allow changes to my guardrails. It changes:\n${touched.map((f) => `- \`${f}\``).join("\n")}\n\nIt's a draft until you've read these and marked it ready.`
       : "";
-    const title = touched.length ? `[Guardrail] ${r.title}` : r.title;
+    const title = sanitizeBridgeOutput(touched.length ? `[Guardrail] ${r.title}` : r.title, { env });
     const testing = closest
       ? `None of my ${r.attempts.length} attempts finished with all its tests passing. Attempt ${best.kept} came closest: it finished, but these still fail, so it's a draft until they pass:\n${best.failing.map((f) => `- ${f}`).join("\n") || "- (no test names in the output)"}`
       : `${r.lastTestCommand}: passed.${!r.fromRemote && r.attempts?.length > 1 ? ` (Attempt ${best.kept} of ${r.attempts.length}.)` : ""}`;
@@ -941,21 +1005,228 @@ function createSelfWork(options = {}) {
     const remote = r.fromRemote
       ? `\n\n## Where this came from\n${r.priorFacts ? "My own attempts didn't pass, so this" : "This"} change came from ${r.fromRemote.label} (${r.fromRemote.model}) running my self-work loop. My tests ran on it and my local reviewer passed it, as for my own.`
       : "";
-    const body = `Closes #${r.issue}.\n\n## What changed\n${summary.slice(0, 4000) || "(no summary)"}${remote}${guardrails}\n\n## Testing\n${testing}${reviewer}`;
-    let url;
+    const body = sanitizeBridgeOutput(`Closes #${r.issue}.\n\n## What changed\n${summary.slice(0, 4000) || "(no summary)"}${remote}${guardrails}\n\n## Testing\n${testing}${reviewer}`, { env });
+    if (haltedEnd(r)) return;
+    const draft = {
+      id: randomUUID(), issue: r.issue, issueTitle: r.title, title, body,
+      startedAt: r.startedAt, sessionId: r.sessionId, round: r.round, maxRounds: r.maxRounds,
+      worktree: r.worktree, branch: r.branch, repository, pushUrl, base: "main",
+      commit, parent: reviewed.parent, tree: reviewed.tree, guardrailLabel: Boolean(touched.length),
+    };
+    await validateDraft(draft);
+    if (haltedEnd(r)) return;
+    drafts.insert(draft);
+    r.draftId = draft.id;
+    if (!closest) r.traceIssue = issue;
+    await askForDraftApproval(r, draft);
+  }
+
+  async function draftOrigin(worktree) {
+    const fetchRepo = githubRepository(await git(["remote", "get-url", "--all", "origin"], worktree));
+    const pushUrl = await git(["remote", "get-url", "--push", "--all", "origin"], worktree);
+    const repository = githubRepository(pushUrl);
+    if (fetchRepo !== repository) throw new Error("The fetch and push origins must be the same GitHub repository.");
+    return { repository, pushUrl };
+  }
+
+  async function validateDraft(draft) {
+    const place = placeFor(draft.issue, draft.issueTitle);
+    if (place.worktree !== draft.worktree || place.branch !== draft.branch || draft.base !== "main") {
+      throw new Error("The worktree or branch no longer matches the reviewed draft.");
+    }
+    await assertTop(draft.worktree, "publish the draft");
+    const commonDirArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    const commonDir = await git(commonDirArgs, draft.worktree);
+    const origin = await draftOrigin(draft.worktree);
+    if (commonDir !== await git(commonDirArgs, repoRoot)
+      || origin.repository !== draft.repository
+      || origin.pushUrl !== draft.pushUrl
+      || await git(["rev-parse", "--abbrev-ref", "HEAD"], draft.worktree) !== draft.branch
+      || await git(["rev-parse", "HEAD"], draft.worktree) !== draft.commit
+      || !await matchesReview(draft.worktree, draft.commit, draft)
+      || await git(["status", "--porcelain"], draft.worktree)) {
+      throw new Error("The worktree, origin, or reviewed commit changed while the draft was waiting.");
+    }
+  }
+
+  function finishDraft(r, draft, from, phase, state, text, data = {}) {
+    if (!drafts.advance(draft.id, from, phase, { state, text, endedAt: new Date().toISOString(), ...data })) return false;
+    end(r, state, text);
+    return true;
+  }
+
+  async function askForDraftApproval(r, draft) {
+    const pendingText = `Waiting for your approval to push ${draft.branch} and open one draft PR for #${draft.issue}.`;
+    log(r, pendingText, true);
+    const summary = `Push ${draft.branch} at ${draft.commit.slice(0, 12)} to ${draft.repository} and open a draft PR: ${draft.title}`;
+    const ask = () => approvalGate.requestApproval(DRAFT_APPROVAL, {
+      summary,
+      payload: { id: draft.id },
+      details: { repository: draft.repository, branch: draft.branch, base: draft.base, commit: draft.commit, worktree: draft.worktree, title: draft.title },
+      grantKey: `${DRAFT_APPROVAL}:${draft.repository}`,
+      forceReview: true,
+      wait: true,
+      requestId: draft.id,
+      recordDenial: () => {
+        if (!drafts.advance(draft.id, "awaiting", "denied", {
+          state: "stopped", text: "You declined the draft PR. I kept my changes in the worktree.", endedAt: new Date().toISOString(),
+        })) throw new Error("This draft approval has already been decided.");
+      },
+    });
+    const outcome = draft.sessionId ? await approvalGate.withOrigin({ sessionId: draft.sessionId }, ask) : await ask();
+    if (outcome.status === "approved") return;
+    const saved = drafts.read(draft.id);
+    if (saved?.phase === "denied") {
+      end(r, saved.result.state, saved.result.text);
+    } else if (saved?.phase === "stopped") {
+      if (r.state === "running") end(r, "stopped", saved.result?.text || "I stopped and kept my changes in the worktree.");
+    } else {
+      finishDraft(r, draft, "awaiting", "stopped", "needs-you", `I did not publish the draft PR: ${outcome.reason || outcome.status}.`);
+    }
+  }
+
+  async function findDraft(draft) {
+    refuseIfLocalOnly("checking the self-work draft PR on GitHub", env);
+    const ownerLogin = draft.repository.split("/")[0];
+    const result = JSON.parse(await gh([
+      "api", "--hostname", "github.com", "--method", "GET", `repos/${draft.repository}/pulls`,
+      "-f", "state=all", "-f", `head=${ownerLogin}:${draft.branch}`, "-f", `base=${draft.base}`, "-F", "per_page=100",
+    ]));
+    if (!Array.isArray(result) || result.length >= 100) throw new Error("I could not confirm the GitHub pull request list.");
+    const matching = result.find((pr) => matchesDraft(pr, draft));
+    if (matching) return matching;
+    if (result.some((pr) => pr.state === "open")) {
+      throw new Error("There is already an open pull request for this branch with different content or draft status.");
+    }
+    return null;
+  }
+
+  async function recordPostedDraft(r, draft, from, pr, { readOnly = false } = {}) {
+    const url = pr.html_url;
+    const state = pr.state === "closed" ? "no-change" : "pr-open";
+    const text = state === "pr-open"
+      ? `My draft PR for #${r.issue} is ready: ${url}`
+      : `My draft PR for #${r.issue} already exists and is closed: ${url}`;
+    const result = { state, text, url, labelPending: draft.guardrailLabel && state === "pr-open", endedAt: new Date().toISOString() };
+    // A second backend may have parked the claim while the issuing backend
+    // was still waiting for GitHub. A verified receipt can settle that claim.
+    if (!drafts.advance(draft.id, from, "opened", result)
+      && !(from === "creating" && drafts.advance(draft.id, "needs-review", "opened", result))) {
+      const saved = drafts.read(draft.id);
+      if (saved?.phase === "opened") {
+        r.prUrl = saved.result.url;
+        end(r, saved.result.state, saved.result.text, { watch: !readOnly });
+        return { ok: true, url: r.prUrl };
+      }
+      return { ok: false, reason: "Draft publication already settled." };
+    }
+    r.prUrl = url;
+    if (!readOnly) {
+      await ensureDraftLabel(r, draft, result);
+      if (r.traceIssue) await saveTrace(r, r.traceIssue);
+    }
+    end(r, state, text, { watch: !readOnly });
+    return { ok: true, url };
+  }
+
+  async function ensureDraftLabel(r, draft, result) {
+    if (!result.labelPending) return;
     try {
-      url = await gh(["pr", "create", "--base", "main", "--head", r.branch, "--title", title, "--body", body, ...(touched.length || closest ? ["--draft"] : [])], r.worktree);
+      refuseIfLocalOnly("labeling the self-work draft PR on GitHub", env);
+      const repo = `github.com/${draft.repository}`;
+      const number = result.url.split("/").pop();
+      await gh(["label", "create", GUARDRAIL_LABEL, "--repo", repo, "--force", "--color", "D93F0B", "--description", "Changes Mana's guardrails; needs my explicit approval"]);
+      await gh(["pr", "edit", number, "--repo", repo, "--add-label", GUARDRAIL_LABEL]);
+      drafts.advance(draft.id, "opened", "opened", { ...result, labelPending: false });
     } catch (e) {
-      // A PR from an earlier run of this issue: the push updated it.
-      url = JSON.parse(await gh(["pr", "view", r.branch, "--json", "url"], r.worktree)).url;
+      log(r, `The draft opened, but I could not add its guardrail label: ${e.message}`);
     }
-    if (touched.length) {
-      await gh(["label", "create", GUARDRAIL_LABEL, "--force", "--color", "D93F0B", "--description", "Changes Mana's guardrails; needs my explicit approval"]);
-      await gh(["pr", "edit", r.branch, "--add-label", GUARDRAIL_LABEL], r.worktree);
+  }
+
+  async function reconcileDraft(r, draft, from = "creating", options) {
+    try {
+      const found = await findDraft(draft);
+      if (found) return await recordPostedDraft(r, draft, from, found, options);
+    } catch (e) {
+      log(r, `I could not verify the draft on GitHub: ${e.message}`);
     }
-    r.prUrl = url.split(/\s+/).pop();
-    if (!closest) await saveTrace(r, issue);
-    end(r, "pr-open", `My PR for #${r.issue} is ready: ${r.prUrl}`);
+    const text = `I could not confirm whether GitHub received my draft PR for #${r.issue} in ${draft.repository} for ${draft.branch}. Start this issue again to recheck GitHub.`;
+    finishDraft(r, draft, from, "needs-review", "needs-you", text);
+    return { ok: false, reason: text };
+  }
+
+  async function publishDraft(r, draft) {
+    try {
+      await validateDraft(draft);
+      const existing = await findDraft(draft);
+      if (existing) return await recordPostedDraft(r, draft, "approved", existing);
+      await validateDraft(draft);
+      if (drafts.read(draft.id)?.phase !== "approved") return { ok: false, reason: "Publication was stopped." };
+      // Push the reviewed object, never a movable branch ref or a force-push.
+      refuseIfLocalOnly("pushing the self-work branch to GitHub", env);
+      await git(["push", draft.pushUrl, `${draft.commit}:refs/heads/${draft.branch}`], draft.worktree);
+      const heads = await git(["ls-remote", "--heads", draft.pushUrl, `refs/heads/${draft.branch}`], draft.worktree);
+      if (heads !== `${draft.commit}\trefs/heads/${draft.branch}`) throw new Error("The pushed branch does not match the reviewed commit.");
+      await validateDraft(draft);
+    } catch (e) {
+      const text = `I did not create the draft PR: ${e.message}`;
+      finishDraft(r, draft, "approved", "stopped", "needs-you", text);
+      return { ok: false, reason: text };
+    }
+    // Only the worker that records this claim can send the create request.
+    // A restart or ambiguous response after this point can only reconcile.
+    if (!drafts.advance(draft.id, "approved", "creating")) return { ok: false, reason: "Another decision already claimed publication." };
+    try {
+      const created = JSON.parse(await gh([
+        "api", "--hostname", "github.com", "--method", "POST", `repos/${draft.repository}/pulls`,
+        "-f", `base=${draft.base}`, "-f", `head=${draft.branch}`, "-f", `title=${draft.title}`,
+        "-f", `body=${draft.body}`, "-F", "draft=true",
+      ]));
+      if (matchesDraft(created, draft)) {
+        return await recordPostedDraft(r, draft, "creating", created);
+      }
+    } catch (e) {
+      log(r, `GitHub did not confirm creation: ${e.message}`);
+    }
+    return reconcileDraft(r, draft);
+  }
+
+  async function approveDraft({ id }) {
+    const draft = drafts.read(id);
+    if (current?.draftId !== id || draft?.phase !== "awaiting"
+      || !drafts.advance(id, "awaiting", "approved")) {
+      throw new Error("This draft approval has already been decided or stopped.");
+    }
+    return publishDraft(current, draft);
+  }
+
+  function restoreDraftRun(draft) {
+    current = newRun({
+      issue: draft.issue, title: draft.issueTitle, branch: draft.branch, worktree: draft.worktree,
+      startedAt: draft.startedAt, sessionId: draft.sessionId, round: draft.round, maxRounds: draft.maxRounds,
+      draftId: draft.id,
+    });
+    return current;
+  }
+
+  function recoverDraft() {
+    const draft = drafts.current();
+    if (!draft) return;
+    const r = restoreDraftRun(draft);
+    const failed = (e) => end(r, "needs-you", `Could not restore draft publication: ${e.message}`);
+    if (draft.phase === "awaiting") {
+      r.done = askForDraftApproval(r, draft).catch(failed);
+    } else if (draft.phase === "approved") {
+      r.done = publishDraft(r, draft).catch(failed);
+    } else if (draft.phase === "creating" || draft.phase === "needs-review") {
+      r.done = reconcileDraft(r, draft, draft.phase).catch(failed);
+    } else {
+      r.state = draft.result?.state || "stopped";
+      r.prUrl = draft.result?.url || null;
+      r.step = draft.result?.text || "The draft publication stopped.";
+      r.endedAt = draft.result?.endedAt;
+      if (draft.phase === "opened") r.done = ensureDraftLabel(r, draft, draft.result);
+    }
   }
 
   // #1287: a PR whose tests passed and whose diff my reviewer passed, as a
@@ -1055,7 +1326,7 @@ function createSelfWork(options = {}) {
     if (verdict.passed && finished) return { reply, passed: true };
     if (verdict.passed) {
       r.finished = false;
-      delete r.reviewedTree;
+      delete r.reviewedSnapshot;
       reply = await loop(r, issue, true, runner);
       if (r.finished && !/^Not done yet/i.test(reply?.content || "")) return { reply, passed: true };
       return { reply };
@@ -1082,7 +1353,7 @@ function createSelfWork(options = {}) {
     const tier = { label: `Claude Code (${model})`, model, agent: true };
     const last = { label: "DeepSeek Flash", how: best.failing ? `${best.failures} tests still failing (${best.failing.slice(0, 5).join("; ")})` : "it didn't finish" };
     if (!(await askClaudeHandoff({ gate: options.approvalGate, summary: handoffSummary(r, tier, last) }))) return null;
-    for (const key of ["finished", "lastTestPassed", "reviewedTree", "refutations", "conversations"]) delete r[key];
+    for (const key of ["finished", "lastTestPassed", "reviewedSnapshot", "refutations", "conversations"]) delete r[key];
     r.round = 0;
     r.priorFacts = handoffBrief(failureFacts(r), last);
     const out = await remoteAttempt(r, issue, options.claudeRunner(worktree));
@@ -1156,7 +1427,7 @@ function createSelfWork(options = {}) {
       escalation.release(r.issue);
       if (tier.agent) {
         // It picks up the tier before's attempt: that worktree and plan, judged afresh.
-        for (const key of ["finished", "lastTestPassed", "reviewedTree", "refutations", "conversations"]) delete r[key];
+        for (const key of ["finished", "lastTestPassed", "reviewedSnapshot", "refutations", "conversations"]) delete r[key];
         r.priorFacts = handoffBrief(facts, last);
       } else {
         await resetWorktree(r);
@@ -1403,7 +1674,7 @@ How to work:
         log(r, `Attempt ${i}'s tests pass, so I'm checking it against the issue and reviewing it before I hand it in.`);
         // A PR takes a finish in this round, with the tree it reviewed.
         r.finished = false;
-        delete r.reviewedTree;
+        delete r.reviewedSnapshot;
         reply = await loop(r, issue, true);
         if (r.halt || r.stopRequested || r.refuted) return { reply, kept: i };
         if (r.finished && !/^Not done yet/i.test(reply?.content || "")) {
@@ -1956,6 +2227,16 @@ Before it can be a PR:
         }
       }
       if (r.localAgent && !r.lastTestPassed) throw new Error("Missing current test evidence");
+      // Freeze both sides before listing files, including closest-failure
+      // attempts. Only the non-publishing bench has no fetched base.
+      let snapshot = null;
+      if (!r.localAgent && !isRefresh(r)) {
+        const head = await git(["rev-parse", "HEAD"], root);
+        if (r.pinnedBaseSha && head !== r.pinnedBaseSha) {
+          return halt("needs-you", "HEAD changed before review. I did not prepare a draft.");
+        }
+        snapshot = { parent: r.pinnedBaseSha ?? head, tree: await stagedTree(root) };
+      }
       if (edited.size && !r.lastTestPassed) {
         r.finishBlocked = true;
         // Keep this attempt eligible for the existing closest-failure report.
@@ -1964,7 +2245,7 @@ Before it can be a PR:
         r.finished = true;
         // Preserve the reviewed tree for the existing closest-failure draft
         // path; it is still labelled as failing and cannot be a clean PR.
-        if (!isRefresh(r)) r.reviewedTree = await stagedTree(root);
+        if (snapshot) r.reviewedSnapshot = snapshot;
         return JSON.stringify({
           status: "blocked",
           error: `Before you finish, run ${CODING_TEST_TOOL_NAME}; the latest edit has not passed its tests.`,
@@ -1973,14 +2254,19 @@ Before it can be a PR:
           }),
         });
       }
-      if (!r.localAgent) await git(["add", "-A", "-N"], root);
+      if (!r.localAgent && isRefresh(r)) await git(["add", "-A", "-N"], root);
       let reviewedDiff;
-      const changed = isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
+      const changed = snapshot
+        ? (await git(["diff", "--no-renames", "--name-only", "-z", snapshot.parent, snapshot.tree], root)).split("\0").filter(Boolean)
+        : isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
       if (r.localAgent && (changed.length !== 1 || changed[0] !== r.target)) throw new Error("Missing scoped diff");
       for (const relPath of reviewEdit ? changed : []) {
-        const diff = await diffNow(relPath);
+        const diff = snapshot
+          ? await git(["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-renames", snapshot.parent, snapshot.tree, "--", relPath], root)
+          : await diffNow(relPath);
         if (r.localAgent) reviewedDiff = diff;
         if (r.localAgent && (!diff || diff.length > 6000 || findSecret(diff, env))) throw new Error("Unsafe or incomplete review input");
+        if (!diff && snapshot) throw new Error("Missing diff for a file in the review snapshot");
         if (!diff) continue;
         const last = refutations.get(relPath);
         const cached = last?.diff === diff;
@@ -2014,7 +2300,8 @@ Before it can be a PR:
       }
       // #1249: the exact tree she finished with (binary and whitespace
       // changes included), which a PR has to match. A refresh never opens one.
-      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : await stagedTree(root);
+      if (r.localAgent) r.reviewedTree = r.stageLocal(reviewedDiff);
+      else if (snapshot) r.reviewedSnapshot = snapshot;
       r.finished = true;
       return goal.executeTool(SESSION_GOAL_FINISH_TOOL_NAME, args);
     }
@@ -2220,12 +2507,17 @@ Before it can be a PR:
         if (args?.go_ahead === true) escalation?.goAhead(n);
         const result = await start(n, { by: "chat", sessionId });
         if (!result.ok) return JSON.stringify({ status: "error", error: result.error });
+        if (result.recoveredPr) return JSON.stringify({ status: "ok", issue: n, recoveredPr: result.recoveredPr });
         const { worktree, branch, title } = result.status;
         return JSON.stringify({ status: "ok", started: n, worktree, branch, taskId: "self-work", title: `#${n}: ${title}` });
       },
     };
   }
 
+  if (approvalGate) {
+    approvalGate.registerExecutor(DRAFT_APPROVAL, approveDraft);
+    recoverDraft();
+  }
   return { start, startIdle, refresh, stop, pause, resume, status, chatToolSource, bench, traces, lessons, escalation, _current: () => current };
 }
 

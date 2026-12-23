@@ -249,21 +249,22 @@ const collectors = {
     const st = selfWork?.()?.status();
     if (!st || st.state === "idle") return [];
     const status = { running: "running", "pr-open": "done", "no-change": "done", stopped: "done", "needs-you": "waiting" };
+    const drafting = st.awaitingDraftApproval || st.publishingDraft;
     return [
       {
         id: "self-work",
         kind: "self-work",
         title: `#${st.issue}: ${st.title}`,
-        status: st.state === "running" && st.paused ? "paused" : status[st.state] || "failed",
+        status: st.awaitingDraftApproval ? "waiting" : st.state === "running" && st.paused ? "paused" : status[st.state] || "failed",
         startedAt: st.startedAt,
         // Rounds out of goal mode's cap: she may finish before it, so no ETA.
-        progress: st.state === "running" && st.round > 0 ? progressOf(st.round, st.maxRounds, "rounds") : undefined,
+        progress: st.state === "running" && !drafting && st.round > 0 ? progressOf(st.round, st.maxRounds, "rounds") : undefined,
         detail: st.state === "running" && st.paused ? `Paused for you. Her worktree: ${st.worktree}` : st.step || undefined,
         currentAction: st.state === "running" && !st.paused ? sanitizeDescription(st.step) || undefined : undefined,
         toolUses: st.log?.length,
         transcript: true,
-        canCancel: st.state === "running",
-        canPause: st.state === "running",
+        canCancel: st.state === "running" && !st.publishingDraft,
+        canPause: st.state === "running" && !drafting,
         paused: st.state === "running" && Boolean(st.paused),
         sessionId: st.sessionId || undefined,
       },

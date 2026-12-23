@@ -2,6 +2,12 @@
 
 Mana works my issues on her own code (`node-bot/self-work.js`) with her local coding model. Her runs that work out are kept as training records, so that later on her local model can be fine-tuned on her own good work and she gets better at it over time. This is the collection half only. No training happens yet.
 
+## Draft PR approval and recovery
+
+After tests and review, Mana saves the reviewed commit locally and asks in **Approvals** before pushing it and opening a draft PR. If the backend restarts at this point, the approval is restored for the same worktree, commit and GitHub destination. A denial or stop ends the publication. Changes made after review require a new run and review.
+
+If the backend restarts during GitHub creation, Mana checks for a draft matching that repository, branch, base and commit. If the result is inconclusive, starting the same issue again performs a read-only GitHub check, even after Mana has worked on a different issue. The issue stays parked until the matching draft appears. The checkpoint covers draft publication. An interruption during model edits or tests leaves the worktree as it was when the run stopped.
+
 ## What's kept
 
 When a self-work run opens a PR whose tests passed and whose diff her reviewer passed, she writes `node-bot/data/self-work-traces/pr-<N>.json` (the folder is git-ignored). Each record holds:
@@ -13,7 +19,7 @@ When a self-work run opens a PR whose tests passed and whose diff her reviewer p
 - `source`: `local` (a change from a remote model, such as DeepSeek escalation, is never kept)
 - `outcome`: `testsPassed`, `reviewPassed`, `merged` (set when she next sees her merged PRs) and `reverted` (set when I revert the PR from Mana)
 
-A draft PR whose tests still fail isn't kept.
+Drafts whose tests still fail are skipped. If publication resumes after a restart, the reviewed commit survives and the model transcript from the interrupted process is unavailable.
 
 ## Rules
 

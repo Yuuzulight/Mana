@@ -8,6 +8,7 @@ const test = require("node:test");
 const { execFileSync } = require("node:child_process");
 
 const { createSelfWork, findSecret, roundBudget, testEnv } = require("../self-work");
+const { approvingDrafts, fakeGitOrigin, useLocalOrigin, isDraftCreate, draftFields, fakePull } = require("./fixtures/self-work-drafts");
 
 function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -50,13 +51,17 @@ function fakeExec(ghCalls, { labels = [], prs = [], issues = [], author = "Yuuzu
   const { execFile } = require("node:child_process");
   return (cmd, args, { cwd }) =>
     new Promise((resolve) => {
+      const fakeOrigin = fakeGitOrigin(cmd, args);
+      if (fakeOrigin) return resolve(fakeOrigin);
       if (cmd === "gh") {
         ghCalls.push(args);
         if (args[0] === "api" && args[1] === "user" && !login) return resolve({ code: 1, stdout: "", stderr: "not logged in" });
         const out = args[0] === "issue" && args[1] === "view"
           ? JSON.stringify({ number: 7, title: "Fix the add helper", body: "add() subtracts.", state: "OPEN", labels, author: { login: author } })
-          : args[0] === "pr" && args[1] === "create"
-            ? "https://github.com/x/y/pull/8\n"
+          : isDraftCreate(args)
+            ? JSON.stringify(fakePull(cwd, args, git))
+            : args[0] === "api" && args.includes("repos/x/y/pulls")
+              ? "[]"
             : args[0] === "api" && args[1] === "user"
               ? `${login}\n`
             : args[0] === "pr" && args[1] === "list"
@@ -66,7 +71,7 @@ function fakeExec(ghCalls, { labels = [], prs = [], issues = [], author = "Yuuzu
                 : "";
         return resolve({ code: 0, stdout: out, stderr: "" });
       }
-      execFile(cmd, args, { cwd, windowsHide: true }, (err, stdout, stderr) =>
+      execFile(cmd, useLocalOrigin(cmd, args, cwd, git), { cwd, windowsHide: true }, (err, stdout, stderr) =>
         resolve({ code: err ? err.code || 1 : 0, stdout: String(stdout), stderr: String(stderr) }),
       );
     });
@@ -146,6 +151,7 @@ function selfWork(repos, { calls, plans = true, answer = "I made add() add and t
     repoRoot: repos.live,
     worktreesDir: repos.worktrees,
     exec: fakeExec(ghCalls, { labels, prs, issues, author, login }),
+    approvalGate: approvingDrafts(repos),
     // One attempt unless a test asks for more (#1247).
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, DISCORD_TOKEN: "super-secret-token-value", MANA_SELF_WORK_ATTEMPTS: "1" },
     protectedPaths: guard,
@@ -183,9 +189,10 @@ test("an issue goes from worktree to a pushed branch and a PR, never main", asyn
   assert.match(fs.readFileSync(path.join(repos.live, "node-bot", "util.js"), "utf8"), /a - b/);
   // Not labelled yet, and I started it: she labels it.
   assert.ok(ghCalls.some((a) => a.join(" ") === "issue edit 7 --add-label mana-task"));
-  const create = ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-  assert.deepEqual(create.slice(2, 6), ["--base", "main", "--head", "mana/7-fix-the-add-helper"]);
-  const body = create[create.indexOf("--body") + 1];
+  const { base, head, draft, body } = draftFields(ghCalls.find(isDraftCreate));
+  assert.equal(base, "main");
+  assert.equal(head, "mana/7-fix-the-add-helper");
+  assert.equal(draft, "true");
   assert.match(body, /^Closes #7\./);
   assert.doesNotMatch(body, /Co-Authored-By/i);
   assert.doesNotMatch(git(worktree, "log", "-1", "--format=%B"), /Co-Authored-By/i);
@@ -224,10 +231,10 @@ test("#1251: a refuted finish isn't pushed; she hears why, and a fixed change op
   assert.equal(reviewed[0].intent, "#7: Fix the add helper\nadd() subtracts.");
   assert.equal(sw.status().state, "pr-open", sw.status().step);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/util.js"), /b \+ a/);
-  const creates = ghCalls.filter((a) => a[0] === "pr" && a[1] === "create");
+  const creates = ghCalls.filter(isDraftCreate);
   assert.equal(creates.length, 1);
   // The refutation she fixed is in the PR for me to see.
-  const body = creates[0][creates[0].indexOf("--body") + 1];
+  const body = draftFields(creates[0]).body;
   assert.match(body, /\n\n## My reviewer\n- Refuted `node-bot\/util\.js`: add\(1, 1\) -> returns 3 \(breaks intent\)$/);
 });
 
@@ -240,7 +247,7 @@ test("#1251: one refuted finish and no fix means no PR", async () => {
   await sw.start(7);
   await sw._current().done;
   assert.notEqual(sw.status().state, "pr-open", sw.status().step);
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("#1251: a reviewer's note, or a refutation that isn't concrete, doesn't block her finish and is listed in the PR", async () => {
@@ -255,8 +262,8 @@ test("#1251: a reviewer's note, or a refutation that isn't concrete, doesn't blo
     const status = sw.status();
     assert.equal(status.state, "pr-open", status.step);
     assert.ok(status.log.some((l) => l.text === `My reviewer's note on node-bot/util.js: ${note}`));
-    const create = ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-    assert.ok(create[create.indexOf("--body") + 1].endsWith(`\n\n## My reviewer\n- Note on \`node-bot/util.js\`: ${note}`));
+    const create = ghCalls.find(isDraftCreate);
+    assert.ok(draftFields(create).body.endsWith(`\n\n## My reviewer\n- Note on \`node-bot/util.js\`: ${note}`));
   }
 });
 
@@ -277,7 +284,7 @@ test("#1213 / #1251: the third refutation of a file stops the run to ask me; the
   // In her worktree for me to look at, never committed.
   assert.match(fs.readFileSync(path.join(status.worktree, "node-bot", "util.js"), "utf8"), /a \+ b/);
   assert.equal(git(status.worktree, "log", "-1", "--format=%s"), "init");
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("writes stay inside her worktree and off her guardrails", async () => {
@@ -372,7 +379,7 @@ test("no PR while the tests fail after her last change", async () => {
   await sw.start(7);
   await sw._current().done;
   assert.equal(sw.status().state, "tests-failing");
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("Stop ends the run before her next step", async () => {
@@ -398,7 +405,7 @@ test("a guardrail changed by anything in the run (her tests too) isn't pushed", 
   await sw._current().done;
   assert.equal(sw.status().state, "needs-you");
   assert.match(sw.status().step, /node-bot\/approval-gate\.js/);
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
   assert.throws(() => git(repos.origin, "rev-parse", "--verify", "mana/7-fix-the-add-helper"));
 });
 
@@ -461,7 +468,7 @@ test("no start in a game or above 85% RAM, and a game that starts mid-run pauses
   await sw._current().done;
   assert.equal(sw.status().state, "paused");
   assert.match(sw.status().step, /A game started/);
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("a RAM spike holds her test run until it passes, and pauses her if it doesn't", async () => {
@@ -578,16 +585,17 @@ test("chat: only a number from my message, and only my issue or a labelled one",
   await mine.sw._current().done;
 });
 
-test("starts and ends are notices; the steps between aren't", async () => {
+test("starts, draft approvals and ends are notices; ordinary steps aren't", async () => {
   const repos = makeRepos();
   const events = [];
   const { sw } = selfWork(repos, { calls: [fix, runTests, finish], onEvent: (run, text, notice) => events.push({ text, notice }) });
   await sw.start(7);
   await sw._current().done;
   const notices = events.filter((e) => e.notice).map((e) => e.text);
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 3);
   assert.match(notices[0], /^I'm starting on #7: Fix the add helper/);
-  assert.match(notices[1], /^My PR for #7 is ready: https:\/\/github.com\/x\/y\/pull\/8/);
+  assert.match(notices[1], /^Waiting for your approval to push .* and open one draft PR for #7/);
+  assert.match(notices[2], /^My draft PR for #7 is ready: https:\/\/github.com\/x\/y\/pull\/8/);
   assert.ok(events.some((e) => !e.notice && /Changed node-bot\/util\.js/.test(e.text)));
 });
 
@@ -617,8 +625,8 @@ test("a normal run is refused a guardrail write, carries on, and says how to all
   await sw.start(7);
   await sw._current().done;
   assert.equal(sw.status().state, "pr-open");
-  const create = ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-  assert.ok(!create.includes("--draft"));
+  const create = ghCalls.find(isDraftCreate);
+  assert.equal(draftFields(create).draft, "true");
   assert.ok(!ghCalls.some((a) => a.includes("mana-guardrail")));
   assert.match(events.at(-1), /needed to change my guardrails \(node-bot\/approval-gate\.js\).*Allow guardrail changes/);
   assert.equal(git(path.join(repos.worktrees, "mana-7"), "show", "HEAD:node-bot/approval-gate.js"), "// guard");
@@ -633,11 +641,11 @@ test("a run I flag may change a guardrail; its PR is a labelled draft that lists
   assert.equal(sw.status().state, "pr-open");
   assert.match(seen[0].prompt, /flagged this run to allow changes to your guardrails/);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/approval-gate.js"), /reworded/);
-  const create = ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
-  assert.equal(create[create.indexOf("--title") + 1], "[Guardrail] Fix the add helper");
-  assert.ok(create.includes("--draft"));
-  assert.match(create[create.indexOf("--body") + 1], /## Guardrail changes[\s\S]*- `node-bot\/approval-gate\.js`/);
-  assert.ok(ghCalls.some((a) => a.join(" ") === "pr edit mana/7-fix-the-add-helper --add-label mana-guardrail"));
+  const create = ghCalls.find(isDraftCreate);
+  assert.equal(draftFields(create).title, "[Guardrail] Fix the add helper");
+  assert.equal(draftFields(create).draft, "true");
+  assert.match(draftFields(create).body, /## Guardrail changes[\s\S]*- `node-bot\/approval-gate\.js`/);
+  assert.ok(ghCalls.some((a) => a.join(" ") === "pr edit 8 --repo github.com/x/y --add-label mana-guardrail"));
 });
 
 test("only I can flag a run: the chat and idle starts can't", async () => {
@@ -665,7 +673,7 @@ test("not even a flagged run writes or pushes CI files", async () => {
   assert.match(seen.find((s) => s.name === "coding__propose_edit").error, /\.github\/workflows\/ci\.yml isn't mine to write/);
   assert.equal(sw.status().state, "needs-you");
   assert.match(sw.status().step, /\.github\/x\.yml, which I never push/);
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("her prompts name the repo owner: my override, else my gh login (looked up once), else origin's owner", async () => {
@@ -963,6 +971,7 @@ function attemptsWork(repos, writes, { ghCalls = [], events = [], attempts = "4"
     repoRoot: repos.live,
     worktreesDir: repos.worktrees,
     exec: fakeExec(ghCalls),
+    approvalGate: approvingDrafts(repos),
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, MANA_SELF_WORK_ATTEMPTS: attempts },
     protectedPaths: guard,
     runLoop,
@@ -976,7 +985,7 @@ function attemptsWork(repos, writes, { ghCalls = [], events = [], attempts = "4"
   return { sw, attempts: () => n, testCommands, reviewRounds };
 }
 
-const prCreate = (ghCalls) => ghCalls.find((a) => a[0] === "pr" && a[1] === "create");
+const prCreate = (ghCalls) => ghCalls.find(isDraftCreate);
 
 test("#1247: attempts run from a clean worktree until one passes its tests, and that one is kept", async () => {
   const repos = makeRepos();
@@ -991,8 +1000,8 @@ test("#1247: attempts run from a clean worktree until one passes its tests, and 
   assert.ok(events.includes("Attempt 1 of 4: finished, 1 failing."));
   assert.ok(events.includes("Attempt 2 of 4: finished, tests passing."));
   const create = prCreate(ghCalls);
-  assert.ok(!create.includes("--draft"));
-  assert.match(create[create.indexOf("--body") + 1], /\(Attempt 2 of 2\.\)/);
+  assert.equal(draftFields(create).draft, "true");
+  assert.match(draftFields(create).body, /\(Attempt 2 of 2\.\)/);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/util.js"), /a \+ b/);
 });
 
@@ -1006,8 +1015,8 @@ test("#1247: when no attempt passes, the finished one with the fewest failing te
   assert.equal(attempts(), 4);
   assert.equal(sw.status().state, "pr-open", sw.status().step);
   const create = prCreate(ghCalls);
-  assert.ok(create.includes("--draft"));
-  const body = create[create.indexOf("--body") + 1];
+  assert.equal(draftFields(create).draft, "true");
+  const body = draftFields(create).body;
   assert.match(body, /None of my 4 attempts finished with all its tests passing\. Attempt 2 came closest: it finished/);
   assert.match(body, /- add case 1/);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/util.js"), /a \* b/);
@@ -1020,7 +1029,7 @@ test("#1247: an attempt that didn't finish is never the draft, even with fewer t
   await sw.start(7);
   await sw._current().done;
 
-  const body = prCreate(ghCalls)[prCreate(ghCalls).indexOf("--body") + 1];
+  const body = draftFields(prCreate(ghCalls)).body;
   assert.doesNotMatch(body, /passed its tests/);
   assert.match(body, /Attempt 2 came closest: it finished/);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/util.js"), /a \/ b/);
@@ -1043,8 +1052,8 @@ test("#1259: an attempt whose tests pass but that she didn't finish is kept; she
   assert.ok(reviewRounds[0].opts.maxRounds <= 10);
   assert.equal(sw.status().state, "pr-open", sw.status().step);
   const create = prCreate(ghCalls);
-  assert.ok(!create.includes("--draft"));
-  assert.match(create[create.indexOf("--body") + 1], /^Closes #7\.\n\n## What changed\nI reviewed add\(\) and handed it in\./);
+  assert.equal(draftFields(create).draft, "true");
+  assert.match(draftFields(create).body, /^Closes #7\.\n\n## What changed\nI reviewed add\(\) and handed it in\./);
   assert.match(git(repos.origin, "show", "mana/7-fix-the-add-helper:node-bot/util.js"), /a \+ b/);
 });
 
@@ -1426,7 +1435,181 @@ test("#1213: no PR unless the diff is the one her reviewer passed when she finis
   assert.match(status.step, /isn't the one my reviewer passed/);
   assert.deepEqual(reviewed.sort(), ["node-bot/generated.js", "node-bot/util.js"]);
   assert.equal(status.reviewedTree, undefined, "the tree id stays out of status");
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.equal(status.reviewedSnapshot, undefined, "the review snapshot stays out of status");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a file written during the final review cannot enter a draft", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  const write = (name) => fs.writeFileSync(path.join(worktree, "node-bot", name), "module.exports = 1;\n");
+  const reviewed = [];
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, () => write("generated.js"), finish],
+    reviewEdit: async ({ relativePath }) => {
+      reviewed.push(relativePath);
+      if (relativePath === "node-bot/util.js") write("late.js");
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  const status = sw.status();
+  assert.deepEqual(reviewed, ["node-bot/generated.js", "node-bot/util.js"]);
+  assert.equal(status.state, "needs-you", status.step);
+  assert.match(status.step, /isn't the one my reviewer passed/);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), git(repos.origin, "rev-parse", "main"));
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: an interleaved fetch of another branch cannot replace the fetched main base", async () => {
+  const repos = makeRepos();
+  const main = git(repos.live, "rev-parse", "main");
+  const other = git(repos.live, "commit-tree", "main^{tree}", "-p", main, "-m", "Other branch");
+  git(repos.live, "push", "origin", `${other}:refs/heads/other`);
+  const exec = fakeExec([]);
+  let interleaved = false;
+  const { sw } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    exec: async (cmd, args, opts) => {
+      const result = await exec(cmd, args, opts);
+      if (cmd === "git" && args[0] === "fetch" && args.includes("origin") && !interleaved) {
+        assert.equal(result.code, 0);
+        git(opts.cwd, "fetch", "origin", "other");
+        assert.equal(git(opts.cwd, "rev-parse", "FETCH_HEAD"), other);
+        interleaved = true;
+      }
+      return result;
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(interleaved);
+  assert.equal(sw.status().state, "pr-open", sw.status().step);
+  assert.equal(git(repos.origin, "rev-parse", "mana/7-fix-the-add-helper^"), main);
+  assert.equal(git(repos.live, "for-each-ref", "refs/mana-self-work/"), "");
+});
+
+test("#1213: a failed base lookup releases the temporary fetch ref before work starts", async () => {
+  const repos = makeRepos();
+  const exec = fakeExec([]);
+  let fetched;
+  const { sw, testRuns } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    exec: async (cmd, args, opts) => {
+      if (cmd === "git" && args[0] === "rev-parse" && args.at(-1).startsWith("refs/mana-self-work/")) {
+        fetched = git(opts.cwd, "rev-parse", args.at(-1));
+        return { code: 1, stdout: "", stderr: "fixture lookup failure" };
+      }
+      return exec(cmd, args, opts);
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(fetched, git(repos.origin, "rev-parse", "main"));
+  assert.equal(git(repos.live, "for-each-ref", "refs/mana-self-work/"), "");
+  assert.deepEqual(testRuns, []);
+  assert.equal(fs.existsSync(path.join(repos.worktrees, "mana-7")), false);
+});
+
+test("#1213: a test cannot commit a new review base before the reviewer runs", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let injected;
+  const reviewed = [];
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    onTest: (cwd) => {
+      fs.writeFileSync(path.join(cwd, "late.js"), "module.exports = 1;\n");
+      git(worktree, "add", "--", "node-bot/late.js");
+      git(worktree, "commit", "--only", "-m", "Unreviewed test commit", "--", "node-bot/late.js");
+      injected = git(worktree, "rev-parse", "HEAD");
+    },
+    reviewEdit: async ({ relativePath }) => {
+      reviewed.push(relativePath);
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(injected);
+  assert.equal(git(worktree, "diff", "--name-only", `${injected}^`, injected), "node-bot/late.js");
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.deepEqual(reviewed, []);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), injected);
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a reused worktree with a local commit is rejected before tests", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  git(repos.live, "worktree", "add", "-b", "mana/7-fix-the-add-helper", worktree, "origin/main");
+  fs.writeFileSync(path.join(worktree, "late.js"), "unreviewed\n");
+  git(worktree, "add", "late.js");
+  git(worktree, "commit", "-m", "Earlier local work");
+  const head = git(worktree, "rev-parse", "HEAD");
+  const { sw, ghCalls, testRuns } = selfWork(repos, { calls: [fix, runTests, finish] });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.deepEqual(testRuns, []);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a commit hidden by deleting its file during review cannot become the draft parent", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let unreviewed;
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    reviewEdit: async ({ relativePath }) => {
+      assert.equal(relativePath, "node-bot/util.js");
+      const late = path.join(worktree, "late.js");
+      fs.writeFileSync(late, "module.exports = 1;\n");
+      git(worktree, "add", "--", "late.js");
+      git(worktree, "commit", "--only", "-m", "Unreviewed parent", "--", "late.js");
+      unreviewed = git(worktree, "rev-parse", "HEAD");
+      fs.unlinkSync(late);
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(unreviewed);
+  assert.equal(git(worktree, "diff", "--name-only", `${unreviewed}^`, unreviewed), "late.js");
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.match(sw.status().step, /HEAD changed during review/);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), unreviewed, "no draft commit was created");
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a second parent blocks approval even with the reviewed tree and first parent", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let parent, extra, tree;
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    reviewEdit: async () => {
+      parent = git(worktree, "rev-parse", "HEAD");
+      tree = git(worktree, "write-tree");
+      extra = git(worktree, "commit-tree", "HEAD^{tree}", "-p", parent, "-m", "Other history");
+      const gitDir = git(worktree, "rev-parse", "--absolute-git-dir");
+      fs.writeFileSync(path.join(gitDir, "MERGE_HEAD"), extra + "\n");
+      fs.writeFileSync(path.join(gitDir, "MERGE_MODE"), "no-ff");
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(git(worktree, "show", "-s", "--format=%T %P", "HEAD"), `${tree} ${parent} ${extra}`);
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 // #1249: the reviewed state is the exact tree, so a binary change after she
@@ -1441,7 +1624,7 @@ test("#1249: a binary file that changes after she finished means no PR", async (
 
   assert.equal(sw.status().state, "needs-you", sw.status().step);
   assert.match(sw.status().step, /isn't the one my reviewer passed/);
-  assert.ok(!ghCalls.some((a) => a[0] === "pr" && a[1] === "create"));
+  assert.ok(!ghCalls.some(isDraftCreate));
 });
 
 test("#1249: RAM that stays high on a later attempt leaves the closest one's patch on disk", async () => {
