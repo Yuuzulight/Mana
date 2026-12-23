@@ -1463,6 +1463,53 @@ test("#1213: a file written during the final review cannot enter a draft", async
   assert.ok(!ghCalls.some(isDraftCreate));
 });
 
+test("#1213: a test cannot commit a new review base before the reviewer runs", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let injected;
+  const reviewed = [];
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    onTest: (cwd) => {
+      fs.writeFileSync(path.join(cwd, "late.js"), "module.exports = 1;\n");
+      git(worktree, "add", "--", "node-bot/late.js");
+      git(worktree, "commit", "--only", "-m", "Unreviewed test commit", "--", "node-bot/late.js");
+      injected = git(worktree, "rev-parse", "HEAD");
+    },
+    reviewEdit: async ({ relativePath }) => {
+      reviewed.push(relativePath);
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(injected);
+  assert.equal(git(worktree, "diff", "--name-only", `${injected}^`, injected), "node-bot/late.js");
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.deepEqual(reviewed, []);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), injected);
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a reused worktree with a local commit is rejected before tests", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  git(repos.live, "worktree", "add", "-b", "mana/7-fix-the-add-helper", worktree, "origin/main");
+  fs.writeFileSync(path.join(worktree, "late.js"), "unreviewed\n");
+  git(worktree, "add", "late.js");
+  git(worktree, "commit", "-m", "Earlier local work");
+  const head = git(worktree, "rev-parse", "HEAD");
+  const { sw, ghCalls, testRuns } = selfWork(repos, { calls: [fix, runTests, finish] });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.deepEqual(testRuns, []);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), head);
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
 test("#1213: a commit hidden by deleting its file during review cannot become the draft parent", async () => {
   const repos = makeRepos();
   const worktree = path.join(repos.worktrees, "mana-7");

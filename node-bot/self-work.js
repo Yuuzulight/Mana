@@ -495,11 +495,6 @@ function createSelfWork(options = {}) {
     return git(["write-tree"], worktree);
   }
 
-  async function reviewSnapshot(worktree) {
-    const parent = await git(["rev-parse", "HEAD"], worktree);
-    return { parent, tree: await stagedTree(worktree) };
-  }
-
   // Read the actual object, including all parents, even in a shallow checkout.
   async function matchesReview(worktree, commit, { parent, tree }) {
     if (!parent || !tree) return false;
@@ -912,7 +907,14 @@ function createSelfWork(options = {}) {
       lifecycle?.onRunStart(r);
     } catch {}
     await git(["fetch", "origin", "main"]);
-    await prepare(r, "origin/main");
+    // Pin the fetched object once, outside attempt state. Neither a reused
+    // branch nor a later fetch by a test may supply the draft's parent.
+    const pinnedBaseSha = await git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+    Object.defineProperty(r, "pinnedBaseSha", { value: pinnedBaseSha });
+    await prepare(r, pinnedBaseSha);
+    if (await git(["rev-parse", "HEAD"], r.worktree) !== pinnedBaseSha) {
+      return end(r, "needs-you", "The worktree is not at the fetched main commit. I left its local work untouched.");
+    }
     // #1406: held for off-peak, the day's cap or Claude's usage limit: her
     // attempts already failed, so straight to the escalation with what they found.
     const waiting = escalation?.held(r.issue);
@@ -969,7 +971,7 @@ function createSelfWork(options = {}) {
     const { touched } = vetted;
     if (!approvalGate) return end(r, "needs-you", "The approval gate is unavailable, so I kept my reviewed changes in the worktree.");
     const { repository, pushUrl } = await draftOrigin(r.worktree);
-    if (await git(["rev-parse", "HEAD"], r.worktree) !== reviewed.parent) {
+    if (reviewed.parent !== pinnedBaseSha || await git(["rev-parse", "HEAD"], r.worktree) !== pinnedBaseSha) {
       return end(r, "needs-you", "HEAD changed during review, so I did not create a draft commit.");
     }
     await git(["commit", "-m", r.title.slice(0, 72), "-m", `Closes #${r.issue}.`], r.worktree);
@@ -2216,6 +2218,16 @@ Before it can be a PR:
         }
       }
       if (r.localAgent && !r.lastTestPassed) throw new Error("Missing current test evidence");
+      // Freeze both sides before listing files, including closest-failure
+      // attempts. Only the non-publishing bench has no fetched base.
+      let snapshot = null;
+      if (!r.localAgent && !isRefresh(r)) {
+        const head = await git(["rev-parse", "HEAD"], root);
+        if (r.pinnedBaseSha && head !== r.pinnedBaseSha) {
+          return halt("needs-you", "HEAD changed before review. I did not prepare a draft.");
+        }
+        snapshot = { parent: r.pinnedBaseSha ?? head, tree: await stagedTree(root) };
+      }
       if (edited.size && !r.lastTestPassed) {
         r.finishBlocked = true;
         // Keep this attempt eligible for the existing closest-failure report.
@@ -2224,7 +2236,7 @@ Before it can be a PR:
         r.finished = true;
         // Preserve the reviewed tree for the existing closest-failure draft
         // path; it is still labelled as failing and cannot be a clean PR.
-        if (!isRefresh(r)) r.reviewedSnapshot = await reviewSnapshot(root);
+        if (snapshot) r.reviewedSnapshot = snapshot;
         return JSON.stringify({
           status: "blocked",
           error: `Before you finish, run ${CODING_TEST_TOOL_NAME}; the latest edit has not passed its tests.`,
@@ -2233,11 +2245,6 @@ Before it can be a PR:
           }),
         });
       }
-      // Freeze both sides before listing files. A reviewer can take long
-      // enough for another process to change even a not-yet-reviewed file.
-      const snapshot = !r.localAgent && !isRefresh(r)
-        ? await reviewSnapshot(root)
-        : null;
       if (!r.localAgent && isRefresh(r)) await git(["add", "-A", "-N"], root);
       let reviewedDiff;
       const changed = snapshot
