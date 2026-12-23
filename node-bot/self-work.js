@@ -476,7 +476,8 @@ function createSelfWork(options = {}) {
   async function run(cmd, args, cwd) {
     const r = await exec(cmd, args, { cwd, env: cmd === "git" ? gitEnv : env });
     if (r.code !== 0) throw new Error(`${cmd} ${args.slice(0, 2).join(" ")} failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
-    return r.stdout.trim();
+    // NUL-delimited filenames may begin with whitespace.
+    return cmd === "git" && args.includes("-z") ? r.stdout : r.stdout.trim();
   }
   const git = (args, cwd = repoRoot) => run("git", args, cwd);
   const gh = (args, cwd = repoRoot) => run("gh", args, cwd);
@@ -956,8 +957,8 @@ function createSelfWork(options = {}) {
     const parent = await git(["rev-parse", "HEAD"], r.worktree);
     await git(["commit", "-m", r.title.slice(0, 72), "-m", `Closes #${r.issue}.`], r.worktree);
     const commit = await git(["rev-parse", "HEAD"], r.worktree);
-    if (await git(["rev-parse", "HEAD^{tree}"], r.worktree) !== r.reviewedTree
-      || await git(["rev-parse", "HEAD^"], r.worktree) !== parent) {
+    if (await git(["rev-parse", `${commit}^{tree}`], r.worktree) !== r.reviewedTree
+      || await git(["rev-parse", `${commit}^`], r.worktree) !== parent) {
       return end(r, "needs-you", "The local commit differs from the reviewed changes, so I did not prepare a draft PR.");
     }
     // #1009: guardrail changes stand out -- a draft, labelled and titled so,
@@ -2216,14 +2217,24 @@ Before it can be a PR:
           }),
         });
       }
-      if (!r.localAgent) await git(["add", "-A", "-N"], root);
+      // Freeze both sides before listing files. A reviewer can take long
+      // enough for another process to change even a not-yet-reviewed file.
+      const snapshot = !r.localAgent && !isRefresh(r)
+        ? { parent: await git(["rev-parse", "HEAD"], root), tree: await stagedTree(root) }
+        : null;
+      if (!r.localAgent && isRefresh(r)) await git(["add", "-A", "-N"], root);
       let reviewedDiff;
-      const changed = isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
+      const changed = snapshot
+        ? (await git(["diff", "--no-renames", "--name-only", "-z", snapshot.parent, snapshot.tree], root)).split("\0").filter(Boolean)
+        : isRefresh(r) ? [...edited] : (await git(["-c", "core.quotePath=false", "diff", "--name-only", "HEAD"], root)).split(/\r?\n/).filter(Boolean);
       if (r.localAgent && (changed.length !== 1 || changed[0] !== r.target)) throw new Error("Missing scoped diff");
       for (const relPath of reviewEdit ? changed : []) {
-        const diff = await diffNow(relPath);
+        const diff = snapshot
+          ? await git(["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-renames", snapshot.parent, snapshot.tree, "--", relPath], root)
+          : await diffNow(relPath);
         if (r.localAgent) reviewedDiff = diff;
         if (r.localAgent && (!diff || diff.length > 6000 || findSecret(diff, env))) throw new Error("Unsafe or incomplete review input");
+        if (!diff && snapshot) throw new Error("Missing diff for a file in the review snapshot");
         if (!diff) continue;
         const last = refutations.get(relPath);
         const cached = last?.diff === diff;
@@ -2257,7 +2268,7 @@ Before it can be a PR:
       }
       // #1249: the exact tree she finished with (binary and whitespace
       // changes included), which a PR has to match. A refresh never opens one.
-      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : await stagedTree(root);
+      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : snapshot.tree;
       r.finished = true;
       return goal.executeTool(SESSION_GOAL_FINISH_TOOL_NAME, args);
     }

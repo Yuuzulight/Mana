@@ -1438,6 +1438,30 @@ test("#1213: no PR unless the diff is the one her reviewer passed when she finis
   assert.ok(!ghCalls.some(isDraftCreate));
 });
 
+test("#1213: a file written during the final review cannot enter a draft", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  const write = (name) => fs.writeFileSync(path.join(worktree, "node-bot", name), "module.exports = 1;\n");
+  const reviewed = [];
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, () => write("generated.js"), finish],
+    reviewEdit: async ({ relativePath }) => {
+      reviewed.push(relativePath);
+      if (relativePath === "node-bot/util.js") write("late.js");
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  const status = sw.status();
+  assert.deepEqual(reviewed, ["node-bot/generated.js", "node-bot/util.js"]);
+  assert.equal(status.state, "needs-you", status.step);
+  assert.match(status.step, /isn't the one my reviewer passed/);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), git(repos.origin, "rev-parse", "main"));
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
 // #1249: the reviewed state is the exact tree, so a binary change after she
 // finished (the same "Binary files differ" line in a text diff) stops the PR.
 test("#1249: a binary file that changes after she finished means no PR", async () => {
