@@ -100,7 +100,7 @@ const DEFAULT_MAX_MINUTES = 120;
 // #1259: rounds to review and finish an attempt whose tests passed unfinished.
 const REVIEW_ROUNDS = 10;
 // What an attempt starts without: the last one's outcome and plan.
-const ATTEMPT_STATE = ["finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedTree", "refutations", "conversations"];
+const ATTEMPT_STATE = ["finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
 const TEST_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_READ_LINES = 250;
 // #1214: a read without end_line shows this many lines.
@@ -495,6 +495,20 @@ function createSelfWork(options = {}) {
     return git(["write-tree"], worktree);
   }
 
+  async function reviewSnapshot(worktree) {
+    const parent = await git(["rev-parse", "HEAD"], worktree);
+    return { parent, tree: await stagedTree(worktree) };
+  }
+
+  // Read the actual object, including all parents, even in a shallow checkout.
+  async function matchesReview(worktree, commit, { parent, tree }) {
+    if (!parent || !tree) return false;
+    const raw = await git(["--no-replace-objects", "cat-file", "commit", commit], worktree);
+    const headers = raw.split("\n\n", 1)[0].split("\n");
+    const parents = headers.filter(line => line.startsWith("parent "));
+    return headers[0] === `tree ${tree}` && parents.length === 1 && parents[0] === `parent ${parent}`;
+  }
+
   // Index- and tree-changing git (reset, clean, add -A) only runs in a
   // worktree's own top folder, never a folder inside another checkout.
   async function assertTop(worktree, what) {
@@ -539,7 +553,7 @@ function createSelfWork(options = {}) {
     const no = escalation?.unavailable();
     const fallback = escalation ? { escalation: { enabled: !no, text: no ? `Escalation: off -- ${no}.` : `Escalation: on (${escalation.tiers.map((t) => t.label).join(", then ")}), when my own attempts fail.` } } : {};
     if (!current) return { state: "idle", ...fallback };
-    const { done, stopRequested, lastTestPassed, halt, reviewedTree, ciFix, finalWords, gate, draftId, traceIssue, ...shown } = current;
+    const { done, stopRequested, lastTestPassed, halt, reviewedSnapshot, ciFix, finalWords, gate, draftId, traceIssue, ...shown } = current;
     const draftPhase = draftId && drafts.read(draftId)?.phase;
     return {
       ...shown, ...fallback, paused: Boolean(gate?.paused), log: [...current.log],
@@ -946,7 +960,8 @@ function createSelfWork(options = {}) {
       return end(r, "not-done", `I couldn't finish #${r.issue}. ${summary}`.trim());
     }
     // #1213: a PR only with the tree my reviewer passed when I finished.
-    if (r.reviewedTree !== (await stagedTree(r.worktree))) {
+    const reviewed = r.reviewedSnapshot;
+    if (!reviewed || reviewed.tree !== (await stagedTree(r.worktree))) {
       return end(r, "needs-you", `My diff for #${r.issue} isn't the one my reviewer passed when I finished, so no PR. It's in ${r.worktree}.`);
     }
     const vetted = await vet(r);
@@ -954,11 +969,12 @@ function createSelfWork(options = {}) {
     const { touched } = vetted;
     if (!approvalGate) return end(r, "needs-you", "The approval gate is unavailable, so I kept my reviewed changes in the worktree.");
     const { repository, pushUrl } = await draftOrigin(r.worktree);
-    const parent = await git(["rev-parse", "HEAD"], r.worktree);
+    if (await git(["rev-parse", "HEAD"], r.worktree) !== reviewed.parent) {
+      return end(r, "needs-you", "HEAD changed during review, so I did not create a draft commit.");
+    }
     await git(["commit", "-m", r.title.slice(0, 72), "-m", `Closes #${r.issue}.`], r.worktree);
     const commit = await git(["rev-parse", "HEAD"], r.worktree);
-    if (await git(["rev-parse", `${commit}^{tree}`], r.worktree) !== r.reviewedTree
-      || await git(["rev-parse", `${commit}^`], r.worktree) !== parent) {
+    if (!await matchesReview(r.worktree, commit, reviewed)) {
       return end(r, "needs-you", "The local commit differs from the reviewed changes, so I did not prepare a draft PR.");
     }
     // #1009: guardrail changes stand out -- a draft, labelled and titled so,
@@ -984,7 +1000,7 @@ function createSelfWork(options = {}) {
       id: randomUUID(), issue: r.issue, issueTitle: r.title, title, body,
       startedAt: r.startedAt, sessionId: r.sessionId, round: r.round, maxRounds: r.maxRounds,
       worktree: r.worktree, branch: r.branch, repository, pushUrl, base: "main",
-      commit, tree: r.reviewedTree, guardrailLabel: Boolean(touched.length),
+      commit, parent: reviewed.parent, tree: reviewed.tree, guardrailLabel: Boolean(touched.length),
     };
     await validateDraft(draft);
     if (haltedEnd(r)) return;
@@ -1016,7 +1032,7 @@ function createSelfWork(options = {}) {
       || origin.pushUrl !== draft.pushUrl
       || await git(["rev-parse", "--abbrev-ref", "HEAD"], draft.worktree) !== draft.branch
       || await git(["rev-parse", "HEAD"], draft.worktree) !== draft.commit
-      || await git(["rev-parse", "HEAD^{tree}"], draft.worktree) !== draft.tree
+      || !await matchesReview(draft.worktree, draft.commit, draft)
       || await git(["status", "--porcelain"], draft.worktree)) {
       throw new Error("The worktree, origin, or reviewed commit changed while the draft was waiting.");
     }
@@ -1299,7 +1315,7 @@ function createSelfWork(options = {}) {
     if (verdict.passed && finished) return { reply, passed: true };
     if (verdict.passed) {
       r.finished = false;
-      delete r.reviewedTree;
+      delete r.reviewedSnapshot;
       reply = await loop(r, issue, true, runner);
       if (r.finished && !/^Not done yet/i.test(reply?.content || "")) return { reply, passed: true };
       return { reply };
@@ -1326,7 +1342,7 @@ function createSelfWork(options = {}) {
     const tier = { label: `Claude Code (${model})`, model, agent: true };
     const last = { label: "DeepSeek Flash", how: best.failing ? `${best.failures} tests still failing (${best.failing.slice(0, 5).join("; ")})` : "it didn't finish" };
     if (!(await askClaudeHandoff({ gate: options.approvalGate, summary: handoffSummary(r, tier, last) }))) return null;
-    for (const key of ["finished", "lastTestPassed", "reviewedTree", "refutations", "conversations"]) delete r[key];
+    for (const key of ["finished", "lastTestPassed", "reviewedSnapshot", "refutations", "conversations"]) delete r[key];
     r.round = 0;
     r.priorFacts = handoffBrief(failureFacts(r), last);
     const out = await remoteAttempt(r, issue, options.claudeRunner(worktree));
@@ -1400,7 +1416,7 @@ function createSelfWork(options = {}) {
       escalation.release(r.issue);
       if (tier.agent) {
         // It picks up the tier before's attempt: that worktree and plan, judged afresh.
-        for (const key of ["finished", "lastTestPassed", "reviewedTree", "refutations", "conversations"]) delete r[key];
+        for (const key of ["finished", "lastTestPassed", "reviewedSnapshot", "refutations", "conversations"]) delete r[key];
         r.priorFacts = handoffBrief(facts, last);
       } else {
         await resetWorktree(r);
@@ -1647,7 +1663,7 @@ How to work:
         log(r, `Attempt ${i}'s tests pass, so I'm checking it against the issue and reviewing it before I hand it in.`);
         // A PR takes a finish in this round, with the tree it reviewed.
         r.finished = false;
-        delete r.reviewedTree;
+        delete r.reviewedSnapshot;
         reply = await loop(r, issue, true);
         if (r.halt || r.stopRequested || r.refuted) return { reply, kept: i };
         if (r.finished && !/^Not done yet/i.test(reply?.content || "")) {
@@ -2208,7 +2224,7 @@ Before it can be a PR:
         r.finished = true;
         // Preserve the reviewed tree for the existing closest-failure draft
         // path; it is still labelled as failing and cannot be a clean PR.
-        if (!isRefresh(r)) r.reviewedTree = await stagedTree(root);
+        if (!isRefresh(r)) r.reviewedSnapshot = await reviewSnapshot(root);
         return JSON.stringify({
           status: "blocked",
           error: `Before you finish, run ${CODING_TEST_TOOL_NAME}; the latest edit has not passed its tests.`,
@@ -2220,7 +2236,7 @@ Before it can be a PR:
       // Freeze both sides before listing files. A reviewer can take long
       // enough for another process to change even a not-yet-reviewed file.
       const snapshot = !r.localAgent && !isRefresh(r)
-        ? { parent: await git(["rev-parse", "HEAD"], root), tree: await stagedTree(root) }
+        ? await reviewSnapshot(root)
         : null;
       if (!r.localAgent && isRefresh(r)) await git(["add", "-A", "-N"], root);
       let reviewedDiff;
@@ -2268,7 +2284,8 @@ Before it can be a PR:
       }
       // #1249: the exact tree she finished with (binary and whitespace
       // changes included), which a PR has to match. A refresh never opens one.
-      if (!isRefresh(r)) r.reviewedTree = r.localAgent ? r.stageLocal(reviewedDiff) : snapshot.tree;
+      if (r.localAgent) r.reviewedTree = r.stageLocal(reviewedDiff);
+      else if (snapshot) r.reviewedSnapshot = snapshot;
       r.finished = true;
       return goal.executeTool(SESSION_GOAL_FINISH_TOOL_NAME, args);
     }

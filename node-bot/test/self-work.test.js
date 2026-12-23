@@ -1435,6 +1435,7 @@ test("#1213: no PR unless the diff is the one her reviewer passed when she finis
   assert.match(status.step, /isn't the one my reviewer passed/);
   assert.deepEqual(reviewed.sort(), ["node-bot/generated.js", "node-bot/util.js"]);
   assert.equal(status.reviewedTree, undefined, "the tree id stays out of status");
+  assert.equal(status.reviewedSnapshot, undefined, "the review snapshot stays out of status");
   assert.ok(!ghCalls.some(isDraftCreate));
 });
 
@@ -1458,6 +1459,58 @@ test("#1213: a file written during the final review cannot enter a draft", async
   assert.equal(status.state, "needs-you", status.step);
   assert.match(status.step, /isn't the one my reviewer passed/);
   assert.equal(git(worktree, "rev-parse", "HEAD"), git(repos.origin, "rev-parse", "main"));
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a commit hidden by deleting its file during review cannot become the draft parent", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let unreviewed;
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    reviewEdit: async ({ relativePath }) => {
+      assert.equal(relativePath, "node-bot/util.js");
+      const late = path.join(worktree, "late.js");
+      fs.writeFileSync(late, "module.exports = 1;\n");
+      git(worktree, "add", "--", "late.js");
+      git(worktree, "commit", "--only", "-m", "Unreviewed parent", "--", "late.js");
+      unreviewed = git(worktree, "rev-parse", "HEAD");
+      fs.unlinkSync(late);
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(unreviewed);
+  assert.equal(git(worktree, "diff", "--name-only", `${unreviewed}^`, unreviewed), "late.js");
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
+  assert.match(sw.status().step, /HEAD changed during review/);
+  assert.equal(git(worktree, "rev-parse", "HEAD"), unreviewed, "no draft commit was created");
+  assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
+  assert.ok(!ghCalls.some(isDraftCreate));
+});
+
+test("#1213: a second parent blocks approval even with the reviewed tree and first parent", async () => {
+  const repos = makeRepos();
+  const worktree = path.join(repos.worktrees, "mana-7");
+  let parent, extra, tree;
+  const { sw, ghCalls } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    reviewEdit: async () => {
+      parent = git(worktree, "rev-parse", "HEAD");
+      tree = git(worktree, "write-tree");
+      extra = git(worktree, "commit-tree", "HEAD^{tree}", "-p", parent, "-m", "Other history");
+      const gitDir = git(worktree, "rev-parse", "--absolute-git-dir");
+      fs.writeFileSync(path.join(gitDir, "MERGE_HEAD"), extra + "\n");
+      fs.writeFileSync(path.join(gitDir, "MERGE_MODE"), "no-ff");
+      return { verdict: "holds" };
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(git(worktree, "show", "-s", "--format=%T %P", "HEAD"), `${tree} ${parent} ${extra}`);
+  assert.equal(sw.status().state, "needs-you", sw.status().step);
   assert.equal(git(repos.origin, "branch", "--list", "mana/*"), "");
   assert.ok(!ghCalls.some(isDraftCreate));
 });
