@@ -41,13 +41,14 @@ function fixture(t) {
   };
   const approvals = [];
   const gate = {
-    registerExecutor(_, run) { this.run = run; },
-    async requestApproval(_, data) {
+    executors: new Map(),
+    registerExecutor(action, run) { this.executors.set(action, run); },
+    async requestApproval(action, data) {
       assert.equal(data.forceReview, true);
       assert.equal(data.payload.unrestricted, false);
       approvals.push(data.payload.nonce);
       if (this.deny) return { status: "denied" };
-      return { status: "approved", result: await this.run(data.payload) };
+      return { status: "approved", result: await this.executors.get(action)(data.payload) };
     },
   };
   // Test double at the OS boundary only. Execute only these literal fixture bytes.
@@ -242,7 +243,7 @@ test("cancelled pending sandbox token cannot execute after restart", async t => 
   assert.equal((await handle.result).status, "paused");
   gate.requestApproval = normal;
   const resumed = worker(async (_, policy) => {
-    await assert.rejects(gate.run({ nonce: approvals[0] }), /expired/);
+    await assert.rejects(gate.executors.get("self-work-sandbox-tests")({ nonce: approvals[0] }), /expired/);
     await drive(policy, [read, plan, verify]);
   }).localAgent({ ...req, resume: true, reconciled: true });
   assert.equal((await resumed.result).status, "paused");
