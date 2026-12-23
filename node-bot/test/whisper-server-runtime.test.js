@@ -169,6 +169,8 @@ test("restarts the server with -l auto when the language setting changes (#926)"
   await whisper.transcribe(files.audio, { prompt: "", temperature: "0" });
   assert.equal(server.calls.spawn.length, 2);
   assert.deepEqual([languageOf(0), languageOf(1)], ["en", "auto"]);
+  const requests = server.calls.requests.filter(r => r.url.endsWith("/inference"));
+  assert.deepEqual(requests.map(r => r.body.get("language")), ["en", "auto"]);
 }));
 
 test("belowNormal lowers a spawned process's priority and tolerates one without a pid", () => {

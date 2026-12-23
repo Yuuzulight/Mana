@@ -119,6 +119,7 @@ function createWhisperServer(options = {}) {
       const form = new FormData();
       form.append("file", new Blob([await fs.promises.readFile(filePath)]), path.basename(filePath));
       form.append("response_format", "json");
+      form.append("language", language());
       form.append("prompt", String(prompt));
       form.append("temperature", String(temperature));
       const resp = await fetchImpl(`${baseUrl()}/inference`, {
@@ -127,7 +128,7 @@ function createWhisperServer(options = {}) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       const body = await resp.json();
-      if (!resp.ok || typeof body?.text !== "string") throw new Error(body?.error || `HTTP ${resp.status}`);
+      if (!resp.ok || typeof body?.text !== "string") throw new Error(`invalid inference response (HTTP ${resp.status})`);
       // whisper-server keeps decoder state between requests: measured, the
       // same clip transcribed twice came back different the second time
       // ("(singing in foreign language)"). Reloading the model (~200 ms,

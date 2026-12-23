@@ -180,6 +180,7 @@ function buildWhisperPrompt({ facts = [], userTexts = [], vocabulary = [] } = {}
 // WHISPER_VOCABULARY, comma-separated; savedWords() the saved speech words,
 // which rebuild the prompt at once when they change (#923).
 function createWhisperPromptProvider({
+  language = () => "en",
   memoryStore,
   override = "",
   vocabulary = "",
@@ -187,6 +188,13 @@ function createWhisperPromptProvider({
   refreshMs = REFRESH_MS,
   now = Date.now,
 } = {}) {
+  // Keep the #667 vocabulary suffix intact. Auto mode needs a mixed-script
+  // context rather than an exclusively English conversation primer.
+  function forLanguage(prompt) {
+    if (language() !== "auto") return prompt;
+    return "Singapore English 和中文可以一起说。日本語も話せます。Wake words include Mana and wake up." +
+      prompt.slice(BASE_WHISPER_PROMPT.length);
+  }
   let cached = null;
   let builtAt = 0;
   let builtWith = "";
@@ -194,7 +202,7 @@ function createWhisperPromptProvider({
     if (override) return override;
     const saved = savedWords();
     const vocab = [...String(vocabulary).split(","), ...saved];
-    if (cached && now() - builtAt < refreshMs && builtWith === saved.join("\n")) return cached;
+    if (cached && now() - builtAt < refreshMs && builtWith === saved.join("\n")) return forLanguage(cached);
     builtWith = saved.join("\n");
     try {
       const userTexts = memoryStore
@@ -208,7 +216,7 @@ function createWhisperPromptProvider({
       cached = buildWhisperPrompt({ vocabulary: vocab });
     }
     builtAt = now();
-    return cached;
+    return forLanguage(cached);
   };
 }
 
