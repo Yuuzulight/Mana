@@ -1,0 +1,35 @@
+name: Build the Sylphira sprite library
+description: Build the pinned C ABI library for Mana's native Windows launcher.
+inputs:
+  target:
+    description: Windows Rust target triple for the native launcher.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: Yuuzulight/Sylphira
+        ref: aa15a3d901ce3351c1f448a843564f9024c9f1ce
+        path: .sylphira-source
+        persist-credentials: false
+    - shell: bash
+      working-directory: .sylphira-source
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        rustup toolchain install 1.88.0 --profile minimal --target "$TARGET"
+        cargo +1.88.0 build --locked --release --target "$TARGET" --package sylphira-ffi
+        node -e '
+          const { createHash } = require("node:crypto");
+          const { appendFileSync, readFileSync } = require("node:fs");
+          const { resolve } = require("node:path");
+          const binary = resolve("target", process.env.TARGET, "release", "sylphira_ffi.dll");
+          const digest = createHash("sha256").update(readFileSync(binary)).digest("hex");
+          appendFileSync(process.env.GITHUB_ENV, [
+            `MANA_SYLPHIRA_FFI_BINARY=${binary}`,
+            `MANA_SYLPHIRA_FFI_SHA256=${digest}`,
+            `MANA_SYLPHIRA_FFI_LICENSE_DIR=${process.cwd()}`,
+            "",
+          ].join("\n"));
+        '
