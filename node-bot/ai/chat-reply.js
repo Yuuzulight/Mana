@@ -106,6 +106,12 @@ async function buildAssistantReply(
       ? AbortSignal.any([scopeSignal, replyMeta.signal])
       : scopeSignal || replyMeta?.signal;
     turnSignal?.throwIfAborted();
+    if (onSentence) {
+      const emit = onSentence;
+      onSentence = (...args) => {
+        if (!turnSignal?.aborted) return emit(...args);
+      };
+    }
     const prompt = buildScreenAwarePrompt(transcript, screenText, marketText);
     const analysisCharts = [];
     const analysisFiles = [];
@@ -1471,6 +1477,7 @@ async function buildAssistantReply(
             "Tool-aware reply returned empty content; falling back to the plain reply path",
           );
         } catch (e) {
+          turnSignal?.throwIfAborted();
           if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
           fallbackAttempt?.signal.throwIfAborted();
           console.warn(
@@ -1491,13 +1498,16 @@ async function buildAssistantReply(
             overrideSystemPrompt: selectedSystemPrompt,
             extraMessages: memoryExtraMessages,
             onSentence: wrappedOnSentence,
-            onThought: replyMeta?.onThought,
+            onThought: replyMeta?.onThought && ((chunk) => {
+              if (!turnSignal?.aborted) replyMeta.onThought(chunk);
+            }),
             onThoughtDone: (thought) => {
-              if (replyMeta) replyMeta.thought = thought;
+              if (replyMeta && !turnSignal?.aborted) replyMeta.thought = thought;
             },
             thinking: thinkHarder,
           });
         } catch (e) {
+          turnSignal?.throwIfAborted();
           if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
           fallbackAttempt?.signal.throwIfAborted();
           console.warn(
@@ -1508,7 +1518,7 @@ async function buildAssistantReply(
       }
       if (memoryExtraMessages && replyMeta) {
         memoryExtraMessages.onThoughtDone = (thought) => {
-          replyMeta.thought = thought;
+          if (!turnSignal?.aborted) replyMeta.thought = thought;
         };
       }
       return context.runLocalAssistantReply(
@@ -1583,6 +1593,7 @@ async function buildAssistantReply(
             "Best-of-N reply returned empty content; falling back to the plain reply path",
           );
         } catch (e) {
+          turnSignal?.throwIfAborted();
           if (e?.code === 'LOCAL_CLEANUP_FAILED') throw e;
           fallbackAttempt?.signal.throwIfAborted();
           console.warn(
@@ -1931,7 +1942,8 @@ async function buildAssistantReply(
     } finally { fallbackAttempt.close(); }
   }
 
-async function buildGroupReaction({ sessionId, userText, sister, reply }) {
+async function buildGroupReaction({ sessionId, userText, sister, reply, signal = context.memoryGate?.scopeSignal?.() }) {
+    signal?.throwIfAborted();
     const me = context.characterStore.active();
     const system = [
       context.persona.buildPersonaPrompt(sessionId, context.personalityStore.get().traits, context.personaOf(me)),
@@ -1943,6 +1955,7 @@ async function buildGroupReaction({ sessionId, userText, sister, reply }) {
     const raw = context.shouldUseRemoteAi()
       ? await runOpenAIReply(prompt, context.GROUP_REACTION_MAX_TOKENS, system, sessionId)
       : await context.runLocalAssistantReply(prompt, context.GROUP_REACTION_MAX_TOKENS, "default", system);
+    signal?.throwIfAborted();
     return context.cleanLlamaOutput(context.stripEmotionTags(String(raw || "")).text).trim();
   }
 

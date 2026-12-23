@@ -224,3 +224,35 @@ test("unknown capture status locks memory until a successful scan", async () => 
     t.gate.stop();
   }
 });
+
+test("a foreground capture or newer scan supersedes a pending process list", async () => {
+  let finish;
+  const { gate } = setup({ gate: { listProcesses: () => new Promise(resolve => { finish = resolve; }) } });
+  const stale = gate.poll();
+  gate.reportForeground("obs64.exe");
+  finish(["explorer.exe"]);
+  await stale;
+  assert.equal(gate.isPublic(), true);
+  const older = gate.poll();
+  const completeOlder = finish;
+  const newer = gate.poll();
+  finish(["obs64.exe"]);
+  await newer;
+  completeOlder([]);
+  await older;
+  assert.equal(gate.isPublic(), true);
+});
+
+test("a scan failure permanently revokes an override even if the same recorder returns", async () => {
+  const t = setup();
+  await t.run(["obs64.exe"]);
+  t.gate.setSignal("recorder", true);
+  t.gate.setMode("private");
+  t.failNextPoll();
+  await t.gate.poll();
+  t.gate.setSignal("recorder", false);
+  t.gate.setSignal("recorder", true);
+  await t.run(["obs64.exe"]);
+  assert.equal(t.gate.getStatus().mode, "auto");
+  assert.equal(t.gate.isPublic(), true);
+});

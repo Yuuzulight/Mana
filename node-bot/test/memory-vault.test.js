@@ -804,3 +804,18 @@ test("a fact's category is in its note, and editing that line moves the fact (#1
   t.vault.sync();
   assert.equal(t.fact("raid").category, "hobbies");
 });
+
+test("a scope change during diary generation prevents journal creation even after unlock", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  let called = false;
+  const t = setup({ memoryGate, runModel: async () => {
+    called = true;
+    memoryGate.setMode("public");
+    memoryGate.setMode("auto");
+    return "Private diary";
+  } });
+  t.store.rememberFact({ key: "raid night", text: "Raid night is Friday.", origin: { kind: "user_stated" } });
+  assert.equal(await t.vault.writeJournal(), false);
+  assert.equal(called, true);
+  assert.equal(fs.existsSync(t.note("Journal")), false);
+});

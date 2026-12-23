@@ -103,7 +103,7 @@ function createMemoryGate(options = {}) {
   let detectionUnknown = false;
   let lastScope = "private";
   let timer = null;
-  let polling = null;
+  let scanRevision = 0;
   let listFailedLogged = false;
   const listeners = new Set();
 
@@ -137,15 +137,10 @@ function createMemoryGate(options = {}) {
   // The scope as it stands, and why. Also drops a stale "private" override.
   function evaluate() {
     const sources = captureSources();
-    // An override applies only to continuously present sources. Restarting
-    // the same recorder must lock memory again.
-    if (overrideBaseline && !detectionUnknown) {
-      for (const source of overrideBaseline) {
-        if (!sources.has(source)) overrideBaseline.delete(source);
-      }
-    }
-    if (mode === "private" && overrideBaseline && [...sources].some((s) => !overrideBaseline.has(s))) {
-      log("new capture source started while stream-safe was switched off: back to auto");
+    // An override requires uninterrupted observation of exactly these sources.
+    if (overrideBaseline && (detectionUnknown || sources.size !== overrideBaseline.size ||
+        [...sources].some((source) => !overrideBaseline.has(source)))) {
+      log("capture sources changed or became unknown: back to auto");
       mode = "auto";
       overrideBaseline = null;
       persist();
@@ -240,7 +235,9 @@ function createMemoryGate(options = {}) {
   // capture app there is running, whatever the last poll saw.
   function reportForeground(app) {
     const name = String(app || "").trim().toLowerCase();
-    if (autoDetect && captureApps.has(name) && !detectedApps.has(name)) {
+    if (autoDetect && captureApps.has(name)) {
+      // Even a repeated sighting supersedes a scan that began before it.
+      ++scanRevision;
       detectedApps = new Set([...detectedApps, name]);
       refresh();
     }
@@ -248,24 +245,21 @@ function createMemoryGate(options = {}) {
 
   async function poll() {
     if (!autoDetect) return getStatus();
-    if (polling) return polling;
-    polling = (async () => {
-      try {
-        const names = await listProcesses();
-        detectedApps = new Set(names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n)));
-        detectionUnknown = false;
-        listFailedLogged = false;
-      } catch (e) {
-        detectionUnknown = true;
-        if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
-        listFailedLogged = true;
-      } finally {
-        polling = null;
-      }
-      refresh();
-      return getStatus();
-    })();
-    return polling;
+    const revision = ++scanRevision;
+    try {
+      const names = await listProcesses();
+      if (revision !== scanRevision) return getStatus();
+      detectedApps = new Set(names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n)));
+      detectionUnknown = false;
+      listFailedLogged = false;
+    } catch (e) {
+      if (revision !== scanRevision) return getStatus();
+      detectionUnknown = true;
+      if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
+      listFailedLogged = true;
+    }
+    refresh();
+    return getStatus();
   }
 
   function start() {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryAndResearchPanel } from "../components/MemoryAndResearchPanel";
 import type { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeStatus } from "../types/mana";
@@ -66,6 +66,19 @@ describe("memory scope in the memory panel", () => {
     await screen.findByText("Plays Celeste");
     expect(screen.queryByText("therapist")).toBeNull();
     expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+  });
+
+  it("ignores an older private GET after On succeeds", async () => {
+    const client = makeClient(PRIVATE);
+    let finish!: (status: MemoryScopeStatus) => void;
+    client.getMemoryScope = () => new Promise((resolve) => { finish = resolve; });
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    await screen.findByText("Plays Celeste");
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    await screen.findByText("Stream-safe: public memory only");
+    await act(async () => finish(PRIVATE));
+    expect(screen.getByText("Stream-safe: public memory only")).toBeTruthy();
+    expect(screen.queryByText("therapist")).toBeNull();
   });
 
   it("switches the mode from the indicator", async () => {

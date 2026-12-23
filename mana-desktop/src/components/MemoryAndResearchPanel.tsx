@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brain, Sparkles, Search, Archive, RefreshCw, Lock, Globe, Radio } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeMode, MemoryScopeStatus, MemoryVisibility } from "../types/mana";
@@ -28,21 +28,34 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
   const [scope, setScope] = useState<MemoryScopeStatus | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
 
+  const scopeRequest = useRef(0);
+  const changingScope = useRef(false);
   const loadScope = async () => {
+    if (changingScope.current) return;
+    const request = ++scopeRequest.current;
     try {
-      setScope(await client.getMemoryScope());
+      const status = await client.getMemoryScope();
+      if (request !== scopeRequest.current) return;
+      setScope(status);
       setScopeError(null);
     } catch (e) {
+      if (request !== scopeRequest.current) return;
       setScopeError(e instanceof Error ? e.message : "Couldn't read the memory scope");
     }
   };
 
   const chooseScopeMode = async (next: MemoryScopeMode) => {
+    if (changingScope.current) return;
+    changingScope.current = true;
+    ++scopeRequest.current;
+    setScope(null);
     try {
       setScope(await client.setMemoryScopeMode(next));
       setScopeError(null);
     } catch (e) {
       setScopeError(e instanceof Error ? e.message : "Couldn't change the memory scope");
+    } finally {
+      changingScope.current = false;
     }
   };
 

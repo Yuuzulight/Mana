@@ -256,3 +256,26 @@ test("a private reply cannot escape after capture starts, even if capture stops 
   });
   await assert.rejects(app.locals.buildAssistantReply("hi"), /Memory scope changed/);
 });
+
+test("late model thoughts and sentences cannot escape a scope change", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  const seen = [];
+  const meta = { onThought: text => seen.push(text) };
+  const app = createApp({
+    memoryGate,
+    llamaServerRuntime: {
+      isEnabled: () => true,
+      streamLocalAssistantReply: async (_prompt, opts) => {
+        opts.onThought("before");
+        memoryGate.setMode("public");
+        opts.onThought("private");
+        opts.onThoughtDone("private");
+        await opts.onSentence("private.");
+        return "private.";
+      },
+    },
+  });
+  await assert.rejects(app.locals.buildAssistantReply("hi", "", "", "default", null, null, null, meta, text => seen.push(text)), /Memory scope changed/);
+  assert.deepEqual(seen, ["before"]);
+  assert.equal(meta.thought, undefined);
+});

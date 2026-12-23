@@ -4448,6 +4448,7 @@ function registerRoutes(app, upload, deps = {}) {
     restartController: deps.restartController || createRestartController(),
     buildAssistantReply: deps.buildAssistantReply || buildAssistantReply,
     characters: characterStore,
+    memoryGate: deps.memoryGate || memoryGate,
     buildGroupReaction: deps.buildGroupReaction || buildGroupReaction,
     moodStore: activeMoodStore, // #700
     capabilities,

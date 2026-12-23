@@ -718,6 +718,7 @@ function createMemoryVault(options = {}) {
   // session end (idle). Skipped while gaming, when nothing happened, and
   // when no model is already loaded. Returns whether it wrote one.
   async function writeJournal() {
+    const scopeSignal = options.memoryGate?.scopeSignal?.();
     if (gateIsPublic(options.memoryGate) || !options.runModel || options.isGaming?.() || !vaultExists()) return false;
     try {
       const nowDate = new Date();
@@ -767,6 +768,7 @@ function createMemoryVault(options = {}) {
         leaveAlone(full(`Journal/${day}.md`));
         return false;
       }
+      if (scopeSignal?.aborted || gateIsPublic(options.memoryGate)) return false;
       fs.mkdirSync(full("Journal"), { recursive: true });
       if (!fs.existsSync(full(rel))) {
         fs.writeFileSync(full(rel), `# ${day}\n\n`, "utf8");
