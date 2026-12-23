@@ -1463,6 +1463,56 @@ test("#1213: a file written during the final review cannot enter a draft", async
   assert.ok(!ghCalls.some(isDraftCreate));
 });
 
+test("#1213: an interleaved fetch of another branch cannot replace the fetched main base", async () => {
+  const repos = makeRepos();
+  const main = git(repos.live, "rev-parse", "main");
+  const other = git(repos.live, "commit-tree", "main^{tree}", "-p", main, "-m", "Other branch");
+  git(repos.live, "push", "origin", `${other}:refs/heads/other`);
+  const exec = fakeExec([]);
+  let interleaved = false;
+  const { sw } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    exec: async (cmd, args, opts) => {
+      const result = await exec(cmd, args, opts);
+      if (cmd === "git" && args[0] === "fetch" && args.includes("origin") && !interleaved) {
+        assert.equal(result.code, 0);
+        git(opts.cwd, "fetch", "origin", "other");
+        assert.equal(git(opts.cwd, "rev-parse", "FETCH_HEAD"), other);
+        interleaved = true;
+      }
+      return result;
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.ok(interleaved);
+  assert.equal(sw.status().state, "pr-open", sw.status().step);
+  assert.equal(git(repos.origin, "rev-parse", "mana/7-fix-the-add-helper^"), main);
+  assert.equal(git(repos.live, "for-each-ref", "refs/mana-self-work/"), "");
+});
+
+test("#1213: a failed base lookup releases the temporary fetch ref before work starts", async () => {
+  const repos = makeRepos();
+  const exec = fakeExec([]);
+  let fetched;
+  const { sw, testRuns } = selfWork(repos, {
+    calls: [fix, runTests, finish],
+    exec: async (cmd, args, opts) => {
+      if (cmd === "git" && args[0] === "rev-parse" && args.at(-1).startsWith("refs/mana-self-work/")) {
+        fetched = git(opts.cwd, "rev-parse", args.at(-1));
+        return { code: 1, stdout: "", stderr: "fixture lookup failure" };
+      }
+      return exec(cmd, args, opts);
+    },
+  });
+  await sw.start(7);
+  await sw._current().done;
+  assert.equal(fetched, git(repos.origin, "rev-parse", "main"));
+  assert.equal(git(repos.live, "for-each-ref", "refs/mana-self-work/"), "");
+  assert.deepEqual(testRuns, []);
+  assert.equal(fs.existsSync(path.join(repos.worktrees, "mana-7")), false);
+});
+
 test("#1213: a test cannot commit a new review base before the reviewer runs", async () => {
   const repos = makeRepos();
   const worktree = path.join(repos.worktrees, "mana-7");

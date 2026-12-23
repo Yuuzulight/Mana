@@ -901,15 +901,24 @@ function createSelfWork(options = {}) {
     log(last, `I'm done watching CI on my PR #${n}: it hadn't settled in ${ciMaxPolls} checks.`);
   }
 
+  async function fetchDraftBase() {
+    // Another fetch can replace FETCH_HEAD before we resolve it. Give this
+    // run its own destination and keep only the immutable SHA after lookup.
+    const ref = `refs/mana-self-work/${randomUUID()}/base`;
+    try {
+      await git(["fetch", "--no-write-fetch-head", "origin", `+refs/heads/main:${ref}`]);
+      return await git(["rev-parse", "--verify", `${ref}^{commit}`]);
+    } finally {
+      await git(["update-ref", "-d", ref]).catch(() => {});
+    }
+  }
+
   async function work(r, issue) {
     log(r, `I'm starting on #${r.issue}: ${r.title}`, true);
     try {
       lifecycle?.onRunStart(r);
     } catch {}
-    await git(["fetch", "origin", "main"]);
-    // Pin the fetched object once, outside attempt state. Neither a reused
-    // branch nor a later fetch by a test may supply the draft's parent.
-    const pinnedBaseSha = await git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"]);
+    const pinnedBaseSha = await fetchDraftBase();
     Object.defineProperty(r, "pinnedBaseSha", { value: pinnedBaseSha });
     await prepare(r, pinnedBaseSha);
     if (await git(["rev-parse", "HEAD"], r.worktree) !== pinnedBaseSha) {
