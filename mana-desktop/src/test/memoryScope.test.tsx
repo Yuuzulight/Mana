@@ -81,6 +81,32 @@ describe("memory scope in the memory panel", () => {
     expect(screen.queryByText("therapist")).toBeNull();
   });
 
+  it("masks on timeout and accepts a slow public read across polling ticks", async () => {
+    vi.useFakeTimers();
+    const client = makeClient(PRIVATE);
+    const read = vi.fn().mockResolvedValueOnce(PRIVATE).mockImplementation(() =>
+      new Promise(resolve => setTimeout(() => resolve(STREAM_SAFE), 6500)));
+    client.getMemoryScope = read;
+    const view = render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    try {
+      const advance = async (ms: number) => {
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      };
+      await advance(0);
+      expect(screen.getByText("therapist")).toBeTruthy();
+      await advance(10000);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Memory scope check timed out")).toBeTruthy();
+      expect(screen.queryByText("therapist")).toBeNull();
+      await advance(1500);
+      expect(screen.getByText("Stream-safe: public memory only")).toBeTruthy();
+      expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("switches the mode from the indicator", async () => {
     const client = makeClient(PRIVATE);
     render(<MemoryAndResearchPanel client={client} mode="memory" />);

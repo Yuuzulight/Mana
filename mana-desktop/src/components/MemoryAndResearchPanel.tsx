@@ -30,24 +30,43 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
 
   const scopeRequest = useRef(0);
   const changingScope = useRef(false);
+  const pendingRead = useRef<number | null>(null);
+  const cancelRead = () => {
+    ++scopeRequest.current;
+    if (pendingRead.current !== null) window.clearTimeout(pendingRead.current);
+    pendingRead.current = null;
+  };
+
   const loadScope = async () => {
-    if (changingScope.current) return;
+    if (changingScope.current || pendingRead.current !== null) return;
     const request = ++scopeRequest.current;
+    let expired = false;
+    // Mask on the first missed deadline. Keep listening for a late public
+    // result, but only a fresh read can restore private content.
+    pendingRead.current = window.setTimeout(() => {
+      expired = true;
+      setScope(null);
+      setScopeError("Memory scope check timed out");
+      // Release a hung read so that a later tick can recover.
+      pendingRead.current = window.setTimeout(cancelRead, 2 * SCOPE_POLL_MS);
+    }, SCOPE_POLL_MS);
     try {
       const status = await client.getMemoryScope();
-      if (request !== scopeRequest.current) return;
+      if (request !== scopeRequest.current || (expired && status.scope !== "public")) return;
       setScope(status);
       setScopeError(null);
     } catch (e) {
       if (request !== scopeRequest.current) return;
       setScopeError(e instanceof Error ? e.message : "Couldn't read the memory scope");
+    } finally {
+      if (request === scopeRequest.current) cancelRead();
     }
   };
 
   const chooseScopeMode = async (next: MemoryScopeMode) => {
     if (changingScope.current) return;
     changingScope.current = true;
-    ++scopeRequest.current;
+    cancelRead();
     setScope(null);
     try {
       setScope(await client.setMemoryScopeMode(next));
@@ -91,8 +110,11 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
     if (mode !== "memory") return;
     void loadScope();
     const timer = window.setInterval(() => void loadScope(), SCOPE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [mode]);
+    return () => {
+      window.clearInterval(timer);
+      cancelRead();
+    };
+  }, [mode, client]);
 
   if (mode === "research") {
     const startResearch = async () => {

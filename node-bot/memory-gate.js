@@ -103,7 +103,7 @@ function createMemoryGate(options = {}) {
   let detectionUnknown = false;
   let lastScope = "private";
   let timer = null;
-  let scanRevision = 0;
+  let activeScan = null;
   let listFailedLogged = false;
   const listeners = new Set();
 
@@ -236,30 +236,40 @@ function createMemoryGate(options = {}) {
   function reportForeground(app) {
     const name = String(app || "").trim().toLowerCase();
     if (autoDetect && captureApps.has(name)) {
-      // Even a repeated sighting supersedes a scan that began before it.
-      ++scanRevision;
-      detectedApps = new Set([...detectedApps, name]);
+      // A sighting supplements a pending snapshot. It cannot invalidate
+      // a failure or hide another recorder discovered by that scan.
+      activeScan?.foreground.add(name);
+      detectedApps.add(name);
       refresh();
     }
   }
 
-  async function poll() {
-    if (!autoDetect) return getStatus();
-    const revision = ++scanRevision;
+  async function scanProcesses(foreground) {
     try {
       const names = await listProcesses();
-      if (revision !== scanRevision) return getStatus();
-      detectedApps = new Set(names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n)));
+      const listed = names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n));
+      detectedApps = new Set([...listed, ...foreground]);
       detectionUnknown = false;
       listFailedLogged = false;
     } catch (e) {
-      if (revision !== scanRevision) return getStatus();
       detectionUnknown = true;
       if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
       listFailedLogged = true;
     }
     refresh();
     return getStatus();
+  }
+
+  function poll() {
+    if (!autoDetect) return Promise.resolve(getStatus());
+    // Join the outstanding scan instead of superseding it on each tick.
+    if (!activeScan) {
+      activeScan = { foreground: new Set() };
+      activeScan.result = scanProcesses(activeScan.foreground).finally(() => {
+        activeScan = null;
+      });
+    }
+    return activeScan.result;
   }
 
   function start() {

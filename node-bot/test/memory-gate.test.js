@@ -225,7 +225,7 @@ test("unknown capture status locks memory until a successful scan", async () => 
   }
 });
 
-test("a foreground capture or newer scan supersedes a pending process list", async () => {
+test("a foreground capture survives an older process list", async () => {
   let finish;
   const { gate } = setup({ gate: { listProcesses: () => new Promise(resolve => { finish = resolve; }) } });
   const stale = gate.poll();
@@ -233,14 +233,43 @@ test("a foreground capture or newer scan supersedes a pending process list", asy
   finish(["explorer.exe"]);
   await stale;
   assert.equal(gate.isPublic(), true);
-  const older = gate.poll();
-  const completeOlder = finish;
-  const newer = gate.poll();
-  finish(["obs64.exe"]);
-  await newer;
-  completeOlder([]);
-  await older;
-  assert.equal(gate.isPublic(), true);
+  const next = gate.poll();
+  finish([]);
+  await next;
+  assert.equal(gate.isPublic(), false);
+});
+
+test("poll ticks faster than a failing scan share its result instead of starving it", async () => {
+  let calls = 0;
+  let fail;
+  const { gate } = setup({ gate: { listProcesses: () => {
+    calls++;
+    return new Promise((_, reject) => { fail = reject; });
+  } } });
+  gate.reportForeground("obs64.exe");
+  gate.setMode("private");
+  const first = gate.poll();
+  const tick = gate.poll();
+  gate.reportForeground("obs64.exe");
+  assert.equal(calls, 1);
+  fail(new Error("slow scan failed"));
+  const results = await Promise.all([first, tick]);
+  assert.deepEqual(results.map(status => status.scope), ["public", "public"]);
+  assert.equal(gate.getStatus().mode, "auto");
+});
+
+test("a repeated foreground report cannot hide a second recorder discovered mid-scan", async () => {
+  let finish;
+  const { gate } = setup({ gate: { listProcesses: () => new Promise(resolve => { finish = resolve; }) } });
+  gate.reportForeground("obs64.exe");
+  gate.setMode("private");
+  const pending = gate.poll();
+  gate.reportForeground("obs64.exe");
+  finish(["obs64.exe", "streamlabs desktop.exe"]);
+  const status = await pending;
+  assert.deepEqual(status.detectedApps, ["obs64.exe", "streamlabs desktop.exe"]);
+  assert.equal(status.scope, "public");
+  assert.equal(status.mode, "auto");
 });
 
 test("a scan failure permanently revokes an override even if the same recorder returns", async () => {
