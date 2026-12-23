@@ -107,6 +107,7 @@ function createWhisperServer(options = {}) {
   // failed, or another request is in flight -- whisper-server runs one at
   // a time, and whisper-cli runs alongside it like it always has).
   async function transcribe(filePath, { prompt, temperature }) {
+    let status;
     if (busy || !isEnabled()) return null;
     busy = true;
     try {
@@ -119,6 +120,7 @@ function createWhisperServer(options = {}) {
       const form = new FormData();
       form.append("file", new Blob([await fs.promises.readFile(filePath)]), path.basename(filePath));
       form.append("response_format", "json");
+      form.append("language", language());
       form.append("prompt", String(prompt));
       form.append("temperature", String(temperature));
       const resp = await fetchImpl(`${baseUrl()}/inference`, {
@@ -126,8 +128,13 @@ function createWhisperServer(options = {}) {
         body: form,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      status = resp.status;
+      if (!resp.ok) {
+        await resp.body?.cancel();
+        throw new Error("inference failed");
+      }
       const body = await resp.json();
-      if (!resp.ok || typeof body?.text !== "string") throw new Error(body?.error || `HTTP ${resp.status}`);
+      if (typeof body?.text !== "string") throw new TypeError("invalid inference response");
       // whisper-server keeps decoder state between requests: measured, the
       // same clip transcribed twice came back different the second time
       // ("(singing in foreign language)"). Reloading the model (~200 ms,
@@ -154,7 +161,10 @@ function createWhisperServer(options = {}) {
       // or still working on a request that timed out.
       server.stop();
       if (e?.code === 'RESOURCE_WAIT_TIMEOUT') throw e;
-      console.warn("whisper-server unavailable, using whisper-cli:", e?.message || e);
+      // JSON parse errors can include private response bytes in their message.
+      const name = ["SyntaxError", "TypeError", "AbortError", "TimeoutError"].includes(e?.name) ? e.name : "Error";
+      const http = Number.isInteger(status) && status >= 100 && status <= 599 ? ` HTTP ${status}` : "";
+      console.warn(`whisper-server unavailable, using whisper-cli: ${name}${http}`);
       return null;
     } finally {
       busy = false;

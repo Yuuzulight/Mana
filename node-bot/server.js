@@ -1144,6 +1144,7 @@ function whisperLanguage() {
 // Issue #667: whisper's initial prompt, rebuilt from memory every few
 // minutes. WHISPER_PROMPT, when set, still replaces it entirely.
 const getWhisperPrompt = createWhisperPromptProvider({
+  language: whisperLanguage,
   memoryStore: acpMemoryStore,
   override: process.env.WHISPER_PROMPT || "",
   vocabulary: process.env.WHISPER_VOCABULARY || "",
@@ -1169,10 +1170,10 @@ const whisperServer = createWhisperServer({
   noSpeechThreshold: WHISPER_NO_SPEECH_THRESHOLD,
 });
 
-async function transcribeWithWhisperServer(filePath) {
+async function transcribeWithWhisperServer(filePath, prompt = getWhisperPrompt()) {
   const startedAt = nowMs();
   const text = await whisperServer.transcribe(filePath, {
-    prompt: getWhisperPrompt(),
+    prompt,
     temperature: WHISPER_TEMPERATURE,
   });
   if (text !== null) logPerf("whisper-server", startedAt);

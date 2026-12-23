@@ -17,6 +17,8 @@ const BASE_WHISPER_PROMPT =
 // text carried over from the previous window. 450 chars stays under ~150
 // tokens even at ~3 chars/token for unusual names.
 const MAX_PROMPT_CHARS = 450;
+const AUTO_WHISPER_PROMPT =
+  "Singapore English 和中文可以一起说。日本語も話せます。Wake words include Mana and wake up.";
 const MAX_TERMS = 30;
 const MAX_TERM_CHARS = 32;
 const REFRESH_MS = 5 * 60 * 1000;
@@ -180,6 +182,7 @@ function buildWhisperPrompt({ facts = [], userTexts = [], vocabulary = [] } = {}
 // WHISPER_VOCABULARY, comma-separated; savedWords() the saved speech words,
 // which rebuild the prompt at once when they change (#923).
 function createWhisperPromptProvider({
+  language = () => "en",
   memoryStore,
   override = "",
   vocabulary = "",
@@ -187,6 +190,12 @@ function createWhisperPromptProvider({
   refreshMs = REFRESH_MS,
   now = Date.now,
 } = {}) {
+  // Keep the #667 vocabulary suffix intact. Auto mode needs a mixed-script
+  // context rather than an exclusively English conversation primer.
+  function forLanguage(prompt) {
+    if (language() !== "auto") return prompt;
+    return AUTO_WHISPER_PROMPT + prompt.slice(BASE_WHISPER_PROMPT.length);
+  }
   let cached = null;
   let builtAt = 0;
   let builtWith = "";
@@ -194,7 +203,7 @@ function createWhisperPromptProvider({
     if (override) return override;
     const saved = savedWords();
     const vocab = [...String(vocabulary).split(","), ...saved];
-    if (cached && now() - builtAt < refreshMs && builtWith === saved.join("\n")) return cached;
+    if (cached && now() - builtAt < refreshMs && builtWith === saved.join("\n")) return forLanguage(cached);
     builtWith = saved.join("\n");
     try {
       const userTexts = memoryStore
@@ -208,11 +217,12 @@ function createWhisperPromptProvider({
       cached = buildWhisperPrompt({ vocabulary: vocab });
     }
     builtAt = now();
-    return cached;
+    return forLanguage(cached);
   };
 }
 
 module.exports = {
+  AUTO_WHISPER_PROMPT,
   BASE_WHISPER_PROMPT,
   MAX_PROMPT_CHARS,
   buildWhisperPrompt,

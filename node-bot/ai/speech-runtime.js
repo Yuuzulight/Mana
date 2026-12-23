@@ -1,3 +1,5 @@
+const { silentUpload, rejectPromptEcho } = require("./whisper-guards");
+
 function createSpeechRuntime(context) {
 async function synthesizeReply(text, opts = {}) {
     // S1-mini needs the GPU largely to itself -- under real VRAM contention
@@ -123,14 +125,24 @@ function getLlamaStatus() {
     return context.localLlamaRuntime.getLlamaStatus();
   }
 
+async function decodeWhisper(filePath, partial) {
+    if (await silentUpload(filePath)) return "";
+    const prompt = context.getWhisperPrompt();
+    const text = (await context.transcribeWithWhisperServer(filePath, prompt)) ??
+      await withCliMemory(false, lease => partial
+        ? runWhisperCliPartial(filePath, lease, prompt)
+        : runWhisperCli(filePath, prompt));
+    return rejectPromptEcho(text, prompt);
+  }
+
 async function runWhisperHeard(filePath) {
     const parakeet = context.STT_PROVIDER === "parakeet";
     const heard = parakeet
       ? await withCliMemory(true, () => runParakeet(filePath))
-      : ((await context.transcribeWithWhisperServer(filePath)) ?? await withCliMemory(false, () => runWhisperCli(filePath)));
+      : await decodeWhisper(filePath, false);
     const model = parakeet
       ? context.whisperDiscovery.findParakeetModel({ env: process.env })
-      : context.whisperDiscovery.findWhisperModel({ env: process.env });
+      : context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     return {
       heard,
       transcript: context.speechVocabulary.correct(heard),
@@ -144,9 +156,7 @@ async function runWhisper(filePath) {
   }
 
 async function runWhisperPartial(filePath) {
-    return context.speechVocabulary.correct(
-      (await context.transcribeWithWhisperServer(filePath)) ?? (await withCliMemory(false, memoryLease => runWhisperCliPartial(filePath, memoryLease))),
-    );
+    return context.speechVocabulary.correct(await decodeWhisper(filePath, true));
   }
 
 async function withCliMemory(parakeet, fn) {
@@ -221,7 +231,7 @@ function runParakeet(filePath) {
     return text;
   }
 
-function runWhisperCli(filePath) {
+function runWhisperCli(filePath, prompt = context.getWhisperPrompt()) {
     const whisperModel = context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     if (!whisperModel) {
       throw new Error(
@@ -252,8 +262,7 @@ function runWhisperCli(filePath) {
       "-of",
       outBase,
     ];
-    args.push("--prompt", context.getWhisperPrompt(), "--carry-initial-prompt");
-    console.log("Running whisper:", whisperBin, args.join(" "));
+    args.push("--prompt", prompt, "--carry-initial-prompt");
     const r = context.spawnSync(whisperBin, args, {
       encoding: "utf8",
       // Issue #388: runs on every spoken utterance -- a console flash here
@@ -261,7 +270,8 @@ function runWhisperCli(filePath) {
       windowsHide: true,
       maxBuffer: 50 * 1024 * 1024,
     });
-    if (r.error) throw r.error;
+    // Child-process errors may carry spawnargs, including the private seed.
+    if (r.error) throw new Error("whisper launch failed");
     console.log(
       "whisper exit code",
       r.status,
@@ -271,8 +281,7 @@ function runWhisperCli(filePath) {
       r.stderr ? r.stderr.length : 0,
     );
     if (r.status !== 0) {
-      console.error("whisper stderr:", r.stderr);
-      throw new Error("whisper failed: " + r.stderr);
+      throw new Error("whisper failed with exit code " + r.status);
     }
     context.logPerf("whisper", startedAt);
     // Wait briefly for the JSON file to appear
@@ -289,21 +298,17 @@ function runWhisperCli(filePath) {
     try {
       const j = JSON.parse(context.fs.readFileSync(outJson, "utf8"));
       if (j && j.transcription && j.transcription.length > 0) {
-        const t = j.transcription
+        return j.transcription
           .map((s) => s.text)
           .join(" ")
           .trim();
-        // cleanup json
-        try {
-          context.fs.unlinkSync(outJson);
-        } catch (e) {}
-        try {
-          context.fs.unlinkSync(outBase + ".txt");
-        } catch (e) {}
-        return t;
       }
-    } catch (e) {
-      console.warn("failed to parse whisper json", e);
+    } catch {
+      console.warn("failed to parse whisper json");
+    } finally {
+      for (const file of [outJson, outBase + ".txt"]) {
+        try { context.fs.unlinkSync(file); } catch {}
+      }
     }
     // fallback to stdout
     return r.stdout ? r.stdout.trim() : "";
@@ -321,14 +326,14 @@ function spawnWhisperCliAsync(whisperBin, args, lease) {
       child.stderr.on("data", (chunk) => {
         stderr += chunk;
       });
-      child.on("error", reject);
+      child.on("error", () => reject(new Error("whisper (partial) launch failed")));
       child.on("close", (code) => {
         resolve({ status: code, stdout, stderr });
       });
     });
   }
 
-async function runWhisperCliPartial(filePath, lease) {
+async function runWhisperCliPartial(filePath, lease, prompt = context.getWhisperPrompt()) {
     const whisperModel = context.whisperDiscovery.findWhisperModel({ env: process.env, language: context.whisperLanguage() });
     if (!whisperModel) {
       throw new Error(
@@ -361,11 +366,10 @@ async function runWhisperCliPartial(filePath, lease) {
       "-of",
       outBase,
     ];
-    args.push("--prompt", context.getWhisperPrompt(), "--carry-initial-prompt");
+    args.push("--prompt", prompt, "--carry-initial-prompt");
     const r = await spawnWhisperCliAsync(whisperBin, args, lease);
     if (r.status !== 0) {
-      console.error("whisper (partial) stderr:", r.stderr);
-      throw new Error("whisper (partial) failed: " + r.stderr);
+      throw new Error("whisper (partial) failed with exit code " + r.status);
     }
     context.logPerf("whisper-partial", startedAt);
     // Wait briefly for the JSON file to appear -- async setTimeout, not
@@ -389,7 +393,7 @@ async function runWhisperCliPartial(filePath, lease) {
       }
       return r.stdout ? r.stdout.trim() : "";
     } catch (e) {
-      console.warn("failed to parse whisper (partial) json", e);
+      console.warn("failed to parse whisper (partial) json");
       return r.stdout ? r.stdout.trim() : "";
     } finally {
       // Runs on every path once outJson exists -- an empty transcription
