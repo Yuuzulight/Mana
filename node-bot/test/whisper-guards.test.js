@@ -60,6 +60,14 @@ test("PCM silence is conservative across metadata, truncation and quiet trailing
   }
 });
 
+test("zero or inconsistent PCM byte rate cannot bypass decoding", () => {
+  for (const rate of [0, 16000, 32001]) {
+    const buffer = wav(1);
+    buffer.writeUInt32LE(rate, 28);
+    assert.equal(silentPcm16(buffer), false);
+  }
+});
+
 test("1/3/5 second silence bypasses prompt, server and CLI for dictation and partials", async t => {
   const { file, runtime } = fixture(t, { getWhisperPrompt: () => assert.fail("prompt read") });
   for (const seconds of [1, 3, 5]) {
@@ -85,6 +93,17 @@ test("prompt echo is rejected before heard/corrections but wake words and names 
   for (const text of ["Mana", "wake up", "ManaBot", "Mana, open Arcana", "请打开日历"]) {
     assert.equal(rejectPromptEcho(text, prompt), text);
   }
+});
+
+test("remove only complete prompt echoes and retain surrounding commands", () => {
+  const base = BASE_WHISPER_PROMPT;
+  const prompt = base + " Names and terms: ManaBot, Arcana.";
+  assert.equal(rejectPromptEcho("Please set a timer " + base, base), "Please set a timer");
+  assert.equal(rejectPromptEcho(prompt + " Please set a timer", prompt), "Please set a timer");
+  assert.equal(rejectPromptEcho(base + " " + base, prompt), "");
+  assert.equal(rejectPromptEcho(base.replace("Mana", "Ｍａｎａ"), prompt), "");
+  const phrase = "Wake words include Mana and wake up";
+  assert.equal(rejectPromptEcho(phrase, prompt), phrase);
 });
 
 test("auto primer keeps the cached #667 suffix and respects manual overrides", () => {

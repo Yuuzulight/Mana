@@ -185,6 +185,19 @@ test("belowNormal lowers a spawned process's priority and tolerates one without 
   assert.equal(belowNormal(noPid), noPid);
 });
 
+test("non-JSON inference failures never log response fragments (#1044)", async t => {
+  const warnings = [];
+  t.mock.method(console, "warn", (...args) => warnings.push(args.join(" ")));
+  for (const status of [500, 200]) {
+    const files = tempInstall();
+    const server = fakeServer({ inference: async () => new Response("PRIVATE_SENTINEL", { status }) });
+    const whisper = make(server, files);
+    assert.equal(await whisper.transcribe(files.audio, { prompt: "", temperature: "0" }), null);
+    assert.match(warnings.at(-1), new RegExp("HTTP " + status + "$"));
+  }
+  assert.doesNotMatch(warnings.join(" "), /PRIV|SENT|JSON at position/);
+});
+
 test("returns null (whisper-cli fallback) when a request fails", quietly(async () => {
   const files = tempInstall();
   for (const inference of [

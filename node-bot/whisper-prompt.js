@@ -17,6 +17,8 @@ const BASE_WHISPER_PROMPT =
 // text carried over from the previous window. 450 chars stays under ~150
 // tokens even at ~3 chars/token for unusual names.
 const MAX_PROMPT_CHARS = 450;
+const AUTO_WHISPER_PROMPT =
+  "Singapore English 和中文可以一起说。日本語も話せます。Wake words include Mana and wake up.";
 const MAX_TERMS = 30;
 const MAX_TERM_CHARS = 32;
 const REFRESH_MS = 5 * 60 * 1000;
@@ -192,8 +194,7 @@ function createWhisperPromptProvider({
   // context rather than an exclusively English conversation primer.
   function forLanguage(prompt) {
     if (language() !== "auto") return prompt;
-    return "Singapore English 和中文可以一起说。日本語も話せます。Wake words include Mana and wake up." +
-      prompt.slice(BASE_WHISPER_PROMPT.length);
+    return AUTO_WHISPER_PROMPT + prompt.slice(BASE_WHISPER_PROMPT.length);
   }
   let cached = null;
   let builtAt = 0;
@@ -221,6 +222,7 @@ function createWhisperPromptProvider({
 }
 
 module.exports = {
+  AUTO_WHISPER_PROMPT,
   BASE_WHISPER_PROMPT,
   MAX_PROMPT_CHARS,
   buildWhisperPrompt,

@@ -1,4 +1,5 @@
 const fs = require("node:fs/promises");
+const { BASE_WHISPER_PROMPT, AUTO_WHISPER_PROMPT } = require("../whisper-prompt");
 
 // Only bypass decoding when every PCM16 sample is within one quantization
 // step of zero. A whole-clip RMS threshold could erase a short quiet command.
@@ -19,6 +20,7 @@ function silentPcm16(wav) {
       if (alignment || size < 16 || wav.readUInt16LE(pos) !== 1 || wav.readUInt16LE(pos + 14) !== 16) return false;
       alignment = wav.readUInt16LE(pos + 12);
       if (!alignment || alignment !== wav.readUInt16LE(pos + 2) * 2 || !wav.readUInt32LE(pos + 4)) return false;
+      if (wav.readUInt32LE(pos + 8) !== wav.readUInt32LE(pos + 4) * alignment) return false;
     } else if (id === "data") {
       if (!alignment || !size || size % alignment) return false;
       data = true;
@@ -39,12 +41,20 @@ async function silentUpload(filePath) {
 
 function rejectPromptEcho(text, prompt) {
   const normalize = value => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const spoken = normalize(text);
-  const seed = normalize(prompt);
-  // Never suppress a name, wake phrase or short command merely because
-  // it occurs in the seed. Reject long copied spans, including a repeated seed.
-  if (seed.length >= 32 && spoken.includes(seed)) return "";
-  if (spoken.length >= 32 && seed.includes(spoken)) return "";
+  // Match only complete primers, longest first. Retain the original spelling
+  // of speech outside the echo, including mixed-script commands.
+  const base = [BASE_WHISPER_PROMPT, AUTO_WHISPER_PROMPT].find(p => prompt.startsWith(p));
+  for (const seed of new Set([prompt, base])) {
+    if (!seed) continue;
+    const normalized = normalize(seed);
+    if (normalized.length < 32) continue;
+    if (normalize(text) === normalized) return "";
+    const words = seed.match(/[\p{L}\p{N}]+/gu);
+    if (!words) continue;
+    const pattern = words.join("[^\\p{L}\\p{N}]+");
+    const echo = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])[.!?。！？]*`, "giu");
+    text = text.replace(echo, "").trim();
+  }
   return text;
 }
 
