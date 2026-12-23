@@ -58,6 +58,16 @@ describe("memory scope in the memory panel", () => {
     expect(screen.getByText(/Private fact, hidden while stream-safe is on/)).toBeTruthy();
   });
 
+  it("keeps private facts hidden when scope cannot be verified", async () => {
+    const client = makeClient(PRIVATE);
+    client.getMemoryScope = async () => { throw new Error("Scope unavailable"); };
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    await screen.findByText("Scope unavailable");
+    await screen.findByText("Plays Celeste");
+    expect(screen.queryByText("therapist")).toBeNull();
+    expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+  });
+
   it("switches the mode from the indicator", async () => {
     const client = makeClient(PRIVATE);
     render(<MemoryAndResearchPanel client={client} mode="memory" />);

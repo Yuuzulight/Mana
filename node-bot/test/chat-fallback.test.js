@@ -243,3 +243,16 @@ test('a selected fallback endpoint also rechecks scoped consent before sending t
   assert.equal(calls, 0);
   assert.match(meta.answerModel, /Local:/);
 });
+
+test("a private reply cannot escape after capture starts, even if capture stops before completion", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  const app = createApp({
+    memoryGate,
+    runLocalAssistantReply: async () => {
+      memoryGate.setSignal("recording", true);
+      memoryGate.setSignal("recording", false);
+      return "Private content.";
+    },
+  });
+  await assert.rejects(app.locals.buildAssistantReply("hi"), /Memory scope changed/);
+});

@@ -19,6 +19,7 @@
 // guard) and is never read back as an edit; one that differs is the user's.
 // A note Mana wrote that is gone was deleted by the user, which archives
 // the fact (after MISSING_GRACE_MS), or renamed, which renames it.
+const { gateIsPublic } = require("./memory-gate");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -208,7 +209,11 @@ function createMemoryVault(options = {}) {
   const vaultDir = path.resolve(options.vaultDir);
   const approvalGate = options.approvalGate || null;
   const statePath = path.join(store.dataDir, "vault-sync.json");
-  const log = options.log || ((message) => console.log(`Memory vault: ${message}`));
+  const writeLog = options.log || ((message) => console.log(`Memory vault: ${message}`));
+  // Paths and note names can expose private keys, even without the note body.
+  const log = (message) => {
+    if (!gateIsPublic(options.memoryGate)) writeLog(message);
+  };
   const status = { vaultDir, writable: null, notes: 0, skipped: [], lastSyncAt: null, error: null };
   const now = options.now || Date.now;
   let timer = null;
@@ -713,7 +718,7 @@ function createMemoryVault(options = {}) {
   // session end (idle). Skipped while gaming, when nothing happened, and
   // when no model is already loaded. Returns whether it wrote one.
   async function writeJournal() {
-    if (!options.runModel || options.isGaming?.() || !vaultExists()) return false;
+    if (gateIsPublic(options.memoryGate) || !options.runModel || options.isGaming?.() || !vaultExists()) return false;
     try {
       const nowDate = new Date();
       const day = localDate(nowDate.toISOString());

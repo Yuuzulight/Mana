@@ -101,7 +101,11 @@ async function buildAssistantReply(
     // the firstPassStreamed comment below for why it's first-attempt-only.
     onSentence = null,
   ) {
-    replyMeta?.signal?.throwIfAborted();
+    const scopeSignal = context.memoryGate?.scopeSignal?.();
+    const turnSignal = scopeSignal && replyMeta?.signal
+      ? AbortSignal.any([scopeSignal, replyMeta.signal])
+      : scopeSignal || replyMeta?.signal;
+    turnSignal?.throwIfAborted();
     const prompt = buildScreenAwarePrompt(transcript, screenText, marketText);
     const analysisCharts = [];
     const analysisFiles = [];
@@ -816,6 +820,7 @@ async function buildAssistantReply(
       }
     }
 
+    turnSignal?.throwIfAborted();
     const finalPrompt = (retrievedText || "") + prompt;
 
     // Issue #623: the reply without its emotion tags, applied wherever a
@@ -839,6 +844,7 @@ async function buildAssistantReply(
           sessionId,
           selectedChatModel?.remoteConfig || null,
         ));
+        turnSignal?.throwIfAborted();
         if (openAiReply) {
           if (replyMeta) replyMeta.answerModel = selectedChatModel?.remoteConfig?.model || context.openAiModel();
           console.log("Using OpenAI proxy reply.");
@@ -876,9 +882,11 @@ async function buildAssistantReply(
               memErr.message,
             );
           }
+          turnSignal?.throwIfAborted();
           return openAiReply;
         }
       } catch (e) {
+        turnSignal?.throwIfAborted();
         console.warn(
           "OpenAI proxy failed, falling back to local llama:",
           e.message,
@@ -924,6 +932,7 @@ async function buildAssistantReply(
           const repeated = streamedSentences.at(-1) === sentence;
           streamedSentences.push(sentence);
           if (repeated) return;
+          turnSignal?.throwIfAborted();
           await onSentence(sentence, sentenceEmotion);
         }
       : null;
@@ -1522,6 +1531,7 @@ async function buildAssistantReply(
     const bestOfNEnabled =
       String(process.env.MANA_BEST_OF_N_ENABLED || "0") === "1";
     async function replyMaybeWithBestOfN(promptText) {
+      turnSignal?.throwIfAborted();
       fallbackAttempt?.signal.throwIfAborted();
       if (
         bestOfNEnabled &&
@@ -1587,7 +1597,6 @@ async function buildAssistantReply(
     const BACKUP_NOTICE = "My main model isn't answering, so I'm using my backup.";
     const fallbackConfig = replyMeta && !replyMeta.scheduled && !selectedChatModel?.remoteConfig && !selectedChatModel?.localOnly ? context.openAiFallbackConfig?.() : null;
     fallbackAttempt = (context.createChatAttempt || require('./chat-attempt').createChatAttempt)(fallbackConfig?.timeoutSeconds);
-    const turnSignal = replyMeta?.signal;
     memoryExtraMessages.signal = turnSignal
       ? AbortSignal.any([turnSignal, fallbackAttempt.signal])
       : fallbackAttempt.signal;
@@ -1671,6 +1680,7 @@ async function buildAssistantReply(
         fallbackAttempt.close();
         const permittedFallback = context.openAiFallbackConfig?.();
         const fallbackReply = permittedFallback ? untag(await runOpenAIReply(finalPrompt, effectiveMaxTokens, selectedSystemPrompt + flatMemorySuffix, sessionId, permittedFallback)) : null;
+        turnSignal?.throwIfAborted();
         if (fallbackReply) {
           if (replyMeta) { replyMeta.cloudFallback = true; replyMeta.answerModel = permittedFallback.model; }
           reply = fallbackReply;
@@ -1709,6 +1719,7 @@ async function buildAssistantReply(
     } catch (e) {
       console.warn("Rut detection check failed:", e?.message || e);
     }
+    turnSignal?.throwIfAborted();
     context.queueVTubeReaction(reply);
 
     // Token-budget accounting: estimate reply tokens and deduct from session budget
@@ -1827,6 +1838,7 @@ async function buildAssistantReply(
       console.warn("Phrasing variation check failed:", e?.message || e);
     }
 
+    turnSignal?.throwIfAborted();
     const analysisOutputs = normalizeAnalysisOutputs({ charts: analysisCharts, files: analysisFiles, tables: analysisTables });
     if (replyMeta) replyMeta.analysisOutputs = analysisOutputs;
     try {
@@ -1914,6 +1926,7 @@ async function buildAssistantReply(
           countTokens: context.activeLlamaServerRuntime.countTokens,
         }))().catch((e) => console.warn("Failed to finalize prompt composition:", e?.message || e));
     }
+    turnSignal?.throwIfAborted();
     return reply;
     } finally { fallbackAttempt.close(); }
   }

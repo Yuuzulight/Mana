@@ -2821,6 +2821,7 @@ function registerRoutes(app, upload, deps = {}) {
   if (process.env.MANA_VAULT_DIR && process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
     try {
       memoryVault = createMemoryVault({
+        memoryGate: deps.memoryGate || memoryGate,
         store: acpMemoryStore,
         vaultDir: process.env.MANA_VAULT_DIR,
         approvalGate: activeApprovalGate,
@@ -4292,8 +4293,8 @@ function registerRoutes(app, upload, deps = {}) {
     get agentActivity() { return agentActivity; },
     // #1596: the digest of every past session can't be filtered fact by
     // fact, so stream-safe leaves it out of the prompt entirely.
-    get BACKGROUND_MEMORY_BLOCK() { return gateIsPublic(memoryGate) ? "" : BACKGROUND_MEMORY_BLOCK; },
-    get memoryGate() { return memoryGate; },
+    get BACKGROUND_MEMORY_BLOCK() { return gateIsPublic(deps.memoryGate || memoryGate) ? "" : BACKGROUND_MEMORY_BLOCK; },
+    get memoryGate() { return deps.memoryGate || memoryGate; },
     get briefing() { return briefing; },
     get browserAutomationPlugin() { return browserAutomationPlugin; },
     get videoGenerationPlugin() { return videoGenerationPlugin; },

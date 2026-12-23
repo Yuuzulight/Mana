@@ -58,7 +58,9 @@ function listProcessNames({ platform = process.platform, execFileFn = execFile }
   return new Promise((resolve, reject) => {
     execFileFn(cmd, args, { timeout: LIST_TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) return reject(err);
-      resolve(parseProcessList(String(stdout || ""), platform));
+      const names = parseProcessList(String(stdout || ""), platform);
+      if (!names.length) return reject(new Error("No processes could be read"));
+      resolve(names);
     });
   });
 }
@@ -97,6 +99,8 @@ function createMemoryGate(options = {}) {
   const signals = new Map(); // name -> { since }
   let overrideBaseline = null; // capture sources present when "private" was chosen
   let engagedAt = null;
+  let scopeController = new AbortController();
+  let detectionUnknown = false;
   let lastScope = "private";
   let timer = null;
   let polling = null;
@@ -133,6 +137,13 @@ function createMemoryGate(options = {}) {
   // The scope as it stands, and why. Also drops a stale "private" override.
   function evaluate() {
     const sources = captureSources();
+    // An override applies only to continuously present sources. Restarting
+    // the same recorder must lock memory again.
+    if (overrideBaseline && !detectionUnknown) {
+      for (const source of overrideBaseline) {
+        if (!sources.has(source)) overrideBaseline.delete(source);
+      }
+    }
     if (mode === "private" && overrideBaseline && [...sources].some((s) => !overrideBaseline.has(s))) {
       log("new capture source started while stream-safe was switched off: back to auto");
       mode = "auto";
@@ -144,6 +155,9 @@ function createMemoryGate(options = {}) {
     if (mode === "public") {
       scope = "public";
       reasons.push("switched on by you");
+    } else if (autoDetect && detectionUnknown) {
+      scope = "public";
+      reasons.push("capture status unknown");
     } else if (mode === "auto" && sources.size) {
       scope = "public";
       for (const app of detectedApps) reasons.push(`${app} is running`);
@@ -159,6 +173,10 @@ function createMemoryGate(options = {}) {
     if (scope !== lastScope) {
       engagedAt = scope === "public" ? now() : null;
       lastScope = scope;
+      // A turn built under the old scope must never resume, even after a quick unlock.
+      const previous = scopeController;
+      scopeController = new AbortController();
+      previous.abort(new DOMException("Memory scope changed", "AbortError"));
       log(scope === "public" ? `stream-safe on (${reasons.join(", ")})` : "stream-safe off");
       const status = getStatus();
       for (const listener of listeners) {
@@ -235,9 +253,10 @@ function createMemoryGate(options = {}) {
       try {
         const names = await listProcesses();
         detectedApps = new Set(names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n)));
+        detectionUnknown = false;
         listFailedLogged = false;
       } catch (e) {
-        // Keep what the last poll saw: a failed listing proves nothing.
+        detectionUnknown = true;
         if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
         listFailedLogged = true;
       } finally {
@@ -251,6 +270,8 @@ function createMemoryGate(options = {}) {
 
   function start() {
     if (timer || !autoDetect || !pollMs) return;
+    detectionUnknown = true;
+    refresh();
     poll();
     timer = setInterval(poll, pollMs);
     timer.unref?.();
@@ -276,6 +297,7 @@ function createMemoryGate(options = {}) {
 
   refresh();
   return {
+    scopeSignal: () => scopeController.signal,
     isPublic,
     engagedAt: getEngagedAt,
     getStatus,

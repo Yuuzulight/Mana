@@ -129,7 +129,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
   // too -- the panel itself may be on screen -- and search can't find them.
   const streamSafe = scope?.scope === "public";
   const isPrivate = (f: Record<string, unknown>) => f.visibility !== "public";
-  const hidden = (f: Record<string, unknown>) => streamSafe && isPrivate(f);
+  const hidden = (f: Record<string, unknown>) => (scope?.scope !== "private" || Boolean(scopeError)) && isPrivate(f);
   const filteredFacts = facts.filter((f) => {
     if (hidden(f)) return !factFilter;
     const hay = `${String(f.key ?? "")} ${String(f.text ?? f.value ?? "")}`.toLowerCase();
@@ -167,7 +167,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
             ) : (
               <Lock className="w-3.5 h-3.5 text-[var(--mana-muted)]" />
             )}
-            <span>{scope ? (streamSafe ? "Stream-safe: public memory only" : "Private: all memory") : "Memory scope: —"}</span>
+            <span>{scope && !scopeError ? (streamSafe ? "Stream-safe: public memory only" : "Private: all memory") : "Memory scope: —"}</span>
           </div>
           <div className="text-[11px] text-[var(--mana-muted)] truncate">
             {scopeError ?? (scope?.reasons.length ? scope.reasons.join(", ") : "Private facts stay out of replies while stream-safe is on")}

@@ -106,6 +106,15 @@ test("private mode holds while the same apps run, and drops when a new one start
   assert.equal(status.scope, "public");
 });
 
+test("restarting the same capture app invalidates a private override", async () => {
+  const t = setup();
+  await t.run(["obs64.exe"]);
+  t.gate.setMode("private");
+  await t.run([]);
+  await t.run(["obs64.exe"]);
+  assert.equal(t.gate.isPublic(), true);
+});
+
 test("signals from other parts of Mana engage it in auto mode", () => {
   const { gate } = setup();
   assert.equal(gate.setSignal("Screen Share", true).scope, "public");
@@ -187,10 +196,31 @@ test("listProcessNames runs tasklist on Windows and ps elsewhere", async () => {
   assert.deepEqual(await listProcessNames({ platform: "win32", execFileFn }), ["obs64.exe"]);
   assert.deepEqual(await listProcessNames({ platform: "linux", execFileFn }), ["obs"]);
   assert.deepEqual(calls.map((c) => c[0]), ["tasklist", "ps"]);
+  await assert.rejects(listProcessNames({
+    platform: "win32",
+    execFileFn: (_cmd, _args, _opts, cb) => cb(null, "invalid CSV"),
+  }), /No processes/);
 });
 
 test("MANA_STREAM_SAFE_APPS replaces the capture app list", () => {
   assert.deepEqual(captureAppsFromEnv({}), DEFAULT_CAPTURE_APPS);
   assert.deepEqual(captureAppsFromEnv({ MANA_STREAM_SAFE_APPS: " Foo.exe, ,bar.exe " }), ["foo.exe", "bar.exe"]);
   assert.deepEqual(captureAppsFromEnv({ MANA_STREAM_SAFE_APPS: "" }), []);
+});
+
+test("unknown capture status locks memory until a successful scan", async () => {
+  const t = setup({ gate: { pollMs: 60000 } });
+  t.gate.start();
+  try {
+    assert.equal(t.gate.isPublic(), true);
+    await t.gate.poll();
+    assert.equal(t.gate.isPublic(), false);
+    t.failNextPoll();
+    await t.gate.poll();
+    assert.equal(t.gate.isPublic(), true);
+    await t.run([]);
+    assert.equal(t.gate.isPublic(), false);
+  } finally {
+    t.gate.stop();
+  }
 });
