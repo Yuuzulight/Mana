@@ -9,7 +9,7 @@ const { createAcpMemoryStore } = require("../acp-memory-store");
 const { VIEWS_MARKER, createMemoryVault, noteName, keyFromName, parseNote } = require("../memory-vault");
 const { runDoctorChecks } = require("../doctor");
 
-function setup({ approvals } = {}) {
+function setup({ approvals, memoryGate, runModel } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mana-vault-"));
   const vaultDir = path.join(root, "vault");
   fs.mkdirSync(vaultDir);
@@ -19,7 +19,7 @@ function setup({ approvals } = {}) {
     ? { requestApproval: async (type, request) => approvals.push({ type, ...request }) }
     : null;
   const clock = { ms: Date.now() };
-  const vault = createMemoryVault({ store, vaultDir, approvalGate, watch: false, log: (m) => logs.push(m), now: () => clock.ms });
+  const vault = createMemoryVault({ store, vaultDir, memoryGate, runModel, approvalGate, watch: false, log: (m) => logs.push(m), now: () => clock.ms });
   const note = (rel) => path.join(vaultDir, rel);
   const read = (rel) => fs.readFileSync(note(rel), "utf8");
   const write = (rel, content) => fs.writeFileSync(note(rel), content, "utf8");
@@ -145,6 +145,20 @@ test("a vault edit keeps the untrusted flag and redaction still applies", () => 
   assert.equal(site.unverifiedSource, true);
   assert.doesNotMatch(site.text, /sk-abcdef/);
   assert.doesNotMatch(t.read("Facts/site.md"), /sk-abcdef/);
+});
+
+test("stream-safe sync keeps private note names out of logs and skips the diary prompt", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  const prompts = [];
+  const t = setup({ memoryGate, runModel: (prompt) => prompts.push(prompt) });
+  t.vault.sync();
+  memoryGate.setSignal("screen share", true);
+  t.write("Facts/private appointment.md", "---\nstatus: active\n---\nVisit Dr Mori on Tuesday.\n");
+  t.vault.sync();
+  assert.ok(t.fact("private appointment"));
+  assert.deepEqual(t.logs, []);
+  assert.equal(await t.vault.writeJournal(), false);
+  assert.deepEqual(prompts, []);
 });
 
 test("a brand-new note becomes a pending fact that asks for the user's OK", () => {
@@ -789,4 +803,19 @@ test("a fact's category is in its note, and editing that line moves the fact (#1
   t.write("Facts/raid.md", t.read("Facts/raid.md").replace("category: hobbies", "category: stuff"));
   t.vault.sync();
   assert.equal(t.fact("raid").category, "hobbies");
+});
+
+test("a scope change during diary generation prevents journal creation even after unlock", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  let called = false;
+  const t = setup({ memoryGate, runModel: async () => {
+    called = true;
+    memoryGate.setMode("public");
+    memoryGate.setMode("auto");
+    return "Private diary";
+  } });
+  t.store.rememberFact({ key: "raid night", text: "Raid night is Friday.", origin: { kind: "user_stated" } });
+  assert.equal(await t.vault.writeJournal(), false);
+  assert.equal(called, true);
+  assert.equal(fs.existsSync(t.note("Journal")), false);
 });

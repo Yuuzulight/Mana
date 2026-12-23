@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brain, Sparkles, Search, Archive, RefreshCw, Lock, Globe, Radio } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeMode, MemoryScopeStatus, MemoryVisibility } from "../types/mana";
@@ -28,21 +28,53 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
   const [scope, setScope] = useState<MemoryScopeStatus | null>(null);
   const [scopeError, setScopeError] = useState<string | null>(null);
 
+  const scopeRequest = useRef(0);
+  const changingScope = useRef(false);
+  const pendingRead = useRef<number | null>(null);
+  const cancelRead = () => {
+    ++scopeRequest.current;
+    if (pendingRead.current !== null) window.clearTimeout(pendingRead.current);
+    pendingRead.current = null;
+  };
+
   const loadScope = async () => {
+    if (changingScope.current || pendingRead.current !== null) return;
+    const request = ++scopeRequest.current;
+    let expired = false;
+    // Mask on the first missed deadline. Keep listening for a late public
+    // result, but only a fresh read can restore private content.
+    pendingRead.current = window.setTimeout(() => {
+      expired = true;
+      setScope(null);
+      setScopeError("Memory scope check timed out");
+      // Release a hung read so that a later tick can recover.
+      pendingRead.current = window.setTimeout(cancelRead, 2 * SCOPE_POLL_MS);
+    }, SCOPE_POLL_MS);
     try {
-      setScope(await client.getMemoryScope());
+      const status = await client.getMemoryScope();
+      if (request !== scopeRequest.current || (expired && status.scope !== "public")) return;
+      setScope(status);
       setScopeError(null);
     } catch (e) {
+      if (request !== scopeRequest.current) return;
       setScopeError(e instanceof Error ? e.message : "Couldn't read the memory scope");
+    } finally {
+      if (request === scopeRequest.current) cancelRead();
     }
   };
 
   const chooseScopeMode = async (next: MemoryScopeMode) => {
+    if (changingScope.current) return;
+    changingScope.current = true;
+    cancelRead();
+    setScope(null);
     try {
       setScope(await client.setMemoryScopeMode(next));
       setScopeError(null);
     } catch (e) {
       setScopeError(e instanceof Error ? e.message : "Couldn't change the memory scope");
+    } finally {
+      changingScope.current = false;
     }
   };
 
@@ -78,8 +110,11 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
     if (mode !== "memory") return;
     void loadScope();
     const timer = window.setInterval(() => void loadScope(), SCOPE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [mode]);
+    return () => {
+      window.clearInterval(timer);
+      cancelRead();
+    };
+  }, [mode, client]);
 
   if (mode === "research") {
     const startResearch = async () => {
@@ -129,7 +164,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
   // too -- the panel itself may be on screen -- and search can't find them.
   const streamSafe = scope?.scope === "public";
   const isPrivate = (f: Record<string, unknown>) => f.visibility !== "public";
-  const hidden = (f: Record<string, unknown>) => streamSafe && isPrivate(f);
+  const hidden = (f: Record<string, unknown>) => (scope?.scope !== "private" || Boolean(scopeError)) && isPrivate(f);
   const filteredFacts = facts.filter((f) => {
     if (hidden(f)) return !factFilter;
     const hay = `${String(f.key ?? "")} ${String(f.text ?? f.value ?? "")}`.toLowerCase();
@@ -167,7 +202,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
             ) : (
               <Lock className="w-3.5 h-3.5 text-[var(--mana-muted)]" />
             )}
-            <span>{scope ? (streamSafe ? "Stream-safe: public memory only" : "Private: all memory") : "Memory scope: —"}</span>
+            <span>{scope && !scopeError ? (streamSafe ? "Stream-safe: public memory only" : "Private: all memory") : "Memory scope: —"}</span>
           </div>
           <div className="text-[11px] text-[var(--mana-muted)] truncate">
             {scopeError ?? (scope?.reasons.length ? scope.reasons.join(", ") : "Private facts stay out of replies while stream-safe is on")}

@@ -1,3 +1,5 @@
+import { touchZone, touchOffsets } from "./touch.mjs";
+export { touchZone };
 import {
   clampAvatarParams,
   defaultAvatarParams,
@@ -19,12 +21,6 @@ export function face(state: AvatarStateName, lip: Partial<LipSyncSample>) {
   clampAvatarParams(p);
   const { mouthOpen, vowel, smile, browLY, browRY } = p;
   return { mouthOpen, vowel, smile, browLY, browRY };
-}
-
-export function touchZone(x: number, y: number) {
-  if (x >= 0.31 && x <= 0.69 && y >= 0.1 && y < 0.3) return "headpat";
-  if (x >= 0.28 && x <= 0.72 && y >= 0.3 && y <= 0.56) return "poke";
-  return null;
 }
 
 type Zone = ReturnType<typeof touchZone>;
@@ -57,15 +53,13 @@ export class Motion {
     this.sway = follow(this.sway, music ? 1 : 0, 6);
     const beat = this.sway * Math.sin(time * 5);
     this.age += seconds;
-    const pulse = Math.sin(Math.PI * Math.min(1, this.age / 0.65)) ** 2;
-    const pat = this.zone === "headpat" ? pulse : 0;
-    const poke = this.zone === "poke" ? pulse : 0;
+    const { pitch, roll } = touchOffsets(this.zone, this.age);
     return {
       eyeBallX: p.eyeBallX,
       eyeBallY: p.eyeBallY,
       angleX: p.angleX,
-      angleY: p.angleY - pat * 9 + poke * 5,
-      angleZ: p.angleZ + beat * 3 - poke * 7,
+      angleY: p.angleY + pitch,
+      angleZ: p.angleZ + beat * 3 + roll,
       bodyX: p.bodyX + beat * 2,
       bodyZ: beat * 4,
     };

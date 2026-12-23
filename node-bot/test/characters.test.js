@@ -507,3 +507,47 @@ test("the editor's routes are admin-only and answer in words (#1426)", async () 
     assert.equal((await send("DELETE", "/admin/characters/rin")).status, 404);
   });
 });
+
+test("stream lock suppresses late events and prevents group reaction delivery and storage", async () => {
+  const memoryGate = require("../memory-gate").createMemoryGate({ pollMs: 0, log() {} });
+  let reacted = false;
+  const app = require("../server").createApp({
+    memoryGate,
+    llamaServerRuntime: { isEnabled: () => true },
+    buildAssistantReply: async (text, s, m, p, id, mode, preset, meta, sentence) => {
+      meta.mode = "casual";
+      meta.streamedMatchesFinal = true;
+      if (text === "first") {
+        memoryGate.setMode("public");
+        meta.onThought("secret thought");
+        sentence("secret sentence");
+        return "secret final";
+      }
+      return "Hello!";
+    },
+    buildGroupReaction: async () => {
+      reacted = true;
+      memoryGate.setMode("public");
+      memoryGate.setMode("auto");
+      return "secret reaction";
+    },
+  });
+  await withServer(app, async (baseUrl) => {
+    const post = async (route, body) => (await fetch(baseUrl + route, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    })).text();
+    assert.doesNotMatch(await post("/reply/stream", { text: "first" }), /secret/);
+    memoryGate.setMode("auto");
+    await post("/characters/active", { id: "mana" });
+    await post("/characters/group", { on: true, partner: "evil-mana" });
+    try {
+      const sessionId = "locked-reaction";
+      const events = await post("/reply/stream", { text: "second", sessionId });
+      assert.equal(reacted, true);
+      assert.doesNotMatch(events, /secret/);
+      assert.doesNotMatch(JSON.stringify(app.locals.acpMemoryStore.getSession(sessionId) || {}), /secret/);
+    } finally {
+      await post("/characters/group", { on: false });
+    }
+  });
+});

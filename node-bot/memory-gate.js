@@ -58,7 +58,9 @@ function listProcessNames({ platform = process.platform, execFileFn = execFile }
   return new Promise((resolve, reject) => {
     execFileFn(cmd, args, { timeout: LIST_TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       if (err) return reject(err);
-      resolve(parseProcessList(String(stdout || ""), platform));
+      const names = parseProcessList(String(stdout || ""), platform);
+      if (!names.length) return reject(new Error("No processes could be read"));
+      resolve(names);
     });
   });
 }
@@ -97,9 +99,11 @@ function createMemoryGate(options = {}) {
   const signals = new Map(); // name -> { since }
   let overrideBaseline = null; // capture sources present when "private" was chosen
   let engagedAt = null;
+  let scopeController = new AbortController();
+  let detectionUnknown = false;
   let lastScope = "private";
   let timer = null;
-  let polling = null;
+  let activeScan = null;
   let listFailedLogged = false;
   const listeners = new Set();
 
@@ -133,8 +137,10 @@ function createMemoryGate(options = {}) {
   // The scope as it stands, and why. Also drops a stale "private" override.
   function evaluate() {
     const sources = captureSources();
-    if (mode === "private" && overrideBaseline && [...sources].some((s) => !overrideBaseline.has(s))) {
-      log("new capture source started while stream-safe was switched off: back to auto");
+    // An override requires uninterrupted observation of exactly these sources.
+    if (overrideBaseline && (detectionUnknown || sources.size !== overrideBaseline.size ||
+        [...sources].some((source) => !overrideBaseline.has(source)))) {
+      log("capture sources changed or became unknown: back to auto");
       mode = "auto";
       overrideBaseline = null;
       persist();
@@ -144,6 +150,9 @@ function createMemoryGate(options = {}) {
     if (mode === "public") {
       scope = "public";
       reasons.push("switched on by you");
+    } else if (autoDetect && detectionUnknown) {
+      scope = "public";
+      reasons.push("capture status unknown");
     } else if (mode === "auto" && sources.size) {
       scope = "public";
       for (const app of detectedApps) reasons.push(`${app} is running`);
@@ -159,6 +168,10 @@ function createMemoryGate(options = {}) {
     if (scope !== lastScope) {
       engagedAt = scope === "public" ? now() : null;
       lastScope = scope;
+      // A turn built under the old scope must never resume, even after a quick unlock.
+      const previous = scopeController;
+      scopeController = new AbortController();
+      previous.abort(new DOMException("Memory scope changed", "AbortError"));
       log(scope === "public" ? `stream-safe on (${reasons.join(", ")})` : "stream-safe off");
       const status = getStatus();
       for (const listener of listeners) {
@@ -222,35 +235,47 @@ function createMemoryGate(options = {}) {
   // capture app there is running, whatever the last poll saw.
   function reportForeground(app) {
     const name = String(app || "").trim().toLowerCase();
-    if (autoDetect && captureApps.has(name) && !detectedApps.has(name)) {
-      detectedApps = new Set([...detectedApps, name]);
+    if (autoDetect && captureApps.has(name)) {
+      // A sighting supplements a pending snapshot. It cannot invalidate
+      // a failure or hide another recorder discovered by that scan.
+      activeScan?.foreground.add(name);
+      detectedApps.add(name);
       refresh();
     }
   }
 
-  async function poll() {
-    if (!autoDetect) return getStatus();
-    if (polling) return polling;
-    polling = (async () => {
-      try {
-        const names = await listProcesses();
-        detectedApps = new Set(names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n)));
-        listFailedLogged = false;
-      } catch (e) {
-        // Keep what the last poll saw: a failed listing proves nothing.
-        if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
-        listFailedLogged = true;
-      } finally {
-        polling = null;
-      }
-      refresh();
-      return getStatus();
-    })();
-    return polling;
+  async function scanProcesses(foreground) {
+    try {
+      const names = await listProcesses();
+      const listed = names.map((n) => String(n).toLowerCase()).filter((n) => captureApps.has(n));
+      detectedApps = new Set([...listed, ...foreground]);
+      detectionUnknown = false;
+      listFailedLogged = false;
+    } catch (e) {
+      detectionUnknown = true;
+      if (!listFailedLogged) log(`couldn't list running apps: ${e?.message || e}`);
+      listFailedLogged = true;
+    }
+    refresh();
+    return getStatus();
+  }
+
+  function poll() {
+    if (!autoDetect) return Promise.resolve(getStatus());
+    // Join the outstanding scan instead of superseding it on each tick.
+    if (!activeScan) {
+      activeScan = { foreground: new Set() };
+      activeScan.result = scanProcesses(activeScan.foreground).finally(() => {
+        activeScan = null;
+      });
+    }
+    return activeScan.result;
   }
 
   function start() {
     if (timer || !autoDetect || !pollMs) return;
+    detectionUnknown = true;
+    refresh();
     poll();
     timer = setInterval(poll, pollMs);
     timer.unref?.();
@@ -276,6 +301,7 @@ function createMemoryGate(options = {}) {
 
   refresh();
   return {
+    scopeSignal: () => scopeController.signal,
     isPublic,
     engagedAt: getEngagedAt,
     getStatus,

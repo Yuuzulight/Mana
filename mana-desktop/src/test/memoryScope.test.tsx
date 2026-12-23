@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryAndResearchPanel } from "../components/MemoryAndResearchPanel";
 import type { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeStatus } from "../types/mana";
@@ -56,6 +56,55 @@ describe("memory scope in the memory panel", () => {
     expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
     expect(screen.queryByText("therapist")).toBeNull();
     expect(screen.getByText(/Private fact, hidden while stream-safe is on/)).toBeTruthy();
+  });
+
+  it("keeps private facts hidden when scope cannot be verified", async () => {
+    const client = makeClient(PRIVATE);
+    client.getMemoryScope = async () => { throw new Error("Scope unavailable"); };
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    await screen.findByText("Scope unavailable");
+    await screen.findByText("Plays Celeste");
+    expect(screen.queryByText("therapist")).toBeNull();
+    expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+  });
+
+  it("ignores an older private GET after On succeeds", async () => {
+    const client = makeClient(PRIVATE);
+    let finish!: (status: MemoryScopeStatus) => void;
+    client.getMemoryScope = () => new Promise((resolve) => { finish = resolve; });
+    render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    await screen.findByText("Plays Celeste");
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    await screen.findByText("Stream-safe: public memory only");
+    await act(async () => finish(PRIVATE));
+    expect(screen.getByText("Stream-safe: public memory only")).toBeTruthy();
+    expect(screen.queryByText("therapist")).toBeNull();
+  });
+
+  it("masks on timeout and accepts a slow public read across polling ticks", async () => {
+    vi.useFakeTimers();
+    const client = makeClient(PRIVATE);
+    const read = vi.fn().mockResolvedValueOnce(PRIVATE).mockImplementation(() =>
+      new Promise(resolve => setTimeout(() => resolve(STREAM_SAFE), 6500)));
+    client.getMemoryScope = read;
+    const view = render(<MemoryAndResearchPanel client={client} mode="memory" />);
+    try {
+      const advance = async (ms: number) => {
+        await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      };
+      await advance(0);
+      expect(screen.getByText("therapist")).toBeTruthy();
+      await advance(10000);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Memory scope check timed out")).toBeTruthy();
+      expect(screen.queryByText("therapist")).toBeNull();
+      await advance(1500);
+      expect(screen.getByText("Stream-safe: public memory only")).toBeTruthy();
+      expect(screen.queryByText("Sees Dr. Mori on Tuesdays")).toBeNull();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it("switches the mode from the indicator", async () => {

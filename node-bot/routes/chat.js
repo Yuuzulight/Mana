@@ -45,13 +45,14 @@ function warnIfSessionless(sessionId) {
     );
   }
 
-async function runInputHooks(text, source, sessionId, hasImages) {
+async function runInputHooks(text, source, sessionId, hasImages, signal) {
     warnIfSessionless(sessionId);
     const input = await runPluginInputHooks(
       context.capabilities,
       { text, source, sessionId, hasImages },
       { pluginSettingsStore: context.pluginSettingsStore },
     );
+    signal?.throwIfAborted();
     if (input.reply && sessionId && typeof context.recordChatTurn === "function") {
       context.recordChatTurn(sessionId, input.text || "(shared an image)", input.reply);
     }
@@ -296,11 +297,15 @@ context.app.post("/reply/stream", async (req, res) => {
     res.flushHeaders();
 
     const turnCancellation = new AbortController();
+    const scopeSignal = context.memoryGate?.scopeSignal?.();
+    const streamSignal = scopeSignal
+      ? AbortSignal.any([turnCancellation.signal, scopeSignal])
+      : turnCancellation.signal;
     res.once("close", () => {
       if (!res.writableEnded) turnCancellation.abort();
     });
     const writeEvent = (event) => {
-      if (!turnCancellation.signal.aborted) res.write(JSON.stringify(event) + "\n");
+      if (!streamSignal.aborted) res.write(JSON.stringify(event) + "\n");
     };
     const thisMessage = ++messageNumber;
 
@@ -357,6 +362,7 @@ context.app.post("/reply/stream", async (req, res) => {
         optionalString(req.body?.source, "source", "typed"),
         sessionId,
         images.length > 0,
+        streamSignal,
       );
       if (input.reply) {
         const active = context.characters?.active?.();
@@ -434,7 +440,7 @@ context.app.post("/reply/stream", async (req, res) => {
         analysisFiles,
         systemPatch: input.systemPatch,
         // #1318: plus the step (description, kind, status, detail...).
-        signal: turnCancellation.signal,
+        signal: streamSignal,
         onToolCall: (call) => writeEvent({ ...call, type: "tool" }),
         onTaskSteps: (steps) => writeEvent({ type: "task_steps", steps }),
         onTaskWidget: (taskId) => writeEvent({ type: "task_widget", taskId }),
@@ -443,6 +449,7 @@ context.app.post("/reply/stream", async (req, res) => {
         // #1354: reasoning tokens streamed separately so TTS never speaks them,
         // but the launcher can show a collapsed thought dropdown.
         onThought: (chunk) => {
+          if (streamSignal.aborted) return;
           replyMeta.thought = (replyMeta.thought || "") + chunk;
           writeEvent({ type: "thought", text: chunk });
         },
@@ -489,7 +496,7 @@ context.app.post("/reply/stream", async (req, res) => {
             writeEvent({ type: "sentence", text: sentence, ...(emotion ? { emotion } : {}), ...who }),
         ),
       );
-      if (turnCancellation.signal.aborted) return;
+      if (streamSignal.aborted) return res.end();
 
       let finalReply = reply;
       let finalSources = null;
@@ -523,18 +530,20 @@ context.app.post("/reply/stream", async (req, res) => {
       if (group) {
         lastSpeakerId = group.first.id;
         if (
+          !streamSignal.aborted &&
           typeof context.buildGroupReaction === "function" &&
           wantsGroupReaction(replyMeta, usedTools, reply) &&
           thisMessage === messageNumber &&
           !res.destroyed
         ) {
           const reaction = await speakAs(group.second, () =>
-            context.buildGroupReaction({ sessionId, userText: input.text, sister: group.first, reply }),
+            context.buildGroupReaction({ signal: streamSignal, sessionId, userText: input.text, sister: group.first, reply }),
           ).catch((e) => {
+            if (streamSignal.aborted) return "";
             console.warn("Group reaction failed:", e?.message || e);
             return "";
           });
-          if (reaction && thisMessage === messageNumber) {
+          if (!streamSignal.aborted && reaction && thisMessage === messageNumber) {
             lastSpeakerId = group.second.id;
             // Her own turn in the history, with no user line.
             speakAs(group.second, () => context.recordChatTurn(sessionId, "", reaction));
@@ -546,7 +555,7 @@ context.app.post("/reply/stream", async (req, res) => {
       }
       return res.end();
     } catch (e) {
-      if (turnCancellation.signal.aborted) return;
+      if (streamSignal.aborted) return res.end();
       if (e instanceof ValidationError) {
         writeEvent({ type: "final", error: e.message });
         return res.end();

@@ -1,0 +1,96 @@
+{
+  "scenario": "touch",
+  "description": "Tactile reactions at contact, peak and release",
+  "steps": [
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:00.000Z",
+      "x": 0.5,
+      "y": 0.2,
+      "zone": "headpat",
+      "ms": 0,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:00.325Z",
+      "x": 0.5,
+      "y": 0.2,
+      "zone": "headpat",
+      "ms": 325,
+      "pitch": -9,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:00.650Z",
+      "x": 0.5,
+      "y": 0.2,
+      "zone": "headpat",
+      "ms": 650,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:00.650Z",
+      "x": 0.5,
+      "y": 0.3,
+      "zone": "poke",
+      "ms": 0,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:00.975Z",
+      "x": 0.5,
+      "y": 0.3,
+      "zone": "poke",
+      "ms": 325,
+      "pitch": 5,
+      "roll": -7
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:01.300Z",
+      "x": 0.5,
+      "y": 0.3,
+      "zone": "poke",
+      "ms": 650,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:01.300Z",
+      "x": 0.1,
+      "y": 0.5,
+      "zone": null,
+      "ms": 0,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:01.625Z",
+      "x": 0.1,
+      "y": 0.5,
+      "zone": null,
+      "ms": 325,
+      "pitch": 0,
+      "roll": 0
+    },
+    {
+      "step": "touch",
+      "at": "2026-12-01T20:00:01.950Z",
+      "x": 0.1,
+      "y": 0.5,
+      "zone": null,
+      "ms": 650,
+      "pitch": 0,
+      "roll": 0
+    }
+  ]
+}

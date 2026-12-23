@@ -106,6 +106,15 @@ test("private mode holds while the same apps run, and drops when a new one start
   assert.equal(status.scope, "public");
 });
 
+test("restarting the same capture app invalidates a private override", async () => {
+  const t = setup();
+  await t.run(["obs64.exe"]);
+  t.gate.setMode("private");
+  await t.run([]);
+  await t.run(["obs64.exe"]);
+  assert.equal(t.gate.isPublic(), true);
+});
+
 test("signals from other parts of Mana engage it in auto mode", () => {
   const { gate } = setup();
   assert.equal(gate.setSignal("Screen Share", true).scope, "public");
@@ -187,10 +196,92 @@ test("listProcessNames runs tasklist on Windows and ps elsewhere", async () => {
   assert.deepEqual(await listProcessNames({ platform: "win32", execFileFn }), ["obs64.exe"]);
   assert.deepEqual(await listProcessNames({ platform: "linux", execFileFn }), ["obs"]);
   assert.deepEqual(calls.map((c) => c[0]), ["tasklist", "ps"]);
+  await assert.rejects(listProcessNames({
+    platform: "win32",
+    execFileFn: (_cmd, _args, _opts, cb) => cb(null, "invalid CSV"),
+  }), /No processes/);
 });
 
 test("MANA_STREAM_SAFE_APPS replaces the capture app list", () => {
   assert.deepEqual(captureAppsFromEnv({}), DEFAULT_CAPTURE_APPS);
   assert.deepEqual(captureAppsFromEnv({ MANA_STREAM_SAFE_APPS: " Foo.exe, ,bar.exe " }), ["foo.exe", "bar.exe"]);
   assert.deepEqual(captureAppsFromEnv({ MANA_STREAM_SAFE_APPS: "" }), []);
+});
+
+test("unknown capture status locks memory until a successful scan", async () => {
+  const t = setup({ gate: { pollMs: 60000 } });
+  t.gate.start();
+  try {
+    assert.equal(t.gate.isPublic(), true);
+    await t.gate.poll();
+    assert.equal(t.gate.isPublic(), false);
+    t.failNextPoll();
+    await t.gate.poll();
+    assert.equal(t.gate.isPublic(), true);
+    await t.run([]);
+    assert.equal(t.gate.isPublic(), false);
+  } finally {
+    t.gate.stop();
+  }
+});
+
+test("a foreground capture survives an older process list", async () => {
+  let finish;
+  const { gate } = setup({ gate: { listProcesses: () => new Promise(resolve => { finish = resolve; }) } });
+  const stale = gate.poll();
+  gate.reportForeground("obs64.exe");
+  finish(["explorer.exe"]);
+  await stale;
+  assert.equal(gate.isPublic(), true);
+  const next = gate.poll();
+  finish([]);
+  await next;
+  assert.equal(gate.isPublic(), false);
+});
+
+test("poll ticks faster than a failing scan share its result instead of starving it", async () => {
+  let calls = 0;
+  let fail;
+  const { gate } = setup({ gate: { listProcesses: () => {
+    calls++;
+    return new Promise((_, reject) => { fail = reject; });
+  } } });
+  gate.reportForeground("obs64.exe");
+  gate.setMode("private");
+  const first = gate.poll();
+  const tick = gate.poll();
+  gate.reportForeground("obs64.exe");
+  assert.equal(calls, 1);
+  fail(new Error("slow scan failed"));
+  const results = await Promise.all([first, tick]);
+  assert.deepEqual(results.map(status => status.scope), ["public", "public"]);
+  assert.equal(gate.getStatus().mode, "auto");
+});
+
+test("a repeated foreground report cannot hide a second recorder discovered mid-scan", async () => {
+  let finish;
+  const { gate } = setup({ gate: { listProcesses: () => new Promise(resolve => { finish = resolve; }) } });
+  gate.reportForeground("obs64.exe");
+  gate.setMode("private");
+  const pending = gate.poll();
+  gate.reportForeground("obs64.exe");
+  finish(["obs64.exe", "streamlabs desktop.exe"]);
+  const status = await pending;
+  assert.deepEqual(status.detectedApps, ["obs64.exe", "streamlabs desktop.exe"]);
+  assert.equal(status.scope, "public");
+  assert.equal(status.mode, "auto");
+});
+
+test("a scan failure permanently revokes an override even if the same recorder returns", async () => {
+  const t = setup();
+  await t.run(["obs64.exe"]);
+  t.gate.setSignal("recorder", true);
+  t.gate.setMode("private");
+  t.failNextPoll();
+  await t.gate.poll();
+  t.gate.setSignal("recorder", false);
+  t.gate.setSignal("recorder", true);
+  await t.run(["obs64.exe"]);
+  assert.equal(t.gate.getStatus().mode, "auto");
+  assert.equal(t.gate.isPublic(), true);
 });
