@@ -1,4 +1,4 @@
-﻿# Local STT evaluation (#1621)
+# Local STT evaluation (#1621)
 
 Run from tools/benchmarks/stt on CPython 3.14.5. No production changes.
 For a serial, standard-library-only test use `python -B -m unittest -v`.
@@ -50,6 +50,14 @@ Example shape (replace digest and remove fixture for real data)
 Required fields are revision, nonempty clips and each audio (relative to
 manifest or absolute), sha256, reference (empty for silence), language,
 scenario and split. Others are optional except fixture.text for replay.
+Use JSON booleans for code_switch and runtime server/reload flags.
+Supply names and wake as arrays of nonempty lexical strings. Reference
+and hypothesis timestamps_ms must be arrays of nonoverlapping, ordered
+[start, end] pairs within the WAV duration, including both endpoints.
+All boundaries and wrapper timings must be finite nonnegative JSON numbers.
+Omit unsupported fields. Invalid wrapper values fail the run without
+including the offending value in diagnostics or reports.
+
 Use 16 kHz mono signed 16-bit PCM WAV. Freeze order, manifest hash and
 speaker-disjoint splits before testing. Include clean/noisy/distant,
 Singapore English/Singlish, English-Mandarin switches, Japanese, commands,
@@ -138,6 +146,14 @@ Repeat each isolated command with --workload llm-tts-avatar and a new
   enter nearest-rank percentiles. RTF is elapsed divided by audio duration.
 
 ## Scoring and provisional gates
+
+Use text_* for the full raw run. Compare paired_text_* with paired_cleaned_*
+only. These use exactly the same clip and repeat IDs. Each row marks paired
+availability. Summary and cohort paired_samples and paired_coverage count
+paired observations and their fraction of successful observations.
+Legacy cleaned_* summary metrics stay empty unless all planned observations
+have cleanup and the run succeeded. Treat partial pairs as descriptive only.
+Require identical complete coverage for ranking across runs.
 
 Corpus edit totals divided by reference units. Raw WER splits whitespace.
 Normalized WER uses NFKC, casefold, punctuation/symbol boundaries and

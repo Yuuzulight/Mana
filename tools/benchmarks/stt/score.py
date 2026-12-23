@@ -1,4 +1,5 @@
 """Corpus counts, with bounded-memory edit distance."""
+import math
 import unicodedata as ud
 from collections import Counter
 
@@ -28,7 +29,36 @@ def distance(a, b):
     return row[-1]
 
 
-def score(item, text, times=None):
+def validate_ms(value):
+    if type(value) not in (int, float) or value < 0 or not math.isfinite(value):
+        raise ValueError("invalid timing")
+
+
+def validate_segments(segments, duration_ms):
+    if not isinstance(segments, list):
+        raise ValueError("expected segment array")
+    previous = 0
+    for pair in segments:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ValueError("expected boundary pair")
+        start, end = pair
+        validate_ms(start)
+        validate_ms(end)
+        if not previous <= start <= end <= duration_ms:
+            raise ValueError("invalid segment order or range")
+        previous = end
+
+
+def score(item, text, times=None, *, duration_ms=math.inf):
+    if type(item.get("code_switch", False)) is not bool:
+        raise ValueError("expected boolean")
+    for key in ("names", "wake"):
+        terms = item.get(key, [])
+        if not isinstance(terms, list) or any(not isinstance(t, str) or not tokens(t) for t in terms):
+            raise ValueError("expected term array")
+    validate_segments(item.get("timestamps_ms", []), duration_ms)
+    if times is not None:
+        validate_segments(times, duration_ms)
     counts = Counter()
     ref = item["reference"]
     a, b = tokens(ref), tokens(text)

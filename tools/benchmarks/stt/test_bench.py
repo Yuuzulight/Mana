@@ -82,3 +82,82 @@ class Smoke(unittest.TestCase):
         (self.root/"private.wav").write_bytes(b"changed")
         self.assertEqual(self.launch().returncode, 2)
         self.assertFalse((self.root/"run").exists())
+
+    def test_wrapper_timings_redacted(self):
+        from argparse import Namespace
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from bench import evaluate
+
+        data = json.loads(self.manifest.read_text())
+        for key in ("ttfp_ms", "eos_to_final_ms", "load_ms"):
+            for i, value in enumerate([True, False, -1, float("nan"), float("inf"), "LEAK", None]):
+                with self.subTest(key=key, case=i):
+                    data["clips"][0]["fixture"] = {"text": "private", key: value}
+                    self.manifest.write_text(json.dumps(data))
+                    out = self.root/f"{key}-{i}"
+                    args = Namespace(lock=None, manifest=self.manifest, out=out, backend="fixture",
+                                     workload="isolated", warmups=0, repeats=1)
+                    log = StringIO()
+                    with redirect_stderr(log), redirect_stdout(log):
+                        self.assertEqual(evaluate(args), 1)
+                    self.assertNotIn("LEAK", log.getvalue())
+                    for path in out.iterdir():
+                        self.assertNotIn("LEAK", path.read_text())
+                    report = json.loads((out/"results.json").read_text())
+                    self.assertEqual(report["rows"], [])
+                    self.assertEqual(report["summary"]["status"], "error")
+
+    def test_annotation_types(self):
+        from bench import dataset
+        data = json.loads(self.manifest.read_text())
+        clip = dict(data["clips"][0], reference="a b")
+        for key, value in [("code_switch", "false"), ("code_switch", 1), ("names", "ab"),
+                           ("wake", "ab"), ("wake", [1]), ("names", None)]:
+            with self.subTest(key=key, value=value):
+                data["clips"] = [{**clip, key: value}]
+                self.manifest.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    dataset(self.manifest)
+
+    def test_segment_validation(self):
+        item = dict(reference="word", language="en")
+        for bad in ([[0, 101]], [[-1, 10]], [[10, 9]], [[20, 30], [10, 15]],
+                    [[0, 20], [19, 50]], [[True, 5]], [[0, float("nan")]], [[0]], ["01"]):
+            with self.subTest(segments=bad):
+                with self.assertRaises(ValueError):
+                    score(dict(item, timestamps_ms=bad), "word", duration_ms=100)
+                with self.assertRaises(ValueError):
+                    score(item, "word", bad, duration_ms=100)
+        times = [[0, 50], [50, 100]]
+        valid = score(dict(item, timestamps_ms=times), "word", times, duration_ms=100)
+        self.assertEqual(rates(valid)["boundary_mae_ms"], 0)
+
+    def test_cli_out_of_range_segments(self):
+        data = json.loads(self.manifest.read_text())
+        clip = data["clips"][0]
+        clip["timestamps_ms"] = [[0, 101]]
+        self.manifest.write_text(json.dumps(data))
+        self.assertEqual(self.launch().returncode, 2)
+        del clip["timestamps_ms"]
+        clip["fixture"]["timestamps_ms"] = [[0, 101]]
+        self.manifest.write_text(json.dumps(data))
+        self.assertEqual(self.launch().returncode, 1)
+        self.assertEqual(json.loads((self.root/"run/results.json").read_text())["rows"], [])
+
+    def test_partial_cleanup_pairs(self):
+        data = json.loads(self.manifest.read_text())
+        data["clips"].append(dict(data["clips"][0], scenario="other", fixture={"text": "private"}))
+        self.manifest.write_text(json.dumps(data))
+        self.assertEqual(self.launch().returncode, 0)
+        report = json.loads((self.root/"run/results.json").read_text())
+        s = report["summary"]
+        self.assertEqual((s["samples"], s["paired_samples"], s["paired_coverage"]), (6, 3, .5))
+        self.assertEqual((s["text_wer"], s["paired_text_wer"], s["paired_cleaned_wer"]), (.5, 1, 0))
+        self.assertIsNone(s["cleaned_wer"])
+        for cohort in report["scores"]:
+            if cohort["group"] == "scenario=other":
+                self.assertEqual(cohort["paired_coverage"], 0)
+                self.assertEqual(cohort["stage"], "text")
+            if cohort["group"] == "all" and cohort["stage"].startswith("paired_"):
+                self.assertEqual(cohort["counts"]["wer_units"], 3)

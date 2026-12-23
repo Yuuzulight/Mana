@@ -11,7 +11,7 @@ import wave
 
 from backends import WHISPER, BASE, Adapter, capability, digest, millis
 from monitor import Monitor
-from score import rates, score
+from score import rates, score, validate_ms, validate_segments
 
 
 def read(path):
@@ -35,7 +35,7 @@ def dataset(path):
             duration = f.getnframes()/16
             if not duration or len(f.readframes(f.getnframes())) != f.getnframes()*2:
                 raise ValueError
-        score(item, item["reference"], item.get("timestamps_ms"))
+        score(item, item["reference"], duration_ms=duration)
         clips.append((audio, item, duration))
     return data["revision"], clips
 
@@ -46,6 +46,8 @@ def percentile(values, p):
 
 def evaluate(args):
     cfg = read(args.lock) if args.lock else {}
+    if any(type(cfg.get(key, False)) is not bool for key in ("server", "reload")):
+        raise ValueError
     revision, clips = dataset(args.manifest)
     mode = capability(args.backend, cfg)
     if args.backend in WHISPER and mode in ("server", "cold-cli"):
@@ -64,6 +66,7 @@ def evaluate(args):
         summary["runtime_"+key] = cfg.get(key)
     rows = []
     groups = defaultdict(Counter)
+    coverage = defaultdict(Counter)
     monitor = Monitor()
     if not mode.startswith("unsupported"):
         adapter = Adapter(args.backend, mode, cfg)
@@ -79,24 +82,32 @@ def evaluate(args):
                     result = adapter.infer(audio, item)
                     elapsed = millis()-start
                     adapter.reset()
+                    for key in ("ttfp_ms", "eos_to_final_ms", "load_ms"):
+                        if key in result:
+                            validate_ms(result[key])
+                    validate_segments(result.get("timestamps_ms", []), duration)
+                    if not isinstance(result["text"], str) or not isinstance(result.get("cleaned", ""), str):
+                        raise ValueError
                     if i < 0:
                         continue
-                    if not isinstance(result["text"], str):
-                        raise ValueError
-                    row = dict(clip=index, repeat=i+1, audio_ms=duration,
+                    paired = "cleaned" in result
+                    row = dict(clip=index, repeat=i+1, audio_ms=duration, paired=paired,
                                latency_ms=elapsed, rtf=elapsed/duration,
                                ttfp_ms=result.get("ttfp_ms"),
                                eos_to_final_ms=result.get("eos_to_final_ms", elapsed),
                                model_load_ms=result.get("load_ms"))
                     row.update({k:item[k] for k in ("language", "scenario", "split")})
-                    for stage in ("text", "cleaned"):
-                        if stage not in result:
-                            continue
-                        counts = score(item, result[stage],
-                                       result.get("timestamps_ms") if stage == "text" else None)
-                        for group in ("all", "split="+item["split"], "language="+item["language"],
-                                      "scenario="+item["scenario"]):
+                    raw = score(item, result["text"], result.get("timestamps_ms"), duration_ms=duration)
+                    stages = {"text": raw}
+                    if paired:
+                        stages["paired_text"] = raw
+                        stages["paired_cleaned"] = score(item, result["cleaned"], duration_ms=duration)
+                    for group in ("all", "split="+item["split"], "language="+item["language"],
+                                  "scenario="+item["scenario"]):
+                        coverage[group].update(samples=1, paired_samples=int(paired))
+                        for stage, counts in stages.items():
                             groups[stage, group].update(counts)
+                    for stage, counts in stages.items():
                         row.update({stage+"_"+k:v for k,v in rates(counts).items()})
                     rows.append(row)
         except Exception as exc:
@@ -111,9 +122,22 @@ def evaluate(args):
         values = [r[key] for r in rows if r[key] is not None]
         for p in (50, 95):
             summary[f"p{p}_{key}"] = percentile(values, p/100)
-    scores = [dict(stage=s, group=g, **rates(c), counts=dict(c)) for (s,g), c in groups.items()]
-    for s in ("text", "cleaned"):
+
+    def pairing(group):
+        n = coverage[group]["samples"]
+        paired = coverage[group]["paired_samples"]
+        return dict(paired_samples=paired, paired_coverage=paired/n if n else None)
+
+    summary.update(pairing("all"))
+    scores = [dict(stage=s, group=g, total_samples=coverage[g]["samples"],
+                   samples=coverage[g]["samples" if s == "text" else "paired_samples"], **pairing(g),
+                   **rates(c), counts=dict(c)) for (s,g), c in groups.items()]
+    for s in ("text", "paired_text", "paired_cleaned"):
         summary.update({s+"_"+k:v for k,v in rates(groups[s,"all"]).items()})
+    # Legacy cleanup metrics are rankable only for complete runs.
+    complete = summary["paired_samples"] == len(clips)*args.repeats and not summary["errors"]
+    summary.update({"cleaned_"+k:v if complete else None
+                    for k,v in rates(groups["paired_cleaned","all"]).items()})
     out = args.out
     out.mkdir(parents=True, exist_ok=False)
     (out/"results.json").write_text(json.dumps(dict(summary=summary, scores=scores, rows=rows),
@@ -142,5 +166,5 @@ if __name__ == "__main__":
         parser.error("invalid run count")
     try:
         sys.exit(evaluate(args))
-    except (OSError, KeyError, TypeError, ValueError, wave.Error, EOFError):
+    except (OSError, OverflowError, KeyError, TypeError, ValueError, wave.Error, EOFError):
         parser.error("invalid manifest, runtime lock, audio or output path")
