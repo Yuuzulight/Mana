@@ -88,13 +88,7 @@ test("self-work pins summaries and reads the body only on demand", async t => {
   assert.match(result, /body only/);
 });
 
-test("failed watermark rename followed by note removal repairs the published index", t => {
-  const { memory, file, read, write } = setup(t);
-  write("notes/a.md", "# First");
-  memory.dream();
-  const original = read("index.md");
-  const mark = read(".last-dream");
-  write("notes/b.md", "# Second");
+function failWatermarkRename(t, memory, file) {
   const rename = fs.renameSync;
   const mock = t.mock.method(fs, "renameSync", (src, dst) => {
     if (dst === file(".last-dream")) throw Error("rename failed");
@@ -102,10 +96,34 @@ test("failed watermark rename followed by note removal repairs the published ind
   });
   assert.throws(() => memory.dream(), /rename failed/);
   mock.mock.restore();
+}
+
+test("failed watermark rename followed by note removal repairs the published index", t => {
+  const { memory, file, read, write } = setup(t);
+  write("notes/a.md", "# First");
+  memory.dream();
+  const original = read("index.md");
+  const mark = read(".last-dream");
+  write("notes/b.md", "# Second");
+  failWatermarkRename(t, memory, file);
   assert.match(read("index.md"), /Second/);
   assert.equal(read(".last-dream"), mark);
   fs.unlinkSync(file("notes/b.md"));
   memory.dream();
   assert.equal(read("index.md"), original);
+  assert.equal(memory.dream(), undefined);
+});
+
+test("failed first watermark rename followed by deletion clears the orphaned index and prefix", t => {
+  const { memory, file, read, write } = setup(t);
+  write("notes/b.md", "# Only B");
+  failWatermarkRename(t, memory, file);
+  assert.equal(fs.existsSync(file(".last-dream")), false);
+  assert.match(read("index.md"), /Only B/);
+  assert.match(memory.prefix(), /Only B/);
+  fs.unlinkSync(file("notes/b.md"));
+  memory.dream();
+  assert.equal(read("index.md").trim(), "");
+  assert.equal(memory.prefix(), "");
   assert.equal(memory.dream(), undefined);
 });

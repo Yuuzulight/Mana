@@ -71,7 +71,8 @@ function createProjectCodingMemory(repoRoot = path.join(__dirname, "../.."), bas
     const topics = fs.readdirSync(notes).filter(name => name.endsWith(".md") && valid(name.slice(0, -3))).sort();
     if (topics.length > 128) throw Error("Too many project notes");
     const previous = read(watermark);
-    if (!topics.length && !previous) return;
+    // A failed first watermark write can leave an index after the last note is removed.
+    if (!topics.length && !previous && !checked(index)) return;
     // Include removals and backdated copies. A quiet pass reads no note bodies.
     const snapshot = createHash("sha256");
     for (const name of topics) {
