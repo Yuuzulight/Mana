@@ -2177,6 +2177,7 @@ function createAcpMemoryStore(options = {}) {
   }
 
   function deleteSession(sessionId) {
+    require("./utils/cloud-privacy-proxy").closeSession(sessionId);
     const filePath = filePathForSession(cleanText(sessionId, 240));
     if (!fs.existsSync(filePath)) {
       return false;

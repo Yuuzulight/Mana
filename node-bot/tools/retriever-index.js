@@ -434,10 +434,11 @@ async function computeEmbeddings(inputs, { query = false } = {}) {
     const url =
       (OPENAI_BASE_URL || "https://api.openai.com").replace(/\/$/, "") +
       "/v1/embeddings";
-    const body = JSON.stringify({
+    const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { apiKey: OPENAI_API_KEY });
+    const body = JSON.stringify(privacy.protect({
       model: EMBEDDING_MODEL,
       input: inputs.map((t) => String(t || "").slice(0, 8192)),
-    });
+    }));
     const resp = await fetch(url, {
       method: "POST",
       headers: {

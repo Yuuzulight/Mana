@@ -101,13 +101,16 @@ async function runToolAwareReply(
       if (think === true || think > 0) await context.fitThinkingToContext(params, { messages, ...toolFields });
       // #1406: a remote OpenAI-compatible endpoint (DeepSeek) runs this
       // same loop through chatUrl and requestHeaders; local is llama-server.
+      const url = context.chatUrl ? context.chatUrl() : `http://127.0.0.1:${context.state.port}/v1/chat/completions`;
+      const headers = { "Content-Type": "application/json", ...(context.requestHeaders ? context.requestHeaders() : {}) };
+      const privacy = require("../../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { sessionId: extraMessages?.sessionId, apiKey: headers.Authorization?.replace(/^Bearer /i, "") });
       const send = () => context.fetchImpl(
-        context.chatUrl ? context.chatUrl() : `http://127.0.0.1:${context.state.port}/v1/chat/completions`,
+        url,
         {
           method: "POST",
           signal: extraMessages?.signal,
-          headers: { "Content-Type": "application/json", ...(context.requestHeaders ? context.requestHeaders() : {}) },
-          body: JSON.stringify({ messages, ...toolFields, ...params }),
+          headers,
+          body: JSON.stringify(privacy.protect({ messages, ...toolFields, ...params })),
         },
       );
       // #1420: a connection to her own llama-server that reset produced
@@ -147,7 +150,7 @@ async function runToolAwareReply(
           `${context.chatUrl ? "remote model" : "llama-server"} reply failed (${resp.status}): ${text.slice(0, 500)}`,
         );
       }
-      const json = await resp.json();
+      const json = privacy.response(await resp.json());
       // #1406: a remote reply's usage, for API spending.
       context.onResponse?.(json);
       if (context.stripThinking(json?.choices?.[0]?.message?.content)?.trim()) extraMessages?.onReplyStarted?.();

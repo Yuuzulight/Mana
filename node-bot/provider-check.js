@@ -41,10 +41,11 @@ async function pickModels(conn, fetchImpl, signal) {
 }
 
 async function complete(conn, model, body, fetchImpl, signal) {
+  const privacy = require("./utils/cloud-privacy-proxy").createCloudPrivacyProxy(conn.baseUrl, conn);
   const resp = await fetchImpl(`${conn.baseUrl}/chat/completions`, {
     method: "POST",
     headers: headersFor(conn),
-    body: JSON.stringify({ model, ...body }),
+    body: JSON.stringify(privacy.protect({ model, ...body })),
     signal,
   });
   if (!resp.ok) {

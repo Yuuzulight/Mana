@@ -460,6 +460,7 @@ function createModelSettingsStore(options = {}) {
   }
 
   return {
+    getCloudPrivacy: () => readAll().cloudPrivacy || {},
     dataDir,
     isLoadIntoVram,
     setLoadIntoVram,

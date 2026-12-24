@@ -709,13 +709,14 @@ function remoteModel(repoRoot, tokens, spend, { model, thinking }, local = {}) {
   if (reviewer) {
     const { refuteEdit } = require("../ai/adversarial-verifier");
     const review = async (prompt, maxTokens) => {
+      const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(settings.baseUrl, settings);
       const resp = await globalThis.fetch(`${String(settings.baseUrl).replace(/\/+$/, "")}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: `Bearer ${settings.apiKey}` },
-        body: JSON.stringify({ model: reviewer, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens || 800, thinking: { type: "disabled" } }),
+        body: JSON.stringify(privacy.protect({ model: reviewer, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens || 800, thinking: { type: "disabled" } })),
       });
       if (!resp.ok) return null;
-      const json = await resp.json();
+      const json = privacy.response(await resp.json());
       const t = tokensOf(json?.usage || {});
       addSpend(spend, reviewer, t, costOf(reviewer, t, isPeak()) || 0);
       ledger.record({ model: reviewer, use: "bench", usage: json?.usage || {} });
