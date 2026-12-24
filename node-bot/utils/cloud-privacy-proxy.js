@@ -81,7 +81,10 @@ function redactionPlan(body, options, settings) {
             || (/^[A-Z][A-Z0-9_]+$/.test(name) && v.length >= 8)
             || (v.length >= 12 && /[a-z]/i.test(v) && /\d/.test(v) && !/[\\/]/.test(v))) collect(v);
       }
-      for (const [candidate] of value.matchAll(/[a-z0-9_+-]{16,}={0,2}/gi)) {
+      // Mana frames untrusted content with a short body hash. Exclude only
+      // the tag name from entropy detection. Known credentials still win.
+      const prose = value.replace(/(?<=<\/?)untrusted-[0-9a-f]{12}(?= source="|>)/g, " ");
+      for (const [candidate] of prose.matchAll(/[a-z0-9_+-]{16,}={0,2}/gi)) {
         if (opaque(candidate)) collect(candidate);
       }
     } else if (value && typeof value === "object") {
@@ -160,7 +163,7 @@ function createCloudPrivacyProxy(url, options = {}) {
     add(settings.customTerms);
     const literals = [...terms].sort(longest).map(escape);
     const email = /[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i;
-    const file = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)(?:[^\s"'<>|,;()[\]{}]+[ ]+(?=[^/\\\s"'<>|,;()[\]{}]+[\\/]))*[^\s"'<>|,;()[\]{}]+/i;
+    const file = /(?!(?<=<)\/untrusted-[0-9a-f]{12}>)(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)(?:[^\s"'<>|,;()[\]{}]+[ ]+(?=[^/\\\s"'<>|,;()[\]{}]+[\\/]))*[^\s"'<>|,;()[\]{}]+/i;
     const quoted = /(?<=["'])(?:[a-z]:[\\/]|\\\\|~?\/)[^"'\r\n[\]]+(?=["'])/i;
     const spaced = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)[^"'<>\r\n,;|()[\]{}]*? [^"'<>\r\n,;|()[\]{}]*?\.[a-z0-9]{1,10}(?=$|[\s"',;)])/i;
     // For unquoted directories there is no extension to mark the end.
