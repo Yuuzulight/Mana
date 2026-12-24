@@ -4,6 +4,9 @@ const { PassThrough } = require("node:stream");
 const https = require("node:https");
 const { createCloudPrivacyProxy, closeSession } = require("../utils/cloud-privacy-proxy");
 const { requestChatCompletion } = require("../ai/remote-chat");
+const crypto = require("node:crypto");
+const blind = /^\[T_[0-9a-f]{8}\]$/;
+const aliases = text => text.match(/\[T_[0-9a-f]{8}\]/g) || [];
 const url = "https://cloud.example";
 const make = opts => createCloudPrivacyProxy(url, opts);
 const file = "C:\\GitHub Projects\\Orchid\\app.js";
@@ -13,7 +16,7 @@ test("local Aether, private llama-server and explicit opt-outs bypass masking", 
   for (const host of ["localhost", "[::1]", "127.0.0.1", "10.2.3.4", "192.168.1.1", "172.16.2.3"]) {
     assert.equal(createCloudPrivacyProxy("http://" + host + ":8080").protect(body), body);
   }
-  assert.equal(createCloudPrivacyProxy("http://10.evil.example").protect(body).input, "[PATH_1]");
+  assert.match(createCloudPrivacyProxy("http://10.evil.example").protect(body).input, blind);
   assert.equal(make({ cloudPrivacy: { enabled: false } }).protect(body), body);
   const previous = process.env.MANA_CLOUD_PRIVACY_PROXY;
   t.after(() => {
@@ -50,7 +53,10 @@ test("longest match and all entity classes round trip", () => {
   const p = make({ cloudPrivacy: { ownerName: "Ava", contactNames: ["Ava Brown"], repoNames: ["Orchid"], customTerms: ["blue", "blue team"] } });
   const input = "Ava Brown Ava Orchid blue team ava@example.org " + file + " /home/ava/code";
   const masked = p.protect({ input }).input;
-  assert.equal(masked, "[PERSON_1] [PERSON_2] [REPO_1] [TERM_1] [EMAIL_1] [PATH_1] [PATH_2]");
+  const keys = masked.split(" ");
+  assert.equal(new Set(keys).size, 7);
+  for (const key of keys) assert.match(key, blind);
+  assert.doesNotMatch(masked, /PERSON|REPO|EMAIL|TERM|PATH/);
   assert.equal(p.restore(masked), input);
 });
 
@@ -59,22 +65,60 @@ test("active workspace and tool schema descriptions are protected", () => {
   const body = p.protect({ tools: [{ function: { name: "read", parameters: {
     type: "object", description: "Read Cedar",
   } } }] });
-  assert.deepEqual(body.tools[0].function.parameters, { type: "object", description: "Read [REPO_1]" });
+  assert.equal(body.tools[0].function.parameters.type, "object");
+  assert.match(body.tools[0].function.parameters.description, /^Read \[T_[0-9a-f]{8}\]$/);
 });
 
 test("session isolation, request visibility, close and idle expiry", async () => {
   const options = { sessionId: "abc" };
   const p = make(options);
-  p.protect({ input: file });
+  const key = p.protect({ input: file }).input;
+  assert.match(key, blind);
+  assert.equal(make(options).protect({ input: file }).input, key);
+  const other = make({ sessionId: "other" });
+  assert.notEqual(other.protect({ input: file }).input, key);
+  assert.equal(other.restore(key), key);
+  closeSession("other");
   const q = make(options);
-  assert.equal(q.protect({ input: "/tmp/other" }).input, "[PATH_2]");
-  assert.equal(q.restore("[PATH_1]"), "[PATH_1]");
+  assert.notEqual(q.protect({ input: "/tmp/other" }).input, key);
+  assert.equal(q.restore(key), key);
   closeSession("abc");
-  assert.equal(p.restore("[PATH_1]"), "[PATH_1]");
+  assert.equal(p.restore(key), key);
   const fresh = make({ ...options, idleMs: 5 });
-  assert.equal(fresh.protect({ input: file }).input, "[PATH_1]");
+  const next = fresh.protect({ input: file }).input;
+  assert.notEqual(next, key);
+  assert.equal(fresh.restore(next), file);
   await new Promise(resolve => setTimeout(resolve, 25));
-  assert.equal(fresh.restore("[PATH_1]"), "[PATH_1]");
+  assert.equal(fresh.restore(next), next);
+});
+
+test("random allocation retries literal and already issued tokens", t => {
+  const draws = ["aaaaaaaa", "bbbbbbbb", "bbbbbbbb", "cccccccc"];
+  t.mock.method(crypto, "randomBytes", n => {
+    assert.equal(n, 4);
+    return Buffer.from(draws.shift(), "hex");
+  });
+  const p = make();
+  const input = "a@b.com c@d.com a@b.com [T_aaaaaaaa]";
+  const masked = p.protect({ input }).input;
+  assert.equal(masked, "[T_bbbbbbbb] [T_cccccccc] [T_bbbbbbbb] [T_aaaaaaaa]");
+  assert.equal(p.restore(masked), input);
+  assert.equal(draws.length, 0);
+});
+
+test("every blind token split holds its prefix and preserves JSON escapes", () => {
+  const p = make();
+  const key = p.protect({ input: file }).input;
+  for (let i = 1; i < key.length; i++) {
+    const stream = p.createStreamRehydrator(true);
+    assert.equal(stream.push(key.slice(0, i)), "");
+    assert.equal(JSON.parse('"' + stream.push(key.slice(i)) + '"'), file);
+    assert.equal(stream.flush(), "");
+  }
+  const partial = p.createStreamRehydrator();
+  assert.equal(partial.push("before [T_0a"), "before ");
+  assert.equal(partial.flush(), "[T_0a");
+  assert.equal(partial.flush(), "");
 });
 
 for (const stream of [false, true]) test("mocked cloud round trip stream=" + stream, async t => {
@@ -84,18 +128,19 @@ for (const stream of [false, true]) test("mocked cloud round trip stream=" + str
     const req = new PassThrough();
     req.end = body => {
       sent = JSON.parse(body);
+      const [email, path] = sent.messages[0].content.split(" ");
       const res = new PassThrough();
       res.statusCode = 200;
       res.headers = { "content-type": stream ? "text/event-stream" : "application/json" };
       callback(res);
       const call = (index, value) => ({ index, function: { arguments: value } });
       if (!stream) return res.end(JSON.stringify({ choices: [{ message: {
-        content: "[EMAIL_1]", tool_calls: [call(0, '{"path":"[PATH_1]"}')],
+        content: email, tool_calls: [call(0, JSON.stringify({ path }))],
       } }] }));
       for (const delta of [
-        { content: "[EM", tool_calls: [call(0, '{"path":"[PA')] },
-        { content: "AIL_", tool_calls: [call(1, '"[EMAIL_')] },
-        { content: "1]", tool_calls: [call(0, 'TH_1]"}'), call(1, '1]"')] },
+        { content: email.slice(0, 2), tool_calls: [call(0, '{"path":"' + path.slice(0, 6))] },
+        { content: email.slice(2, 9), tool_calls: [call(1, '"' + email.slice(0, 7))] },
+        { content: email.slice(9), tool_calls: [call(0, path.slice(6) + '"}'), call(1, email.slice(7) + '"')] },
       ]) {
         const line = "data: " + JSON.stringify({ choices: [{ delta }] }) + "\r\n\r\n";
         res.write(line.slice(0, 11));
@@ -107,7 +152,7 @@ for (const stream of [false, true]) test("mocked cloud round trip stream=" + str
   });
   const result = await requestChatCompletion({ baseUrl: url, stream, messages: [{ role: "user", content: "a@b.com " + file }],
     onToken: s => tokens.push(s), onToolArguments: (i, s) => { if (!i) args.push(s); } });
-  assert.equal(sent.messages[0].content, "[EMAIL_1] [PATH_1]");
+  assert.match(sent.messages[0].content, /^\[T_[0-9a-f]{8}\] \[T_[0-9a-f]{8}\]$/);
   assert.equal(result.content, "a@b.com");
   assert.equal(JSON.parse(result.tool_calls[0].function.arguments).path, file);
   if (stream) {
@@ -142,10 +187,9 @@ test("dynamic JSON keys and credential aliases are scrubbed before any mapping",
   ] });
   const wire = JSON.stringify(result);
   assert.doesNotMatch(wire, /private@|friend@|GitHub|AbCdEf|Blue Moon|hidden-value/);
-  assert.match(wire, /\[PATH_1\]/);
-  assert.match(wire, /\[EMAIL_1\]/);
+  assert.equal(new Set(aliases(wire)).size, 2);
+  assert.deepEqual(new Set(aliases(wire).map(key => p.restore(key))), new Set([file, "friend@example.org"]));
   assert.doesNotMatch(p.restore(wire), /private@|AbCdEf|Blue Moon|hidden-value/);
-  assert.equal(p.restore("[TERM_1]"), "[TERM_1]");
 });
 
 test("unknown assignments, credential environment values and API keys never rehydrate", t => {
@@ -161,14 +205,16 @@ test("unknown assignments, credential environment values and API keys never rehy
 test("literal placeholders stay literal beside paths with spaces, including later turns", () => {
   const options = { sessionId: "literals" };
   const first = make(options);
-  assert.equal(first.protect({ input: file }).input, "[PATH_1]");
+  const literal = first.protect({ input: file }).input;
   const p = make(options);
-  const input = '[PATH_1] "' + file + '" "/Users/Jane Doe/My Files/report final.pdf" "C:\\My Files\\my report.txt"';
+  const input = literal + ' "' + file + '" "/Users/Jane Doe/My Files/report final.pdf" "C:\\My Files\\my report.txt"';
   const masked = p.protect({ input }).input;
-  assert.equal(masked, '[PATH_1] "[PATH_2]" "[PATH_3]" "[PATH_4]"');
+  assert.equal(aliases(masked)[0], literal);
+  assert.equal(new Set(aliases(masked)).size, 4);
+  assert.equal(p.restore(literal), literal);
   assert.equal(p.restore(masked), input);
   const directory = 'open "/home/Jane Doe/Private Folder"';
-  assert.equal(p.protect({ input: directory }).input, 'open "[PATH_5]"');
+  assert.match(p.protect({ input: directory }).input, /^open "\[T_[0-9a-f]{8}\]"$/);
   closeSession(options.sessionId);
 });
 
@@ -201,7 +247,7 @@ test("both configurable embedding endpoints protect inputs and forbid redirects"
   for (const request of requests) {
     assert.equal(request.redirect, "error");
     assert.doesNotMatch(request.body, /a@b|dummy-credential|GitHub/);
-    assert.match(request.body, /\[EMAIL_1\] \[redacted\] \[PATH_1\]/);
+    assert.match(request.body, /\[T_[0-9a-f]{8}\] \[redacted\] \[T_[0-9a-f]{8}\]/);
   }
 });
 
@@ -228,15 +274,15 @@ test("benchmark reviewer scrubs its wire payload and restores only safe aliases"
   let sent;
   t.mock.method(globalThis, "fetch", async (endpoint, init) => {
     sent = init;
-    return { ok: true, json: async () => ({ choices: [{ message: { content: "[EMAIL_1] [redacted]" } }] }) };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.parse(init.body).messages[0].content } }] }) };
   });
   const json = await requestReviewer({ baseUrl: url, apiKey: "review-key" }, "fixture", "a@b.com review-key");
   assert.equal(sent.redirect, "error");
-  assert.equal(JSON.parse(sent.body).messages[0].content, "[EMAIL_1] [redacted]");
+  assert.match(JSON.parse(sent.body).messages[0].content, /^\[T_[0-9a-f]{8}\] \[redacted\]$/);
   assert.equal(json.choices[0].message.content, "a@b.com [redacted]");
 });
 
-test("remote tool loop withholds vision data and rejects unresolved or invalid parsed arguments", async () => {
+for (const unresolved of ["T_deadbeef", "PATH_999"]) test("remote tool loop withholds vision data and rejects invalid arguments including " + unresolved, async () => {
   const { createLlamaServerRuntime } = require("../ai/llama-server-runtime");
   const requests = [];
   let executions = 0;
@@ -245,7 +291,7 @@ test("remote tool loop withholds vision data and rejects unresolved or invalid p
     spawn: () => assert.fail("remote loop must not spawn"),
     fetch: async (endpoint, init) => {
       requests.push(init);
-      const tool_calls = ['{"path":"\\u005bPATH_999]"}', '{"path":"[redacted]"}', '{"path":7}'].map((args, i) => ({
+      const tool_calls = ['{"path":"\\u005b' + unresolved + ']"}', '{"path":"[redacted]"}', '{"path":7}'].map((args, i) => ({
         id: "call_" + i, type: "function", function: { name: "read_file", arguments: args },
       }));
       const message = requests.length === 1 ? { content: null, tool_calls } : { content: "done" };
@@ -292,27 +338,29 @@ test("configured secrets never leave through tool schemas or response_format", (
     assert.doesNotMatch(p.restore(JSON.stringify(output)), /quiet-orchid/);
   }
   assert.equal(schema.properties.value.const, secret);
-  assert.equal(p.restore("[TERM_1]"), "[TERM_1]");
+  assert.deepEqual(aliases(JSON.stringify(result)), []);
 });
 
-test("numeric passcodes from later tool results redact earlier plaintext before mapping", () => {
+test("numeric passcodes from later tool results redact earlier plaintext before mapping", t => {
+  const draws = t.mock.method(crypto, "randomBytes");
   const p = make({ cloudPrivacy: { customTerms: ["731942"], secretValues: [420786] } });
   const result = p.protect({ messages: [
     { role: "user", content: "use 731942 or 420786" },
     { role: "tool", content: JSON.stringify({ passcode: 731942 }) },
   ] });
+  assert.equal(draws.mock.callCount(), 0);
   assert.equal(result.messages[0].content, "use [redacted] or [redacted]");
   assert.doesNotMatch(p.restore(JSON.stringify(result)), /731942|420786/);
-  assert.equal(p.restore("[TERM_1]"), "[TERM_1]");
+  assert.deepEqual(aliases(JSON.stringify(result)), []);
 });
 
 test("unquoted Windows directories include the whole final spaced segment", () => {
   const p = make();
   const input = "open C:\\Users\\Jane Doe\\Private Folder, then D:\\Data\\shared work items";
   const result = p.protect({ input });
-  assert.equal(result.input, "open [PATH_1], then [PATH_2]");
+  assert.match(result.input, /^open \[T_[0-9a-f]{8}\], then \[T_[0-9a-f]{8}\]$/);
   assert.equal(p.restore(result.input), input);
   const args = { path: "C:\\Users\\Jane Doe\\Private Folder" };
   const tool = p.protect({ messages: [{ role: "tool", content: JSON.stringify(args) }] });
-  assert.deepEqual(JSON.parse(tool.messages[0].content), { path: "[PATH_1]" });
+  assert.deepEqual(JSON.parse(tool.messages[0].content), { path: aliases(result.input)[0] });
 });

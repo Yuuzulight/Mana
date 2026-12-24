@@ -390,7 +390,7 @@ async function runToolAwareReply(
             );
           }
           // Inspect the parsed object, including keys and JSON unicode escapes.
-          if (context.chatUrl && /\[(?:redacted|(?:PATH|PERSON|EMAIL|REPO|TERM)_\d+)\]/.test(JSON.stringify(args))) {
+          if (context.chatUrl && /\[(?:redacted|T_[0-9a-fA-F]{8}|(?:PATH|PERSON|EMAIL|REPO|TERM)_\d+)\]/.test(JSON.stringify(args))) {
             throw new Error("Cloud tool arguments contain unresolved private values");
           }
           const result = await toolPolicy.executeTool(name, args);

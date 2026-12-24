@@ -1,10 +1,11 @@
+const crypto = require("node:crypto");
 const path = require("node:path");
 const { providerUrl, localProvider } = require("./provider-url");
 const { isSecretKey } = require("../tool-call-log");
 const { redactSensitive } = require("./sensitive-text");
 
 const sessions = new Map();
-const token = /\[(?:PERSON|EMAIL|PATH|REPO|TERM)_\d+\]/g;
+const token = /\[T_[0-9a-f]{8}\]/g;
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const longest = (a, b) => b.length - a.length;
 
@@ -23,7 +24,7 @@ function createStreamRehydrator(restore, json = false) {
     push(chunk) {
       const text = tail + chunk;
       const start = text.lastIndexOf("[");
-      tail = start >= 0 && /^\[[A-Z_0-9]{0,30}$/.test(text.slice(start)) ? text.slice(start) : "";
+      tail = start >= 0 && /^\[(?:T(?:_[0-9a-f]{0,8})?)?$/.test(text.slice(start)) ? text.slice(start) : "";
       return restore(text.slice(0, text.length - tail.length), json);
     },
     flush() {
@@ -126,7 +127,7 @@ function createCloudPrivacyProxy(url, options = {}) {
   };
   const enabled = !local && settings.enabled !== false && !/^(false|0|off)$/i.test(process.env.MANA_CLOUD_PRIVACY_PROXY || "");
   const id = options.sessionId;
-  const state = (enabled && id && sessions.get(id)) || { forward: new Map(), reverse: new Map(), counts: {} };
+  const state = (enabled && id && sessions.get(id)) || { forward: new Map(), reverse: new Map() };
   if (enabled && id) {
     sessions.set(id, state);
     clearTimeout(state.timer);
@@ -146,18 +147,18 @@ function createCloudPrivacyProxy(url, options = {}) {
     if (!enabled) return body;
     visible.clear();
     const { hard, reserved, secrets } = redactionPlan(body, options, settings);
-    const terms = new Map();
-    function add(kind, ...values) {
+    const terms = new Set();
+    function add(...values) {
       for (const v of values.flat()) {
-        if (typeof v === "string" && v.trim()) terms.set(v.toLowerCase(), kind);
+        if (typeof v === "string" && v.trim()) terms.add(v.toLowerCase());
       }
     }
-    add("PERSON", settings.ownerName, settings.ownerNames, settings.contactNames, process.env.MANA_OWNER_NAME);
-    add("REPO", settings.repoNames, settings.workspaceNames, settings.repoName, settings.workspaceName,
+    add(settings.ownerName, settings.ownerNames, settings.contactNames, process.env.MANA_OWNER_NAME);
+    add(settings.repoNames, settings.workspaceNames, settings.repoName, settings.workspaceName,
       path.basename(process.cwd()), path.basename(path.resolve(__dirname, "../..")),
       ...[options.workspaceRoot, process.env.MANA_WORKSPACE_ROOT, process.env.GITHUB_WORKSPACE].filter(Boolean).map(p => path.win32.basename(p)));
-    add("TERM", settings.customTerms);
-    const literals = [...terms.keys()].sort(longest).map(escape);
+    add(settings.customTerms);
+    const literals = [...terms].sort(longest).map(escape);
     const email = /[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i;
     const file = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)(?:[^\s"'<>|,;()[\]{}]+[ ]+(?=[^/\\\s"'<>|,;()[\]{}]+[\\/]))*[^\s"'<>|,;()[\]{}]+/i;
     const quoted = /(?<=["'])(?:[a-z]:[\\/]|\\\\|~?\/)[^"'\r\n[\]]+(?=["'])/i;
@@ -166,17 +167,15 @@ function createCloudPrivacyProxy(url, options = {}) {
     // Stop at punctuation, a new absolute path or a line boundary.
     const filename = /(?:[a-z]:[\\/]|\\\\)[^\s"'<>|,;()[\]{}]+\.[a-z0-9]{1,10}(?=\s|$)/i;
     const directory = /(?:[a-z]:[\\/]|\\\\)[^\s"'<>|,;()[\]{}]+(?: +(?!(?:[a-z]:[\\/]|[\\/]|~\/))[^\s"'<>|,;()[\]{}]+)+/i;
-    const pattern = new RegExp(["\\[redacted\\]", email.source, quoted.source, filename.source, spaced.source, directory.source, file.source, ...literals].join("|"), "gi");
+    const pattern = new RegExp(["\\[redacted\\]", token.source, email.source, quoted.source, filename.source, spaced.source, directory.source, file.source, ...literals].join("|"), "gi");
     function mask(s) {
       return hard(s).replace(pattern, value => {
-        if (value === "[redacted]") return value;
-        const kind = terms.get(value.toLowerCase()) || (email.test(value) ? "EMAIL" : "PATH");
+        if (value === "[redacted]" || reserved.has(value)) return value;
         if (!state.forward.has(value) || reserved.has(state.forward.get(value))) {
           let key;
           do {
-            const n = state.counts[kind] = (state.counts[kind] || 0) + 1;
-            key = "[" + kind + "_" + n + "]";
-          } while (reserved.has(key));
+            key = "[T_" + crypto.randomBytes(4).toString("hex") + "]";
+          } while (reserved.has(key) || state.reverse.has(key));
           state.forward.set(value, key);
           state.reverse.set(key, value);
         }
