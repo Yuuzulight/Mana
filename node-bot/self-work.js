@@ -1263,6 +1263,7 @@ function createSelfWork(options = {}) {
       return reply;
     };
     return runner(review ? reviewPrompt(r, issue) : buildPrompt(r, issue), tools, {
+      selfWork: true,
       // The review's goal still asks for the whole issue (goal mode's check
       // reads it with her prompt, which has the issue), but without an edit
       // verb: goal mode would refuse a finish with no new edit in the round.
@@ -1573,6 +1574,7 @@ function createSelfWork(options = {}) {
     }
     const tools = worktreeTools(r, { schemas: [REPLY_SCHEMA], executors: { [REPLY_TOOL]: reply } });
     const answer = await runLoop(refreshPrompt(r, conflicts, comments), tools, {
+      selfWork: true,
       goal: r.ciFix ? `Fix the failing "${r.ciFix.check}" check on PR #${r.pr}` : `Bring PR #${r.pr} up to date with main${r.commentIds.size ? " and answer its review comments" : ""}`,
       maxRounds: MAX_ROUNDS,
       onRound: (round) => {
@@ -1619,17 +1621,17 @@ Fix the cause in your branch's code. If you can't reproduce it with ${CODING_TES
 ` : "";
     return `You're ${r.ciFix ? "fixing CI on" : "bringing"} your own PR #${r.pr} (${r.title}, branch ${r.branch})${r.ciFix ? "" : " up to date with main"}, in your own git worktree. Nothing here touches your live copy.
 
-${ci}${merged}
-
-${review}
-
 How to work:
 - Work in bounded phases: inspect, edit, verify, repair, then finish. After an edit, inspect the diff, run the relevant tests against the latest tree, and only finish after those tests pass and the review passes are complete.
 - Find code with self_work__files and self_work__search, read it with self_work__read, and change it with ${CODING_EDIT_TOOL_NAME}.
 - Every tool result includes progress and a suggested next action. If an inspection call returns the same information again, move forward instead of repeating it; a repeated action without new evidence will be stopped as a stall.
 - Run the tests with ${CODING_TEST_TOOL_NAME} and fix what fails.
 - ${r.flagged ? "This PR changes your guardrails, as flagged when it was made; change only what's needed there." : "Your guardrails (approval gate, hooks, tool risk, local-only mode, admin key, redaction) are off limits; writes there are refused."}
-- When the tests pass, review your diff with self_work__review (correctness, edge cases, scope), then call ${SESSION_GOAL_FINISH_TOOL_NAME} and reply with a short first-person summary of what you changed.`;
+- When the tests pass, review your diff with self_work__review (correctness, edge cases, scope), then call ${SESSION_GOAL_FINISH_TOOL_NAME} and reply with a short first-person summary of what you changed.
+
+${ci}${merged}
+
+${review}`;
   }
 
   function attemptCount() {
@@ -1815,12 +1817,22 @@ How to work:
     return { touched };
   }
 
-  function buildPrompt(r, issue) {
-    return `You're working on your own code, the Mana repo, to resolve issue #${r.issue} in your own git worktree (branch ${r.branch}). Nothing here touches your live copy.
+  // Keep the same leading bytes on a follow-up review. The live index
+  // comes from self_work__files in the transcript, never a fresh scan
+  // prepended after edits. Issue paths are hints, not discovery evidence.
+  function issuePrefix(r, issue) {
+    const body = String(issue.body || "").slice(0, 4000);
+    const paths = [...new Set(body.match(/[\w./-]+\.(?:js|json|md|ps1|cs)\b/g) || [])].slice(0, 10);
+    return `You're working on your own code, the Mana repo, to implement issue #${r.issue} in your own git worktree (branch ${r.branch}). Nothing here touches your live copy.
+Repo: node-bot/ (Node), node-bot/test/ (tests).${paths.length ? " Issue paths to verify: " + paths.join(", ") : ""}
 
 Issue #${r.issue}: ${r.title}
-${String(issue.body || "").slice(0, 4000)}
-${r.priorFacts ? `\nEarlier attempts at this issue didn't pass. What they found:\n${r.priorFacts}\nDon't repeat what already failed.\n` : ""}
+${body}`;
+  }
+
+  function buildPrompt(r, issue) {
+    return `${issuePrefix(r, issue)}
+
 How to work:
 - Find code with self_work__files and self_work__search, then read the lines around what you found with self_work__read (start_line/end_line) rather than whole files: your context is limited.
 - Aim to make your first edit within ${READ_BUDGET_LINES} lines of reading: search first and read only what the change needs; then make the change.
@@ -1836,7 +1848,7 @@ ${
     : "- Your guardrails (approval gate, hooks, tool risk, local-only mode, admin key, redaction) are off limits; writes there are refused."
 }
 - When the tests pass, review your diff with self_work__review (${Object.keys(reviewPasses).join(", ")}) and fix what you find.
-- Then call ${SESSION_GOAL_FINISH_TOOL_NAME} and reply with a short first-person summary of what you changed and how you tested it. It becomes the PR description.${lessonsBlock(r, issue)}`;
+- Then call ${SESSION_GOAL_FINISH_TOOL_NAME} and reply with a short first-person summary of what you changed and how you tested it. It becomes the PR description.${lessonsBlock(r, issue)}${r.priorFacts ? `\nEarlier attempts at this issue didn't pass. What they found:\n${r.priorFacts}\nDon't repeat what already failed.\n` : ""}`;
   }
 
   // #1385: what earlier failed runs on this issue (or its files) observed, her
@@ -1858,10 +1870,9 @@ ${
   // #1259: her change passes its tests but she didn't finish: she checks it
   // implements the whole issue, reviews it, and finishes only if it does.
   function reviewPrompt(r, issue) {
-    return `You're working on your own code, the Mana repo, to implement issue #${r.issue} in your own git worktree (branch ${r.branch}). Your change so far passes its tests, but you didn't finish, so it may not do everything the issue asks yet.
+    return `${issuePrefix(r, issue)}
 
-Issue #${r.issue}: ${r.title}
-${String(issue.body || "").slice(0, 4000)}
+Your change so far passes its tests, but you didn't finish, so it may not do everything the issue asks yet.
 
 Before it can be a PR:
 - Check your diff against every part of the issue (self_work__review shows it). If something is missing, implement it with ${CODING_EDIT_TOOL_NAME}, with a test.

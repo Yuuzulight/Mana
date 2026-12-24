@@ -922,6 +922,7 @@ function attemptsWork(repos, writes, { ghCalls = [], events = [], attempts = "4"
   let inLoop = false;
   const testCommands = [];
   const reviewRounds = [];
+  const initialRounds = [];
   const runLoop = async (prompt, policy, opts) => {
     // #1259: the review round on a kept attempt she didn't finish; review
     // is its calls (by default: her tests, three passes, finish).
@@ -941,10 +942,11 @@ function attemptsWork(repos, writes, { ghCalls = [], events = [], attempts = "4"
         }
       }
       inLoop = false;
-      reviewRounds.push({ prompt, opts, results });
+      reviewRounds.push({ prompt, opts, results, schemas: JSON.stringify(policy.tools) });
       return { content: "I reviewed add() and handed it in." };
     }
     inLoop = true;
+    initialRounds.push({ prompt, opts, schemas: JSON.stringify(policy.tools) });
     const i = n++;
     const op = writes[Math.min(i, writes.length - 1)];
     await policy.executeTool("self_work__files", { contains: "util.js" });
@@ -982,7 +984,7 @@ function attemptsWork(repos, writes, { ghCalls = [], events = [], attempts = "4"
     ramPercent: () => (inLoop || n === 0 ? 50 : typeof ramAfterLoop === "function" ? ramAfterLoop(n) : ramAfterLoop),
     sleep: async () => {},
   });
-  return { sw, attempts: () => n, testCommands, reviewRounds };
+  return { sw, attempts: () => n, testCommands, reviewRounds, initialRounds };
 }
 
 const prCreate = (ghCalls) => ghCalls.find(isDraftCreate);
@@ -1039,14 +1041,23 @@ test("#1259: an attempt whose tests pass but that she didn't finish is kept; she
   const repos = makeRepos();
   const ghCalls = [];
   const events = [];
-  const { sw, attempts, reviewRounds } = attemptsWork(repos, ["+", "*"], { ghCalls, events, finishes: () => false });
+  const { sw, attempts, reviewRounds, initialRounds } = attemptsWork(repos, ["+", "*"], { ghCalls, events, finishes: () => false });
   await sw.start(7);
   await sw._current().done;
 
   assert.equal(attempts(), 1, "stops at the first passing attempt, finished or not");
   assert.ok(events.includes("Attempt 1 of 4: not finished, tests passing."));
   assert.equal(reviewRounds.length, 1);
-  assert.match(reviewRounds[0].prompt, /to implement issue #7 .*Your change so far passes its tests, but you didn't finish, so it may not do everything the issue asks yet\./);
+  const first = initialRounds[0];
+  const second = reviewRounds[0];
+  assert.equal(first.opts.selfWork, true);
+  assert.equal(second.opts.selfWork, true);
+  assert.equal(first.opts.overrideSystemPrompt, second.opts.overrideSystemPrompt);
+  assert.equal(first.schemas, second.schemas);
+  const prefix = first.prompt.split("\n\nHow to work:")[0];
+  assert.match(prefix, /Repo: node-bot[\s\S]*add\(\) subtracts\./);
+  assert.ok(second.prompt.startsWith(prefix));
+  assert.match(reviewRounds[0].prompt, /to implement issue #7 [\s\S]*Your change so far passes its tests, but you didn't finish, so it may not do everything the issue asks yet\./);
   assert.match(reviewRounds[0].prompt, /Only when the issue is fully done and the tests pass, call session_goal__finish/);
   assert.equal(reviewRounds[0].opts.goal, "Make sure your diff fully resolves issue #7, then hand it in");
   assert.ok(reviewRounds[0].opts.maxRounds <= 10);

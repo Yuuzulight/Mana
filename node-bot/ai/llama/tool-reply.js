@@ -1,6 +1,42 @@
 const { compactToolResult } = require("../tool-context-guard");
 const CONNECTION_RESET = new Set(["ECONNRESET", "UND_ERR_SOCKET"]);
 
+// Aether converts a single required {name, arguments} object into an
+// OpenAI tool call. Match each name to its own policy schema. This only
+// constrains generation; argument checks and approval still run below.
+function constrainedToolFields(tools) {
+  const schema = {
+    oneOf: tools.map(({ function: fn }) => ({
+      type: "object",
+      properties: {
+        name: { type: "string", const: fn.name },
+        arguments: fn.parameters || { type: "object" },
+      },
+      required: ["name", "arguments"],
+      additionalProperties: false,
+    })),
+  };
+  return {
+    tools,
+    tool_choice: "required",
+    response_format: { type: "json_schema", json_schema: { name: "self_work_call", schema } },
+  };
+}
+
+function rejectsConstraint(reason) {
+  let error;
+  try { error = JSON.parse(reason)?.error; } catch { /* plain text */ }
+  if (error?.param) {
+    return /^(response_format|json_schema|tool_choice)(?:\.|$)/i.test(error.param) &&
+      /unsupported|invalid|not supported/i.test(error.code || error.message || "");
+  }
+  // Only the diagnostic itself may identify the rejected field. A quoted
+  // fragment of invalid message content can contain the same words.
+  const message = String(error?.message || reason).trim();
+  return /^(?:unsupported|invalid)\s+(?:(?:parameter|field|value for)[: ]+)?["'`]?(?:response_format|json_schema|tool_choice)["'`]?(?:[.:]|$)/i.test(message) ||
+    /^["'`]?(?:response_format|json_schema|tool_choice)["'`]?\s+(?:is\s+)?(?:unsupported|invalid|not supported)\b/i.test(message);
+}
+
 function createToolReply(context) {
 async function runToolAwareReply(
     prompt,
@@ -24,6 +60,7 @@ async function runToolAwareReply(
       onRoundText = null,
       // #1467: the running model's own card settings instead of the profile's (self-work).
       modelCard = false,
+      selfWork = false,
     } = {},
   ) {
     if (typeof context.fetchImpl !== "function") {
@@ -64,7 +101,14 @@ async function runToolAwareReply(
     );
     // Issue #676: a 30-round loop can outgrow the context; stopping first
     // keeps the work instead of a llama-server error discarding it.
-    const promptTokenLimit = goalMode ? Math.floor((await context.getContextSize()) * 0.8) : Infinity;
+    const localWork = selfWork && !context.chatUrl;
+    const mode = context.env.MANA_SELF_WORK_CONSTRAINED ?? "auto";
+    let advertised = false;
+    const contextSize = goalMode ? await context.getContextSize((caps) => {
+      advertised = caps?.json_schema === true && caps?.tool_choice === true;
+    }) : Infinity;
+    const promptTokenLimit = Math.floor(contextSize * 0.8);
+    let useConstraints = localWork && (mode === "1" || (mode === "auto" && advertised));
     const deadline = startedAt + timeLimitMs;
     const MAX_CONSECUTIVE_TOOL_ERRORS = 3;
 
@@ -74,6 +118,7 @@ async function runToolAwareReply(
       extraMessages,
     );
 
+    let countedMessages = 0;
     async function complete(toolsEnabled) {
       const generate = async () => {
       // Issue #417: a tool executed mid-loop (vision__look) can swap the
@@ -93,9 +138,22 @@ async function runToolAwareReply(
       // llama-server returns the reasoning apart from content and
       // tool_calls (reasoning_content); the loop below never sends it back
       // or parses it, and strips any <think> block left inside content.
-      const toolFields = toolsEnabled
-        ? { tools: toolPolicy.tools, tool_choice: "auto" }
+      // The scoped local agent exposes a phase-dependent getter. Never
+      // reuse its previous permissions or send hidden goalTools.
+      const tools = toolsEnabled ? toolPolicy.tools : null;
+      const constrained = useConstraints && tools?.length;
+      let toolFields = toolsEnabled
+        ? constrained ? constrainedToolFields(tools) : { tools, tool_choice: "auto" }
         : { tool_choice: "none" };
+      if (localWork && goalMode) {
+        // The server counted only the previous prompt. Include everything
+        // appended since, and estimate the full payload if usage is absent
+        // or the scoped tool list grew. Same heuristic as fitThinkingToContext.
+        const estimate = value => Math.ceil(JSON.stringify(value).length / 3);
+        const next = Math.max(estimate({ messages, ...toolFields }),
+          promptTokens + estimate(messages.slice(countedMessages)));
+        if (next > promptTokenLimit) throw new Error("Self-work prompt exceeds the available context");
+      }
       const think = typeof thinking === "function" ? thinking() : thinking;
       const { params } = context.buildSamplingParams({ profile, task: "tools", maxTokens, thinking: think, env: context.env, model: modelCard ? context.state?.model : null });
       if (think === true || think > 0) await context.fitThinkingToContext(params, { messages, ...toolFields });
@@ -142,6 +200,18 @@ async function runToolAwareReply(
       } catch (e) {
         if (context.chatUrl || !CONNECTION_RESET.has(e?.cause?.code)) throw e;
         await context.sleep(2000);
+        extraMessages?.signal?.throwIfAborted();
+        resp = await send();
+      }
+      // A proxy can advertise more than its loaded backend supports.
+      // Retry only an explicit format rejection, once per conversation.
+      if (constrained && [400, 422, 501].includes(resp.status)) {
+        const reason = await resp.text().catch(() => "");
+        if (!rejectsConstraint(reason)) {
+          throw new Error(`llama-server reply failed (${resp.status}): ${reason.slice(0, 500)}`);
+        }
+        useConstraints = false;
+        toolFields = { tools, tool_choice: "auto" };
         extraMessages?.signal?.throwIfAborted();
         resp = await send();
       }
@@ -269,7 +339,8 @@ async function runToolAwareReply(
       if (typeof handoff === "string" && handoff) messages.push({ role: "user", content: handoff });
       // #1214: past 60% of the context, older tool results shrink to a
       // stub she can fetch again, before the 80% guard ends the run.
-      if (goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();
+      // Local self-work preserves every emitted byte up to the same hard budget.
+      if (!localWork && goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();
       let json;
       try {
         json = await complete(true);
@@ -289,6 +360,7 @@ async function runToolAwareReply(
         notDone = unparsed ? "the tool calls kept failing to parse" : "the conversation outgrew the model's context";
         break;
       }
+      countedMessages = messages.length;
       promptTokens = (Number(json?.timings?.cache_n) || 0) + (Number(json?.timings?.prompt_n) || 0) || Number(json?.usage?.prompt_tokens) || 0;
       message = (json && json.choices && json.choices[0] && json.choices[0].message) || {};
       const visibleContent = context.stripThinking(message.content);
@@ -360,7 +432,16 @@ async function runToolAwareReply(
         tool_calls: boundedCalls,
       }));
 
+      // Pending stops this batch in every mode. Ordinary chat still needs
+      // its next turn to check claims about a queued memory write (#898).
+      let batchPending = false;
       for (const call of boundedCalls) {
+        if (batchPending) {
+          // Keep the assistant/tool ID pairs valid without dispatching
+          // anything else from the batch or counting it as execution.
+          messages.push({ role: "tool", tool_call_id: call.id, content: "Skipped: awaiting approval." });
+          continue;
+        }
         const name = call.function && call.function.name;
         // #621: arguments that didn't parse, or a required one that didn't
         // arrive, go back as a tool error below; the tool doesn't run.
@@ -407,7 +488,8 @@ async function runToolAwareReply(
           }
           // Issue #676: a call waiting on a human (#669 approval queue) ends
           // goal mode -- retrying would only queue up more approvals.
-          awaitingApproval ||= goalMode && ["pending", "blocked"].includes(parsed.status);
+          batchPending = parsed.status === "pending" || (goalMode && parsed.status === "blocked");
+          awaitingApproval ||= goalMode && batchPending;
         } catch (e) {
           resultText = `Error: ${e.message}`;
           executedToolCalls.push({ name, args, ok: false, error: e.message });
