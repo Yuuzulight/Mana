@@ -278,6 +278,7 @@ function createVideoStore({ videosDir = DEFAULT_VIDEOS_DIR, maxVideos = DEFAULT_
 
   return {
     videosDir,
+    save,
     startJob,
     cancelJob,
     getJob: (id) => (jobs.has(id) ? publicJob(jobs.get(id)) : null),

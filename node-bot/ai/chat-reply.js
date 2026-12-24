@@ -6,6 +6,7 @@ const backendDir = require('node:path').join(__dirname, '..');
 const { wrapUntrusted } = require('./untrusted-content');
 const { stripReplyToolMarkup } = require("../utils/reply-tool-markup");
 const { createAnalysisToolSource } = require('./analysis-tool-source');
+const { createCode2VideoToolSource } = require('./code2video-tool-source');
 const { createFileToolSource } = require('./file-creation-tool-source');
 const { normalizeAnalysisOutputs } = require('../tools/analysis-results');
 const { sanitizeCodingPrompt } = require("../utils/prompt-hygiene");
@@ -1049,7 +1050,12 @@ async function buildAssistantReply(
             context.createSessionSearchToolSource({ acpMemoryStore: context.acpMemoryStore, sessionId, memoryGate: context.memoryGate }),
             ...(context.projectReferences ? [context.projectReferences.toolSource(sessionId)] : []),
             context.createSkillToolSource({ approvalGate: context.activeApprovalGate, skillsStore: context.activeSkillsStore }),
-            ...(userChat ? [createAnalysisToolSource({
+            ...(userChat ? [createCode2VideoToolSource({
+              onSheet: chart => {
+                if (analysisCharts.length >= 4) throw new Error("Chat chart limit reached");
+                analysisCharts.push(chart);
+              },
+            }), createAnalysisToolSource({
               env: context.deps.env || process.env,
               userMessage: replyMeta?.analysisUserMessage ?? transcript,
               approvedFiles: replyMeta?.analysisFiles,

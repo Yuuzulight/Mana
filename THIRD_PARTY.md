@@ -121,3 +121,9 @@ S1-mini and S2-Pro) govern the user's own copies and do not constrain the
 installer.
 
 Full analysis: `docs/roadmap/issue-363-installer-licensing-audit.md`.
+
+## Procedural video
+
+Mana's code2video skill independently implements patterns inspired by
+[NVlabs/nanolize](https://github.com/NVlabs/nanolize) (NVIDIA, Apache License 2.0).
+No upstream code or assets are bundled.
