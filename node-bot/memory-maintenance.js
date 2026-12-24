@@ -42,7 +42,7 @@ function sizeOf(p) {
   }
 }
 
-function createMemoryMaintenance({ store, searchIndex, memoryGraph, dataDir, now, rules, isGaming } = {}) {
+function createMemoryMaintenance({ store, searchIndex, memoryGraph, dataDir, now, rules, isGaming, projectMemory } = {}) {
   const dir = dataDir || store.dataDir;
   const clock = now || (() => new Date().toISOString());
   const rule = { ...DEFAULT_RULES, ...(rules || {}) };
@@ -457,6 +457,14 @@ function createMemoryMaintenance({ store, searchIndex, memoryGraph, dataDir, now
     };
     if (!aborted) {
       // A cancelled pass keeps its checkpoint and backups for the resume.
+      if (projectMemory && !report.failed.length && !isGaming?.()) {
+        try {
+          const result = await projectMemory.dream({ now: clock(), deferred: () => signal?.aborted || isGaming?.() });
+          if (result) report.projectMemory = result;
+        } catch (error) {
+          report.failed.push({ id: "project-memory", error: error.message });
+        }
+      }
       cp.lastRunAt = clock();
       cp.lastResult = { done: report.done, failed: report.failed, proposed: report.proposed.length };
       saveCheckpoint(cp);

@@ -2477,6 +2477,7 @@ function registerRoutes(app, upload, deps = {}) {
     (process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT
       ? null
       : createMemoryMaintenance({
+          projectMemory: require("./utils/project-coding-memory").createProjectCodingMemory(),
           store: deps.acpMemoryStore || acpMemoryStore,
           searchIndex: sessionSearchIndex,
           memoryGraph: (deps.acpMemoryStore || acpMemoryStore).memoryGraph,
