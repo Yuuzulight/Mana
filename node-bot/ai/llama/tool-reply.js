@@ -432,8 +432,11 @@ async function runToolAwareReply(
         tool_calls: boundedCalls,
       }));
 
+      // Pending stops this batch in every mode. Ordinary chat still needs
+      // its next turn to check claims about a queued memory write (#898).
+      let batchPending = false;
       for (const call of boundedCalls) {
-        if (awaitingApproval) {
+        if (batchPending) {
           // Keep the assistant/tool ID pairs valid without dispatching
           // anything else from the batch or counting it as execution.
           messages.push({ role: "tool", tool_call_id: call.id, content: "Skipped: awaiting approval." });
@@ -485,7 +488,8 @@ async function runToolAwareReply(
           }
           // Issue #676: a call waiting on a human (#669 approval queue) ends
           // goal mode -- retrying would only queue up more approvals.
-          awaitingApproval ||= parsed.status === "pending" || (goalMode && parsed.status === "blocked");
+          batchPending = parsed.status === "pending" || (goalMode && parsed.status === "blocked");
+          awaitingApproval ||= goalMode && batchPending;
         } catch (e) {
           resultText = `Error: ${e.message}`;
           executedToolCalls.push({ name, args, ok: false, error: e.message });
