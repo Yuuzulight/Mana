@@ -31,6 +31,48 @@ async function fixture(t) {
   return createVideoStore({ videosDir });
 }
 
+test("fresh profile discovers code2video and skill__view includes all stack examples", async t => {
+  const { videosDir: skillsDir } = await fixture(t);
+  const original = process.env.MANA_SKILLS_DIR;
+  process.env.MANA_SKILLS_DIR = skillsDir;
+  let skillsStore;
+  try {
+    skillsStore = require("../skills-store").createSkillsStore();
+  } finally {
+    if (original === undefined) delete process.env.MANA_SKILLS_DIR;
+    else process.env.MANA_SKILLS_DIR = original;
+  }
+  assert.ok(skillsStore.listSkills().some(skill => skill.name === "code2video"));
+  skillsStore.approveImportedSkillUse("code2video");
+  const source = require("../ai/skill-tool-source").createSkillToolSource({
+    skillsStore, approvalGate: { registerExecutor() {} },
+  });
+  const result = JSON.parse(await source.executeTool("skill__view", { name: "code2video" }));
+  assert.equal(result.status, "ok");
+  for (const file of ["python2d.md", "canvas.md", "audio.md"]) {
+    const reference = await fs.readFile(path.join(skillsDir, "code2video", "references", file), "utf8");
+    assert.ok(result.body.replaceAll("\r", "").includes(reference.trim().replaceAll("\r", "")), file);
+  }
+});
+
+test("default runner shares the custom Videos route directory for save and preview", async t => {
+  const plugin = require("../../plugins/video-generation");
+  plugin._resetForTests();
+  t.after(() => plugin._resetForTests());
+  const { videosDir } = await fixture(t);
+  const runner = createRunner({ mode: "docker", async exec(cmd, args, { cwd }) {
+    if (cmd === "ffprobe") return JSON.stringify(info);
+    if (cmd === "ffmpeg") await fs.writeFile(path.join(cwd, args.at(-1)), "media");
+  } });
+  const routes = {};
+  plugin.registerRoutes({ get(name, handler) { routes[name] = handler; }, post() {} }, { videosDir });
+  const { id } = await runner.render(input);
+  const { videos } = routes["/videos"]({}, { json: value => value });
+  assert.equal(videos[0].id, id);
+  assert.equal(routes["/videos/:id"]({ params: { id } }, { sendFile: file => file }), path.join(videosDir, id + ".mp4"));
+  assert.equal((await runner.contactSheet(id)).data, Buffer.from("media").toString("base64"));
+});
+
 test("bounded pipe enforces length and deadline", async t => {
   const { videosDir: cwd } = await fixture(t);
   await run(process.execPath, ["-e", "process.stdout.write('rgb')"], { cwd, bytes: 3 });

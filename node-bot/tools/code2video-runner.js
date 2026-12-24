@@ -3,7 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
-const { createVideoStore } = require("../../plugins/video-generation/video-generation");
+const { getVideoStore } = require("../../plugins/video-generation");
 const { newWork, launchNativeProcess } = require("./native-execution");
 const { RUNTIME_DIR, HELPER_PATH } = require("./analysis-sandbox");
 const { existsSync } = require("node:fs");
@@ -121,7 +121,9 @@ async function localScene(language, script, options, exec) {
   }
 }
 
-function createRunner({ store = createVideoStore(), exec = run, mode = process.env.MANA_CODE2VIDEO_MODE || "local" } = {}) {
+function createRunner({ store, exec = run, mode = process.env.MANA_CODE2VIDEO_MODE || "local" } = {}) {
+  // Defer lookup until use so constructing chat tools cannot preempt route configuration.
+  const videos = () => store ?? getVideoStore();
   async function render({ language, script, width, height, fps, duration, prompt }) {
     if (!["python", "node"].includes(language) || typeof script !== "string" ||
         !script.trim() || script.length > 32000 || typeof prompt !== "string" || !prompt.trim() ||
@@ -155,14 +157,15 @@ function createRunner({ store = createVideoStore(), exec = run, mode = process.e
       validateProbe(JSON.parse(await exec("ffprobe", probe, { cwd })), { width, height, fps, duration });
       const aspect = width === height ? "square" : width > height ? "landscape" : "portrait";
       const buffer = await fs.readFile(path.join(cwd, "clip.mp4"));
-      return store.save({ prompt, seconds: duration, aspect }, { buffer, ext: "mp4" });
+      return videos().save({ prompt, seconds: duration, aspect }, { buffer, ext: "mp4" });
     });
   }
 
   async function contactSheet(id) {
     if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid video id");
-    const file = path.join(store.videosDir, id + ".mp4");
-    if (store.videoPath(id) !== file || !(await fs.lstat(file)).isFile()) throw new Error("Unknown MP4");
+    const history = videos();
+    const file = path.join(history.videosDir, id + ".mp4");
+    if (history.videoPath(id) !== file || !(await fs.lstat(file)).isFile()) throw new Error("Unknown MP4");
     return scratch(async cwd => {
       await fs.copyFile(file, path.join(cwd, "clip.mp4"));
       const info = JSON.parse(await exec("ffprobe", probe, { cwd }));

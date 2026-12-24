@@ -131,6 +131,7 @@ module.exports = {
   description:
     "Make short video clips with their own soundtrack from a description or a first frame, using MiniMax H3 on your own ComfyUI (MANA_VIDEO_COMFYUI_URL). Mana can also offer one in chat, but each clip waits for your approval.",
   registerRoutes: registerVideoGenerationRoutes,
+  getVideoStore: getStore,
   createVideoToolSource,
   getHealth: (deps = {}) => {
     let configured = false;
