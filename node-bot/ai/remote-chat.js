@@ -4,10 +4,7 @@ const https = require('node:https');
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 function completionUrl(baseUrl) {
-  const url = new URL(baseUrl);
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('Chat endpoint must be an HTTP(S) URL without embedded credentials');
-  }
+  const url = require('../utils/provider-url').providerUrl(baseUrl);
   let base = url.pathname;
   while (base.endsWith('/')) base = base.slice(0, -1);
   url.pathname = base + (base.endsWith('/v1') ? '/chat/completions' : '/v1/chat/completions');
@@ -91,6 +88,7 @@ function requestChatCompletion(config) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}) },
     }, res => {
+      // Native HTTP does not follow redirects. Reject 3xx without replaying the body.
       if (res.statusCode < 200 || res.statusCode >= 300) {
         res.destroy(); finish(null); return;
       }

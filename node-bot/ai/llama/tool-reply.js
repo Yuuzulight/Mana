@@ -108,6 +108,7 @@ async function runToolAwareReply(
         url,
         {
           method: "POST",
+          redirect: "error",
           signal: extraMessages?.signal,
           headers,
           body: JSON.stringify(privacy.protect({ messages, ...toolFields, ...params })),
@@ -387,6 +388,10 @@ async function runToolAwareReply(
             throw new Error(
               `${name} needs ${checked.missing.join(", ")}, which didn't arrive${cut}. Make the call again with every required argument (for a code change, give old_text and replace only the lines that change).`,
             );
+          }
+          // Inspect the parsed object, including keys and JSON unicode escapes.
+          if (context.chatUrl && /\[(?:redacted|(?:PATH|PERSON|EMAIL|REPO|TERM)_\d+)\]/.test(JSON.stringify(args))) {
+            throw new Error("Cloud tool arguments contain unresolved private values");
           }
           const result = await toolPolicy.executeTool(name, args);
           resultText = String(result);

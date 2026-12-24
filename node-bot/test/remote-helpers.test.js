@@ -14,6 +14,7 @@ function make(reply, extra = {}) {
   const requests = [];
   const usage = [];
   const fetchImpl = async (url, init) => {
+    assert.equal(init.redirect, "error");
     requests.push({ url, headers: init.headers, body: JSON.parse(init.body) });
     const r = typeof reply === "function" ? reply(requests.length) : reply;
     if (r instanceof Error) throw r;

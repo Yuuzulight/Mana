@@ -1,6 +1,6 @@
 const path = require("node:path");
-const { isIP } = require("node:net");
-const { isLocalOrPrivateHost } = require("../ai/local-ai");
+const { providerUrl, localProvider } = require("./provider-url");
+const { isSecretKey } = require("../tool-call-log");
 const { redactSensitive } = require("./sensitive-text");
 
 const sessions = new Map();
@@ -34,22 +34,84 @@ function createStreamRehydrator(restore, json = false) {
   };
 }
 
+function sensitiveKey(key) {
+  return isSecretKey(key) || /(?:api[_-]?key|passphrase|passcode|auth|cookie|bearer|session[_-]?id|private[_-]?key|credential(?:s|Value)?|pwd|access[_-]?code|connection[_-]?string)$/i.test(key);
+}
+
+// Collect credentials across the entire request before issuing even one
+// reversible token. A tool result can identify a secret quoted earlier.
+function redactionPlan(body, options, settings) {
+  const secrets = new Set();
+  const reserved = new Set();
+  function collect(value) {
+    if (typeof value === "string" && value) {
+      secrets.add(value);
+      secrets.add(JSON.stringify(value).slice(1, -1));
+    } else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  }
+  for (const source of [process.env, options, settings]) {
+    for (const [name, value] of Object.entries(source)) {
+      if (sensitiveKey(name) || /secret|token|password|credential|signature|key|auth[_-]?value/i.test(name)) {
+        if (name !== "sessionId" && name !== "secretEnvNames") collect(value);
+      }
+    }
+  }
+  for (const name of settings.secretEnvNames || []) collect(process.env[name]);
+  function opaque(value) {
+    if (value.length < 16 || /\s/.test(value)) return false;
+    const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-z0-9]/i].filter(re => re.test(value)).length;
+    return new Set(value).size >= 10 && (classes >= 3
+      || (value.length >= 24 && /[a-z]/.test(value) && /[A-Z0-9]/.test(value)));
+  }
+  function inspect(value, decode = true) {
+    if (typeof value === "string") {
+      if (/^data:image\/[^,]+;base64,/i.test(value)) return;
+      for (const key of value.match(token) || []) reserved.add(key);
+      if (decode && /^\s*[\[{]/.test(value)) {
+        let parsed;
+        try { parsed = JSON.parse(value); } catch {}
+        if (parsed) return inspect(parsed, false);
+      }
+      const assignment = /\b([a-z][\w.-]*)["']?\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^\s,;}"']+))/gi;
+      for (const [, name, double, single, raw] of value.matchAll(assignment)) {
+        const v = double ?? single ?? raw;
+        if (sensitiveKey(name) || /secret|credential|password|token|passwd|api[_-]?key/i.test(name)
+            || (/^[A-Z][A-Z0-9_]+$/.test(name) && v.length >= 8)
+            || (v.length >= 12 && /[a-z]/i.test(v) && /\d/.test(v) && !/[\\/]/.test(v))) collect(v);
+      }
+      for (const [candidate] of value.matchAll(/[a-z0-9_+-]{16,}={0,2}/gi)) {
+        if (opaque(candidate)) collect(candidate);
+      }
+    } else if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        inspect(key, false);
+        if (sensitiveKey(key) || /secret|credential|password|api[_-]?key/i.test(key)
+            || (typeof child === "string" && /^[a-z0-9_+=.-]+$/i.test(child) && opaque(child))) collect(child);
+        inspect(child, decode);
+      }
+    }
+  }
+  inspect(body);
+  const exact = secrets.size && new RegExp([...secrets].sort(longest).map(escape).join("|"), "g");
+  function hard(text) {
+    const clean = text.replace(/data:image\/[^,\s]+;base64,[a-z0-9+/=_-]+/gi, "[image withheld]");
+    return redactSensitive(exact ? clean.replace(exact, "[redacted]") : clean);
+  }
+  return { hard, reserved };
+}
+
 function walk(value, transform, redactKeys = false) {
   if (typeof value === "string") return transform(value);
   if (Array.isArray(value)) return value.map(v => walk(v, transform, redactKeys));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [
-    k, redactKeys && /(?:api[_-]?key|secret|token|passw(?:or)?d|authorization)$/i.test(k)
+    redactKeys ? transform(k) : k, redactKeys && sensitiveKey(k)
       ? "[redacted]" : walk(v, transform, redactKeys),
   ]));
 }
 
 function createCloudPrivacyProxy(url, options = {}) {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-  // The shared helper also matches DNS names beginning with "10.".
-  const local = ((host === "localhost" || isIP(host)) && isLocalOrPrivateHost(host))
-    || (isIP(host) === 4 && host.startsWith("127."))
-    || (isIP(host) === 6 && /^(?:f[cd]|fe[89ab])/.test(host));
+  const local = localProvider(providerUrl(url));
   const settings = local ? {} : {
     ...require("../model-settings-store").createModelSettingsStore().getCloudPrivacy(),
     ...options.cloudPrivacy,
@@ -74,12 +136,8 @@ function createCloudPrivacyProxy(url, options = {}) {
   }
   function protect(body) {
     if (!enabled) return body;
-    const secrets = Object.entries(process.env)
-      .filter(([k, v]) => /key|password|passwd|secret|token|credential|authorization/i.test(k) && v)
-      .map(([, v]) => v);
-    if (options.apiKey) secrets.push(options.apiKey);
-    const secret = secrets.length && new RegExp(secrets.sort(longest).map(escape).join("|"), "g");
-    const hard = s => redactSensitive(secret ? s.replace(secret, "[redacted]") : s);
+    visible.clear();
+    const { hard, reserved } = redactionPlan(body, options, settings);
     const terms = new Map();
     function add(kind, ...values) {
       for (const v of values.flat()) {
@@ -94,14 +152,19 @@ function createCloudPrivacyProxy(url, options = {}) {
     const literals = [...terms.keys()].sort(longest).map(escape);
     const email = /[\w.+%-]+@[\w.-]+\.[a-z]{2,}/i;
     const file = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)(?:[^\s"'<>|,;()[\]{}]+[ ]+(?=[^/\\\s"'<>|,;()[\]{}]+[\\/]))*[^\s"'<>|,;()[\]{}]+/i;
-    const pattern = new RegExp(["\\[redacted\\]", email.source, file.source, ...literals].join("|"), "gi");
+    const quoted = /(?<=["'])(?:[a-z]:[\\/]|\\\\|~?\/)[^"'\r\n[\]]+(?=["'])/i;
+    const spaced = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)[^"'<>\r\n,;|()[\]{}]*? [^"'<>\r\n,;|()[\]{}]*?\.[a-z0-9]{1,10}(?=$|[\s"',;)])/i;
+    const pattern = new RegExp(["\\[redacted\\]", email.source, quoted.source, spaced.source, file.source, ...literals].join("|"), "gi");
     function mask(s) {
       return hard(s).replace(pattern, value => {
         if (value === "[redacted]") return value;
         const kind = terms.get(value.toLowerCase()) || (email.test(value) ? "EMAIL" : "PATH");
-        if (!state.forward.has(value)) {
-          const n = state.counts[kind] = (state.counts[kind] || 0) + 1;
-          const key = "[" + kind + "_" + n + "]";
+        if (!state.forward.has(value) || reserved.has(state.forward.get(value))) {
+          let key;
+          do {
+            const n = state.counts[kind] = (state.counts[kind] || 0) + 1;
+            key = "[" + kind + "_" + n + "]";
+          } while (reserved.has(key));
           state.forward.set(value, key);
           state.reverse.set(key, value);
         }
@@ -120,11 +183,14 @@ function createCloudPrivacyProxy(url, options = {}) {
       const out = { ...m };
       if (Array.isArray(m.content)) {
         out.content = m.content.map(part => {
-          if (part?.type === "image_url" && /^data:image\/[^,]+;base64,/i.test(part.image_url?.url)) return part;
-          if (typeof part?.text === "string") return { ...part, text: mask(part.text) };
+          if (part?.image_url || ["image", "image_url", "input_image"].includes(part?.type)) {
+            return settings.allowCloudImages === true ? part : { type: "text", text: "[image withheld]" };
+          }
+          if (typeof part?.text === "string") return { ...walk(part, mask, true), type: part.type };
           return walk(part, mask, true);
         });
       } else if (m.content != null) out.content = m.role === "tool" ? args(m.content) : walk(m.content, mask, true);
+      if (m.name) out.name = mask(m.name);
       if (m.reasoning_content) out.reasoning_content = mask(m.reasoning_content);
       if (m.tool_calls) out.tool_calls = m.tool_calls.map(call => ({
         ...call, function: { ...call.function, arguments: args(call.function.arguments) },
@@ -134,10 +200,13 @@ function createCloudPrivacyProxy(url, options = {}) {
     function schema(value) {
       if (Array.isArray(value)) return value.map(schema);
       if (!value || typeof value !== "object") return value;
-      return Object.fromEntries(Object.entries(value).map(([key, child]) => [
-        key, ["description", "title", "examples", "default", "enum"].includes(key)
-          ? walk(child, mask) : schema(child),
-      ]));
+      return Object.fromEntries(Object.entries(value).map(([key, child]) => {
+        if (key === "properties" && child && typeof child === "object") {
+          return [key, Object.fromEntries(Object.entries(child).map(([name, spec]) => [mask(name), schema(spec)]))];
+        }
+        return [key, ["description", "title", "examples", "default", "enum", "required"].includes(key)
+          ? walk(child, mask, true) : schema(child)];
+      }));
     }
     const result = { ...body };
     if (body.messages) result.messages = body.messages.map(message);
@@ -149,7 +218,9 @@ function createCloudPrivacyProxy(url, options = {}) {
       if (fn.parameters) fn.parameters = schema(fn.parameters);
       return { ...tool, function: fn };
     });
-    if (body.input) result.input = walk(body.input, mask);
+    if (body.input) result.input = walk(body.input, mask, true);
+    if (body.inputs) result.inputs = walk(body.inputs, mask, true);
+    if (body.query_prompt) result.query_prompt = mask(body.query_prompt);
     return result;
   }
   function response(data, jsonContent = false) {

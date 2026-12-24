@@ -19,6 +19,7 @@ function createRemoteHelpers({
         privacy = require("../../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { apiKey });
         resp = await fetchImpl(url, {
           method: "POST",
+          redirect: "error",
           headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
           body: JSON.stringify(privacy.protect({ model, messages, max_tokens: Math.max(500, Number(maxTokens) || 0), thinking: { type: "disabled" }, response_format: { type: "json_object" } })),
         });

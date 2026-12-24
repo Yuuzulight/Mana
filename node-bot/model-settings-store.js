@@ -208,13 +208,11 @@ function createModelSettingsStore(options = {}) {
 
   function checkedUrl(value) {
     const url = trimSlashes(value);
-    let parsed;
     try {
-      parsed = new URL(url);
+      require("./utils/provider-url").providerUrl(url);
     } catch (e) {
-      throw new ProviderError("That address isn't a web address");
+      throw new ProviderError("Use http:// or https:// without embedded credentials");
     }
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ProviderError("The address must start with http:// or https://");
     return url;
   }
 

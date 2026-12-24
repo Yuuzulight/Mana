@@ -670,6 +670,18 @@ const ORCHESTRATOR_NOTE = "You design the change and a worker makes it: you can 
 // 128K tokens (their maximum is 384K).
 const REMOTE_CONTEXT = 1000000;
 const REMOTE_MAX_TOKENS = 131072;
+async function requestReviewer(settings, reviewer, prompt, maxTokens) {
+  const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(settings.baseUrl, settings);
+  const resp = await globalThis.fetch(`${String(settings.baseUrl).replace(/\/+$/, "")}/chat/completions`, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json", Authorization: `Bearer ${settings.apiKey}` },
+    body: JSON.stringify(privacy.protect({ model: reviewer, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens || 800, thinking: { type: "disabled" } })),
+  });
+  if (!resp.ok) return null;
+  return privacy.response(await resp.json());
+}
+
 // #1406/#1411: her loop on a DeepSeek model, with her local reviewer (the
 // bench's own llama-server) and the key from Settings. spend adds up this
 // run's tokens and dollars; API spending gets each reply too (use: bench).
@@ -709,14 +721,8 @@ function remoteModel(repoRoot, tokens, spend, { model, thinking }, local = {}) {
   if (reviewer) {
     const { refuteEdit } = require("../ai/adversarial-verifier");
     const review = async (prompt, maxTokens) => {
-      const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(settings.baseUrl, settings);
-      const resp = await globalThis.fetch(`${String(settings.baseUrl).replace(/\/+$/, "")}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", Authorization: `Bearer ${settings.apiKey}` },
-        body: JSON.stringify(privacy.protect({ model: reviewer, messages: [{ role: "user", content: prompt }], max_tokens: maxTokens || 800, thinking: { type: "disabled" } })),
-      });
-      if (!resp.ok) return null;
-      const json = privacy.response(await resp.json());
+      const json = await requestReviewer(settings, reviewer, prompt, maxTokens);
+      if (!json) return null;
       const t = tokensOf(json?.usage || {});
       addSpend(spend, reviewer, t, costOf(reviewer, t, isPeak()) || 0);
       ledger.record({ model: reviewer, use: "bench", usage: json?.usage || {} });
@@ -1036,5 +1042,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  withSeed,
+  requestReviewer, withSeed,
   claudeLimitStop, spendDelta, addSpend, worktreePrefix, caseEstimateMs, HARNESS_ERROR, hiddenTestGuard, benchTestGate, loadCases, runCase, verifyCase, writeReport, summarize, failureKind, makeWorktree, removeWorktree, waitOut, waitUp, realModel, remoteModel, blocker, isGamingNow, benchEnv };
