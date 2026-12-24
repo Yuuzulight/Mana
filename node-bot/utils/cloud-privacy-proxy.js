@@ -44,6 +44,7 @@ function redactionPlan(body, options, settings) {
   const secrets = new Set();
   const reserved = new Set();
   function collect(value) {
+    if (Number.isFinite(value)) value = String(value);
     if (typeof value === "string" && value) {
       secrets.add(value);
       secrets.add(JSON.stringify(value).slice(1, -1));
@@ -52,7 +53,7 @@ function redactionPlan(body, options, settings) {
   for (const source of [process.env, options, settings]) {
     for (const [name, value] of Object.entries(source)) {
       if (sensitiveKey(name) || /secret|token|password|credential|signature|key|auth[_-]?value/i.test(name)) {
-        if (name !== "sessionId" && name !== "secretEnvNames") collect(value);
+        if (!["sessionId", "secretEnvNames", "maxTokens", "max_tokens"].includes(name)) collect(value);
       }
     }
   }
@@ -63,7 +64,7 @@ function redactionPlan(body, options, settings) {
     return new Set(value).size >= 10 && (classes >= 3
       || (value.length >= 24 && /[a-z]/.test(value) && /[A-Z0-9]/.test(value)));
   }
-  function inspect(value, decode = true) {
+  function inspect(value, decode = true, propertyMap = false, inSchema = false) {
     if (typeof value === "string") {
       if (/^data:image\/[^,]+;base64,/i.test(value)) return;
       for (const key of value.match(token) || []) reserved.add(key);
@@ -86,8 +87,15 @@ function redactionPlan(body, options, settings) {
       for (const [key, child] of Object.entries(value)) {
         inspect(key, false);
         if (sensitiveKey(key) || /secret|credential|password|api[_-]?key/i.test(key)
-            || (typeof child === "string" && /^[a-z0-9_+=.-]+$/i.test(child) && opaque(child))) collect(child);
-        inspect(child, decode);
+            || (typeof child === "string" && /^[a-z0-9_+=.-]+$/i.test(child) && opaque(child))) {
+          // A credential property declaration is not itself a credential.
+          // Its example values are sensitive, but its type is shared by other fields.
+          if (propertyMap && child && typeof child === "object") {
+            for (const field of ["const", "default", "enum", "examples"]) collect(child[field]);
+          } else collect(child);
+        }
+        const schema = inSchema || (value === body && (key === "tools" || key === "response_format"));
+        inspect(child, decode, schema && key === "properties" && !propertyMap, schema);
       }
     }
   }
@@ -97,7 +105,7 @@ function redactionPlan(body, options, settings) {
     const clean = text.replace(/data:image\/[^,\s]+;base64,[a-z0-9+/=_-]+/gi, "[image withheld]");
     return redactSensitive(exact ? clean.replace(exact, "[redacted]") : clean);
   }
-  return { hard, reserved };
+  return { hard, reserved, secrets };
 }
 
 function walk(value, transform, redactKeys = false) {
@@ -137,7 +145,7 @@ function createCloudPrivacyProxy(url, options = {}) {
   function protect(body) {
     if (!enabled) return body;
     visible.clear();
-    const { hard, reserved } = redactionPlan(body, options, settings);
+    const { hard, reserved, secrets } = redactionPlan(body, options, settings);
     const terms = new Map();
     function add(kind, ...values) {
       for (const v of values.flat()) {
@@ -154,7 +162,11 @@ function createCloudPrivacyProxy(url, options = {}) {
     const file = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)(?:[^\s"'<>|,;()[\]{}]+[ ]+(?=[^/\\\s"'<>|,;()[\]{}]+[\\/]))*[^\s"'<>|,;()[\]{}]+/i;
     const quoted = /(?<=["'])(?:[a-z]:[\\/]|\\\\|~?\/)[^"'\r\n[\]]+(?=["'])/i;
     const spaced = /(?:[a-z]:[\\/]|\\\\|(?<![\w:/])~?\/)[^"'<>\r\n,;|()[\]{}]*? [^"'<>\r\n,;|()[\]{}]*?\.[a-z0-9]{1,10}(?=$|[\s"',;)])/i;
-    const pattern = new RegExp(["\\[redacted\\]", email.source, quoted.source, spaced.source, file.source, ...literals].join("|"), "gi");
+    // For unquoted directories there is no extension to mark the end.
+    // Stop at punctuation, a new absolute path or a line boundary.
+    const filename = /(?:[a-z]:[\\/]|\\\\)[^\s"'<>|,;()[\]{}]+\.[a-z0-9]{1,10}(?=\s|$)/i;
+    const directory = /(?:[a-z]:[\\/]|\\\\)[^\s"'<>|,;()[\]{}]+(?: +(?!(?:[a-z]:[\\/]|[\\/]|~\/))[^\s"'<>|,;()[\]{}]+)+/i;
+    const pattern = new RegExp(["\\[redacted\\]", email.source, quoted.source, filename.source, spaced.source, directory.source, file.source, ...literals].join("|"), "gi");
     function mask(s) {
       return hard(s).replace(pattern, value => {
         if (value === "[redacted]") return value;
@@ -197,27 +209,23 @@ function createCloudPrivacyProxy(url, options = {}) {
       }));
       return out;
     }
-    function schema(value) {
-      if (Array.isArray(value)) return value.map(schema);
+    // Hard-filter every schema leaf and key, including extension keywords.
+    // Only data fields and dynamic names need reversible substitutions.
+    function schema(value, data = false, names = false) {
+      if (typeof value === "string") return data ? mask(value) : hard(value);
+      if (typeof value === "number" && secrets.has(String(value))) return "[redacted]";
+      if (Array.isArray(value)) return value.map(item => schema(item, data));
       if (!value || typeof value !== "object") return value;
       return Object.fromEntries(Object.entries(value).map(([key, child]) => {
-        if (key === "properties" && child && typeof child === "object") {
-          return [key, Object.fromEntries(Object.entries(child).map(([name, spec]) => [mask(name), schema(spec)]))];
-        }
-        return [key, ["description", "title", "examples", "default", "enum", "required"].includes(key)
-          ? walk(child, mask, true) : schema(child)];
+        const field = data || (!names && ["description", "title", "examples", "default", "enum", "const", "required"].includes(key));
+        const dynamic = !names && ["properties", "patternProperties", "$defs", "definitions"].includes(key);
+        return [names || data ? mask(key) : hard(key), schema(child, field, dynamic)];
       }));
     }
     const result = { ...body };
     if (body.messages) result.messages = body.messages.map(message);
-    if (body.tools) result.tools = body.tools.map(tool => {
-      if (!tool.function) return tool;
-      const fn = { ...tool.function };
-      if (fn.description) fn.description = mask(fn.description);
-      // Keep structural schema values (types, required names) unchanged.
-      if (fn.parameters) fn.parameters = schema(fn.parameters);
-      return { ...tool, function: fn };
-    });
+    if (body.tools) result.tools = schema(body.tools);
+    if (body.response_format) result.response_format = schema(body.response_format);
     if (body.input) result.input = walk(body.input, mask, true);
     if (body.inputs) result.inputs = walk(body.inputs, mask, true);
     if (body.query_prompt) result.query_prompt = mask(body.query_prompt);

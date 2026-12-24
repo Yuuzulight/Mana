@@ -269,3 +269,50 @@ test("remote tool loop withholds vision data and rejects unresolved or invalid p
     assert.doesNotMatch(request.body, /QUJDRA/);
   }
 });
+
+test("configured secrets never leave through tool schemas or response_format", () => {
+  const secret = "quiet-orchid";
+  const p = make({ cloudPrivacy: { secretValues: [secret], customTerms: [secret] } });
+  const schema = { type: "object", properties: { value: {
+    type: "string", const: secret, enum: [secret], default: secret,
+    examples: [{ [secret]: secret }], description: "use " + secret,
+    anyOf: [{ pattern: "^" + secret + "$" }], "x-extension": { nested: [secret] },
+  }, passcode: { type: "string", default: 731942 } }, required: ["value"] };
+  const body = {
+    messages: [{ role: "user", content: secret }],
+    tools: [{ type: "function", function: { name: "check", parameters: schema } }],
+    response_format: { type: "json_schema", json_schema: { name: "result", strict: true, schema } },
+  };
+  const result = p.protect(body);
+  for (const output of [result.tools[0].function.parameters, result.response_format.json_schema.schema]) {
+    assert.equal(output.properties.value.const, "[redacted]");
+    assert.equal(output.properties.value.type, "string");
+    assert.deepEqual(output.properties.passcode, { type: "string", default: "[redacted]" });
+    assert.deepEqual(output.required, ["value"]);
+    assert.doesNotMatch(p.restore(JSON.stringify(output)), /quiet-orchid/);
+  }
+  assert.equal(schema.properties.value.const, secret);
+  assert.equal(p.restore("[TERM_1]"), "[TERM_1]");
+});
+
+test("numeric passcodes from later tool results redact earlier plaintext before mapping", () => {
+  const p = make({ cloudPrivacy: { customTerms: ["731942"], secretValues: [420786] } });
+  const result = p.protect({ messages: [
+    { role: "user", content: "use 731942 or 420786" },
+    { role: "tool", content: JSON.stringify({ passcode: 731942 }) },
+  ] });
+  assert.equal(result.messages[0].content, "use [redacted] or [redacted]");
+  assert.doesNotMatch(p.restore(JSON.stringify(result)), /731942|420786/);
+  assert.equal(p.restore("[TERM_1]"), "[TERM_1]");
+});
+
+test("unquoted Windows directories include the whole final spaced segment", () => {
+  const p = make();
+  const input = "open C:\\Users\\Jane Doe\\Private Folder, then D:\\Data\\shared work items";
+  const result = p.protect({ input });
+  assert.equal(result.input, "open [PATH_1], then [PATH_2]");
+  assert.equal(p.restore(result.input), input);
+  const args = { path: "C:\\Users\\Jane Doe\\Private Folder" };
+  const tool = p.protect({ messages: [{ role: "tool", content: JSON.stringify(args) }] });
+  assert.deepEqual(JSON.parse(tool.messages[0].content), { path: "[PATH_1]" });
+});
