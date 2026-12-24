@@ -404,8 +404,11 @@ const REPLY_SCHEMA = {
   },
 };
 
+const { createProjectCodingMemory, NOTE, schema: noteSchema } = require("./utils/project-coding-memory");
+
 function createSelfWork(options = {}) {
   const repoRoot = path.resolve(options.repoRoot || path.join(__dirname, ".."));
+  const projectMemory = options.projectMemory || createProjectCodingMemory(repoRoot);
   const worktreesDir = path.resolve(options.worktreesDir || path.join(path.dirname(repoRoot), "Mana-worktrees"));
   const exec = options.exec || defaultExec;
   const env = options.env || process.env;
@@ -1282,7 +1285,7 @@ function createSelfWork(options = {}) {
       thinking: Number(env.MANA_SELF_WORK_THINKING ?? SELF_WORK_THINKING) || false,
       modelCard: true,
       overrideSystemPrompt:
-        "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read.",
+        "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read." + projectMemory.prefix(),
     }).then(keep);
   }
 
@@ -1584,7 +1587,7 @@ function createSelfWork(options = {}) {
       maxMs: Infinity,
       maxTokens: Number(env.MANA_SELF_WORK_MAX_TOKENS) || 2048,
       overrideSystemPrompt:
-        "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read.",
+        "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read." + projectMemory.prefix(),
     });
     const summary = stripReplyToolMarkup(stripAttribution(answer?.content));
     if (haltedEnd(r)) return;
@@ -2378,6 +2381,7 @@ Before it can be a PR:
     }
 
     const executors = {
+      [NOTE]: projectMemory.execute,
       self_work__plan: plan,
       self_work__review: review,
       self_work__files: files,
@@ -2402,7 +2406,7 @@ Before it can be a PR:
     }
 
     return {
-      tools: [...TOOL_SCHEMAS, ...(extra.schemas || []), ...GOAL_TOOL_SCHEMAS],
+      tools: [...TOOL_SCHEMAS, noteSchema, ...(extra.schemas || []), ...GOAL_TOOL_SCHEMAS],
       isKnownTool: (name) => name in executors || name === SESSION_GOAL_FINISH_TOOL_NAME,
       async executeTool(name, args) {
         const boundary = await coordinator?.acquire({ owner: 'Self-work safe boundary', background: true, estimate: {},

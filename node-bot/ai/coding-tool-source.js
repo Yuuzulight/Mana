@@ -86,7 +86,15 @@ const TOOL_SCHEMAS = [
   },
 ];
 
+const graphTools = new Map(["callers", "callees", "blast_radius"].map(mode => ["coding__graph_" + mode, mode]));
 const ACI_TOOL_SCHEMAS = [
+  ...Array.from(graphTools, ([name, mode]) => ({
+    type: "function",
+    function: {
+      name, description: "Approximate local symbol " + mode + " by exact name (30 results, up to four hops for impact).",
+      parameters: { type: "object", properties: { symbol: { type: "string" }, file: { type: "string" } }, required: ["symbol"] },
+    },
+  })),
   {
     type: "function",
     function: {
@@ -395,6 +403,17 @@ function createCodingToolSource(options = {}) {
   }
 
   async function executeTool(qualifiedName, args) {
+    if (graphTools.has(qualifiedName)) {
+      const workspace = editors.getWorkspace();
+      if (!workspace) return JSON.stringify({ status: "error", error: "no active workspace" });
+      let graph;
+      try {
+        graph = require("../utils/code-graph").createCodeGraph(workspace.path, options.graphCache);
+        return JSON.stringify({ status: "ok", ...graph.query(graphTools.get(qualifiedName), args) });
+      } catch {
+        return JSON.stringify({ status: "error", error: "Invalid graph query or unavailable workspace index" });
+      } finally { graph?.close(); }
+    }
     if (qualifiedName === CODING_TEST_TOOL_NAME) return runWorkspaceTests(args);
     if (qualifiedName === CODING_VIEW_TOOL_NAME) return viewWorkspaceFile(args);
     if (qualifiedName === CODING_LOCATE_TOOL_NAME) return locateWorkspaceSymbol(args);
