@@ -56,6 +56,8 @@ async function runOpenAIReply(prompt, maxTokens = context.LLAMA_MAX_TOKENS, syst
     }
     const result = await require('./remote-chat').requestChatCompletion({
       ...config,
+      sessionId,
+      workspaceRoot: context.getEditorIntegrations?.()?.getWorkspace?.()?.path,
       maxTokens,
       timeoutMs: process.env.MANA_REMOTE_AI_TIMEOUT_MS,
       messages: [

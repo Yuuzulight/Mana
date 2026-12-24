@@ -27,7 +27,8 @@ function headersFor({ apiKey, preset }) {
 
 // A provider's chat models, in its own order (#1441: Settings' escalation picker too).
 async function listChatModels(conn, { fetchImpl = fetch, signal = AbortSignal.timeout(15000) } = {}) {
-  const resp = await fetchImpl(`${conn.baseUrl}/models`, { headers: headersFor(conn), signal });
+  require("./utils/provider-url").providerUrl(conn.baseUrl);
+  const resp = await fetchImpl(`${conn.baseUrl}/models`, { headers: headersFor(conn), signal, redirect: "error" });
   if (!resp.ok) throw new Error(`its model list answered ${resp.status}`);
   const data = await resp.json().catch(() => null);
   const ids = (Array.isArray(data?.data) ? data.data : []).map((m) => String(m?.id || "").replace(/^models\//, "")).filter(Boolean);
@@ -41,10 +42,12 @@ async function pickModels(conn, fetchImpl, signal) {
 }
 
 async function complete(conn, model, body, fetchImpl, signal) {
+  const privacy = require("./utils/cloud-privacy-proxy").createCloudPrivacyProxy(conn.baseUrl, conn);
   const resp = await fetchImpl(`${conn.baseUrl}/chat/completions`, {
     method: "POST",
+    redirect: "error",
     headers: headersFor(conn),
-    body: JSON.stringify({ model, ...body }),
+    body: JSON.stringify(privacy.protect({ model, ...body })),
     signal,
   });
   if (!resp.ok) {

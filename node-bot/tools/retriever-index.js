@@ -387,24 +387,27 @@ async function computeEmbeddings(inputs, { query = false } = {}) {
     return gpuEmbedder.embed(inputs.map((t) => String(t || "").slice(0, 8192)), { query });
   }
 
-  const localUrl = (
+  const embedderUrl = (
     process.env.RETRIEVER_EMBEDDER_URL || "http://127.0.0.1:9001"
   ).replace(/\/$/, "");
   const embedderSecret = process.env.RETRIEVER_EMBEDDER_SECRET || null;
 
-  // Try local embedder batch endpoint
+  // The configured batch endpoint can also be hosted externally.
   try {
-    const resp = await fetch(localUrl + "/embed", {
+    const url = embedderUrl + "/embed";
+    const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { apiKey: embedderSecret });
+    const resp = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: Object.assign(
         { "Content-Type": "application/json" },
         embedderSecret ? { Authorization: "Bearer " + embedderSecret } : {},
       ),
-      body: JSON.stringify({
+      body: JSON.stringify(privacy.protect({
         inputs: inputs.map((t) => String(t || "").slice(0, 8192)),
         // local_embedder.py applies it only when it runs Qwen3-Embedding.
         ...(query ? { query_prompt: QUERY_PROMPT } : {}),
-      }),
+      })),
     });
     if (resp.ok) {
       const j = await resp.json();
@@ -434,12 +437,14 @@ async function computeEmbeddings(inputs, { query = false } = {}) {
     const url =
       (OPENAI_BASE_URL || "https://api.openai.com").replace(/\/$/, "") +
       "/v1/embeddings";
-    const body = JSON.stringify({
+    const privacy = require("../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { apiKey: OPENAI_API_KEY });
+    const body = JSON.stringify(privacy.protect({
       model: EMBEDDING_MODEL,
       input: inputs.map((t) => String(t || "").slice(0, 8192)),
-    });
+    }));
     const resp = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + OPENAI_API_KEY,

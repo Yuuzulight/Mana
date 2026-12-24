@@ -14,16 +14,19 @@ function createRemoteHelpers({
   async function ask(messages, maxTokens) {
     for (let attempt = 0; ; attempt += 1) {
       let resp = null;
+      let privacy;
       try {
+        privacy = require("../../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { apiKey });
         resp = await fetchImpl(url, {
           method: "POST",
+          redirect: "error",
           headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-          body: JSON.stringify({ model, messages, max_tokens: Math.max(500, Number(maxTokens) || 0), thinking: { type: "disabled" }, response_format: { type: "json_object" } }),
+          body: JSON.stringify(privacy.protect({ model, messages, max_tokens: Math.max(500, Number(maxTokens) || 0), thinking: { type: "disabled" }, response_format: { type: "json_object" } })),
         });
       } catch {}
       if (resp?.ok) {
         try {
-          const json = await resp.json();
+          const json = privacy.response(await resp.json(), true);
           onResponse?.(json);
           return JSON.parse(json?.choices?.[0]?.message?.content || "");
         } catch {

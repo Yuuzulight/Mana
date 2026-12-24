@@ -101,13 +101,17 @@ async function runToolAwareReply(
       if (think === true || think > 0) await context.fitThinkingToContext(params, { messages, ...toolFields });
       // #1406: a remote OpenAI-compatible endpoint (DeepSeek) runs this
       // same loop through chatUrl and requestHeaders; local is llama-server.
+      const url = context.chatUrl ? context.chatUrl() : `http://127.0.0.1:${context.state.port}/v1/chat/completions`;
+      const headers = { "Content-Type": "application/json", ...(context.requestHeaders ? context.requestHeaders() : {}) };
+      const privacy = require("../../utils/cloud-privacy-proxy").createCloudPrivacyProxy(url, { sessionId: extraMessages?.sessionId, apiKey: headers.Authorization?.replace(/^Bearer /i, "") });
       const send = () => context.fetchImpl(
-        context.chatUrl ? context.chatUrl() : `http://127.0.0.1:${context.state.port}/v1/chat/completions`,
+        url,
         {
           method: "POST",
+          redirect: "error",
           signal: extraMessages?.signal,
-          headers: { "Content-Type": "application/json", ...(context.requestHeaders ? context.requestHeaders() : {}) },
-          body: JSON.stringify({ messages, ...toolFields, ...params }),
+          headers,
+          body: JSON.stringify(privacy.protect({ messages, ...toolFields, ...params })),
         },
       );
       // #1420: a connection to her own llama-server that reset produced
@@ -147,7 +151,7 @@ async function runToolAwareReply(
           `${context.chatUrl ? "remote model" : "llama-server"} reply failed (${resp.status}): ${text.slice(0, 500)}`,
         );
       }
-      const json = await resp.json();
+      const json = privacy.response(await resp.json());
       // #1406: a remote reply's usage, for API spending.
       context.onResponse?.(json);
       if (context.stripThinking(json?.choices?.[0]?.message?.content)?.trim()) extraMessages?.onReplyStarted?.();
@@ -384,6 +388,10 @@ async function runToolAwareReply(
             throw new Error(
               `${name} needs ${checked.missing.join(", ")}, which didn't arrive${cut}. Make the call again with every required argument (for a code change, give old_text and replace only the lines that change).`,
             );
+          }
+          // Inspect the parsed object, including keys and JSON unicode escapes.
+          if (context.chatUrl && /\[(?:redacted|T_[0-9a-fA-F]{8}|(?:PATH|PERSON|EMAIL|REPO|TERM)_\d+)\]/.test(JSON.stringify(args))) {
+            throw new Error("Cloud tool arguments contain unresolved private values");
           }
           const result = await toolPolicy.executeTool(name, args);
           resultText = String(result);
