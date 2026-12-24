@@ -79,7 +79,11 @@ function createProjectCodingMemory(repoRoot = path.join(__dirname, "../.."), bas
       snapshot.update(JSON.stringify([name, size, mtimeMs, ctimeMs]));
     }
     const digest = snapshot.digest("hex");
-    if (previous.split("\n")[0] === digest && checked(index)) return;
+    // Index publication may have succeeded while watermark publication failed.
+    // Validate both sides even if the inputs have since reverted.
+    const indexHash = text => createHash("sha256").update(text).digest("hex");
+    const [inputs, published] = previous.split("\n");
+    if (inputs === digest && published && checked(index) && indexHash(read(index)) === published) return;
     const lines = [];
     for (const name of topics) {
       if (deferred()) return;
@@ -87,8 +91,9 @@ function createProjectCodingMemory(repoRoot = path.join(__dirname, "../.."), bas
       lines.push((name.slice(0, -3) + " — " + summary.replace(/^#+\s*/, "")).slice(0, 120));
     }
     if (deferred()) return;
-    publish(index, lines.join("\n") + "\n");
-    publish(watermark, digest + "\n" + (now || new Date().toISOString()));
+    const content = lines.join("\n") + "\n";
+    publish(index, content);
+    publish(watermark, [digest, indexHash(content), now || new Date().toISOString()].join("\n"));
     return { notes: lines.length };
   }
   return { dir, prefix, execute, dream };

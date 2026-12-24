@@ -5,10 +5,11 @@ const path = require("node:path");
 const { createCodeGraph } = require("../utils/code-graph");
 const { createCodingToolSource } = require("../ai/coding-tool-source");
 
-function fixture(t) {
+function fixture(t, nested = false) {
   const cache = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "graph-"));
-  const root = path.join(cache, "repo");
-  fs.mkdirSync(root);
+  const repo = path.join(cache, "repo");
+  const root = nested ? path.join(repo, "src") : repo;
+  fs.mkdirSync(root, { recursive: true });
   const graph = createCodeGraph(root, cache);
   t.after(() => { graph.close(); fs.rmSync(cache, { recursive: true }); });
   return { graph, cache, root, write: (file, text) => fs.writeFileSync(path.join(root, file), text) };
@@ -59,4 +60,49 @@ test("tools cap fanout, reject traversal and omit linked and ignored files", asy
   assert.equal(result.truncated, true);
   for (const file of ["../a.js", "/a.js", "C:\\a.js", ".git/a.js"]) assert.equal((await run({ symbol: "leaf", file })).status, "error");
   assert.deepEqual(JSON.parse(await source.executeTool("coding__graph_callees", { symbol: "hidden" })).results, []);
+});
+
+function repository(dir) {
+  const git = (...args) => require("node:child_process").execFileSync("git", args, { cwd: dir });
+  git("init", "-q");
+  git("add", ".");
+  git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture");
+  return git;
+}
+
+test("nested Git workspace honors parent ignore rules and relative changes", t => {
+  const { root, write, graph } = fixture(t, true);
+  write("../.gitignore", "src/private.js\n");
+  write("private.js", "function hidden(){ leaf() }");
+  write("main.js", "function leaf() {}\nfunction visible(){ leaf() }");
+  repository(path.dirname(root));
+  const callers = () => graph.query("callers", { symbol: "leaf" }).results.map(row => row.name);
+  assert.deepEqual(callers(), ["visible"]);
+  write("main.js", "function leaf() {}\nfunction updated(){ leaf() }");
+  assert.deepEqual(callers(), ["updated"]);
+});
+
+test("rename and untracked replacement resolve on the first refresh", t => {
+  const { root, write, graph } = fixture(t);
+  write("a.js", "function foo() { leaf() }");
+  write("leaf.js", "function leaf() {}");
+  const git = repository(root);
+  graph.refresh();
+  git("mv", "a.js", "b.js");
+  write("a.js", "function bar() { leaf() }");
+  const rows = graph.query("callers", { symbol: "leaf" }).results;
+  assert.deepEqual(rows.map(r => [r.file, r.name]).sort(), [["a.js", "bar"], ["b.js", "foo"]]);
+});
+
+test("blast limit counts distinct callers across multiple edge kinds", t => {
+  const { graph, write } = fixture(t);
+  const query = () => graph.query("blast_radius", { symbol: "leaf" });
+  const code = n => "function leaf() {}\n" + Array.from({ length: n }, (_, i) =>
+    "function f" + i + "(){leaf(); return leaf;}").join("\n") + "\nfunction last(){leaf()}";
+  write("main.js", code(20));
+  const result = query();
+  assert.equal(new Set(result.results.map(r => r.name)).size, 21);
+  assert.equal(result.truncated, false);
+  write("main.js", code(30));
+  assert.equal(query().truncated, true);
 });

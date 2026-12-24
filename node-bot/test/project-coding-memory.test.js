@@ -87,3 +87,25 @@ test("self-work pins summaries and reads the body only on demand", async t => {
   assert.doesNotMatch(prompt, /body only/);
   assert.match(result, /body only/);
 });
+
+test("failed watermark rename followed by note removal repairs the published index", t => {
+  const { memory, file, read, write } = setup(t);
+  write("notes/a.md", "# First");
+  memory.dream();
+  const original = read("index.md");
+  const mark = read(".last-dream");
+  write("notes/b.md", "# Second");
+  const rename = fs.renameSync;
+  const mock = t.mock.method(fs, "renameSync", (src, dst) => {
+    if (dst === file(".last-dream")) throw Error("rename failed");
+    return rename(src, dst);
+  });
+  assert.throws(() => memory.dream(), /rename failed/);
+  mock.mock.restore();
+  assert.match(read("index.md"), /Second/);
+  assert.equal(read(".last-dream"), mark);
+  fs.unlinkSync(file("notes/b.md"));
+  memory.dream();
+  assert.equal(read("index.md"), original);
+  assert.equal(memory.dream(), undefined);
+});

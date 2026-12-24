@@ -97,16 +97,23 @@ function createCodeGraph(workspace, cache = path.join(require("node:os").homedir
     db.exec("CREATE TABLE IF NOT EXISTS baseline(head TEXT); CREATE TABLE IF NOT EXISTS dirty(path TEXT PRIMARY KEY)");
     const previous = db.prepare("SELECT head FROM baseline").get()?.head;
     try {
-      if (git("rev-parse", "--show-prefix").trim()) throw Error();
+      // ls-files is relative to cwd, including when the workspace is a subtree.
       files = git("ls-files", "-co", "--exclude-standard", "-z").split("\0");
-    } catch { files = walk(root); }
+    } catch (error) {
+      // Never bypass Git exclusions if enumeration failed in a checkout.
+      for (let dir = root; ; dir = path.dirname(dir)) {
+        if (fs.existsSync(path.join(dir, ".git"))) throw error;
+        if (dir === path.dirname(dir)) break;
+      }
+      files = walk(root);
+    }
     if (Array.isArray(files)) {
       try {
         head = git("rev-parse", "--verify", "HEAD").trim();
-        const changed = ref => git("diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ref).split("\0");
+        const changed = ref => git("diff", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ref).split("\0");
         const dirty = [...changed("HEAD"), ...git("ls-files", "-o", "--exclude-standard", "-z").split("\0")];
         // Previously dirty files may have reverted without appearing in today's diff.
-        if (previous) delta = new Set([...changed(previous), ...db.prepare("SELECT path FROM dirty").all().map(r => r.path)]);
+        if (previous) delta = new Set([...dirty, ...changed(previous), ...db.prepare("SELECT path FROM dirty").all().map(r => r.path)]);
         db.exec("DELETE FROM dirty");
         const mark = db.prepare("INSERT OR IGNORE INTO dirty VALUES(?)");
         for (const file of dirty) if (file) mark.run(file);
@@ -148,13 +155,15 @@ function createCodeGraph(workspace, cache = path.join(require("node:os").homedir
     const [from, to] = mode === "callees" ? ["src_id", "dst_id"] : ["dst_id", "src_id"];
     const blast = mode === "blast_radius";
     const adjacent = db.prepare("SELECT s.id,s.file,s.name,s.start_line,e.kind FROM edges e JOIN symbols s ON s.id=e." + to +
-      " WHERE e." + from + "=?" + (blast ? "" : " AND e.kind='calls'") + " LIMIT 31");
+      " WHERE e." + from + "=?" + (blast ? "" : " AND e.kind='calls'"));
     const results = [];
     const truncated = queue.length > 30;
     queue.splice(30);
     for (const { id, depth = 0 } of queue) {
       // Traversal below adds newly reached nodes to the same work list.
-      for (const row of adjacent.all(id)) {
+      // Stream until the first excess distinct result, even across cycles
+      // and multiple edge kinds connecting the same pair of symbols.
+      for (const row of adjacent.iterate(id)) {
         if (blast && visited.has(row.id)) continue;
         if (results.length === 30) return { results, truncated: true };
         results.push({ ...row, depth: depth + 1 });
