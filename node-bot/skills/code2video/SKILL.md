@@ -12,8 +12,11 @@ shot time. Keep labels inside margins and make the last pose readable.
 Use standard libraries only. Emit exactly FPS*DUR frames of packed RGB bytes
 (row-major, no alpha or headers) to sys.stdout.buffer.write or process.stdout.write.
 No logs, imports of external packages, file paths, CLI, config, network or audio.
-Stay below 180 million pixels total. Linux Docker needs local python:3.12-slim
-or node:22-slim plus host ffmpeg with libx264 and ffprobe. Never bypass isolation.
+Stay below 180 million pixels total and finish within 15 seconds. Windows
+uses Mana's AppContainer helper, the running Node executable or local Python
+(analysis-python preferred), and host ffmpeg with libx264 and ffprobe.
+Use core Python modules only. Docker is optional via MANA_CODE2VIDEO_MODE=docker
+with local python:3.12-slim or node:22-slim images. Never bypass isolation.
 
 Call code2video__contact_sheet once with the returned id. Review all nine
 tiles together for framing, contrast and continuity if vision is available.

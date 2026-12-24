@@ -44,7 +44,7 @@ test("registry routes both tools and persists only verified media", async t => {
   const store = await fixture(t);
   const dirs = new Set();
   let valid = false;
-  const runner = createRunner({ store, async exec(cmd, args, { cwd, input: source }) {
+  const runner = createRunner({ mode: "docker", store, async exec(cmd, args, { cwd, input: source }) {
     dirs.add(cwd);
     if (cmd === "docker") {
       assert.equal(source, input.script);
@@ -72,7 +72,7 @@ test("registry routes both tools and persists only verified media", async t => {
 test("scene failure forces container removal and scratch cleanup", async t => {
   const store = await fixture(t);
   const calls = [];
-  const runner = createRunner({ store, async exec(cmd, args, opts) {
+  const runner = createRunner({ mode: "docker", store, async exec(cmd, args, opts) {
     calls.push({ cmd, args, opts });
     if (args[0] === "run") throw new Error("timeout");
   } });
@@ -86,7 +86,7 @@ test("CPU smoke through real ffmpeg, ffprobe and chat PNG normalization", {
   skip: !["ffmpeg", "ffprobe"].every(cmd => spawnSync(cmd, ["-version"], { windowsHide: true }).status === 0),
 }, async t => {
   const store = await fixture(t);
-  const runner = createRunner({ store, exec(cmd, args, opts) {
+  const runner = createRunner({ mode: "docker", store, exec(cmd, args, opts) {
     if (cmd === "docker") return fs.writeFile(path.join(opts.cwd, "frames.rgb"), Buffer.alloc(opts.bytes, 80));
     return run(cmd, args, opts);
   } });
@@ -97,3 +97,49 @@ test("CPU smoke through real ffmpeg, ffprobe and chat PNG normalization", {
   assert.equal(png.readUInt32BE(16), 720);
   assert.equal(png.readUInt32BE(20), 360);
 });
+
+for (const language of ["node", "python"]) {
+  test("real local " + language + " AppContainer to Videos, sheet and cleanup", {
+    skip: process.platform !== "win32" || !require("node:fs").existsSync(
+      process.env.MANA_ANALYSIS_HELPER || require("../tools/analysis-sandbox").HELPER_PATH) ||
+      !["ffmpeg", "ffprobe"].every(cmd => spawnSync(cmd, ["-version"], { windowsHide: true }).status === 0),
+  }, async t => {
+    const store = await fixture(t);
+    const dirs = new Set();
+    const runner = createRunner({ store, async exec(cmd, args, options) {
+      assert.notEqual(cmd, "docker");
+      dirs.add(options.cwd);
+      if (options.work) dirs.add(options.work);
+      return run(cmd, args, options);
+    } });
+    const marker = path.join(require("../tools/native-execution").executionTempDir(),
+      "mana-private-" + require("node:crypto").randomUUID());
+    await fs.writeFile(marker, "private", { flag: "wx" });
+    t.after(() => fs.rm(marker, { force: true }));
+    const parentFile = JSON.stringify("../" + path.basename(marker));
+    const script = language === "node"
+      ? `if (process.env.MANA_ANALYSIS_HELPER) throw Error("inherited environment");
+         const fs = require("fs");
+         if (fs.existsSync(${parentFile})) throw Error("parent visible");
+         try { fs.writeFileSync(${parentFile}, "changed"); } catch {}
+         for(let i=0;i<12;i++) process.stdout.write(Buffer.alloc(64*32*3,i*20))`
+      : `import sys, os
+assert "MANA_ANALYSIS_HELPER" not in os.environ
+assert not os.path.exists(${parentFile})
+try:
+    open(${parentFile}, "w").close()
+except OSError:
+    pass
+for i in range(12): sys.stdout.buffer.write(bytes([i*20])*(64*32*3))`;
+    const { id } = await runner.render({ ...input, language, script });
+    assert.equal(await fs.readFile(marker, "utf8"), "private");
+    assert.equal(store.listVideos()[0].id, id);
+    const chart = await runner.contactSheet(id);
+    assert.equal(normalizeAnalysisOutputs({ charts: [chart] }).charts.length, 1);
+    const png = Buffer.from(chart.data, "base64");
+    assert.equal(png.readUInt32BE(16), 720);
+    assert.equal(png.readUInt32BE(20), 360);
+    assert.equal(dirs.size, 3);
+    for (const dir of dirs) await assert.rejects(fs.stat(dir), { code: "ENOENT" });
+  });
+}
