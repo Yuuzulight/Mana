@@ -28,6 +28,18 @@
   [<a href="docs/quick_start_windows.md">Quick start</a>]
 </p>
 
+<p align="center">
+  <strong>Local inference</strong> &nbsp;&middot;&nbsp; On-device memory &nbsp;&middot;&nbsp; Cloud AI by opt-in
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mana-architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/mana-architecture-light.svg">
+    <img src="docs/assets/mana-architecture-light.svg" width="760" alt="Mana Desktop connects to local planning, memory and approvals. Routes shown include local Aether inference and an optional cloud redaction proxy.">
+  </picture>
+</p>
+
 **[Mashiron License, Version 1.0 — Non-Commercial (Mashiron-NC-1.0)](LICENSE)** © 2026 Mashiron Labs. Commercial use and third-party AI training require a separate written agreement with Mashiron Labs. See [NOTICE](NOTICE) for attribution.
 
 **Artwork (images/sprites/avatar models): All rights reserved.** The images in `sprites/` and any avatar model files are proprietary and may not be reused without permission; see LICENSE-ARTWORK.
