@@ -1548,6 +1548,8 @@ async function buildAssistantReply(
     // exactly as it already does for every other reply path.
     const bestOfNEnabled =
       String(process.env.MANA_BEST_OF_N_ENABLED || "0") === "1";
+    const getRutTurn = !goalMode && sessionId && context.acpMemoryStore && context.rutDetector
+      ? context.rutDetector.createTurnGuard(sessionId) : () => null;
     async function replyMaybeWithBestOfN(promptText) {
       turnSignal?.throwIfAborted();
       fallbackAttempt?.signal.throwIfAborted();
@@ -1576,12 +1578,12 @@ async function buildAssistantReply(
             // similar to Mana's recent replies in this session -- no
             // extra network call, since Best-of-N already paid for all N.
             let selected = { content: result.content, index: result.judgeIndex, switched: false };
-            if (sessionId && context.acpMemoryStore && result.candidates.length > 1) {
+            const rutTurn = result.candidates.length > 1 && getRutTurn();
+            if (rutTurn) {
               const recentReplies = (context.acpMemoryStore.getSession(sessionId)?.turns || [])
                 .map((t) => t.assistant)
                 .filter(Boolean);
-              selected = context.rutDetector.pickLeastRepetitive(
-                sessionId,
+              selected = rutTurn.pickLeastRepetitive(
                 result.candidates,
                 result.judgeIndex,
                 recentReplies,
@@ -1718,19 +1720,20 @@ async function buildAssistantReply(
     // regeneration attempt, with an explicit nudge -- if that's still a
     // rut, send it rather than looping.
     try {
-      const rutEnabled = String(process.env.MANA_RUT_DETECTION_ENABLED || "1") === "1";
       // #676: never regenerate a goal-mode reply -- that reruns the whole loop, tool calls included.
-      if (rutEnabled && !replyMeta?.cloudFallback && !goalMode && sessionId && context.acpMemoryStore && typeof reply === "string") {
+      const rutTurn = !replyMeta?.cloudFallback && typeof reply === "string" && getRutTurn();
+      if (rutTurn) {
         const recentReplies = (context.acpMemoryStore.getSession(sessionId)?.turns || [])
           .map((t) => t.assistant)
           .filter(Boolean);
-        const check = context.rutDetector.checkReply(sessionId, reply, recentReplies);
+        const check = rutTurn.checkReply(reply, recentReplies);
         if (check.isRut) {
-          const nudgedPrompt = `${finalPrompt}\n\nYour last several replies have repeated similar phrasing. Say this differently -- vary your wording and sentence structure instead of reusing recent lines.`;
+          const nudge = check.nudge || "Your last several replies have repeated similar phrasing. Say this differently -- vary your wording and sentence structure instead of reusing recent lines.";
+          const nudgedPrompt = `${finalPrompt}\n\n${nudge}`;
           const regenerated = await replyMaybeWithBestOfN(nudgedPrompt);
           if (typeof regenerated === "string" && regenerated.trim()) {
             reply = untag(regenerated);
-            context.rutDetector.recordIntervention(sessionId);
+            rutTurn.recordIntervention();
             console.log("Mana rut detection: regenerated a repetitive reply with a phrasing nudge");
           }
         }

@@ -137,3 +137,147 @@ test("isExcluded treats configured exclude keywords case-insensitively", () => {
   assert.equal(detector.isExcluded("NICE"), true);
   assert.equal(detector.isExcluded("nice work on that"), false);
 });
+
+const openings = [
+  "Here is the plan. Pack a sweater for cold evenings.",
+  "Here is the plan. Reserve tickets before Friday morning.",
+];
+const draft = "HERE, is the plan! Start by measuring your kitchen cabinets.";
+const questions = [
+  "We can walk along the river. Which sounds better?",
+  "Pears are sweeter than apples. Which sounds better?",
+];
+
+test("varied replies and one shared opening do not trigger a retry", () => {
+  const detector = createRutDetector();
+  assert.equal(detector.checkReply("a", draft, questions).isRut, false);
+  assert.equal(detector.checkReply("a", draft, openings.slice(1)).isRut, false);
+});
+
+test("third normalized opening triggers a deterministic bounded hint despite low overlap", () => {
+  const detector = createRutDetector();
+  const check = () => detector.checkReply("a", draft, Object.freeze(openings));
+  const result = check();
+  assert.ok(result.similarity < 0.5);
+  assert.equal(result.isRut, true);
+  assert.match(result.nudge, /opening/);
+  assert.ok(result.nudge.length < 120);
+  assert.deepEqual(check(), result);
+});
+
+test("closing question repeats across different answers but statements do not count", () => {
+  const detector = createRutDetector();
+  const text = "Both buses run hourly. WHICH sounds better";
+  const result = detector.checkReply("a", text + "?", questions);
+  assert.equal(result.isRut, true);
+  assert.match(result.nudge, /closing question/);
+  assert.equal(detector.checkReply("a", text + ".", questions).isRut, false);
+});
+
+test("near duplicate with changed start still trips trigram threshold", () => {
+  const detector = createRutDetector();
+  const body = " the first train leaves the north station just before sunrise every weekday";
+  const result = detector.checkReply("a", "Today" + body, ["Normally" + body]);
+  assert.ok(result.similarity > 0.5 && result.similarity < 1);
+  assert.equal(result.isRut, true);
+});
+
+test("short turns evict both opening and whole-reply matches", () => {
+  const detector = createRutDetector({ lookback: 2 });
+  assert.equal(detector.checkReply("a", draft, [...openings, "ok"]).isRut, false);
+  assert.equal(detector.checkReply("a", draft, [draft, "ok", "yes"]).isRut, false);
+});
+
+test("session histories and cooldowns remain independent", () => {
+  const detector = createRutDetector();
+  detector.recordIntervention("a");
+  assert.equal(detector.checkReply("a", draft, openings).onCooldown, true);
+  assert.equal(detector.checkReply("b", draft, questions).isRut, false);
+  assert.equal(detector.checkReply("b", draft, openings).isRut, true);
+});
+
+test("best-of-N skips both kinds of rut without appending discarded candidates", () => {
+  const detector = createRutDetector();
+  const recent = Object.freeze([...questions, ...openings]);
+  const fresh = "Both shelves will fit inside the cupboard.";
+  const result = detector.pickLeastRepetitive("a", [
+    draft, "Coffee is available downstairs. Which sounds better?", fresh,
+  ], 0, recent);
+  assert.equal(result.switched, true);
+  assert.equal(result.content, fresh);
+});
+
+function setRutFlag(t, value) {
+  const prior = process.env.MANA_RUT_DETECTION_ENABLED;
+  t.after(() => {
+    if (prior === undefined) delete process.env.MANA_RUT_DETECTION_ENABLED;
+    else process.env.MANA_RUT_DETECTION_ENABLED = prior;
+  });
+  process.env.MANA_RUT_DETECTION_ENABLED = value;
+}
+
+// Exercise the shared turn decision in pipeline order, including retries
+// where Best-of-N runs again inside the same turn.
+function runTurn(detector, candidates, session = "chat") {
+  const getTurn = detector.createTurnGuard(session);
+  const pick = getTurn()?.pickLeastRepetitive(candidates, 0, openings);
+  const reply = pick?.content ?? candidates[0];
+  const retry = getTurn()?.checkReply(reply, openings).isRut ?? false;
+  if (retry) {
+    getTurn().pickLeastRepetitive(candidates, 0, openings);
+    getTurn().recordIntervention();
+  }
+  return { swapped: pick?.switched ?? false, retry };
+}
+
+const varied = "The blue suitcase will fit under your seat.";
+const skipped = { swapped: false, retry: false };
+
+test("disabled detection preserves judge, skips retry and leaves cooldown untouched", (t) => {
+  setRutFlag(t, "0");
+  const detector = createRutDetector({ cooldownReplies: 1 });
+  detector.recordIntervention("other");
+  assert.deepEqual(runTurn(detector, [draft, varied]), skipped);
+  assert.deepEqual(runTurn(detector, [draft, draft]), skipped);
+  assert.deepEqual(runTurn(detector, [draft, varied], "other"), skipped);
+  assert.equal(detector.cooldownSessionCount, 1);
+  process.env.MANA_RUT_DETECTION_ENABLED = "1";
+  assert.equal(runTurn(detector, [draft, varied]).swapped, true);
+  assert.equal(runTurn(detector, [draft, draft], "retry").retry, true);
+});
+
+test("swap and retry each protect exactly three subsequent Best-of-N turns", (t) => {
+  setRutFlag(t, "1");
+  for (const alternative of [varied, draft]) {
+    const detector = createRutDetector({ cooldownReplies: 3 });
+    const run = () => runTurn(detector, [draft, alternative]);
+    const expected = { swapped: alternative === varied, retry: alternative === draft };
+    assert.deepEqual(run(), expected);
+    for (let i = 0; i < 3; i++) assert.deepEqual(run(), skipped);
+    assert.equal(detector.cooldownSessionCount, 0);
+    assert.deepEqual(run(), expected);
+  }
+});
+
+test("candidate inspection alone never spends a finalization tick", () => {
+  const detector = createRutDetector({ cooldownReplies: 3 });
+  detector.recordIntervention("chat");
+  for (let i = 0; i < 3; i++) {
+    assert.equal(detector.pickLeastRepetitive("chat", [draft, varied], 0, openings).onCooldown, true);
+    assert.equal(detector.checkReply("chat", draft, openings).onCooldown, true);
+  }
+  assert.equal(detector.cooldownSessionCount, 0);
+  assert.equal(detector.pickLeastRepetitive("chat", [draft, varied], 0, openings).switched, true);
+});
+
+test("capacity evicts oldest intervention and final ticks delete remaining entries", () => {
+  const detector = createRutDetector({ cooldownReplies: 1, maxCooldownSessions: 2 });
+  for (const id of ["a", "b", "a", "c"]) detector.recordIntervention(id);
+  assert.equal(detector.cooldownSessionCount, 2);
+  assert.equal(detector.checkReply("b", draft, openings).isRut, true);
+  for (const id of ["a", "c"]) assert.equal(detector.checkReply(id, draft, openings).onCooldown, true);
+  assert.equal(detector.cooldownSessionCount, 0);
+  const disabled = createRutDetector({ cooldownReplies: 0 });
+  disabled.recordIntervention("a");
+  assert.equal(disabled.cooldownSessionCount, 0);
+});

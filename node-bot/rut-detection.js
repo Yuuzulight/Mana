@@ -74,6 +74,8 @@ function createRutDetector(options = {}) {
   const excludeKeywords = (options.excludeKeywords ?? DEFAULT_EXCLUDE_KEYWORDS).map((w) =>
     w.toLowerCase(),
   );
+  const maxSessions = Number.isSafeInteger(options.maxCooldownSessions)
+    ? Math.max(1, options.maxCooldownSessions) : 1024;
   const cooldowns = new Map();
 
   function isExcluded(text) {
@@ -82,17 +84,30 @@ function createRutDetector(options = {}) {
     return excludeKeywords.includes(trimmed.toLowerCase());
   }
 
-  function similarityAgainstRecent(candidateText, recentReplies) {
-    if (isExcluded(candidateText)) return 0;
-    const relevant = (recentReplies || [])
-      .filter((r) => !isExcluded(r))
-      .slice(-lookback);
-    let max = 0;
-    for (const prior of relevant) {
-      const similarity = computeNGramSimilarity(candidateText, prior);
-      if (similarity > max) max = similarity;
+  // Reuse the caller's session history. Drafts and rejected candidates
+  // never enter the window, and short acknowledgements still age it.
+  function assess(candidateText, recentReplies) {
+    if (isExcluded(candidateText) || lookback <= 0) return { similarity: 0, isRut: false };
+    const draft = fingerprint(candidateText);
+    let openings = 0;
+    let questions = 0;
+    let similarity = 0;
+    for (const prior of (recentReplies || []).slice(-lookback)) {
+      if (isExcluded(prior)) continue;
+      const previous = fingerprint(prior);
+      if (draft.opening && draft.opening === previous.opening) openings++;
+      if (draft.question && draft.question === previous.question) questions++;
+      similarity = Math.max(similarity, computeNGramSimilarity(candidateText, prior));
     }
-    return max;
+    // Require two precedents for partial matches. A single shared
+    // introduction or clarification is often appropriate.
+    let nudge;
+    if (questions >= 2) {
+      nudge = "Avoid repeating the closing question. Use what the user already shared and answer directly.";
+    } else if (openings >= 2) {
+      nudge = "Skip the familiar opening and lead with a specific detail from this request.";
+    }
+    return { similarity, isRut: Boolean(nudge) || similarity >= similarityThreshold, nudge };
   }
 
   // Returns true (and consumes one tick) if the session was on cooldown --
@@ -103,13 +118,18 @@ function createRutDetector(options = {}) {
   function consumeCooldownTick(sessionId) {
     const remaining = cooldowns.get(sessionId) || 0;
     if (remaining > 0) {
-      cooldowns.set(sessionId, remaining - 1);
+      if (remaining <= 1) cooldowns.delete(sessionId);
+      else cooldowns.set(sessionId, remaining - 1);
       return true;
     }
     return false;
   }
 
   function recordIntervention(sessionId) {
+    if (!(cooldownReplies > 0) || !Number.isFinite(cooldownReplies)) return;
+    // Refresh insertion order so the oldest intervention is evicted first.
+    cooldowns.delete(sessionId);
+    if (cooldowns.size >= maxSessions) cooldowns.delete(cooldowns.keys().next().value);
     cooldowns.set(sessionId, cooldownReplies);
   }
 
@@ -119,8 +139,7 @@ function createRutDetector(options = {}) {
     if (consumeCooldownTick(sessionId)) {
       return { isRut: false, similarity: 0, onCooldown: true };
     }
-    const similarity = similarityAgainstRecent(replyText, recentReplies);
-    return { isRut: similarity >= similarityThreshold, similarity, onCooldown: false };
+    return { ...assess(replyText, recentReplies), onCooldown: false };
   }
 
   // Best-of-N path: Best-of-N already pays for N candidates, so rather
@@ -129,22 +148,22 @@ function createRutDetector(options = {}) {
   // scores lowest against recent history. Only falls through to
   // `needsRegeneration: true` when every candidate on hand is a rut.
   function pickLeastRepetitive(sessionId, candidates, judgeIndex, recentReplies) {
-    if (consumeCooldownTick(sessionId)) {
+    if (cooldowns.has(sessionId)) {
       return { content: candidates[judgeIndex], index: judgeIndex, switched: false, onCooldown: true };
     }
 
     const scored = candidates.map((text, i) => ({
       text,
       i,
-      similarity: similarityAgainstRecent(text, recentReplies),
+      ...assess(text, recentReplies),
     }));
     const judged = scored[judgeIndex];
-    if (judged.similarity < similarityThreshold) {
+    if (!judged.isRut) {
       return { content: judged.text, index: judgeIndex, switched: false, onCooldown: false, similarity: judged.similarity };
     }
 
     const alternatives = scored
-      .filter((c) => c.i !== judgeIndex && c.similarity < similarityThreshold)
+      .filter((c) => c.i !== judgeIndex && !c.isRut)
       .sort((a, b) => a.similarity - b.similarity);
     if (alternatives.length) {
       const best = alternatives[0];
@@ -162,12 +181,63 @@ function createRutDetector(options = {}) {
     };
   }
 
+  // Share one decision across candidate selection, finalization and any
+  // regeneration. A swap starts its cooldown on the following turn.
+  function beginTurn(sessionId) {
+    if ((process.env.MANA_RUT_DETECTION_ENABLED || "1") !== "1") return null;
+    if (consumeCooldownTick(sessionId)) return null;
+    let intervened = false;
+    return {
+      pickLeastRepetitive(candidates, judgeIndex, recent) {
+        if (intervened) return { content: candidates[judgeIndex], index: judgeIndex, switched: false };
+        const pick = pickLeastRepetitive(sessionId, candidates, judgeIndex, recent);
+        intervened = pick.switched;
+        return pick;
+      },
+      checkReply(text, recent) {
+        return intervened ? { isRut: false } : assess(text, recent);
+      },
+      recordIntervention() {
+        if (!intervened) recordIntervention(sessionId);
+        intervened = true;
+      },
+    };
+  }
+
+  // Resolve lazily on the first usable draft. Cache null too, so a
+  // skipped candidate pass cannot spend another tick at finalization.
+  function createTurnGuard(sessionId) {
+    let decision;
+    return () => {
+      if (decision === undefined) decision = beginTurn(sessionId);
+      return decision;
+    };
+  }
+
   return {
+    createTurnGuard,
+    get cooldownSessionCount() { return cooldowns.size; },
     isExcluded,
-    computeSimilarity: similarityAgainstRecent,
+    computeSimilarity: (text, recent) => assess(text, recent).similarity,
     checkReply,
     pickLeastRepetitive,
     recordIntervention,
+  };
+}
+
+// Bound the extra work independently of reply length. Only compare
+// complete final questions, never a matching suffix of a long sentence.
+function fingerprint(text) {
+  const value = String(text).trim();
+  const words = (s) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
+  const first = words(value.slice(0, 160)).slice(0, 4);
+  const tail = value.slice(-320);
+  const parts = tail.split(/[.!?。！？\n]/u);
+  const complete = value.length === tail.length || parts.length > 2;
+  const last = complete && /[?？]$/u.test(tail) ? words(parts.at(-2)) : [];
+  return {
+    opening: first.length === 4 ? first.join(" ") : "",
+    question: last.length >= 3 ? last.join(" ") : "",
   };
 }
 
