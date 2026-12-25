@@ -76,7 +76,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     const shutdown = shutdownSignal();
     context.state.lastStartBin = null;
     context.state.ctx = context.configuredContext();
-    const bin = context.findLlamaServerBin();
+    const bin = context.env.MANA_AETHER_KV ? context.env.LLAMA_SERVER_BIN : context.findLlamaServerBin();
     context.state.lastStartBin = bin;
     const port = serverPort();
     // A just-stopped server holds the port until it has really exited; a
@@ -95,6 +95,8 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     // over from a previous backend run), adopt it when it serves the same
     // model instead of failing to bind.
     if (await isHealthy(port)) {
+      // The model path alone cannot attest to the active KV format.
+      if (context.env.MANA_AETHER_KV) throw new Error("Aether requires a free server port");
       const runningModel = await getRunningModelPath(port);
       shutdown.throwIfAborted();
       if (sameModelPath(runningModel, model)) {
@@ -414,7 +416,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
 // Returns true when the pointer was rolled back. Pointer I/O problems are
   // logged, never allowed to change how a start succeeded or failed.
   function settleBuild(startError) {
-    if (!context.state.lastStartBin) return false;
+    if (context.env.MANA_AETHER_KV || !context.state.lastStartBin) return false;
     try {
       const next = context.settleActiveBuild(context.toolsDir, context.fs, context.path.win32.dirname(context.state.lastStartBin), startError);
       if (next && startError) {
@@ -480,6 +482,7 @@ function chatMmprojToLoad(model) {
           }));
           continue;
         }
+        if (context.env.MANA_AETHER_KV) throw e;
         const fallback = context.backupProfileFor(profile);
         if (!fallback) throw e;
         try {
