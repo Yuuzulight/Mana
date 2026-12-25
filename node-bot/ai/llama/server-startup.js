@@ -392,6 +392,18 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
       context.state.loadedAt !== null &&
       context.nowMs() - context.state.loadedAt < context.swapDebounceMs
     ) {
+      // A different requested model bypasses the same-model readiness check.
+      if (context.env.MANA_AETHER_KV) {
+        const { child, port } = context.state;
+        if (!child || !port || !await isHealthy(port, child)) {
+          throw new Error("Cannot reuse unhealthy Aether server during swap debounce");
+        }
+        shutdown.throwIfAborted();
+        signal?.throwIfAborted();
+        if (context.state.starting || context.state.child !== child || context.state.port !== port) {
+          throw new Error("Aether server changed during swap debounce");
+        }
+      }
       console.log(
         `llama-server: swap to ${model} debounced (current model loaded ${context.nowMs() - context.state.loadedAt}ms ago, ` +
           `window ${context.swapDebounceMs}ms); serving from ${context.state.model} instead`,

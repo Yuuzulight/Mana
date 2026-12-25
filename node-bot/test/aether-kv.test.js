@@ -294,3 +294,41 @@ test("real Node child owns its ephemeral HTTP listener before readiness", {
   assert.equal(f.state.child.pid, child.pid);
   assert.equal(f.state.port, port);
 });
+
+test("debounced model B completions require a healthy owned Aether listener for A", async () => {
+  const { createCompletions } = require("../ai/llama/completions");
+  for (const scenario of ["mismatch", "unknown", "unhealthy", "owned", "llama.cpp"]) {
+    const requests = [];
+    let checks = 0;
+    const f = fixture({
+      swapDebounceMs: 3000, nowMs: () => 12999, findLlamaModel: () => "B",
+      async fetchImpl(url) {
+        requests.push(new URL(url).pathname);
+        return { ok: scenario !== "unhealthy" };
+      },
+      async ownsAetherListener() {
+        checks++;
+        if (scenario === "unknown") throw Error("PID unavailable");
+        return scenario === "owned";
+      },
+    });
+    if (scenario === "llama.cpp") f.ctx.env = {};
+    Object.assign(f.state, { child: f.child, model: "A", port: 57670, loadedAt: 10000, ctx: 4096 });
+    const completions = createCompletions({
+      state: f.state, ensureServer: f.runtime.ensureServer,
+      fetchImpl: f.ctx.fetchImpl, scheduleIdleShutdown() {},
+    });
+    const reply = completions.proxyChatCompletion({ messages: [] }, "coding");
+    if (scenario === "owned" || scenario === "llama.cpp") {
+      await reply;
+      assert.equal(f.state.model, "A");
+      assert.deepEqual(requests, scenario === "owned" ? ["/health", "/v1/chat/completions"] : ["/v1/chat/completions"]);
+    } else {
+      await assert.rejects(reply, /ownership|unhealthy/);
+      assert.deepEqual(requests, ["/health"], scenario);
+      if (scenario !== "unhealthy") assert.deepEqual(f.calls.kills, [f.child]);
+    }
+    assert.equal(checks, ["unhealthy", "llama.cpp"].includes(scenario) ? 0 : 1);
+    assert.equal(f.calls.starts.length, 0);
+  }
+});
