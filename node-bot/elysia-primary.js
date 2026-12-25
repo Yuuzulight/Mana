@@ -30,7 +30,7 @@ function sqlite(file, fn) {
 
 // Freeze one import set before touching the peer. SQLite serialization includes
 // committed WAL pages, unlike copying a potentially stale main database file.
-function backup(root, dataDir, mobileDir, readBridge) {
+function backup(root, dataDir, mobileDir, readBridge, previous) {
   const dir = fs.mkdtempSync(path.join(root, "backup-" + new Date().toISOString().replace(/:/g, "-") + "-"));
   const files = {};
   function copy(name, base = dataDir) {
@@ -51,23 +51,43 @@ function backup(root, dataDir, mobileDir, readBridge) {
   }
   copy("mobile-summaries.json", mobileDir);
   const bridge = readBridge?.();
+  let bridgeLegacyIds;
   if (bridge) {
+    // The old bridge supersedes JSON that existed before the first
+    // snapshot. A local restart may have appended new IDs in the gap.
+    if (previous) {
+      const prior = readManifest(root, previous, dataDir, mobileDir);
+      bridgeLegacyIds = prior.bridgeLegacyIds;
+      if (!bridgeLegacyIds) {
+        const name = "mobile-summaries.json";
+        const file = path.join(root, previous.directory, name);
+        if (prior.files[name]) check(hash(fs.readFileSync(file)) === prior.files[name]);
+        bridgeLegacyIds = prior.files[name] ? json(file).map(item => item.id) : [];
+      }
+    }
     const bytes = Buffer.from(JSON.stringify(bridge));
     fs.writeFileSync(path.join(dir, "summaries-v1.json"), bytes, { flag: "wx", flush: true, mode: 0o600 });
     files["summaries-v1.json"] = hash(bytes);
   }
   const manifest = path.join(dir, "manifest.json");
-  atomic(manifest, { dataDir, mobileDir, files });
+  atomic(manifest, { dataDir, mobileDir, files, bridgeLegacyIds });
   return { version: 1, directory: path.basename(dir), digest: hash(fs.readFileSync(manifest)) };
 }
 
-function verifyBackup(root, state, dataDir, mobileDir) {
+function readManifest(root, state, dataDir, mobileDir) {
   check(state.version === 1 && /^backup-[\w.-]+$/.test(state.directory));
   const dir = path.join(root, state.directory);
   const manifest = path.join(dir, "manifest.json");
   check(hash(fs.readFileSync(manifest)) === state.digest);
   const source = json(manifest);
   check(source.dataDir === dataDir && source.mobileDir === mobileDir);
+  return source;
+}
+
+function verifyBackup(root, state, dataDir, mobileDir) {
+  const source = readManifest(root, state, dataDir, mobileDir);
+  const dir = path.join(root, state.directory);
+  const stale = source.bridgeLegacyIds && new Set(source.bridgeLegacyIds);
   const records = new Map();
   for (const [name, digest] of Object.entries(source.files)) {
     const file = path.join(dir, name);
@@ -84,14 +104,20 @@ function verifyBackup(root, state, dataDir, mobileDir) {
     } else if (name === "summaries-v1.json") {
       // This peer was authoritative. A missing legacy ID may have been
       // deleted there. Never revive it from an older JSON snapshot.
-      for (const item of json(file)) records.set("mobile/" + item.id, item);
+      for (const item of json(file)) {
+        const key = "mobile/" + item.id;
+        if (records.get(key) && JSON.stringify(records.get(key)) !== JSON.stringify(item)) {
+          throw new Error("Conflicting mobile summary written during migration");
+        }
+        records.set(key, item);
+      }
     } else if (name === "mobile-summaries.json") {
       const items = json(file);
       check(Array.isArray(items));
       for (const item of items) {
         check(typeof item.id === "string" && item.id.length > 0);
         if (!records.has("mobile/" + item.id)) records.set("mobile/" + item.id,
-          source.files["summaries-v1.json"] ? null : item);
+          source.files["summaries-v1.json"] && (!stale || stale.has(item.id)) ? null : item);
       }
     } else {
       const value = json(file);
@@ -107,7 +133,11 @@ function verifyBackup(root, state, dataDir, mobileDir) {
   return records;
 }
 
-function openPrimary({ root, dataDir, mobileDir, peer, readBridge, bind }) {
+function sourceGuards(dataDir, mobileDir) {
+  return [...new Set([dataDir, mobileDir])].map(dir => path.join(dir, ".elysia-primary-v1.json"));
+}
+
+function openPrimary({ root, dataDir, mobileDir, peer, readBridge, device }) {
   fs.mkdirSync(root, { recursive: true });
   const marker = path.join(root, "migration-v1.json");
   let rows, records, busy = false, failed = false;
@@ -144,14 +174,34 @@ function openPrimary({ root, dataDir, mobileDir, peer, readBridge, bind }) {
   }
   refresh();
   let state = present(marker) ? json(marker) : null;
-  if (!state) {
-    check(rows.size === 0);
-    state = { ...backup(root, dataDir, mobileDir, readBridge), dataDir, mobileDir, complete: false };
-    atomic(marker, state);
+  if (state) {
+    check(state.version === 1 && typeof state.complete === "boolean");
+    check(state.dataDir === dataDir && state.mobileDir === mobileDir);
   }
-  check(state.version === 1 && typeof state.complete === "boolean");
-  check(state.dataDir === dataDir && state.mobileDir === mobileDir);
-  bind?.(state.digest);
+
+  const guards = sourceGuards(dataDir, mobileDir);
+  function matches(file) {
+    if (!present(file)) return false;
+    const guard = json(file);
+    if (!state || guard.root !== root || guard.device !== device) {
+      throw new Error("Elysia primary binding mismatch");
+    }
+    return guard.digest === state.digest;
+  }
+  // A marker can survive a crash before either source was fenced. A
+  // replacement marker can also coexist with the previous guard digest.
+  // Never mix a fresh snapshot with already published or staged words.
+  const bound = guards.map(matches).every(Boolean);
+  if (!state || !bound) {
+    if (state?.complete || rows.size) throw new Error("Elysia primary binding mismatch");
+    state = { ...backup(root, dataDir, mobileDir, readBridge, state), dataDir, mobileDir, complete: false };
+    atomic(marker, state);
+    for (const file of guards) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      atomic(file, { root, device, digest: state.digest });
+    }
+    check(guards.every(matches));
+  }
   const sentinel = "migration/" + state.digest;
   if (!state.complete) {
     const input = verifyBackup(root, state, dataDir, mobileDir);
@@ -226,8 +276,7 @@ function configuredPrimary(env = process.env) {
   const mobileDir = path.resolve(env.MOBILE_MEMORY_DIR || path.join(__dirname, "data"));
   const root = env.MANA_ELYSIA_DIR && path.isAbsolute(env.MANA_ELYSIA_DIR)
     ? path.join(env.MANA_ELYSIA_DIR, "primary-v1") : null;
-  const guards = [...new Set([dataDir, mobileDir])].map(dir => path.join(dir, ".elysia-primary-v1.json"));
-  const existing = guards.filter(present);
+  const existing = sourceGuards(dataDir, mobileDir).filter(present);
   const marked = root && present(path.join(root, "migration-v1.json"));
   const device = env.MANA_ELYSIA_DEVICE;
   const binary = env.MANA_ELYSIA_BINARY;
@@ -237,8 +286,7 @@ function configuredPrimary(env = process.env) {
     if (!enabled || !marked) throw new Error("Restore the migrated Elysia primary configuration before startup");
     for (const file of existing) {
       const guard = json(file);
-      if (guard.root !== root || guard.device !== device ||
-          guard.digest !== json(path.join(root, "migration-v1.json")).digest) {
+      if (guard.root !== root || guard.device !== device) {
         throw new Error("Elysia primary binding mismatch");
       }
     }
@@ -251,14 +299,7 @@ function configuredPrimary(env = process.env) {
   const peer = openElysia({ binary, directory: path.join(root, "peer"), device,
     key: env.MANA_ELYSIA_KEY, store: "primary-v1" });
   return openPrimary({
-    root, peer, dataDir, mobileDir,
-    bind(digest) {
-      for (const file of guards) {
-        if (existing.includes(file)) continue;
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        atomic(file, { root, device, digest });
-      }
-    },
+    root, peer, dataDir, mobileDir, device,
     readBridge() {
       const directory = path.join(env.MANA_ELYSIA_DIR, "summaries-v1");
       if (env.MANA_ELYSIA_SUMMARIES !== "1" || !present(directory) ||

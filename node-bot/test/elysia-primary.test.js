@@ -29,7 +29,7 @@ function fixture(t) {
     putSync(k, v) { this.writes++; rows.set(k, v); },
     close() {},
   };
-  const options = { root, dataDir, mobileDir, peer };
+  const options = { root, dataDir, mobileDir, peer, device: "1" };
   return {
     ...options, dir, rows, cleanup,
     open: () => openPrimary(options),
@@ -208,6 +208,108 @@ test("a pending migration cannot silently fall back even if the binary disappear
   assert.equal(f.state().complete, false);
   assert.throws(() => configuredPrimary(env), /unavailable/);
   assert.throws(() => configuredMobileMemoryStore({ ...env, MANA_ELYSIA_PRIMARY: "0" }), /Restore/);
+});
+
+for (const crashAt of [1, 2]) {
+  test("pending snapshot is replaced after crash before source guard " + crashAt, async t => {
+    const f = fixture(t);
+    const env = f.env("1");
+    if (!env.MANA_ELYSIA_BINARY) {
+      env.MANA_ELYSIA_BINARY = process.execPath;
+      t.mock.method(require("node:child_process"), "execFileSync", (_, args) => {
+        const [, , op, k, v] = args;
+        if (op === "scan") return [...f.rows].map(pair => pair.join(" ")).join("\n");
+        assert.equal(op, "put");
+        f.peer.putSync(BigInt(k), BigInt(v));
+        return "";
+      });
+    }
+    const local = { MANA_ACP_MEMORY_DIR: f.dataDir, MOBILE_MEMORY_DIR: f.mobileDir };
+    const original = configuredMobileMemoryStore(local).saveSummary({ id: "old", summary: "first" });
+    const guard = ".elysia-primary-v1.json";
+    const rename = fs.renameSync;
+    let attempts = 0;
+    const crash = t.mock.method(fs, "renameSync", (from, to) => {
+      if (path.basename(to) === guard && ++attempts === crashAt) throw Error("power loss");
+      return rename(from, to);
+    });
+    assert.throws(() => configuredPrimary(env), /power loss/);
+    crash.mock.restore();
+    const pending = f.state();
+    assert.equal(pending.complete, false);
+    assert.equal(fs.existsSync(path.join(f.dataDir, guard)), crashAt === 2);
+    assert.equal(fs.existsSync(path.join(f.mobileDir, guard)), false);
+
+    const write = () => configuredMobileMemoryStore(local).saveSummary({ id: "new", summary: "during outage" });
+    let accepted;
+    if (crashAt === 1) {
+      assert.equal(configuredPrimary(local), null);
+      accepted = write();
+      createAcpMemoryStore({ dataDir: f.dataDir }).rememberFact({ key: "after", text: "new fact" });
+    } else {
+      assert.throws(() => configuredPrimary(local), /Restore/);
+      assert.throws(write, /Restore/);
+      // A mobile-only restart can still see the unguarded second directory.
+      accepted = configuredMobileMemoryStore({ ...local, MANA_ACP_MEMORY_DIR: path.join(f.dir, "other") })
+        .saveSummary({ id: "new", summary: "during outage" });
+    }
+    const resumed = configuredPrimary(env);
+    const state = f.state();
+    assert.equal(state.complete, true);
+    assert.notEqual(state.directory, pending.directory);
+    assert.notEqual(state.digest, pending.digest);
+    for (const dir of [f.dataDir, f.mobileDir]) {
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, guard))), {
+        root: f.root, device: "1", digest: state.digest,
+      });
+    }
+    assert.deepEqual(resumed.get("mobile/old"), original);
+    assert.deepEqual(resumed.get("mobile/new"), accepted);
+    assert.equal(resumed.list("mobile/").length, 2);
+    if (crashAt === 1) assert.ok(resumed.get("facts.json").facts.some(item => item.key === "after"));
+    await resumed.close();
+    assert.throws(write, /Restore/);
+    const reopened = configuredPrimary(env);
+    assert.deepEqual(reopened.get("mobile/new"), accepted);
+    assert.deepEqual(f.state(), state);
+    await reopened.close();
+  });
+}
+
+test("a fresh snapshot preserves new JSON alongside bridge tombstones across repeated crashes", t => {
+  const f = fixture(t);
+  const legacy = createMobileMemoryStore({ dataDir: f.mobileDir, now: () => at });
+  legacy.saveSummary({ id: "deleted", summary: "stale" });
+  const open = () => openPrimary({ ...f, device: "1", readBridge: () => [] });
+  const rename = fs.renameSync;
+  const crash = t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === path.join(f.mobileDir, ".elysia-primary-v1.json")) throw Error("power loss");
+    return rename(from, to);
+  });
+  assert.throws(open, /power loss/);
+  const first = legacy.saveSummary({ id: "one", summary: "after first" });
+  assert.throws(open, /power loss/);
+  const second = legacy.saveSummary({ id: "two", summary: "after second" });
+  crash.mock.restore();
+  const store = open();
+  assert.equal(store.get("mobile/deleted"), null);
+  assert.deepEqual(store.get("mobile/one"), first);
+  assert.deepEqual(store.get("mobile/two"), second);
+});
+
+test("guard loss after staging cannot replace the frozen backup", t => {
+  const f = fixture(t);
+  const put = f.peer.putSync;
+  f.peer.putSync = function(k, v) {
+    put.call(this, k, v);
+    throw Error("staged");
+  };
+  assert.throws(f.open, /staged/);
+  const pending = f.state();
+  fs.unlinkSync(path.join(f.mobileDir, ".elysia-primary-v1.json"));
+  assert.throws(f.open, /binding mismatch/);
+  assert.deepEqual(f.state(), pending);
+  assert.equal(f.peer.writes, 1);
 });
 
 test("summary bridge upgrades automatically without reviving stale or deleted JSON",

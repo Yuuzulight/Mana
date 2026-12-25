@@ -47,7 +47,14 @@ replacing the pending migration-v1.json with a completed version 1 marker.
   Startup and peer reconciliation refresh these views. Embeddings, audit logs,
   snapshots, archives and vault files remain local. Legacy file maintenance
   is disabled in primary mode to avoid archiving stale files.
-- A pending migration resumes from the same verified backup on restart.
+- A pending migration reuses its verified backup only when both source
+  guards match the root, device and backup digest. If startup stopped before
+  both guards were installed, the empty peer gets a fresh snapshot that
+  includes intervening legacy writes. A summaries bridge still supersedes
+  pre-existing JSON, while new JSON IDs added during the outage survive.
+  Conflicting new IDs stop migration for manual reconciliation.
+  Once the peer contains staged or published data, recovery refuses to
+  mix snapshots if a guard is missing or mismatched.
   Matching committed records and immutable chunks are reused. A completed
   migration never imports stale JSON again. Session and summary deletes use
   explicit null records so absence and deletion remain distinct across sync.
