@@ -1,0 +1,16 @@
+Arcana
+Copyright 2026 Arcana contributors
+
+The default browser backend in the Windows package is the Folio content host.
+The package records the exact Folio source revision in arcana-build.json and
+includes the font notices under engines/folio/current/fonts.
+Upstream: https://github.com/Yuuzulight/Folio
+License: Apache License 2.0
+
+The historical Obscura parity baseline uses the source revision and patches
+pinned in engine.lock.json.
+Upstream: https://github.com/h4ckf0r0day/obscura
+License: Apache License 2.0
+
+Engine changes and third-party components remain attributable to their
+respective authors.
