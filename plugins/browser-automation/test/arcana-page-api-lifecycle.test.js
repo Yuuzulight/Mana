@@ -275,3 +275,69 @@ test('Arcana Page API startup failure surfaces clearly and never silently falls 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('desktop bridge scopes authenticated tabs, waits for a human and withdraws on disconnect or switch', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcana-panel-'));
+  const gate = require('../../../node-bot/approval-gate').createApprovalGate({ dataDir: dir });
+  const deps = {
+    env: { MANA_ARCANA_TRANSPORT: 'page-api', MANA_BROWSER_PROFILE_DIR: dir },
+    ramPercent: () => 20, isGaming: () => false, approvalGate: gate,
+    isLocalRestartRequest: req => req.local, checkAdminAuth: req => req.admin,
+  };
+  plugin._resetForTests();
+  t.after(async () => {
+    await plugin.closeSession();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const routes = {};
+  plugin.registerRoutes({ post: (path, fn) => { routes[path] = fn; }, get() {} }, deps);
+  const session = await plugin.getSession(deps);
+  await session.snapshot();
+  function send(action, scope = {}, admin = true) {
+    const res = Object.assign(new EventEmitter(), {
+      set() {}, json(data) { this.data = data; }, status() { return this; },
+    });
+    const done = routes['/browser/panel']({ local: true, admin, body: { ...scope, action } }, res).then(() => res.data);
+    return { done, cancel: () => res.emit('close') };
+  }
+  const state = { op: 'state' };
+  assert.equal(await send(state, {}, false).done, undefined);
+  const { active, profile, sessionId, selectionId, history } = await send(state).done;
+  assert.ok(profile && !profile.includes(dir));
+  assert.equal(history.at(-1).op, 'snapshot');
+  const scope = { sessionId, selectionId, active };
+  const open = { op: 'open', url: 'https://example.org/' };
+  assert.equal((await send(open, { ...scope, active: 'foreign' }).done).ok, false);
+  assert.equal(gate.listPending().length, 0);
+  const decide = async (action, decision) => {
+    const request = send(action, scope);
+    const { pending } = await send(state).done;
+    assert.equal(pending.length, 1);
+    assert.equal(gate.listPending()[0].forceReview, true);
+    await gate.decide(pending[0].id, decision);
+    return request.done;
+  };
+  assert.equal((await decide(open, 'deny')).code, 'approval_required');
+  const list = async () => (await send({ op: 'tabs' }, scope).done).tabs.map(t => t.targetId);
+  assert.deepEqual(await list(), [active]);
+  const a = await decide(open, 'allow-session');
+  const b = await decide({ ...open, before: a.pageId }, 'allow-once');
+  assert.deepEqual(await list(), [active, b.pageId, a.pageId]);
+  const pending = send({ op: 'handoff', url: open.url }, scope);
+  const count = handoffs.length;
+  pending.cancel();
+  assert.equal((await pending.done).ok, false);
+  assert.equal(handoffs.length, count);
+  assert.equal((await decide({ op: 'handoff', url: open.url }, 'allow-once')).ok, true);
+  assert.deepEqual(handoffs.slice(count), [open.url]);
+  const waiting = send(open, scope);
+  const activation = send({ op: 'activate', pageId: a.pageId }, scope);
+  await gate.decide(gate.listPending().at(-1).id, 'allow-once');
+  assert.equal((await activation.done).ok, true);
+  assert.equal((await waiting.done).ok, false);
+  assert.equal(gate.listPending().length, 0);
+  assert.equal((await send(state).done).active, a.pageId);
+  await session.tab({ do: 'switch', number: 1 });
+  assert.equal((await send(state).done).active, active);
+  assert.equal((await send(open, scope).done).ok, false);
+});

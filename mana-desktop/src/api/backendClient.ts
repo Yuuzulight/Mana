@@ -413,6 +413,13 @@ export class ManaBackendClient {
     return this.requestJson("/editors/workspace/proposals");
   }
 
+  browserPanel<T>(body: object, signal: AbortSignal): Promise<T> {
+    return this.requestJson("/browser/panel", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal,
+    });
+  }
+
   async getBrowserActivity(): Promise<BrowserAutomationActivity> {
     return this.requestJson("/browser-automation/activity");
   }
@@ -422,15 +429,15 @@ export class ManaBackendClient {
   }
 
   async stopBrowserAutomation(): Promise<void> {
-    await this.requestJson("/browser-automation/stop", { method: "POST" });
+    await this.requestJson("/browser/close", { method: "POST" });
   }
 
-  async takeOverBrowser(): Promise<{ token?: string; url?: string }> {
-    return this.requestJson("/browser-automation/take-over", { method: "POST" });
+  async takeOverBrowser(): Promise<{ active: boolean }> {
+    return this.requestJson("/browser/take-over", { method: "POST" });
   }
 
   async handBackBrowser(): Promise<void> {
-    await this.requestJson("/browser-automation/hand-back", { method: "POST" });
+    await this.requestJson("/browser/hand-back", { method: "POST" });
   }
 
   async sendBrowserInput(payload: Record<string, unknown>): Promise<void> {
