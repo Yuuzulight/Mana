@@ -127,7 +127,7 @@ function configuredMobileMemoryStore(env = process.env) {
     ...env,
     MANA_ELYSIA_ENABLED: "1",
     MANA_ELYSIA_DIR: root && path.join(root, "summaries-v1"),
-  });
+  }, "summaries");
   return createMobileMemoryStore({ elysia });
 }
 

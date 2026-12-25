@@ -1,7 +1,7 @@
 "use strict";
 
 const { execFile } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { createHash, createHmac } = require("node:crypto");
 const path = require("node:path");
 
 const MAX = (1n << 64n) - 1n;
@@ -21,7 +21,8 @@ function entityKey(entity) {
 
 // Each CLI invocation owns one Peer and releases its directory lock on exit.
 // Queue through process termination, including after timeouts and failed sessions.
-function openElysia({ binary, directory, device, key }) {
+function openElysia({ binary, directory, device, key, store = "graph" }) {
+  if (store !== "graph" && store !== "summaries") throw new Error("Unknown Elysia store");
   if (typeof binary !== "string" || typeof directory !== "string" ||
       !path.isAbsolute(binary) || !path.isAbsolute(directory)) {
     throw new Error("Absolute Elysia paths required");
@@ -43,7 +44,10 @@ function openElysia({ binary, directory, device, key }) {
     const result = tail.then(() => new Promise((resolve, reject) => {
       if (op === "serve" && closed) return reject(new Error("Elysia closed"));
       const env = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH };
-      if (network) env.ELYSIA_KEY = key;
+      if (network) {
+        env.ELYSIA_KEY = createHmac("sha256", Buffer.from(key, "hex"))
+          .update("mana:elysia:v1:" + store).digest("hex");
+      }
       const child = execFile(binary, [directory, id, op, ...args], {
         env, windowsHide: true, timeout: 30000, killSignal: "SIGKILL",
         maxBuffer: 10 * 1024 * 1024,
@@ -110,12 +114,12 @@ function openElysia({ binary, directory, device, key }) {
   };
 }
 
-function configuredElysia(env = process.env) {
+function configuredElysia(env = process.env, store = "graph") {
   if (env.MANA_ELYSIA_ENABLED !== "1") return null;
   try {
     return openElysia({
       binary: env.MANA_ELYSIA_BINARY, directory: env.MANA_ELYSIA_DIR,
-      device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY,
+      device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY, store,
     });
   } catch {
     console.warn("Invalid Elysia configuration. Peer unavailable.");

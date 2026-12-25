@@ -27,7 +27,9 @@ With summaries enabled, await these methods.
 - deleteSummary(id) publishes a tombstone. A subsequent write can recreate the ID.
 - serveOnce(port, onListening) and sync(address) use the authenticated loopback
   protocol described below. For the sample script, substitute the configured
-  mobile store for peer and replace the get call with listSummaries().
+  mobile store for peer, use serveOnce(43992, ...) and sync("127.0.0.1:43992")
+  for summaries, and replace the get call with listSummaries(). Reserve
+  43991 for graph activity in this example.
 - close() drains accepted work, including a listener until connection or timeout.
 
 The default remains local mobile-summaries.json. No automatic migration,
@@ -85,8 +87,18 @@ Set these variables for the Mana backend process before starting it.
 | MANA_ELYSIA_DEVICE | Permanent unique unsigned 64-bit decimal device ID |
 | MANA_ELYSIA_KEY | For networking only, the same randomly generated 32 bytes encoded as 64 hex digits on both peers |
 
-Keep the key out of source control. The adapter passes it as ELYSIA_KEY to
-network children only. No listener starts automatically. Network calls require
+Keep the base key out of source control. For both serve and sync, Mana computes
+HMAC-SHA256 using the decoded base key and the UTF-8 label
+`mana:elysia:v1:graph` or `mana:elysia:v1:summaries`. Only the resulting hex
+digest goes to the network child as ELYSIA_KEY. A graph and summary peer
+using the same base key reject each other even if ports are swapped.
+
+Upgrade both ends together. Older Mana peers and direct CLI sessions using
+the raw base key cannot authenticate. There is no fallback. Local data and
+directory formats are unchanged. Upgrading does not repair previously mixed
+stores. Restore affected replicas from clean backups before syncing again.
+
+No listener starts automatically. Network calls require
 the key and accept IPv4 loopback only. Frames have authentication without
 encryption or replay protection. No LAN or remote deployment was tested.
 

@@ -111,6 +111,21 @@ test("closing a listening peer releases its lock and drains pending writes", rea
   assert.equal(await open("9").get(9n), 8n);
 });
 
+test("idle listener expires after 30 seconds and releases queued writes", real, async t => {
+  const open = fixture(t);
+  const peer = open("9");
+  let listening = false;
+  const start = performance.now();
+  const session = peer.serveOnce(0, () => { listening = true; });
+  const queued = peer.put(9n, 8n);
+  await assert.rejects(session, /serve failed/);
+  assert.ok(listening);
+  assert.ok(performance.now() - start >= 29900);
+  await queued;
+  await peer.close();
+  assert.equal(await open("9").get(9n), 8n);
+});
+
 const { configuredMobileMemoryStore, createMobileMemoryStore } = require("../mobile-memory-store");
 const clock = process.env.MANA_TEST_ELYSIA_CLOCK;
 
@@ -129,6 +144,30 @@ function mobileFixture(t) {
   }
   return { open, dir };
 }
+
+test("graph and summaries reject each other with the same base key in either direction", real, async t => {
+  const { open, dir } = mobileFixture(t);
+  const graph = configuredElysia({
+    MANA_ELYSIA_ENABLED: "1", MANA_ELYSIA_BINARY: binary,
+    MANA_ELYSIA_DIR: path.dirname(dir("1")), MANA_ELYSIA_DEVICE: "1",
+    MANA_ELYSIA_KEY: key,
+  });
+  t.after(() => graph.close());
+  const summaries = open("2");
+  const raw = openElysia({ binary, directory: dir("2"), device: "2", store: "summaries" });
+  t.after(() => raw.close());
+  // A high-bit graph key would be interpreted as a published summary pointer.
+  await graph.put(1n << 63n, 123n);
+  const saved = await summaries.saveSummary({ id: "safe", summary: "original" });
+  const graphRows = await graph.scan();
+  const summaryRows = await raw.scan();
+  for (const [server, client] of [[graph, summaries], [summaries, graph]]) {
+    assert.deepEqual(await exchange(server, client), ["rejected", "rejected"]);
+    assert.deepEqual(await graph.scan(), graphRows);
+    assert.deepEqual(await raw.scan(), summaryRows);
+    assert.deepEqual(await summaries.listSummaries(), [saved]);
+  }
+});
 
 test("mobile API persists a complete record and reconciles updates and tombstones", real, async t => {
   const { open } = mobileFixture(t);
@@ -186,7 +225,7 @@ test("mobile API persists a complete record and reconciles updates and tombstone
 
 test("interrupted staging keeps old summary readable after restart and sync", real, async t => {
   const { open, dir } = mobileFixture(t);
-  const peer = openElysia({ binary, directory: dir("1"), device: "1", key });
+  const peer = openElysia({ binary, directory: dir("1"), device: "1", key, store: "summaries" });
   const a = createMobileMemoryStore({ elysia: peer });
   const old = await a.saveSummary({ id: "id", summary: "original" });
   const put = peer.put;
@@ -236,7 +275,7 @@ test("unavailable opt-in store cannot replace or expose legacy JSON", async t =>
 
 test("incomplete published payload fails closed for get and prefix scan", real, async t => {
   const { dir } = mobileFixture(t);
-  const peer = openElysia({ binary, directory: dir("1"), device: "1", key });
+  const peer = openElysia({ binary, directory: dir("1"), device: "1", key, store: "summaries" });
   const store = createMobileMemoryStore({ elysia: peer });
   await store.saveSummary({ id: "trip/1", summary: "record" });
   const [[chunk]] = await peer.scan();
