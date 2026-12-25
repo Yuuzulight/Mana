@@ -206,3 +206,78 @@ test("best-of-N skips both kinds of rut without appending discarded candidates",
   assert.equal(result.switched, true);
   assert.equal(result.content, fresh);
 });
+
+function setRutFlag(t, value) {
+  const prior = process.env.MANA_RUT_DETECTION_ENABLED;
+  t.after(() => {
+    if (prior === undefined) delete process.env.MANA_RUT_DETECTION_ENABLED;
+    else process.env.MANA_RUT_DETECTION_ENABLED = prior;
+  });
+  process.env.MANA_RUT_DETECTION_ENABLED = value;
+}
+
+// Exercise the shared turn decision in pipeline order, including retries
+// where Best-of-N runs again inside the same turn.
+function runTurn(detector, candidates, session = "chat") {
+  const getTurn = detector.createTurnGuard(session);
+  const pick = getTurn()?.pickLeastRepetitive(candidates, 0, openings);
+  const reply = pick?.content ?? candidates[0];
+  const retry = getTurn()?.checkReply(reply, openings).isRut ?? false;
+  if (retry) {
+    getTurn().pickLeastRepetitive(candidates, 0, openings);
+    getTurn().recordIntervention();
+  }
+  return { swapped: pick?.switched ?? false, retry };
+}
+
+const varied = "The blue suitcase will fit under your seat.";
+const skipped = { swapped: false, retry: false };
+
+test("disabled detection preserves judge, skips retry and leaves cooldown untouched", (t) => {
+  setRutFlag(t, "0");
+  const detector = createRutDetector({ cooldownReplies: 1 });
+  detector.recordIntervention("other");
+  assert.deepEqual(runTurn(detector, [draft, varied]), skipped);
+  assert.deepEqual(runTurn(detector, [draft, draft]), skipped);
+  assert.deepEqual(runTurn(detector, [draft, varied], "other"), skipped);
+  assert.equal(detector.cooldownSessionCount, 1);
+  process.env.MANA_RUT_DETECTION_ENABLED = "1";
+  assert.equal(runTurn(detector, [draft, varied]).swapped, true);
+  assert.equal(runTurn(detector, [draft, draft], "retry").retry, true);
+});
+
+test("swap and retry each protect exactly three subsequent Best-of-N turns", (t) => {
+  setRutFlag(t, "1");
+  for (const alternative of [varied, draft]) {
+    const detector = createRutDetector({ cooldownReplies: 3 });
+    const run = () => runTurn(detector, [draft, alternative]);
+    const expected = { swapped: alternative === varied, retry: alternative === draft };
+    assert.deepEqual(run(), expected);
+    for (let i = 0; i < 3; i++) assert.deepEqual(run(), skipped);
+    assert.equal(detector.cooldownSessionCount, 0);
+    assert.deepEqual(run(), expected);
+  }
+});
+
+test("candidate inspection alone never spends a finalization tick", () => {
+  const detector = createRutDetector({ cooldownReplies: 3 });
+  detector.recordIntervention("chat");
+  for (let i = 0; i < 3; i++) {
+    assert.equal(detector.pickLeastRepetitive("chat", [draft, varied], 0, openings).onCooldown, true);
+    assert.equal(detector.checkReply("chat", draft, openings).onCooldown, true);
+  }
+  assert.equal(detector.cooldownSessionCount, 0);
+  assert.equal(detector.pickLeastRepetitive("chat", [draft, varied], 0, openings).switched, true);
+});
+
+test("capacity evicts oldest intervention and final ticks delete remaining entries", () => {
+  const detector = createRutDetector({ cooldownReplies: 1, maxCooldownSessions: 2 });
+  for (const id of ["a", "b", "a", "c"]) detector.recordIntervention(id);
+  assert.equal(detector.cooldownSessionCount, 2);
+  assert.equal(detector.checkReply("b", draft, openings).isRut, true);
+  for (const id of ["a", "c"]) assert.equal(detector.checkReply(id, draft, openings).onCooldown, true);
+  assert.equal(detector.cooldownSessionCount, 0);
+  const disabled = createRutDetector({ cooldownReplies: 0 });
+  disabled.recordIntervention("a");
+  assert.equal(disabled.cooldownSessionCount, 0);
+});

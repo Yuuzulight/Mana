@@ -74,6 +74,8 @@ function createRutDetector(options = {}) {
   const excludeKeywords = (options.excludeKeywords ?? DEFAULT_EXCLUDE_KEYWORDS).map((w) =>
     w.toLowerCase(),
   );
+  const maxSessions = Number.isSafeInteger(options.maxCooldownSessions)
+    ? Math.max(1, options.maxCooldownSessions) : 1024;
   const cooldowns = new Map();
 
   function isExcluded(text) {
@@ -116,13 +118,18 @@ function createRutDetector(options = {}) {
   function consumeCooldownTick(sessionId) {
     const remaining = cooldowns.get(sessionId) || 0;
     if (remaining > 0) {
-      cooldowns.set(sessionId, remaining - 1);
+      if (remaining <= 1) cooldowns.delete(sessionId);
+      else cooldowns.set(sessionId, remaining - 1);
       return true;
     }
     return false;
   }
 
   function recordIntervention(sessionId) {
+    if (!(cooldownReplies > 0) || !Number.isFinite(cooldownReplies)) return;
+    // Refresh insertion order so the oldest intervention is evicted first.
+    cooldowns.delete(sessionId);
+    if (cooldowns.size >= maxSessions) cooldowns.delete(cooldowns.keys().next().value);
     cooldowns.set(sessionId, cooldownReplies);
   }
 
@@ -141,7 +148,7 @@ function createRutDetector(options = {}) {
   // scores lowest against recent history. Only falls through to
   // `needsRegeneration: true` when every candidate on hand is a rut.
   function pickLeastRepetitive(sessionId, candidates, judgeIndex, recentReplies) {
-    if (consumeCooldownTick(sessionId)) {
+    if (cooldowns.has(sessionId)) {
       return { content: candidates[judgeIndex], index: judgeIndex, switched: false, onCooldown: true };
     }
 
@@ -174,7 +181,42 @@ function createRutDetector(options = {}) {
     };
   }
 
+  // Share one decision across candidate selection, finalization and any
+  // regeneration. A swap starts its cooldown on the following turn.
+  function beginTurn(sessionId) {
+    if ((process.env.MANA_RUT_DETECTION_ENABLED || "1") !== "1") return null;
+    if (consumeCooldownTick(sessionId)) return null;
+    let intervened = false;
+    return {
+      pickLeastRepetitive(candidates, judgeIndex, recent) {
+        if (intervened) return { content: candidates[judgeIndex], index: judgeIndex, switched: false };
+        const pick = pickLeastRepetitive(sessionId, candidates, judgeIndex, recent);
+        intervened = pick.switched;
+        return pick;
+      },
+      checkReply(text, recent) {
+        return intervened ? { isRut: false } : assess(text, recent);
+      },
+      recordIntervention() {
+        if (!intervened) recordIntervention(sessionId);
+        intervened = true;
+      },
+    };
+  }
+
+  // Resolve lazily on the first usable draft. Cache null too, so a
+  // skipped candidate pass cannot spend another tick at finalization.
+  function createTurnGuard(sessionId) {
+    let decision;
+    return () => {
+      if (decision === undefined) decision = beginTurn(sessionId);
+      return decision;
+    };
+  }
+
   return {
+    createTurnGuard,
+    get cooldownSessionCount() { return cooldowns.size; },
     isExcluded,
     computeSimilarity: (text, recent) => assess(text, recent).similarity,
     checkReply,
