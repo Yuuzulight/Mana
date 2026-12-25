@@ -1,3 +1,27 @@
+// Accept one verdict, optionally wrapped in a closed thought or a JSON fence.
+// Never recover an inner object from a broken envelope or a second verdict.
+function parseVerdict(choice) {
+  if (choice?.finish_reason != null && choice.finish_reason !== "stop") return null;
+  let text = choice?.message?.content;
+  if (typeof text !== "string" || text.length > 16384) return null;
+  text = text.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i, "");
+  const fence = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fence) text = fence[1];
+  try {
+    const verdict = JSON.parse(text);
+    const { complete, missing } = verdict;
+    if (Object.keys(verdict).length !== 2 || typeof complete !== "boolean" ||
+        !Array.isArray(missing) || missing.length > 4 || complete !== (missing.length === 0) ||
+        missing.some(item => typeof item !== "string" || !item.trim() || item.length > 160)) return null;
+    // JSON.parse silently accepts duplicate keys, including escaped spellings.
+    const keys = text.match(/"(?:[^"\\]|\\.)*"\s*:/g);
+    if (keys?.length !== 2) return null;
+    return { complete, missing: missing.map(item => item.trim()) };
+  } catch {
+    return null;
+  }
+}
+
 function createGoalReview(context) {
 // Issue #676: goal mode's nudge when the model answers without a tool.
   function goalRecheckMessage(goal, missing = []) {
@@ -20,7 +44,7 @@ function goalEvidence(goal, calls, toolNames) {
     if (lastTest >= 0 && lastTest > lastEdit) {
       const output = (() => {
         try {
-          return String(JSON.parse(calls[lastTest].result).output || "");
+          return String(JSON.parse(calls[lastTest].result.split("\n[", 1)[0]).output || "");
         } catch (e) {
           return "";
         }
@@ -38,7 +62,7 @@ function goalEvidence(goal, calls, toolNames) {
   // review must never block or rewrite the answer. #787: an evidence gap
   // decides first; the model sees each call's actual result and the latest
   // test run, not just that the calls ran.
-  async function reviewGoalCompletion({ prompt, goal, toolCalls, toolNames, draft, maxTokens, profile }) {
+  async function reviewGoalCompletion({ prompt, goal, toolCalls, toolNames, draft, maxTokens, profile, contextSize = Infinity }) {
     const { gaps, tests } = goalEvidence(goal, toolCalls, toolNames);
     if (gaps.length) return { complete: false, missing: gaps, evidence: true };
     const calls = toolCalls
@@ -50,6 +74,11 @@ function goalEvidence(goal, calls, toolNames) {
       .join("\n") || "(none)";
     try {
       await context.ensureServer(profile);
+      // Match the local loop's token estimate. Leave room for schema and template
+      // overhead, and keep the verdict separate from any tool-round thinking.
+      const input = [prompt, goal, calls, tests, draft].join("");
+      const room = contextSize - Math.ceil(input.length / 3) - 512;
+      if (room < 512) return null;
       const resp = await context.fetchImpl(`http://127.0.0.1:${context.state.port}/v1/chat/completions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -57,7 +86,7 @@ function goalEvidence(goal, calls, toolNames) {
           messages: [
             {
               role: "system",
-              content: "You check whether a task was actually done as asked. Judge only from the tool calls, their results and the draft answer; a claim in the draft that no tool result backs is unverified. If the latest test run failed on something the goal covers, that part is not done. List each requested thing that is missing or unverified.",
+              content: 'Judge only tool evidence against the request. Claims alone or failing relevant tests are insufficient. Output ONLY {"complete":true,"missing":[]} or {"complete":false,"missing":["short specific gap"]}. At most four gaps, each under 160 characters.',
             },
             {
               role: "user",
@@ -70,25 +99,24 @@ function goalEvidence(goal, calls, toolNames) {
               name: "goal_review",
               schema: {
                 type: "object",
+                additionalProperties: false,
                 properties: {
                   complete: { type: "boolean" },
-                  missing: { type: "array", items: { type: "string" } },
+                  missing: { type: "array", maxItems: 4, items: { type: "string", maxLength: 160 } },
                 },
                 required: ["complete", "missing"],
               },
             },
           },
-          ...context.buildSamplingParams({ profile, task: "tools", maxTokens, env: context.env }).params,
+          ...context.buildSamplingParams({
+            profile, task: "tools", thinking: false, env: context.env,
+            maxTokens: Math.min(room, Math.max(1024, maxTokens || 0)),
+          }).params,
         }),
       });
       if (!resp.ok) return null;
       const json = await resp.json();
-      const parsed = JSON.parse(json?.choices?.[0]?.message?.content || "");
-      if (typeof parsed.complete !== "boolean") return null;
-      const missing = (Array.isArray(parsed.missing) ? parsed.missing : [])
-        .map((m) => String(m).trim())
-        .filter(Boolean);
-      return { complete: parsed.complete, missing };
+      return json?.json_valid === false ? null : parseVerdict(json?.choices?.[0]);
     } catch (e) {
       return null;
     }
@@ -97,4 +125,4 @@ function goalEvidence(goal, calls, toolNames) {
   return { goalRecheckMessage, goalEvidence, reviewGoalCompletion };
 }
 
-module.exports = { createGoalReview };
+module.exports = { createGoalReview, parseVerdict };

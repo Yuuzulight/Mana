@@ -38,11 +38,58 @@ function rejectsConstraint(reason) {
 }
 
 // Keep the full result for approval and goal review. Only cap the model copy.
+const MAX_RESULT_CHARS = 3200;
 function boundedResult(text, contextSize) {
-  const limit = Math.max(512, Math.min(3200, Math.floor(contextSize / 6)));
+  const limit = Math.max(512, Math.min(MAX_RESULT_CHARS, Math.floor(contextSize / 6)));
   if (text.length <= limit) return text;
   const note = "\n[truncated; narrow the search or read a smaller line range]\n";
   return text.slice(0, limit - note.length - 256) + note + text.slice(-256);
+}
+
+// Only rewrite the model copy. Keep call IDs, arguments, the plan and current evidence.
+function compactWorkResults(entries, pressure) {
+  const replacements = [];
+  const changed = new Set();
+  const seen = new Set();
+  let saved = 0;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const { call, message } = entries[i];
+    if (!call.ok) continue;
+    const path = call.args?.path;
+    let summary;
+    if (call.name === "coding__propose_edit" && call.status === "ok") {
+      if (seen.has(call.name)) summary = { modified: path };
+      changed.add(path);
+    } else if (call.name === "self_work__read") {
+      const range = JSON.stringify([path, call.args?.start_line, call.args?.end_line]);
+      if (changed.has(path) || seen.has(range)) summary = { staleRead: path };
+      seen.add(range);
+    } else if (call.name === "coding__run_tests" && typeof call.passed === "boolean") {
+      if (seen.has(call.name)) summary = { superseded: true, passed: call.passed };
+    } else if (call.name === "self_work__review") {
+      if (seen.has(call.name)) summary = { reviewed: call.args?.pass };
+    } else continue;
+    seen.add(call.name);
+    if (!summary) continue;
+    const text = JSON.stringify(summary);
+    if (text.length < message.content.length) {
+      saved += message.content.length - text.length;
+      replacements.push({ message, text });
+    }
+  }
+  // Preserve the cached prefix until we can recover a full result or need room.
+  if (!pressure && saved < MAX_RESULT_CHARS) return 0;
+  for (const { message, text } of replacements) message.content = text;
+  return saved;
+}
+
+// The judge has a separate prompt budget and no cached tool prefix to preserve.
+// Start from full results so the latest test output survives model-side truncation.
+function compactJudgeEvidence(calls) {
+  const entries = calls.map(call => ({ call, message: { content: call.result || "" } }));
+  compactWorkResults(entries, true);
+  return entries.map(({ call, message }) =>
+    message.content === (call.result || "") ? call : { ...call, result: message.content });
 }
 
 function createToolReply(context) {
@@ -129,6 +176,7 @@ async function runToolAwareReply(
       extraMessages,
     );
 
+    const workResults = [];
     let countedMessages = 0;
     async function complete(toolsEnabled) {
       const generate = async () => {
@@ -161,8 +209,10 @@ async function runToolAwareReply(
         // appended since, and estimate the full payload if usage is absent
         // or the scoped tool list grew. Same heuristic as fitThinkingToContext.
         const estimate = value => Math.ceil(JSON.stringify(value).length / 3);
+        const pressure = Math.max(promptTokens, estimate({ messages, ...toolFields })) > promptTokenLimit * 0.75;
+        const saved = compactWorkResults(workResults, pressure);
         const next = Math.max(estimate({ messages, ...toolFields }),
-          promptTokens + estimate(messages.slice(countedMessages)));
+          promptTokens - Math.floor(saved / 4) + estimate(messages.slice(countedMessages)));
         if (next > promptTokenLimit) throw new Error("Self-work prompt exceeds the available context");
       }
       const think = typeof thinking === "function" ? thinking() : thinking;
@@ -311,7 +361,8 @@ async function runToolAwareReply(
       const review = await context.reviewGoalCompletion({
         prompt,
         goal: goalText,
-        toolCalls: reviewLog,
+        contextSize,
+        toolCalls: localWork ? compactJudgeEvidence(reviewLog) : reviewLog,
         toolNames: (toolPolicy.goalTools || toolPolicy.tools).map((t) => t.function.name),
         draft: context.stripThinking(message.content),
         maxTokens,
@@ -319,6 +370,7 @@ async function runToolAwareReply(
       });
       toolPolicy.onGoalReview?.(review);
       notDone = "";
+      if (!review && localWork) notDone = "the completion review was inconclusive";
       if (!review || review.complete) return false;
       if (
         // #787: a stall still gets its cycles when the gap is one the run
@@ -350,7 +402,7 @@ async function runToolAwareReply(
       if (typeof handoff === "string" && handoff) messages.push({ role: "user", content: handoff });
       // #1214: past 60% of the context, older tool results shrink to a
       // stub she can fetch again, before the 80% guard ends the run.
-      // Local self-work preserves every emitted byte up to the same hard budget.
+      // Local self-work compacts superseded evidence before estimating the next POST.
       if (!localWork && goalMode && promptTokens > promptTokenLimit * 0.75) trimOldToolResults();
       let json;
       try {
@@ -372,7 +424,10 @@ async function runToolAwareReply(
         break;
       }
       countedMessages = messages.length;
-      promptTokens = (Number(json?.timings?.cache_n) || 0) + (Number(json?.timings?.prompt_n) || 0) || Number(json?.usage?.prompt_tokens) || 0;
+      // Aether reports the full prompt in usage and includes cache_n in prompt_n.
+      // llama-server's timing-only response reports the uncached portion separately.
+      promptTokens = Number(json?.usage?.prompt_tokens) ||
+        (Number(json?.timings?.cache_n) || 0) + (Number(json?.timings?.prompt_n) || 0);
       message = (json && json.choices && json.choices[0] && json.choices[0].message) || {};
       const visibleContent = context.stripThinking(message.content);
       let requestedToolCalls = Array.isArray(message.tool_calls)
@@ -490,7 +545,8 @@ async function runToolAwareReply(
           executedToolCalls.push({ name, args, ok: true });
           let parsed = {};
           try {
-            parsed = JSON.parse(resultText) || {};
+            // Self-work may append a bracketed round reminder to its single-line JSON.
+            parsed = JSON.parse(localWork ? resultText.split("\n[", 1)[0] : resultText) || {};
           } catch (e) {}
           reviewLog.push({ name, args, ok: true, status: parsed.status, passed: parsed.passed, result: resultText });
           consecutiveToolErrors = 0;
@@ -513,6 +569,7 @@ async function runToolAwareReply(
           tool_call_id: call.id,
           content: planning ? boundedResult(resultText, contextSize) : resultText,
         });
+        if (localWork) workResults.push({ call: reviewLog.at(-1), message: messages.at(-1) });
       }
 
       const budgetExhausted =
