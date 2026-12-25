@@ -1,3 +1,5 @@
+import { outerRadius } from "../utils/craft";
+import { HoldAction } from "./HoldAction";
 import { useEffect, useRef, useState } from "react";
 import { Brain, Sparkles, Search, Archive, RefreshCw, Lock, Globe, Radio } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
@@ -279,8 +281,9 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
           const factPrivate = isPrivate(f);
           return (
             <div
-              key={key}
-              className="p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1"
+              key={key} data-removable
+              style={{ borderRadius: outerRadius(4, 8) }}
+              className="p-2 bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] text-[var(--mana-accent)] truncate">{key}</span>
@@ -299,17 +302,11 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
                   >
                     {factPrivate ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await client.archiveMemoryFact(key);
-                      await loadMemory();
-                    }}
-                    className="text-[var(--mana-muted)] hover:text-[var(--mana-text)]"
-                    title="Archive fact"
-                  >
+                  <HoldAction label="Archive fact"
+                    perform={() => client.archiveMemoryFact(key)}
+                    refresh={loadMemory}>
                     <Archive className="w-3.5 h-3.5" />
-                  </button>
+                  </HoldAction>
                 </div>
               </div>
               <div className="text-[11px] text-[var(--mana-text)] break-words">

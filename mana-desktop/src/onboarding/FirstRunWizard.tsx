@@ -1,3 +1,4 @@
+import { outerRadius } from "../utils/craft";
 import { useEffect, useState } from "react";
 import { Cpu, Sparkles, Upload, CheckCircle2, AlertTriangle, FolderOpen, HardDrive } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -115,7 +116,7 @@ export function FirstRunWizard({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-[var(--mana-border)] bg-[var(--mana-bg)] text-[var(--mana-text)] shadow-2xl overflow-hidden text-xs">
+      <div style={{ borderRadius: outerRadius(12, 20) }} className="w-full max-w-2xl max-h-[90vh] flex flex-col border border-[var(--mana-border)] bg-[var(--mana-bg)] text-[var(--mana-text)] shadow-2xl overflow-hidden text-xs">
         <div className="px-5 py-4 border-b border-[var(--mana-border)] bg-[var(--mana-panel)]">
           <h2 className="text-base font-semibold">Welcome to Mana v2.0.0 — Setup Checklist</h2>
           <p className="text-[11px] text-[var(--mana-muted)] mt-0.5">

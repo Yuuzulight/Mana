@@ -1,3 +1,4 @@
+import { HoldAction } from "./components/HoldAction";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
@@ -673,7 +674,7 @@ export default function App() {
             const pinned = settings?.pinnedChats.includes(s.id);
             return (
               <div
-                key={s.id}
+                key={s.id} data-removable
                 onClick={() => void selectSession(s.id)}
                 className={`group flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg cursor-pointer ${
                   active
@@ -682,7 +683,7 @@ export default function App() {
                 }`}
               >
                 <span className="truncate flex-1">{s.title || s.id}</span>
-                <div className="hidden group-hover:flex items-center gap-1 shrink-0">
+                <div className="flex [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -694,18 +695,11 @@ export default function App() {
                   >
                     <Pin className="w-3 h-3" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await clientRef.current.deleteSession(s.id);
-                      await loadSessions();
-                    }}
-                    className="text-[var(--mana-muted)] hover:text-red-400"
-                    title="Delete chat"
-                  >
+                  <HoldAction label="Delete chat"
+                    perform={() => clientRef.current.deleteSession(s.id)}
+                    refresh={() => loadSessions()}>
                     <Trash2 className="w-3 h-3" />
-                  </button>
+                  </HoldAction>
                 </div>
               </div>
             );

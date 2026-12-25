@@ -28,3 +28,32 @@ body {
 body.transparent-surface {
   background: transparent;
 }
+
+body, button, input, textarea { font-variant-numeric: tabular-nums; }
+[data-removable] { overflow: hidden; }
+.hold-action {
+  position: relative;
+  isolation: isolate;
+  padding: 5px;
+  border-radius: 4px;
+  color: var(--mana-muted);
+  touch-action: none;
+  user-select: none;
+}
+.hold-action::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: #dc2626;
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.hold-action:not([data-phase="idle"]) { color: var(--mana-text); background: #dc262633; }
+.hold-action[data-phase="pending"] { color: white; }
+.hold-action[data-phase="pending"]::before { transform: scaleX(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .hold-action::before { transition: transform 200ms ease-out; }
+  .hold-action[data-phase="holding"]::before { transform: scaleX(1); transition: transform 2s linear; }
+}
