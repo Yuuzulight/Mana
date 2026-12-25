@@ -43,3 +43,55 @@ test("judge raises a 512 token request, caps it to context and rejects invalid s
   assert.equal(await review(600), null);
   assert.equal(requests.length, 2);
 });
+
+test("nine edits in 8192 tokens reach the real local judge once", async () => {
+  const { createLlamaServerRuntime } = require("../ai/llama-server-runtime");
+  const plan = "self_work__plan", read = "self_work__read", edit = "coding__propose_edit";
+  const tests = "coding__run_tests", finish = "session_goal__finish";
+  const paths = Array.from({ length: 9 }, (_, i) => "src/file-" + i + ".js");
+  const turns = [[plan, {}]];
+  for (const path of paths) for (const name of [read, edit, tests]) turns.push([name, { path }]);
+  turns.push([finish, {}]);
+  const posts = [], verdicts = [];
+  let index = 0;
+  const runtime = createLlamaServerRuntime({
+    env: { LLAMA_MODEL: __filename, LLAMA_SERVER_BIN: process.execPath, LLAMA_CONTEXT: "8192", LLAMA_SERVER_VRAM_GUARD: "0" },
+    registerExitHandlers: false,
+    spawn() { throw Error("offline only"); },
+    async fetch(url, init) {
+      if (url.endsWith("/health")) return Response.json({ status: "ok" });
+      if (url.endsWith("/props")) return Response.json({ model_path: __filename, default_generation_settings: { n_ctx: 8192 } });
+      const body = JSON.parse(init.body);
+      if (body.response_format?.json_schema?.name === "goal_review") {
+        assert.equal(init.method, "POST");
+        posts.push(body);
+        return Response.json({ choices: [choice(good)] });
+      }
+      if (body.tool_choice === "none") return Response.json({ choices: [choice("finished")] });
+      const [name, args] = turns[index++];
+      const call = { id: String(index), type: "function", function: { name, arguments: JSON.stringify(args) } };
+      return Response.json({ choices: [{ message: { tool_calls: [call] } }] });
+    },
+  });
+  const result = await runtime.runToolAwareReply("Update modules", {
+    tools: [plan, read, edit, tests, finish].map(name => ({ type: "function", function: { name, parameters: {} } })),
+    onGoalReview: verdict => verdicts.push(verdict),
+    executeTool(name, { path }) {
+      if (name === plan) return "Active plan: update nine modules and verify each";
+      if (name === finish) return "finished";
+      if (name === read) return "obsolete source".padEnd(900, "r");
+      if (name === edit) return JSON.stringify({ status: "ok", diff: "d".repeat(900) });
+      const passed = path === paths.at(-1);
+      return JSON.stringify({ passed, output: passed ? "x".repeat(890) + "final-pass" : "stale-fail".padEnd(900, "x") });
+    },
+  }, { selfWork: true, goal: "Update modules", maxRounds: 32, maxTokens: 512 });
+  assert.equal(index, 29, result.content);
+  assert.equal(posts.length, 1, result.content);
+  assert.deepEqual(verdicts, [JSON.parse(good)]);
+  assert.equal(result.content, "finished");
+  const evidence = posts[0].messages.at(-1).content;
+  assert.match(evidence, /Active plan: update nine modules/);
+  for (const path of paths) assert.ok(evidence.includes('coding__propose_edit({"path":"' + path + '"})'));
+  assert.match(evidence, /Latest test run, after the last edit: passed[\s\S]*final-pass/);
+  assert.doesNotMatch(evidence, /obsolete source|stale-fail/);
+});

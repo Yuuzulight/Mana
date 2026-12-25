@@ -61,13 +61,13 @@ function compactWorkResults(entries, pressure) {
       if (seen.has(call.name)) summary = { modified: path };
       changed.add(path);
     } else if (call.name === "self_work__read") {
-      const range = JSON.stringify([path, call.args.start_line, call.args.end_line]);
+      const range = JSON.stringify([path, call.args?.start_line, call.args?.end_line]);
       if (changed.has(path) || seen.has(range)) summary = { staleRead: path };
       seen.add(range);
     } else if (call.name === "coding__run_tests" && typeof call.passed === "boolean") {
       if (seen.has(call.name)) summary = { superseded: true, passed: call.passed };
     } else if (call.name === "self_work__review") {
-      if (seen.has(call.name)) summary = { reviewed: call.args.pass };
+      if (seen.has(call.name)) summary = { reviewed: call.args?.pass };
     } else continue;
     seen.add(call.name);
     if (!summary) continue;
@@ -81,6 +81,15 @@ function compactWorkResults(entries, pressure) {
   if (!pressure && saved < MAX_RESULT_CHARS) return 0;
   for (const { message, text } of replacements) message.content = text;
   return saved;
+}
+
+// The judge has a separate prompt budget and no cached tool prefix to preserve.
+// Start from full results so the latest test output survives model-side truncation.
+function compactJudgeEvidence(calls) {
+  const entries = calls.map(call => ({ call, message: { content: call.result || "" } }));
+  compactWorkResults(entries, true);
+  return entries.map(({ call, message }) =>
+    message.content === (call.result || "") ? call : { ...call, result: message.content });
 }
 
 function createToolReply(context) {
@@ -353,7 +362,7 @@ async function runToolAwareReply(
         prompt,
         goal: goalText,
         contextSize,
-        toolCalls: reviewLog,
+        toolCalls: localWork ? compactJudgeEvidence(reviewLog) : reviewLog,
         toolNames: (toolPolicy.goalTools || toolPolicy.tools).map((t) => t.function.name),
         draft: context.stripThinking(message.content),
         maxTokens,
