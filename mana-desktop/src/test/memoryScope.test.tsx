@@ -116,3 +116,33 @@ describe("memory scope in the memory panel", () => {
     expect(await screen.findByText("Stream-safe: public memory only")).toBeTruthy();
   });
 });
+
+it("never carries an archive hold to a replacement or restores archived actions on refresh", async () => {
+  const client = makeClient(PRIVATE);
+  const original = { ...FACTS[1], id: "original" };
+  const archived = { ...original, status: "archived" };
+  const replacement = { ...original, id: "new", text: "New game" };
+  const facts = vi.mocked(client.getMemoryFacts);
+  facts.mockResolvedValueOnce({ facts: [original] })
+    .mockResolvedValueOnce({ facts: [archived, replacement] })
+    .mockResolvedValue({ facts: [archived, { ...replacement, status: "archived" }] });
+  client.archiveMemoryFact = vi.fn().mockResolvedValue(undefined);
+  render(<MemoryAndResearchPanel client={client} mode="memory" />);
+  const first = await screen.findByLabelText(/Archive fact/);
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(first, { key: "Enter" });
+    await act(async () => { fireEvent.click(screen.getByTitle("Refresh memory")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(client.archiveMemoryFact).not.toHaveBeenCalled();
+    expect(screen.queryByText(original.text)).toBeNull();
+    expect(screen.getByText(replacement.text)).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText(/Archive fact/), { key: "Enter" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { fireEvent.click(screen.getByTitle("Refresh memory")); });
+    expect(screen.queryByLabelText(/Archive fact/)).toBeNull();
+    expect(client.archiveMemoryFact).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -20,6 +20,10 @@ interface MemoryAndResearchPanelProps {
   mode: "memory" | "research";
 }
 
+function factIdentity(f: Record<string, unknown>) {
+  return String(f.id ?? JSON.stringify([f.key, f.createdAt, f.text ?? f.value]));
+}
+
 export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelProps) {
   const [facts, setFacts] = useState<Record<string, unknown>[]>([]);
   const [factFilter, setFactFilter] = useState("");
@@ -89,10 +93,17 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
     }
   };
 
+  const memoryRead = useRef(0);
   const loadMemory = async () => {
+    const request = ++memoryRead.current;
     try {
       const [f, g] = await Promise.allSettled([client.getMemoryFacts(), client.getMemoryGraph()]);
-      if (f.status === "fulfilled") setFacts(f.value.facts ?? []);
+      if (request !== memoryRead.current) return;
+      if (f.status === "fulfilled") {
+        setFacts((f.value.facts ?? []).filter(fact =>
+          fact.status !== "archived" && fact.status !== "stale" && !fact.invalidatedAt && fact.key
+        ));
+      }
       if (g.status === "fulfilled") {
         setGraphSummary({
           nodes: g.value.nodes?.length ?? 0,
@@ -266,8 +277,10 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
       />
 
       <div className="flex-1 overflow-y-auto space-y-1.5">
-        {filteredFacts.map((f, idx) => {
-          const key = String(f.key ?? idx);
+        {filteredFacts.map((f) => {
+          const key = String(f.key);
+          // An archived key can be reassigned. Never carry a hold across fact identities.
+          const identity = factIdentity(f);
           if (hidden(f)) {
             return (
               <div
@@ -281,7 +294,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
           const factPrivate = isPrivate(f);
           return (
             <div
-              key={key} data-removable
+              key={identity} data-removable
               style={{ borderRadius: outerRadius(4, 8) }}
               className="p-2 bg-[var(--mana-panel2)] border border-[var(--mana-border)] space-y-1"
             >
@@ -304,7 +317,10 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
                   </button>
                   <HoldAction label="Archive fact"
                     perform={() => client.archiveMemoryFact(key)}
-                    refresh={loadMemory}>
+                    refresh={async () => {
+                      setFacts(current => current.filter(item => factIdentity(item) !== identity));
+                      await loadMemory();
+                    }}>
                     <Archive className="w-3.5 h-3.5" />
                   </HoldAction>
                 </div>
