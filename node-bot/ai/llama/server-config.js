@@ -1,3 +1,5 @@
+const { aetherEstimate } = require("./aether-server");
+
 function selectSpeculativeStrategy({
   role = "resident",
   draftModelPath = "",
@@ -63,6 +65,14 @@ function createServerConfig(context) {
   // to approximate what stopping it is about to release.
   function assertVramForSwap(model, mmproj) {
     if (!context.vramGuardEnabled) return;
+    if (context.env.MANA_AETHER_KV) {
+      const { vramMb } = aetherEstimate(Number(context.env.MANA_AETHER_VRAM_MB), Number(context.env.MANA_AETHER_RAM_MB));
+      const usage = context.detectGpuVramUsage();
+      if (!Number.isFinite(usage?.freeMb) || usage.freeMb < vramMb) {
+        throw new Error("Aether requires " + vramMb + "MB verified free VRAM for staging");
+      }
+      return;
+    }
     const targetFootprintMb = estimateLoadFootprintMb(model, mmproj);
     if (targetFootprintMb === null) return;
     const usage = context.detectGpuVramUsage();
@@ -105,6 +115,27 @@ function createServerConfig(context) {
   }
 
 function buildServerArgs(model, port, mmproj = null, profile = null, bin = null) {
+    // Dedicated local self-work server. Never send Aether flags to llama.cpp.
+    if (context.env.MANA_AETHER_KV) {
+      if (context.env.MANA_AETHER_KV !== "aq4_0" || context.env.MANA_LOCAL_ONLY !== "1" ||
+          !bin || bin !== context.env.LLAMA_SERVER_BIN ||
+          !/(?:^|[\\/])aether(?:-cli)?(?:\.exe)?$/i.test(bin) ||
+          mmproj || !context.fs.existsSync(model)) {
+        throw new Error("MANA_AETHER_KV requires aq4_0, MANA_LOCAL_ONLY=1, an explicit Aether binary and a local text model");
+      }
+      const positive = (value) => {
+        const n = Number(value);
+        if (!Number.isSafeInteger(n) || n <= 0 || n > 2147483647) {
+          throw new Error("Invalid Aether context, threads or memory budget");
+        }
+        return String(n);
+      };
+      return ["serve", "--kv-quant", "aq4_0", "--model", model, "--host", "127.0.0.1",
+        "--port", String(port), "--device", "cuda", "--ctx", positive(context.configuredContext()),
+        "--threads", positive(context.threads),
+        "--vram-budget-mb", positive(context.env.MANA_AETHER_VRAM_MB),
+        "--ram-budget-mb", positive(context.env.MANA_AETHER_RAM_MB)];
+    }
     const args = [
       context.isLocalModelSpec(model, context.fs) ? "-m" : "-hf",
       model,

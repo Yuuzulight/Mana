@@ -1,3 +1,5 @@
+const { aetherEstimate, ownsAetherListener } = require("./aether-server");
+
 function createServerStartup(context) {
   // Factories are constructed before their late-bound dependencies are ready.
   const shutdownSignal = () => (context.state.shutdown ??= new AbortController()).signal;
@@ -32,11 +34,11 @@ function serverPort() {
     }
   }
 
-  function isHealthy(port) {
+  function probeHealth(port) {
     const shutdown = shutdownSignal();
     return untilShutdown(async () => {
       try {
-        const resp = await context.fetchImpl(`http://127.0.0.1:${port}/health`, { signal: shutdown });
+        const resp = await context.fetchImpl(`http://127.0.0.1:${port}/health`, { signal: shutdown, ...(context.env.MANA_AETHER_KV ? { redirect: "error" } : {}) });
         // This probe uses only the status. Release even a stalled body.
         resp?.body?.cancel?.()?.catch(() => {});
         return Boolean(resp?.ok);
@@ -44,6 +46,27 @@ function serverPort() {
         return false;
       }
     });
+  }
+
+  async function isHealthy(port, child = context.state.child) {
+    if (!await probeHealth(port)) return false;
+    if (!context.env.MANA_AETHER_KV) return true;
+    const pid = child?.pid;
+    let owned = false;
+    if (Number.isSafeInteger(pid) && pid > 0) {
+      try {
+        owned = await untilShutdown(() => (context.ownsAetherListener || ownsAetherListener)(pid, port));
+      } catch {
+        shutdownSignal().throwIfAborted();
+      }
+    }
+    if (owned === true && context.state.child === child && child.pid === pid &&
+        child.exitCode == null && child.signalCode == null) return true;
+    if (child && context.state.child === child) {
+      context.stop();
+      await context.state.stopping;
+    }
+    throw new Error("Cannot verify Aether listener ownership on port " + port);
   }
 
   function getRunningModelPath(port) {
@@ -76,7 +99,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     const shutdown = shutdownSignal();
     context.state.lastStartBin = null;
     context.state.ctx = context.configuredContext();
-    const bin = context.findLlamaServerBin();
+    const bin = context.env.MANA_AETHER_KV ? context.env.LLAMA_SERVER_BIN : context.findLlamaServerBin();
     context.state.lastStartBin = bin;
     const port = serverPort();
     // A just-stopped server holds the port until it has really exited; a
@@ -94,7 +117,9 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     // If something already answers on the target port (e.g. a server left
     // over from a previous backend run), adopt it when it serves the same
     // model instead of failing to bind.
-    if (await isHealthy(port)) {
+    if (await probeHealth(port)) {
+      // The model path alone cannot attest to the active KV format.
+      if (context.env.MANA_AETHER_KV) throw new Error("Aether requires a free server port");
       const runningModel = await getRunningModelPath(port);
       shutdown.throwIfAborted();
       if (sameModelPath(runningModel, model)) {
@@ -117,28 +142,39 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     const args = context.buildServerArgs(model, port, mmproj, profile, bin);
     let lease;
     if (context.resourceCoordinator) {
-      const footprints = [context.estimateLoadFootprintMb(model)];
-      if (mmproj) footprints.push(context.estimateLoadFootprintMb(mmproj));
-      const draft = args.indexOf('--spec-draft-model');
-      if (draft >= 0) footprints.push(context.estimateLoadFootprintMb(args[draft + 1]));
-      const adapters = args.indexOf('--lora-scaled');
-      if (adapters >= 0) for (const spec of args[adapters + 1].split(',')) footprints.push(context.estimateLoadFootprintMb(spec.replace(/:[0-9.]+$/, '')));
-      const footprint = footprints.reduce((sum, value) => sum + value, 0);
-      const cacheIndex = args.indexOf('--cache-ram');
-      const cache = cacheIndex >= 0 ? Number(args[cacheIndex + 1]) : 8192;
-      if (footprints.some(value => !Number.isFinite(value) || value <= 0) || !Number.isFinite(cache) || cache < 0) {
-        const error = new Error('Resource coordination requires known model files and a bounded host prompt cache.');
-        error.code = 'RESOURCE_ESTIMATE_REQUIRED';
-        throw error;
+      const aether = !!context.env.MANA_AETHER_KV;
+      let cacheIndex = -1, cache = 0, memory, cpuOnly;
+      let streaming;
+      if (aether) {
+        const budget = flag => {
+          const i = args.indexOf(flag);
+          return i < 0 ? NaN : Number(args[i + 1]);
+        };
+        streaming = aetherEstimate(budget("--vram-budget-mb"), budget("--ram-budget-mb"));
+      } else {
+        const footprints = [context.estimateLoadFootprintMb(model)];
+        if (mmproj) footprints.push(context.estimateLoadFootprintMb(mmproj));
+        const draft = args.indexOf('--spec-draft-model');
+        if (draft >= 0) footprints.push(context.estimateLoadFootprintMb(args[draft + 1]));
+        const adapters = args.indexOf('--lora-scaled');
+        if (adapters >= 0) for (const spec of args[adapters + 1].split(',')) footprints.push(context.estimateLoadFootprintMb(spec.replace(/:[0-9.]+$/, '')));
+        const footprint = footprints.reduce((sum, value) => sum + value, 0);
+        cacheIndex = args.indexOf('--cache-ram');
+        cache = cacheIndex >= 0 ? Number(args[cacheIndex + 1]) : 8192;
+        if (footprints.some(value => !Number.isFinite(value) || value <= 0) || !Number.isFinite(cache) || cache < 0) {
+          const error = new Error('Resource coordination requires known model files and a bounded host prompt cache.');
+          error.code = 'RESOURCE_ESTIMATE_REQUIRED';
+          throw error;
+        }
+        const contextIndex = args.indexOf('-c');
+        const totalContext = contextIndex >= 0 ? Number(args[contextIndex + 1]) : context.state.ctx;
+        memory = Math.ceil((footprint + context.kvCacheMb(totalContext) * (draft >= 0 ? 2 : 1)) * 1.2);
+        cpuOnly = args.includes('-ngl') && Number(args[args.indexOf('-ngl') + 1]) === 0;
       }
-      const contextIndex = args.indexOf('-c');
-      const totalContext = contextIndex >= 0 ? Number(args[contextIndex + 1]) : context.state.ctx;
-      const memory = Math.ceil((footprint + context.kvCacheMb(totalContext) * (draft >= 0 ? 2 : 1)) * 1.2);
-      const cpuOnly = args.includes('-ngl') && Number(args[args.indexOf('-ngl') + 1]) === 0;
       const request = context.resourceRequest;
       const reserve = (hostCache, timeoutMs) => context.resourceCoordinator.acquire({ owner: `Chat model: ${context.path.basename(model)}`, kind: 'residency',
-        estimate: { ramMb: memory + hostCache, vramMb: cpuOnly ? 0 : memory },
-        cpuAlternative: !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
+        estimate: streaming || { ramMb: memory + hostCache, vramMb: cpuOnly ? 0 : memory },
+        cpuAlternative: !aether && !cpuOnly && !mmproj && context.supportsFlag(bin, '--device') ? { ramMb: memory + hostCache } : null,
         background: !!request.background, signal: signal ? AbortSignal.any([signal, shutdown]) : shutdown, cancelled: request.cancelled,
         timeoutMs,
         onWait: request.onWait || (event => console.log(`[resources] ${event.reason}`)),
@@ -160,8 +196,13 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
         args[cacheIndex + 1] = '0';
         lease = await reserve(0, 3000);
       }
+      if (lease.mode === 'cpu' && aether) {
+        lease.release();
+        throw new Error("Aether CUDA launch cannot use a CPU lease");
+      }
       if (lease.mode === 'cpu') {
-        args[args.indexOf('-ngl') + 1] = '0';
+        const ngl = args.indexOf('-ngl');
+        if (ngl >= 0) args[ngl + 1] = '0';
         if (args.includes('--spec-draft-ngl')) args[args.indexOf('--spec-draft-ngl') + 1] = '0';
         if (context.supportsFlag(bin, '--device')) args.push('--device', 'none');
         if (!args.includes('--no-kv-offload')) args.push('--no-kv-offload');
@@ -223,7 +264,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
           `llama-server exited during startup: ${stderrTail.slice(-1000)}`,
         );
       }
-      if (await isHealthy(port)) {
+      if (await isHealthy(port, child)) {
         break;
       }
       if (context.nowMs() - startedWaitingAt > timeoutMs) {
@@ -236,10 +277,19 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
     }
 
     shutdown.throwIfAborted();
+    function checkChild() {
+      if (!context.env.MANA_AETHER_KV) return;
+      if (exited || context.state.child !== child || child.exitCode != null || child.signalCode != null) {
+        if (context.state.child === child) context.stop();
+        throw new Error("Aether exited during readiness verification");
+      }
+    }
+    checkChild();
     context.state.model = model;
     context.state.mmproj = mmproj;
     await untilShutdown(() => context.refreshLoraAdapters(shutdown));
     shutdown.throwIfAborted();
+    checkChild();
     context.registerExit();
     console.log(
       `llama-server ready on port ${port} (model: ${model}${mmproj ? `, mmproj: ${mmproj}` : ""})`,
@@ -342,6 +392,18 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
       context.state.loadedAt !== null &&
       context.nowMs() - context.state.loadedAt < context.swapDebounceMs
     ) {
+      // A different requested model bypasses the same-model readiness check.
+      if (context.env.MANA_AETHER_KV) {
+        const { child, port } = context.state;
+        if (!child || !port || !await isHealthy(port, child)) {
+          throw new Error("Cannot reuse unhealthy Aether server during swap debounce");
+        }
+        shutdown.throwIfAborted();
+        signal?.throwIfAborted();
+        if (context.state.starting || context.state.child !== child || context.state.port !== port) {
+          throw new Error("Aether server changed during swap debounce");
+        }
+      }
       console.log(
         `llama-server: swap to ${model} debounced (current model loaded ${context.nowMs() - context.state.loadedAt}ms ago, ` +
           `window ${context.swapDebounceMs}ms); serving from ${context.state.model} instead`,
@@ -414,7 +476,7 @@ async function launch(model, mmproj = null, profile = null, signal = null) {
 // Returns true when the pointer was rolled back. Pointer I/O problems are
   // logged, never allowed to change how a start succeeded or failed.
   function settleBuild(startError) {
-    if (!context.state.lastStartBin) return false;
+    if (context.env.MANA_AETHER_KV || !context.state.lastStartBin) return false;
     try {
       const next = context.settleActiveBuild(context.toolsDir, context.fs, context.path.win32.dirname(context.state.lastStartBin), startError);
       if (next && startError) {
@@ -480,6 +542,7 @@ function chatMmprojToLoad(model) {
           }));
           continue;
         }
+        if (context.env.MANA_AETHER_KV) throw e;
         const fallback = context.backupProfileFor(profile);
         if (!fallback) throw e;
         try {
