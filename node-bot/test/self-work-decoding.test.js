@@ -6,7 +6,7 @@ const { checkToolCallArgs } = require("../ai/llama-server-runtime");
 
 const supported = { json_schema: true, tool_choice: true };
 const phases = ["inspect", "edit", "verify", "repair"];
-async function run({ policy, script, prompt, caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], executed = [], batch, size = 800, usage = 7000 } = {}) {
+async function run({ policy, script, prompt, caps, mode, review = { complete: true }, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], executed = [], batch, size = 800, timings, usage = 7000 } = {}) {
   const tools = phases.map(name => ({
     type: "function",
     function: { name, parameters: {
@@ -21,7 +21,7 @@ async function run({ policy, script, prompt, caps, mode, selfWork = true, remote
     ensureServer() {}, buildSamplingParams: () => ({ params: {} }),
     logPromptCache() {}, logPerf() {}, scheduleIdleShutdown() {},
     stripThinking: text => text || "", checkToolCallArgs,
-    reviewGoalCompletion: () => ({ complete: true }),
+    reviewGoalCompletion: () => review,
     async fetchImpl(url, options) {
       if (url.endsWith("/props")) return { ok: true, json: () => ({
         capabilities: caps, default_generation_settings: { n_ctx: script ? 32000 : 10000 },
@@ -37,7 +37,7 @@ async function run({ policy, script, prompt, caps, mode, selfWork = true, remote
       if (batch && body.tools) message.tool_calls.push({
         id: "later", type: "function", function: { name: "edit", arguments: '{"path":"x.js"}' },
       });
-      return { ok: true, json: () => ({ choices: [{ message }], usage: { prompt_tokens: usage } }) };
+      return { ok: true, json: () => ({ choices: [{ message }], timings, usage: { prompt_tokens: usage } }) };
     },
   };
   const { getContextSize, buildMessages } = createCompletions(context);
@@ -276,4 +276,57 @@ test("passing unfinished attempt retains only planned review targets and bounds 
   assert.match(outputs[2], /truncated/);
   assert.equal(fs.readFileSync(path.join(root, b), "utf8"), original);
   assert.equal(fs.readFileSync(path.join(root, a), "utf8"), "const value = 2;\n");
+});
+
+test("an inconclusive local completion review cannot pass the finish gate", async () => {
+  const { reply } = await run({ caps: supported, review: null });
+  assert.match(reply.content, /^Not done yet: the completion review was inconclusive/);
+});
+
+test("three edits keep the active plan, paths and latest evidence within the prompt budget", async () => {
+  const read = "self_work__read", edit = "coding__propose_edit", tests = "coding__run_tests";
+  const plan = "self_work__plan", pass = "self_work__review";
+  const script = [[plan, {}]];
+  for (const path of ["label.js", "receipt.js", "summary.js"]) {
+    script.push([read, { path }], [edit, { path }], [tests, { path }]);
+  }
+  script.push([pass, { pass: "correctness" }], [pass, { pass: "scope" }]);
+  const policy = {
+    tools: [plan, read, edit, tests, pass].map(name => ({
+      type: "function", function: { name, parameters: { type: "object", properties: {
+        path: { type: "string" }, pass: { type: "string" },
+      } } },
+    })),
+    executeTool(name, args) {
+      if (name === plan) return "active plan: format labels, receipts and summaries";
+      if (name === read) return "old source ".repeat(400);
+      if (name === pass) return args.pass + " diff " + "d".repeat(4000);
+      const output = args.path + "z".repeat(4000);
+      if (name === tests) return JSON.stringify({ passed: args.path === "summary.js", output }) + "\n[Round 11 of 30]";
+      return JSON.stringify({ status: "ok", relativePath: args.path, diff: output });
+    },
+  };
+  const { requests } = await run({ policy, script, caps: supported });
+  const tokens = body => Math.ceil(JSON.stringify(body).length / 3);
+  const checkpoints = [4, 7, 10].map(i => tokens(requests[i]));
+  assert.ok(Math.max(...checkpoints) - Math.min(...checkpoints) < 600, checkpoints.join(","));
+  const final = requests.at(-1).messages.filter(m => m.role === "tool").map(m => m.content);
+  assert.equal(final.length, script.length);
+  assert.match(final[0], /active plan/);
+  assert.equal(final.filter(text => text.includes("old source")).length, 0);
+  assert.deepEqual([2, 5].map(i => JSON.parse(final[i]).modified), ["label.js", "receipt.js"]);
+  assert.match(JSON.parse(final[8]).diff, /^summary.js/);
+  assert.equal(JSON.parse(final[9].split("\n")[0]).passed, true);
+  assert.equal(JSON.parse(final[6]).superseded, true);
+  assert.equal(JSON.parse(final[10]).reviewed, "correctness");
+  assert.match(final[11], /^scope diff/);
+});
+
+test("Aether usage includes cached tokens, timing-only servers still enforce the full limit", async () => {
+  const timings = { prompt_n: 5039, cache_n: 4713 };
+  const live = await run({ caps: supported, usage: 5039, timings });
+  assert.deepEqual(live.executed, phases);
+  const fallback = await run({ caps: supported, usage: 0, timings });
+  assert.equal(fallback.requests.length, 1);
+  assert.match(fallback.reply.content, /outgrew/);
 });

@@ -496,7 +496,9 @@ function createSelfWork(options = {}) {
   // #1385: what her runs that didn't end well taught her (self-work-lessons.js); none by default.
   const lessons = options.lessons || null;
   const approvalGate = options.approvalGate;
-  const drafts = createDraftStore(options.publicationDbPath);
+  // Offline benchmarks never publish or recover drafts. Avoid opening native SQLite.
+  const benchOnly = options.benchOnly === true;
+  const drafts = benchOnly ? null : createDraftStore(options.publicationDbPath);
   let current = null;
   // #1398: after her PR opens or updates she watches its CI (opt-in: watchCi).
   // In memory like a run: a backend restart drops the watch and the tries.
@@ -1316,7 +1318,7 @@ function createSelfWork(options = {}) {
       thinking: Number(env.MANA_SELF_WORK_THINKING ?? SELF_WORK_THINKING) || false,
       modelCard: true,
       overrideSystemPrompt:
-        "You are Mana, working on your own source code as a careful, minimal software engineer. Use the tools; don't guess at code you haven't read." + projectMemory.prefix(),
+        "You are Mana, working on your own source code as a careful, minimal software engineer. Call a tool every turn without announcing your next action. After tests pass, immediately call self_work__review for each required pass, then session_goal__finish. Don't guess at code you haven't read." + projectMemory.prefix(),
     }).then(keep);
   }
 
@@ -2586,6 +2588,7 @@ Before it can be a PR:
     });
   }
 
+  if (benchOnly) return { bench };
   if (options.localAgentOnly === true) return { localAgent };
 
   // #1008: "work on #N" in the chat. Only a number from my own message.
