@@ -84,7 +84,7 @@ Elysia clocks per document, including the entire facts collection or graph.
 Concurrent changes within one document can overwrite one another. Multi-record
 operations are not atomic. A failed publication requires reopening the store.
 
-The CLI launches a process per new eight-byte word and ACP blocks until
+The CLI fallback launches a process per new eight-byte word and ACP blocks until
 publication completes. The 1,500,000-byte per-document limit and 204,600-key
 peer ceiling include overhead and historical data in the total key budget.
 Even small migrations may take minutes. This mode is unsuitable for large
@@ -148,8 +148,8 @@ together. Concurrent versions compete only on the pointer's Elysia clock.
 Known local address collisions reject writes. Independent hash collisions
 remain possible and can cause unavailable or lost records. Back up each store.
 
-The queue accepts 32 operations. Each write takes one process per new 8-byte
-word and a final pointer process. Full scans include all historical chunks.
+The queue accepts 32 operations. Each write takes one call per new 8-byte
+word and a final pointer call. Full scans include all historical chunks.
 The JSON bound is 32 KiB. Use only for low-volume summaries. Unreferenced
 and deleted content persists, counts against the Elysia key limit and syncs
 to peers. There is no garbage collection or secure erasure. A native atomic
@@ -169,9 +169,37 @@ topology or SQLite replication. Recall ranking does not use peer activity.
 ## Setup
 
 Build the trusted Elysia revision c5d2fc966b8a1252e9690a6e629963fce7655bf1
-with `cargo build --locked -j 2 -p elysia-cli`. Mana uses the CLI for both
-storage and networking. The C API offers unsigned 64-bit storage but no network
-entry points. No native Node extension or resident daemon is required.
+with `cargo build --release --locked -j 2 -p elysia-cli -p elysia-ffi`.
+Keep the trusted CLI and matching `elysia_ffi.dll` (Windows),
+`libelysia_ffi.so` (Linux) or `libelysia_ffi.dylib` (macOS) together in a
+directory writable only by trusted users. The library runs inside Node.
+Mana automatically uses optional Koffi for local storage when the sibling
+library loads and all required symbols bind. Missing dependencies, a missing
+library or `MANA_ELYSIA_FFI=0` select CLI storage. Check `peer.backend` for
+`ffi` or `cli`. TCP serve and sync always need the configured CLI.
+
+Each native call opens and closes its own peer inside the existing queue,
+releasing the directory lock before network operations. Native calls block
+the Node event loop and have no child timeout. Operation errors propagate
+without retry. The pinned header exposes u64 words only. UTF-8 and binary
+packing remain in Mana. Scans copy rows and release the Rust buffer with
+`elysia_buffer_free`. There is no byte allocation API or `elysia_free_bytes`
+in this revision.
+
+For parity set `MANA_TEST_ELYSIA` to the absolute CLI path and
+`MANA_TEST_ELYSIA_FFI=1`, then run from `node-bot`
+
+```sh
+node --test --test-concurrency=1 test/elysia-ffi.test.js
+node bench-elysia.js
+```
+
+The benchmark uses fresh temporary stores, CLI first, one warmup cycle
+each and 12 timed cycles of put, get, prefix scan, delete and missing get.
+It checks returned data and child launches. One Windows Node 22.23.4 Release
+run took 1966.44 ms for CLI (60 launches) and 391.48 ms for FFI (zero),
+5.02x faster for this small workload. Timing includes peer open and close,
+excludes library setup and does not measure large stores or network sync.
 
 Set these variables for the Mana backend process before starting it.
 

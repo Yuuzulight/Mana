@@ -21,13 +21,14 @@ function entityKey(entity) {
 
 // Each CLI invocation owns one Peer and releases its directory lock on exit.
 // Queue through process termination, including after timeouts and failed sessions.
-function openElysia({ binary, directory, device, key, store = "graph" }) {
+function openElysia({ binary, directory, device, key, store = "graph", ffi = process.env.MANA_ELYSIA_FFI }) {
   if (store !== "graph" && store !== "summaries" && store !== "primary-v1") throw new Error("Unknown Elysia store");
   if (typeof binary !== "string" || typeof directory !== "string" ||
-      !path.isAbsolute(binary) || !path.isAbsolute(directory)) {
+      directory.includes("\0") || !path.isAbsolute(binary) || !path.isAbsolute(directory)) {
     throw new Error("Absolute Elysia paths required");
   }
   const id = word(device);
+  const native = require("./elysia-ffi").loadNative(binary, directory, id, ffi !== "0");
   let tail = Promise.resolve();
   let pending = 0;
   let closed = false;
@@ -41,7 +42,7 @@ function openElysia({ binary, directory, device, key, store = "graph" }) {
       return Promise.reject(new Error("Elysia requires a 64-digit hex key"));
     }
     pending++;
-    const result = tail.then(() => new Promise((resolve, reject) => {
+    const result = tail.then(() => native && !network ? native(op, args) : new Promise((resolve, reject) => {
       if (op === "serve" && closed) return reject(new Error("Elysia closed"));
       const env = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH };
       if (network) {
@@ -84,6 +85,7 @@ function openElysia({ binary, directory, device, key, store = "graph" }) {
   // primary owner uses these methods, excluding writes during peer exchanges.
   function blocking(op, args) {
     if (pending || closed) throw new Error("Elysia busy or closed");
+    if (native) return native(op, args);
     return require("node:child_process").execFileSync(binary, [directory, id, op, ...args], {
       env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
       windowsHide: true, timeout: 30000, maxBuffer: 10 * 1024 * 1024,
@@ -92,8 +94,10 @@ function openElysia({ binary, directory, device, key, store = "graph" }) {
   }
 
   return {
+    backend: native ? "ffi" : "cli",
     scanSync() {
       const rows = blocking("scan", ["0", String(MAX)]);
+      if (native) return rows;
       return rows ? rows.split(/\r?\n/).map(line =>
         line.split(" ").map(part => BigInt(word(part)))) : [];
     },
@@ -110,6 +114,7 @@ function openElysia({ binary, directory, device, key, store = "graph" }) {
       }
       const bounds = ["0", "f"].map(fill => BigInt("0x" + prefix.padEnd(16, fill)).toString());
       const rows = await run("scan", bounds);
+      if (native) return rows;
       return rows ? rows.split(/\r?\n/).map(line =>
         line.split(" ").map(part => BigInt(word(part)))) : [];
     },
@@ -136,7 +141,7 @@ function configuredElysia(env = process.env, store = "graph") {
   try {
     return openElysia({
       binary: env.MANA_ELYSIA_BINARY, directory: env.MANA_ELYSIA_DIR,
-      device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY, store,
+      ffi: env.MANA_ELYSIA_FFI, device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY, store,
     });
   } catch {
     console.warn("Invalid Elysia configuration. Peer unavailable.");
