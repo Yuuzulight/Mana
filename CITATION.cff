@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use Mana in your work, please cite it using this metadata."
+type: software
+title: Mana
+authors:
+  - name: Mashiron Labs
+repository-code: "https://github.com/Yuuzulight/Mana"
