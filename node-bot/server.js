@@ -947,7 +947,9 @@ const sessionSearchIndex = createSessionSearchIndex();
 // (not opt-in like hybrid vector search) -- reinforcement is a cheap local
 // SQLite upsert with no model call, and every consumer of it degrades
 // gracefully to today's behavior on any failure.
-const memoryGraph = createMemoryGraph();
+const memoryGraph = createMemoryGraph({
+  elysia: require("./elysia-memory").configuredElysia(),
+});
 
 // #426 sub-project 1: one shared snapshot/rollback store, threaded into
 // every subsystem below that owns undoable state (memory sessions/facts

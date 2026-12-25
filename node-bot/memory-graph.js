@@ -12,6 +12,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const Database = require("better-sqlite3");
+const { entityKey } = require("./elysia-memory");
 
 // Beside the rest of memory: MANA_ACP_MEMORY_DIR moves it too.
 const DEFAULT_DB_PATH = path.join(
@@ -187,7 +188,7 @@ function createMemoryGraph(options = {}) {
   // for recordEntityMentions().
   // One transaction per call: a reopened edge's archive + upsert must land
   // together, and it saves a WAL commit per pair.
-  const reinforce = db.transaction((entities) => {
+  const reinforceLocal = db.transaction((entities) => {
     if (!Array.isArray(entities) || entities.length < 2) return;
     const unique = [...new Set(entities.map((e) => String(e)))];
     for (let i = 0; i < unique.length; i++) {
@@ -195,7 +196,26 @@ function createMemoryGraph(options = {}) {
         reinforcePair(unique[i], unique[j]);
       }
     }
+    return unique;
   });
+
+  // Only mirror after SQLite commits. Peer timestamps are advisory and never
+  // resurrect expired edges or alter the local graph's historical queries.
+  const elysia = options.elysia;
+  let warned = false;
+  function reinforce(entities) {
+    const committed = reinforceLocal(entities);
+    if (!elysia || !committed) return;
+    const keys = new Set(committed.map(entityKey));
+    if (keys.size < 2) return;
+    const timestamp = BigInt(Date.now());
+    for (const key of keys) {
+      elysia.put(key, timestamp).catch((error) => {
+        if (!warned) console.warn("SQLite committed. Elysia mirror unavailable.", error.message);
+        warned = true;
+      });
+    }
+  }
 
   // Neighbor entity keys reachable by one edge with weight >= minWeight,
   // best-first, excluding nodeKey itself. Live edges only, unless
@@ -220,7 +240,8 @@ function createMemoryGraph(options = {}) {
   }
 
   function close() {
-    db.close();
+    if (db.open) db.close();
+    return elysia?.close();
   }
 
   // Issue #641: the strongest edges overall, for the memory-graph view --
@@ -344,6 +365,7 @@ function createMemoryGraph(options = {}) {
   }
 
   return {
+    elysia,
     reinforce,
     getNeighbors,
     personalizedPageRank,
