@@ -3,7 +3,7 @@ name = "mana-desktop"
 version = "2.0.0"
 description = "Mana v2.0.0 — Unified Cross-Platform Local-First AI Companion"
 authors = ["Mashiron Labs"]
-license = "Apache-2.0"
+license-file = "../../LICENSE"
 edition = "2021"
 rust-version = "1.77"
 

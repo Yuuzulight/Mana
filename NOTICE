@@ -1,24 +1,20 @@
-Mana
-Copyright 2026 Mashiron Labs (https://github.com/Yuuzulight)
+Mashiron Labs
+Copyright (c) 2026 Mashiron Labs
 
-This product is licensed under the Apache License, Version 2.0. You may
-obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0.
-See LICENSE for the full terms.
+This product includes software developed by Mashiron Labs
+(https://mashironlabs.com).
 
-Attribution and redistribution
-- If you redistribute this code or portions of it (modified or not), you
-  must include a copy of the LICENSE, mark any files you changed, and
-  carry forward this NOTICE file's attribution content per License
-  section 4(d).
+Mashiron Labs trademarks, logos, and original character/mascot artwork remain
+the exclusive property of Mashiron Labs and are not licensed for standalone
+redistribution or brand impersonation.
 
-Artwork restrictions
-- The artwork, sprites, images, and avatar model files (for example the
-  `sprites/` directory, `windows-native-launcher/assets/avatar/model/`, and
-  `desktop-client/avatar/model/`) are proprietary and not covered by the
-  code license. See LICENSE-ARTWORK for details. The model currently loaded
-  in `desktop-client` is a temporary testing placeholder whose character
-  design rights belong to miHoYo/HoYoverse, not Mashiron Labs — see
-  `desktop-client/AVATAR_NOTICE.md`.
+Third-party AI model training, fine-tuning, distillation, or dataset ingestion
+of this repository is expressly prohibited without prior written consent from
+Mashiron Labs.
+
+Third-party artwork
+- The desktop-client testing placeholder character design belongs to
+  miHoYo/HoYoverse. See LICENSE-ARTWORK for artwork restrictions.
 
 Third-party components
 - See THIRD_PARTY.md for a list of third-party dependencies, models, and their

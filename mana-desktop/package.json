@@ -3,7 +3,7 @@
   "private": true,
   "version": "2.0.0-rc.1",
   "description": "Mana v2.0.0 — Unified Cross-Platform Tauri 2.x Desktop Companion",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "dev": "vite",
