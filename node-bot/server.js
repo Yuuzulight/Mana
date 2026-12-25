@@ -729,7 +729,10 @@ const codingSessionManager = createCodingSessionManager({
     console.log(`[Coding Session] Session [${sessionId || "default"}] timed out after 15 minutes idle`);
   },
 });
-if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
+const eventQueue = process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT
+  ? require("./utils/event-queue").createEventQueue() : null;
+if (eventQueue) {
+  process.once("exit", eventQueue.close);
   gamingWatch.poll();
   setInterval(gamingWatch.poll, 30 * 1000).unref();
   // #697: proactive remarks held during play go out after the game, or
@@ -737,7 +740,11 @@ if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
   require("./proactive").watchGaming(gamingWatch.isGaming, () =>
     require("./foreground").isAwayFromGame(GAMING_PROCESS_NAMES),
   );
-  setInterval(require("./proactive").flush, 30 * 1000).unref();
+  // A burst of chat activity needs only one reconsideration of held remarks.
+  eventQueue.every("proactive", 30000, async () => {
+    const flush = require("./proactive").flush;
+    if (!await eventQueue.run("inbox", "chat", flush)) flush();
+  });
 }
 
 // Issue #674: optional CPU-only reranker for memory recall -- off unless
@@ -958,6 +965,11 @@ let memoryGate = null;
 
 // ACP memory store (conversation/session memory)
 const acpMemoryStore = createAcpMemoryStore({
+  onChatTurn: () => {
+    eventQueue?.enqueue("inbox", "chat");
+    eventQueue?.run("inbox", "chat", require("./proactive").flush)
+      .catch(e => console.warn("Chat flush failed:", e.message));
+  },
   snapshotStore,
   memoryScope: {
     isPublic: () => gateIsPublic(memoryGate),
@@ -1109,13 +1121,7 @@ const checkIns = createCheckIns({
   isGaming: () => gamingWatch.isGaming(),
 });
 if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
-  setInterval(() => {
-    try {
-      checkIns.maybeCheckIn();
-    } catch (e) {
-      console.warn("Check-in failed:", e.message);
-    }
-  }, 5 * 60 * 1000).unref();
+  eventQueue.every("check-in", 300000, () => checkIns.maybeCheckIn(), gamingWatch.isGaming);
 }
 // #1283 (part of #698): standing intents also fire on what's on screen --
 // the foreground window (foreground-report) and the glance text -- through
@@ -2470,6 +2476,7 @@ function registerRoutes(app, upload, deps = {}) {
   // idle signal (issue #69). Deliberately per-registerRoutes-call state (not
   // module-level) so each app instance -- and each test -- starts fresh.
   let idleConsolidationFiredForCurrentIdlePeriod = false;
+  const idleQueue = deps.eventQueue || eventQueue;
   // #1390: retention and compaction across the memory stores. Not built in
   // tests unless one is injected: the real one works on node-bot/data.
   const memoryMaintenance =
@@ -2616,10 +2623,9 @@ function registerRoutes(app, upload, deps = {}) {
     require("./proactive").setAway(idleSeconds >= thresholdSeconds);
 
     if (idleSeconds < thresholdSeconds) {
+      // Activity suspends retries. A later idle report can reclaim a failed
+      // or abandoned lease, even if this process restarted in the meantime.
       idleConsolidationFiredForCurrentIdlePeriod = false;
-      return res.json({ ok: true, idleTriggered: false });
-    }
-    if (idleConsolidationFiredForCurrentIdlePeriod) {
       return res.json({ ok: true, idleTriggered: false });
     }
 
@@ -2631,18 +2637,25 @@ function registerRoutes(app, upload, deps = {}) {
       return res.json({ ok: true, idleTriggered: false, pausedForGaming: true });
     }
 
-    idleConsolidationFiredForCurrentIdlePeriod = true;
-    // #1007: 20 minutes away is also when Mana may pick up one of her
-    // issues. Not in tests, unless they bring their own runner: the real
-    // one asks gh about the real repo.
+    const first = !idleConsolidationFiredForCurrentIdlePeriod;
     if (deps.selfWork || (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT)) {
-      // #1407: a deployed merge's evals go first; her own work waits for them.
-      postDeployEval
-        .maybeRun()
-        .catch(() => false)
-        .then((evaluating) => evaluating || selfWork.startIdle())
-        .catch(() => {});
+      // #1407: a deployed merge's evals go first. A completed search with
+      // no eligible issue consumes the wakeup, a failed GitHub search does not.
+      const start = async () => {
+        if (await postDeployEval.maybeRun().catch(() => false)) return;
+        const result = await selfWork.startIdle();
+        if (result?.ok === false && result.retryable) throw new Error(result.error);
+      };
+      if (idleQueue) {
+        if (first) idleQueue.ensurePending("inbox", "self-work");
+        idleQueue.run("inbox", "self-work", start)
+          .catch(err => console.warn("Idle dispatch failed:", err.message));
+      } else if (first) {
+        start().catch(err => console.warn("Idle dispatch failed:", err.message));
+      }
     }
+    if (!first) return res.json({ ok: true, idleTriggered: false });
+    idleConsolidationFiredForCurrentIdlePeriod = true;
     triggerIdleConsolidation().catch((err) =>
       console.warn(
         "Idle-triggered consolidation failed:",
@@ -2919,6 +2932,7 @@ function registerRoutes(app, upload, deps = {}) {
       llamaBuilds: deps.llamaBuilds || llamaBuilds,
       fishWarmup: () => ttsRuntime.getFishWarmupStatus(),
     },
+    eventQueue,
     // #1265: the cron scheduler's script jobs. folioUpdater is built
     // further down; the job only runs after startup.
     scriptActions: {

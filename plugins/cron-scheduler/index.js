@@ -175,7 +175,7 @@ function getScheduler(deps = {}) {
     });
     deps.approvalGate?.registerExecutor("heartbeat-check", ({ id }) => heartbeat.approve(id));
     if (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT) {
-      scheduler.start(Number(process.env.MANA_CRON_CHECK_INTERVAL_MS) || 30000);
+      scheduler.start(Number(process.env.MANA_CRON_CHECK_INTERVAL_MS) || 30000, deps.eventQueue);
       setInterval(() => {
         heartbeat.runDue().catch((e) => console.warn("heartbeat: runDue failed:", e?.message || e));
         sayHeldReminders(Date.now());

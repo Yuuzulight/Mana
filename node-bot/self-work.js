@@ -40,6 +40,7 @@ const {
   TOOL_SCHEMAS: GOAL_TOOL_SCHEMAS,
   createSessionGoalToolSource,
 } = require("./ai/session-goal-tool-source");
+const { diagnose, describe } = require("./utils/edit-diagnostics");
 const { createEditProposalStore } = require("./zed-integration");
 const protectedPaths = require("./protected-paths");
 // #1182: the git safety helpers now live with her git tools.
@@ -100,7 +101,7 @@ const DEFAULT_MAX_MINUTES = 120;
 // #1259: rounds to review and finish an attempt whose tests passed unfinished.
 const REVIEW_ROUNDS = 10;
 // What an attempt starts without: the last one's outcome and plan.
-const ATTEMPT_STATE = ["finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
+const ATTEMPT_STATE = ["diagnostics", "finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
 const TEST_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_READ_LINES = 250;
 // #1214: a read without end_line shows this many lines.
@@ -628,7 +629,7 @@ function createSelfWork(options = {}) {
     return prs.filter((p) => p.headRefName.startsWith("mana/"));
   }
 
-  // #1007: called once per idle period of 20 minutes or more. Only issues
+  // #1007: one successful lookup per idle period, retrying GitHub failures. Only issues
   // already labelled for her, without a PR of hers yet.
   async function startIdle() {
     if (starting || current?.state === "running") return { ok: false, error: "I'm already working on an issue." };
@@ -644,7 +645,7 @@ function createSelfWork(options = {}) {
         .filter((n) => !lifecycle?.skip(n) && !escalation?.waitingNow(n) && !drafts.unresolved(n) && !drafts.wasStopped(n))
         .sort((a, b) => a - b);
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (!issues.length) return { ok: false, error: "No issue is waiting for me." };
     return start(issues[0], { by: "idle" });
@@ -655,7 +656,7 @@ function createSelfWork(options = {}) {
     try {
       why = await blocker();
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (why) return { ok: false, error: why };
     const n = Number(issueNumber);
@@ -664,7 +665,7 @@ function createSelfWork(options = {}) {
     try {
       issue = JSON.parse(await gh(["issue", "view", String(n), "--json", "number,title,body,state,labels,author"]));
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (issue.state !== "OPEN") return { ok: false, error: `#${n} isn't open.` };
     let place;
@@ -1743,6 +1744,9 @@ ${review}`;
   // are counted from node's "# fail N", else 1 per failing command. null
   // when RAM stayed high, so it wasn't judged.
   async function judge(r) {
+    if (r.diagnostics?.size) {
+      return { passed: false, ran: false, failures: r.diagnostics.size, failing: [...r.diagnostics.values()].map(describe) };
+    }
     const commands = new Map(r.judgeCommands || []);
     const nodeBot = path.join(r.worktree, "node-bot");
     await git(["add", "-A", "-N"], r.worktree);
@@ -2147,6 +2151,10 @@ Before it can be a PR:
       try {
         proposal = proposals.createProposal({ relativePath: relPath, originalContent: original, proposedContent: next, summary });
       } catch (e) {
+        if (e.message.includes("does not parse:")) {
+          const issue = diagnose(relPath, next);
+          if (issue) e.message = "Edit rejected before writing. " + describe(issue);
+        }
         if (rewrite) e.message = `${e.message.replace(/ \(pass allowShrink to override\)/, "")}. ${wholeFile}`;
         throw e;
       }
@@ -2167,6 +2175,17 @@ Before it can be a PR:
         reviewed.clear();
         edited.add(relPath);
       }
+      const diagnostic = diagnose(relPath, next);
+      if (diagnostic) {
+        (r.diagnostics ||= new Map()).set(relPath, diagnostic);
+        setPhase("repair", describe(diagnostic));
+        return JSON.stringify({
+          status: "error", applied: true, diagnostic,
+          error: "Edit applied. Repair before testing: " + describe(diagnostic),
+          nextAction: CODING_EDIT_TOOL_NAME,
+        });
+      }
+      r.diagnostics?.delete(relPath);
       log(r, `Changed ${relPath}${summary ? `: ${summary}` : ""}`);
       return JSON.stringify({
         status: "ok",
@@ -2193,6 +2212,7 @@ Before it can be a PR:
       if (refusal) throw new Error(refusal);
       if (!fs.existsSync(full) || !fs.statSync(full).isFile()) throw new Error(`${relPath} isn't a file in your worktree`);
       fs.rmSync(full);
+      r.diagnostics?.delete(relPath);
       r.lastTestPassed = false;
       progressed = true;
       madeEdit = true;
@@ -2321,6 +2341,10 @@ Before it can be a PR:
     }
 
     async function tests({ path: rel, estimate, execution }) {
+      if (r.diagnostics?.size) {
+        return JSON.stringify({ status: "error", nextAction: CODING_EDIT_TOOL_NAME,
+          error: "Repair before testing: " + [...r.diagnostics.values()].map(describe).join("\n") });
+      }
       editedSinceTest = false;
       setPhase("verify");
       let target = rel ? posix(inside(rel)) : "";
