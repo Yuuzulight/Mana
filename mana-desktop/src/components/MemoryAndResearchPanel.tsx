@@ -281,6 +281,7 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
           const key = String(f.key);
           // An archived key can be reassigned. Never carry a hold across fact identities.
           const identity = factIdentity(f);
+          const version = f.archiveVersion;
           if (hidden(f)) {
             return (
               <div
@@ -315,14 +316,24 @@ export function MemoryAndResearchPanel({ client, mode }: MemoryAndResearchPanelP
                   >
                     {factPrivate ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5" />}
                   </button>
-                  <HoldAction label="Archive fact"
-                    perform={() => client.archiveMemoryFact(key)}
-                    refresh={async () => {
-                      setFacts(current => current.filter(item => factIdentity(item) !== identity));
-                      await loadMemory();
-                    }}>
-                    <Archive className="w-3.5 h-3.5" />
-                  </HoldAction>
+                  {typeof version === "string" && version && (
+                    <HoldAction key={version} label="Archive fact"
+                      perform={async () => {
+                        try {
+                          await client.archiveMemoryFact(key, version);
+                        } catch (error) {
+                          // A conflict may mean another client replaced the displayed fact.
+                          await loadMemory();
+                          throw error;
+                        }
+                      }}
+                      refresh={async () => {
+                        setFacts(current => current.filter(item => factIdentity(item) !== identity));
+                        await loadMemory();
+                      }}>
+                      <Archive className="w-3.5 h-3.5" />
+                    </HoldAction>
+                  )}
                 </div>
               </div>
               <div className="text-[11px] text-[var(--mana-text)] break-words">

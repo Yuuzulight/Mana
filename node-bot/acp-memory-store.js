@@ -2917,5 +2917,6 @@ module.exports = {
   createAcpMemoryStore,
   extractEntities,
   factRecallCandidates,
+  factVersion,
   factTrust,
 };

@@ -1,5 +1,5 @@
 const rateLimit = require("express-rate-limit");
-const { factTrust, factVisibility } = require("../acp-memory-store");
+const { factTrust, factVisibility, factVersion } = require("../acp-memory-store");
 const { askMemory, applyMemoryChanges } = require("../memory-ask");
 
 const KEY = "memoryFacts";
@@ -38,7 +38,13 @@ function registerMemoryFactsRoutes(app, context = {}) {
         .listFacts()
         .filter((fact) => fact.status !== "stale")
         // #1596: visibility is shown resolved -- an old fact without one is private.
-        .map((fact) => ({ ...fact, trust: factTrust(fact), visibility: factVisibility(fact) }));
+        .map((fact) => ({
+          ...fact,
+          trust: factTrust(fact),
+          visibility: factVisibility(fact),
+          // Pin the exact record returned here, not a second read by key.
+          archiveVersion: factVersion(fact),
+        }));
       return res.json({ ok: true, facts });
     } catch (e) {
       return res.status(500).json({ ok: false, error: String(e) });
@@ -138,11 +144,19 @@ function registerMemoryFactsRoutes(app, context = {}) {
   app.post("/admin/memory/facts/:key/archive", adminMemoryRateLimiter, (req, res) => {
     if (!checkAdminAuth(req, res)) return;
     try {
+      const version = req.body?.expectedVersion;
+      if (version !== undefined && (typeof version !== "string" || !version.trim())) {
+        return res.status(400).json({ ok: false, error: "Invalid expectedVersion" });
+      }
+      // Legacy clients omit the version. Compare supplied versions inside the
+      // synchronous store mutation, before snapshotting or changing any fact.
       const result = acpMemoryStore.rememberFact({
         key: req.params.key,
         action: "archive",
         source: "human",
+        ...(version === undefined ? {} : { expectedVersions: [{ key: req.params.key, version }] }),
       });
+      if (result.refused === "changed") return res.status(409).json(result);
       return res.json({ ok: true, ...result });
     } catch (e) {
       return res.status(500).json({ ok: false, error: String(e) });
