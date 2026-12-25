@@ -100,3 +100,108 @@ test("cron registers one durable reminder sweep and releases it on stop", async 
   cron.stop();
   assert.equal(calls, 1);
 });
+
+async function idleReports(queue, startIdle, exercise) {
+  const { createApp } = require("../server");
+  const { withServer, useTestAdminToken } = require("./helpers");
+  const fetch = useTestAdminToken();
+  let consolidations = 0;
+  let gaming = false;
+  const app = createApp({
+    eventQueue: queue,
+    selfWork: { startIdle, status: () => ({ state: "idle" }) },
+    postDeployEval: { maybeRun: async () => false },
+    getGamingStatus: () => ({ gamingAppRunning: gaming }),
+    triggerIdleConsolidation: async () => { consolidations++; },
+  });
+  await withServer(app, async base => {
+    async function report(idleSeconds = 1300, playing = false) {
+      gaming = playing;
+      const response = await fetch(base + "/internal/idle-report", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idleSeconds }),
+      });
+      assert.equal(response.status, 200);
+      await new Promise(resolve => setImmediate(resolve));
+      return (await response.json()).idleTriggered;
+    }
+    await exercise(report, () => consolidations);
+  });
+}
+
+test("rejected idle start retries after backoff without duplicating consolidation", async t => {
+  const { open, clock } = fixture(t);
+  const queue = open();
+  let starts = 0;
+  await idleReports(queue, async () => {
+    if (++starts === 1) throw Error("offline");
+    return { ok: true };
+  }, async (report, count) => {
+    assert.equal(await report(), true);
+    clock.t = 99;
+    assert.equal(await report(), false);
+    assert.equal(starts, 1);
+    clock.t = 100;
+    await report(1400, true);
+    assert.equal(starts, 1);
+    assert.equal(await report(), false);
+    await report();
+    assert.equal(starts, 2);
+    assert.equal(count(), 1);
+  });
+});
+
+test("restart before lease expiry preserves pending dispatch through activity", async t => {
+  const { open, clock } = fixture(t);
+  const old = open();
+  old.enqueue("inbox", "self-work");
+  let finish;
+  const abandoned = old.run("inbox", "self-work", () => new Promise(resolve => { finish = resolve; }));
+  old.close();
+  const queue = open();
+  let starts = 0;
+  await idleReports(queue, async () => { starts++; }, async (report, count) => {
+    clock.t = 1;
+    await report();
+    await report(10);
+    clock.t = 4999;
+    await report();
+    assert.equal(starts, 0);
+    clock.t = 5000;
+    await report();
+    await report();
+    assert.equal(starts, 1);
+    assert.equal(count(), 2);
+  });
+  finish();
+  await abandoned;
+});
+
+test("resolved GitHub failure stays pending through activity, empty lookup consumes it", async t => {
+  const { open, clock } = fixture(t);
+  const queue = open();
+  let lookups = 0;
+  const sw = require("../self-work").createSelfWork({
+    ramPercent: () => 50,
+    exec: async (cmd, args) => {
+      if (cmd === "gh" && args[0] === "issue" && ++lookups === 1) {
+        return { code: 1, stderr: "offline", stdout: "" };
+      }
+      return { code: 0, stdout: "[]", stderr: "" };
+    },
+  });
+  await idleReports(queue, sw.startIdle, async (report, count) => {
+    await report();
+    assert.equal(lookups, 1);
+    clock.t = 50;
+    await report(0);
+    await report();
+    assert.equal(lookups, 1);
+    clock.t = 100;
+    await report();
+    clock.t = 200;
+    await report();
+    assert.equal(lookups, 2);
+    assert.equal(count(), 2);
+  });
+});

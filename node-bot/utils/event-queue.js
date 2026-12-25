@@ -37,8 +37,20 @@ function createEventQueue({ dbPath = path.join(process.env.MANA_ACP_MEMORY_DIR |
     const release = db.prepare("UPDATE events SET due=?, token=NULL, expires=NULL WHERE channel=? AND name=? AND token=?");
     const renew = db.prepare("UPDATE events SET expires=? WHERE channel=? AND name=? AND token=?");
 
-    function enqueue(channel, name, period = 0) {
+    // Re-observing the same idle period after restart is not a new event.
+    // Preserve both the retry deadline and any live consumer's lease.
+    const ensure = db.prepare("INSERT INTO events(channel,name,due,period) VALUES(?,?,?,0) ON CONFLICT DO NOTHING");
+    function ensurePending(channel, name) {
+      validate(channel, name);
+      ensure.run(channel, name, now());
+    }
+
+    function validate(channel, name) {
       if (!["inbox", "outbox"].includes(channel) || typeof name !== "string" || !name) throw new TypeError("Invalid event");
+    }
+
+    function enqueue(channel, name, period = 0) {
+      validate(channel, name);
       if (period !== 0) duration(period);
       insert.run(channel, name, now() + period, period);
     }
@@ -91,7 +103,7 @@ function createEventQueue({ dbPath = path.join(process.env.MANA_ACP_MEMORY_DIR |
     function cancel(channel, name) {
       cancelPending.run(channel, name);
     }
-    return { enqueue, run, every, cancel, close };
+    return { enqueue, ensurePending, run, every, cancel, close };
   } catch (error) {
     db.close();
     throw error;

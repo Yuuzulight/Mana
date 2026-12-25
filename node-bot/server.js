@@ -2476,6 +2476,7 @@ function registerRoutes(app, upload, deps = {}) {
   // idle signal (issue #69). Deliberately per-registerRoutes-call state (not
   // module-level) so each app instance -- and each test -- starts fresh.
   let idleConsolidationFiredForCurrentIdlePeriod = false;
+  const idleQueue = deps.eventQueue || eventQueue;
   // #1390: retention and compaction across the memory stores. Not built in
   // tests unless one is injected: the real one works on node-bot/data.
   const memoryMaintenance =
@@ -2622,15 +2623,12 @@ function registerRoutes(app, upload, deps = {}) {
     require("./proactive").setAway(idleSeconds >= thresholdSeconds);
 
     if (idleSeconds < thresholdSeconds) {
-      eventQueue?.cancel("inbox", "self-work");
+      // Activity suspends retries. A later idle report can reclaim a failed
+      // or abandoned lease, even if this process restarted in the meantime.
       idleConsolidationFiredForCurrentIdlePeriod = false;
       return res.json({ ok: true, idleTriggered: false });
     }
-    if (idleConsolidationFiredForCurrentIdlePeriod) {
-      return res.json({ ok: true, idleTriggered: false });
-    }
 
-    eventQueue?.enqueue("inbox", "self-work");
     let gamingRunning = false;
     try {
       gamingRunning = idleGamingStatusCheck().gamingAppRunning;
@@ -2639,17 +2637,25 @@ function registerRoutes(app, upload, deps = {}) {
       return res.json({ ok: true, idleTriggered: false, pausedForGaming: true });
     }
 
-    idleConsolidationFiredForCurrentIdlePeriod = true;
-    // #1007: 20 minutes away is also when Mana may pick up one of her
-    // issues. Not in tests, unless they bring their own runner: the real
-    // one asks gh about the real repo.
+    const first = !idleConsolidationFiredForCurrentIdlePeriod;
     if (deps.selfWork || (process.env.NODE_ENV !== "test" && !process.env.NODE_TEST_CONTEXT)) {
-      // #1407: a deployed merge's evals go first; her own work waits for them.
-      const start = () => postDeployEval.maybeRun().catch(() => false)
-        .then((evaluating) => evaluating || selfWork.startIdle());
-      // Only consume on a fresh idle report, never blindly replay on boot.
-      (eventQueue ? eventQueue.run("inbox", "self-work", start) : start()).catch(() => {});
+      // #1407: a deployed merge's evals go first. A completed search with
+      // no eligible issue consumes the wakeup, a failed GitHub search does not.
+      const start = async () => {
+        if (await postDeployEval.maybeRun().catch(() => false)) return;
+        const result = await selfWork.startIdle();
+        if (result?.ok === false && result.retryable) throw new Error(result.error);
+      };
+      if (idleQueue) {
+        if (first) idleQueue.ensurePending("inbox", "self-work");
+        idleQueue.run("inbox", "self-work", start)
+          .catch(err => console.warn("Idle dispatch failed:", err.message));
+      } else if (first) {
+        start().catch(err => console.warn("Idle dispatch failed:", err.message));
+      }
     }
+    if (!first) return res.json({ ok: true, idleTriggered: false });
+    idleConsolidationFiredForCurrentIdlePeriod = true;
     triggerIdleConsolidation().catch((err) =>
       console.warn(
         "Idle-triggered consolidation failed:",

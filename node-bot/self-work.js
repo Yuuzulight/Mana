@@ -629,7 +629,7 @@ function createSelfWork(options = {}) {
     return prs.filter((p) => p.headRefName.startsWith("mana/"));
   }
 
-  // #1007: called once per idle period of 20 minutes or more. Only issues
+  // #1007: one successful lookup per idle period, retrying GitHub failures. Only issues
   // already labelled for her, without a PR of hers yet.
   async function startIdle() {
     if (starting || current?.state === "running") return { ok: false, error: "I'm already working on an issue." };
@@ -645,7 +645,7 @@ function createSelfWork(options = {}) {
         .filter((n) => !lifecycle?.skip(n) && !escalation?.waitingNow(n) && !drafts.unresolved(n) && !drafts.wasStopped(n))
         .sort((a, b) => a - b);
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (!issues.length) return { ok: false, error: "No issue is waiting for me." };
     return start(issues[0], { by: "idle" });
@@ -656,7 +656,7 @@ function createSelfWork(options = {}) {
     try {
       why = await blocker();
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (why) return { ok: false, error: why };
     const n = Number(issueNumber);
@@ -665,7 +665,7 @@ function createSelfWork(options = {}) {
     try {
       issue = JSON.parse(await gh(["issue", "view", String(n), "--json", "number,title,body,state,labels,author"]));
     } catch (e) {
-      return { ok: false, error: e.message };
+      return { ok: false, retryable: true, error: e.message };
     }
     if (issue.state !== "OPEN") return { ok: false, error: `#${n} isn't open.` };
     let place;
