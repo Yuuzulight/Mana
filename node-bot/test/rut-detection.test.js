@@ -137,3 +137,72 @@ test("isExcluded treats configured exclude keywords case-insensitively", () => {
   assert.equal(detector.isExcluded("NICE"), true);
   assert.equal(detector.isExcluded("nice work on that"), false);
 });
+
+const openings = [
+  "Here is the plan. Pack a sweater for cold evenings.",
+  "Here is the plan. Reserve tickets before Friday morning.",
+];
+const draft = "HERE, is the plan! Start by measuring your kitchen cabinets.";
+const questions = [
+  "We can walk along the river. Which sounds better?",
+  "Pears are sweeter than apples. Which sounds better?",
+];
+
+test("varied replies and one shared opening do not trigger a retry", () => {
+  const detector = createRutDetector();
+  assert.equal(detector.checkReply("a", draft, questions).isRut, false);
+  assert.equal(detector.checkReply("a", draft, openings.slice(1)).isRut, false);
+});
+
+test("third normalized opening triggers a deterministic bounded hint despite low overlap", () => {
+  const detector = createRutDetector();
+  const check = () => detector.checkReply("a", draft, Object.freeze(openings));
+  const result = check();
+  assert.ok(result.similarity < 0.5);
+  assert.equal(result.isRut, true);
+  assert.match(result.nudge, /opening/);
+  assert.ok(result.nudge.length < 120);
+  assert.deepEqual(check(), result);
+});
+
+test("closing question repeats across different answers but statements do not count", () => {
+  const detector = createRutDetector();
+  const text = "Both buses run hourly. WHICH sounds better";
+  const result = detector.checkReply("a", text + "?", questions);
+  assert.equal(result.isRut, true);
+  assert.match(result.nudge, /closing question/);
+  assert.equal(detector.checkReply("a", text + ".", questions).isRut, false);
+});
+
+test("near duplicate with changed start still trips trigram threshold", () => {
+  const detector = createRutDetector();
+  const body = " the first train leaves the north station just before sunrise every weekday";
+  const result = detector.checkReply("a", "Today" + body, ["Normally" + body]);
+  assert.ok(result.similarity > 0.5 && result.similarity < 1);
+  assert.equal(result.isRut, true);
+});
+
+test("short turns evict both opening and whole-reply matches", () => {
+  const detector = createRutDetector({ lookback: 2 });
+  assert.equal(detector.checkReply("a", draft, [...openings, "ok"]).isRut, false);
+  assert.equal(detector.checkReply("a", draft, [draft, "ok", "yes"]).isRut, false);
+});
+
+test("session histories and cooldowns remain independent", () => {
+  const detector = createRutDetector();
+  detector.recordIntervention("a");
+  assert.equal(detector.checkReply("a", draft, openings).onCooldown, true);
+  assert.equal(detector.checkReply("b", draft, questions).isRut, false);
+  assert.equal(detector.checkReply("b", draft, openings).isRut, true);
+});
+
+test("best-of-N skips both kinds of rut without appending discarded candidates", () => {
+  const detector = createRutDetector();
+  const recent = Object.freeze([...questions, ...openings]);
+  const fresh = "Both shelves will fit inside the cupboard.";
+  const result = detector.pickLeastRepetitive("a", [
+    draft, "Coffee is available downstairs. Which sounds better?", fresh,
+  ], 0, recent);
+  assert.equal(result.switched, true);
+  assert.equal(result.content, fresh);
+});

@@ -1726,7 +1726,8 @@ async function buildAssistantReply(
           .filter(Boolean);
         const check = context.rutDetector.checkReply(sessionId, reply, recentReplies);
         if (check.isRut) {
-          const nudgedPrompt = `${finalPrompt}\n\nYour last several replies have repeated similar phrasing. Say this differently -- vary your wording and sentence structure instead of reusing recent lines.`;
+          const nudge = check.nudge || "Your last several replies have repeated similar phrasing. Say this differently -- vary your wording and sentence structure instead of reusing recent lines.";
+          const nudgedPrompt = `${finalPrompt}\n\n${nudge}`;
           const regenerated = await replyMaybeWithBestOfN(nudgedPrompt);
           if (typeof regenerated === "string" && regenerated.trim()) {
             reply = untag(regenerated);
