@@ -1,3 +1,4 @@
+import { useChatSelection } from "./utils/useChatSelection";
 import { useRailTips } from "./utils/useRailTips";
 import { HoldAction } from "./components/HoldAction";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -119,8 +120,9 @@ export default function App() {
 
   const [sessions, setSessions] = useState<ManaSessionSummary[]>([]);
   const [sessionSearch, setSessionSearch] = useState("");
-  const [activeSessionId, setActiveSessionId] = useState<string | undefined>(undefined);
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const { activeSessionId, turns, setTurns, assignSession, selectSession, deleteSession } =
+    useChatSelection(clientRef.current, () => abortRef.current?.abort());
+  const sessionRead = useRef(0);
   const [streamingText, setStreamingText] = useState("");
   const [streamingPlanSteps, setStreamingPlanSteps] = useState<TaskChecklistStep[]>([]);
   // #1541: background tasks she pinned during the reply being streamed.
@@ -271,9 +273,10 @@ export default function App() {
   }, [desktopControlStatus?.enabled, desktopControlStatus?.paused]);
 
   const loadSessions = async (query = sessionSearch) => {
+    const request = ++sessionRead.current;
     try {
       const list = await clientRef.current.listSessions(query.length >= 3 ? query : "");
-      setSessions(list);
+      if (sessionRead.current === request) setSessions(list);
     } catch {
       // backend still warming up
     }
@@ -285,16 +288,6 @@ export default function App() {
       if (m.summary) setMoodSummary(m.summary);
     } catch {
       // ignore
-    }
-  };
-
-  const selectSession = async (id: string) => {
-    setActiveSessionId(id);
-    try {
-      const detail = await clientRef.current.getSessionDetail(id);
-      setTurns(detail.recentTurns ?? []);
-    } catch {
-      setTurns([]);
     }
   };
 
@@ -341,6 +334,7 @@ export default function App() {
           imageBase64: pendingImage ?? undefined,
         },
         (ev) => {
+          if (ctrl.signal.aborted) return;
           if (ev.sessionId) resolvedSession = ev.sessionId;
           if (ev.expression) chosenExpression = ev.expression;
           if (ev.type === "task_widget" && ev.taskId) {
@@ -401,6 +395,7 @@ export default function App() {
         ctrl.signal
       );
 
+      if (ctrl.signal.aborted) return;
       const finalizedSteps =
         latestPlanSteps.length > 0
           ? latestPlanSteps
@@ -420,13 +415,13 @@ export default function App() {
         return copy;
       });
       if (resolvedSession && resolvedSession !== activeSessionId) {
-        setActiveSessionId(resolvedSession);
+        assignSession(resolvedSession);
       }
       const mood = detectEmotionFromText(fullReply);
       void emitCompanionState({ state: mood !== "idle" ? mood : "done" });
       void loadSessions();
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
+      if (!ctrl.signal.aborted && (err as Error).name !== "AbortError") {
         setTurns((prev) => {
           const copy = [...prev];
           copy[copy.length - 1] = {
@@ -657,8 +652,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setActiveSessionId(undefined);
-              setTurns([]);
+              void selectSession();
             }}
             className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[var(--mana-accent)] text-white font-medium hover:opacity-90"
           >
@@ -709,8 +703,11 @@ export default function App() {
                     <Pin className="w-3 h-3" />
                   </button>
                   <HoldAction label="Delete chat"
-                    perform={() => clientRef.current.deleteSession(s.id)}
-                    refresh={() => loadSessions()}>
+                    perform={() => deleteSession(s.id)}
+                    refresh={async () => {
+                      setSessions(current => current.filter(item => item.id !== s.id));
+                      await loadSessions();
+                    }}>
                     <Trash2 className="w-3 h-3" />
                   </HoldAction>
                 </div>
