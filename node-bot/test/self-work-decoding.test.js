@@ -221,3 +221,59 @@ for (const reject of [undefined, "invalid json_schema"]) {
     assert.equal(result.run.lastTestPassed, true);
   });
 }
+
+test("passing unfinished attempt retains only planned review targets and bounds the append-only review transcript", async t => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const cache = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "review-plan-"));
+  t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
+  const root = path.join(cache, "repo");
+  fs.mkdirSync(path.join(root, "node-bot"), { recursive: true });
+  const a = "node-bot/a.js", b = "node-bot/b.js";
+  const original = "const value = 1;\n" + ("//" + "x".repeat(900) + "\n").repeat(80);
+  fs.writeFileSync(path.join(root, a), "const value = 0;\n");
+  fs.writeFileSync(path.join(root, b), original);
+  const edit = (file, from, to) => ["coding__propose_edit", {
+    path: file, old_text: "value = " + from, new_text: "value = " + to,
+  }];
+  const attempt = [
+    ["self_work__read", { path: a }],
+    ["self_work__plan", { files: [a + ": adjust value"], steps: ["Adjust value", "Test value"], verify: "node --test test/a.test.js" }],
+    edit(a, 0, 1),
+    ["coding__run_tests", { path: "node-bot/test/a.test.js" }],
+  ];
+  const review = [
+    edit(b, 1, 2),
+    ["self_work__delete", { path: b }],
+    ["self_work__read", { path: b }],
+    edit(a, 1, 2),
+  ];
+  const requests = [];
+  let rounds = 0;
+  const work = require("../self-work").createSelfWork({
+    repoRoot: root, graphCache: cache, ramPercent: () => 40,
+    isGaming: () => rounds === 2, // Stop before resetting for another attempt.
+    exec: async () => ({ code: 0, stdout: "" }),
+    runTests: async () => ({ exitCode: 0, output: "ok" }),
+    async runLoop(prompt, policy) {
+      const result = await run({ prompt, policy, caps: supported, script: rounds ? review : attempt, requests: rounds ? requests : [] });
+      rounds++;
+      return result.reply;
+    },
+  });
+  const result = await work.bench({ number: 2, title: "Adjust value", body: a }, root, { attempts: 2 });
+  assert.ifError(result.error);
+  assert.equal(rounds, 2);
+  assert.match(JSON.stringify(requests[0].messages), /Your change so far passes/);
+  for (let i = 1; i < requests.length; i++) {
+    const previous = requests[i - 1].messages;
+    assert.deepEqual(requests[i].messages.slice(0, previous.length), previous);
+  }
+  const outputs = requests.at(-1).messages.filter(m => m.role === "tool").map(m => m.content);
+  assert.match(outputs[0], /before editing/);
+  assert.ok(outputs.every(text => text.length <= 3200));
+  assert.match(outputs[1], /before editing/);
+  assert.match(outputs[2], /truncated/);
+  assert.equal(fs.readFileSync(path.join(root, b), "utf8"), original);
+  assert.equal(fs.readFileSync(path.join(root, a), "utf8"), "const value = 2;\n");
+});

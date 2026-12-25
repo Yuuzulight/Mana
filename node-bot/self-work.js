@@ -2479,10 +2479,17 @@ Before it can be a PR:
     }
 
     return {
-      ...(!extra.mustReview && !r.localAgent && !isRefresh(r) && extra.intent ? {
+      ...(!r.localAgent && !isRefresh(r) && extra.intent ? {
         prepareLocalPlan() {
           localPlanning = true;
           this.tools = this.tools.map(localPlanTool);
+          // A passing but unfinished attempt gets a fresh policy. Only a validated
+          // local plan has a verify command. Discovery alone grants no writes.
+          if (extra.mustReview && r.verifyCommand && r.plan && r.files?.length) {
+            targets = new Set(r.files);
+            return "\nRetained plan (replace with self_work__plan before changing other files):\n" +
+              planText() + "\nVerify: " + r.verifyCommand;
+          }
           return "\nRead only relevant lines. Then call self_work__plan with 1-5 files (path: exact edit intent), 2-4 short steps and verify (exact command, e.g. node --test test/example.test.js). Edit only planned files and verify with coding__run_tests." +
             graphHints(root, extra.intent, options.graphCache);
         },
