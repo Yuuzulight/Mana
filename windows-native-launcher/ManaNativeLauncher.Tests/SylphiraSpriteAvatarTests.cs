@@ -24,6 +24,7 @@ public sealed class SylphiraSpriteAvatarTests
             WriteSprite(folder.FullName, "talking", SKColors.Green);
             WriteSprite(folder.FullName, "thinking", SKColors.Blue);
             WriteSprite(folder.FullName, "thinking-talking", SKColors.Yellow);
+            WriteSprite(folder.FullName, "sad", SKColors.White);
             using var avatar = SylphiraSpriteAvatar.TryOpen(folder.FullName, out var problem);
             if (!packaged)
             {
@@ -52,6 +53,21 @@ public sealed class SylphiraSpriteAvatarTests
             Assert.True(avatar.Update(AvatarState.Thinking, 1, 0));
             Assert.Equal(new byte[] { 0, 255, 255, 255 }, Pixel(avatar));
             Assert.False(avatar.Update(AvatarState.Thinking, 1, 0));
+
+            // A state without its own open mouth stays on its closed picture.
+            Assert.True(avatar.Update(AvatarState.Sad, 1, 0));
+            Assert.Equal(new byte[] { 255, 255, 255, 255 }, Pixel(avatar));
+            Assert.False(avatar.Update(AvatarState.Sad, 0, 0));
+
+            // Both setters must run even when changing state already requests
+            // a redraw. Working and Talking share the base pair.
+            Assert.True(avatar.Update(AvatarState.Working, 1, 0));
+            Assert.Equal(new byte[] { 0, 128, 0, 255 }, Pixel(avatar));
+            Assert.False(avatar.Update(AvatarState.Talking, 1, 0));
+            Assert.False(avatar.Update(AvatarState.Talking, 0.9f, 0.5f));
+            Assert.True(avatar.Update(AvatarState.Idle, 0, 0));
+            Assert.Equal(new byte[] { 0, 0, 255, 255 }, Pixel(avatar));
+            Assert.False(avatar.Update(AvatarState.Idle, 0, 0));
         }
         finally
         {
