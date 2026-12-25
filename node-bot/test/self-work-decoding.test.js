@@ -6,7 +6,7 @@ const { checkToolCallArgs } = require("../ai/llama-server-runtime");
 
 const supported = { json_schema: true, tool_choice: true };
 const phases = ["inspect", "edit", "verify", "repair"];
-async function run({ caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], executed = [], batch, size = 800, usage = 7000 } = {}) {
+async function run({ policy, script, prompt, caps, mode, selfWork = true, remote, reject, pending, invalid, scoped, requests = [], executed = [], batch, size = 800, usage = 7000 } = {}) {
   const tools = phases.map(name => ({
     type: "function",
     function: { name, parameters: {
@@ -24,14 +24,14 @@ async function run({ caps, mode, selfWork = true, remote, reject, pending, inval
     reviewGoalCompletion: () => ({ complete: true }),
     async fetchImpl(url, options) {
       if (url.endsWith("/props")) return { ok: true, json: () => ({
-        capabilities: caps, default_generation_settings: { n_ctx: 10000 },
+        capabilities: caps, default_generation_settings: { n_ctx: script ? 32000 : 10000 },
       }) };
       const body = JSON.parse(options.body);
       requests.push(body);
       if (reject && requests.length === 1) return { ok: false, status: 400, text: async () => reject };
       const message = body.tools ? { tool_calls: [{
         id: String(turn), type: "function", function: {
-          name: phases[turn++], arguments: invalid ? "{}" : JSON.stringify({ path: "x.js" }),
+          name: script ? script[turn][0] : phases[turn++], arguments: script ? JSON.stringify(script[turn++][1]) : invalid ? "{}" : JSON.stringify({ path: "x.js" }),
         },
       }] } : { content: "summary" };
       if (batch && body.tools) message.tool_calls.push({
@@ -42,7 +42,7 @@ async function run({ caps, mode, selfWork = true, remote, reject, pending, inval
   };
   const { getContextSize, buildMessages } = createCompletions(context);
   const reply = await createToolReply({ ...context, getContextSize, buildMessages }).runToolAwareReply(
-    "Repo index: x.js\nIssue #1", {
+    prompt || "Repo index: x.js\nIssue #1", policy || {
       get tools() { return scoped ? tools.slice(executed.length, executed.length + 1) : tools; },
       goalTools: tools,
       executeTool(name) {
@@ -50,7 +50,7 @@ async function run({ caps, mode, selfWork = true, remote, reject, pending, inval
         return JSON.stringify({ status: pending ? "pending" : "ok", phase: name, diff: "x".repeat(size) });
       },
     }, {
-      selfWork, goal: "fix", maxRounds: 4, overrideSystemPrompt: "rules",
+      selfWork, goal: "fix", maxRounds: script?.length || 4, overrideSystemPrompt: "rules",
       onRound: round => "round " + round,
     });
   return { requests, executed, reply };
@@ -170,3 +170,54 @@ test("quoted constraint diagnostics in invalid message content never trigger a r
   assert.equal(requests.length, 1);
   assert.deepEqual(executed, []);
 });
+
+for (const reject of [undefined, "invalid json_schema"]) {
+  test("local autonomous plan recovers from oversized discovery and bad edits " + (reject || "with schema"), async t => {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const cache = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "plan-"));
+    t.after(() => fs.rmSync(cache, { recursive: true, force: true }));
+    const root = path.join(cache, "repo");
+    fs.mkdirSync(path.join(root, "node-bot"), { recursive: true });
+    const file = "node-bot/math.js";
+    fs.writeFileSync(path.join(root, file), "function caller() { return compute(); }\nfunction compute() { return leaf() - 1; }\nfunction leaf() { return 1; }\n" + ("//" + "x".repeat(900) + "\n").repeat(80));
+    const verify = "node --test test/math.test.js";
+    const plan = { files: [file + ": replace subtraction with addition in compute"], steps: ["Fix compute", "Run math tests"], verify };
+    const edit = ["coding__propose_edit", { path: file, old_text: "leaf() - 1", new_text: "leaf() + 1" }];
+    const script = [
+      ["self_work__read", { path: file }],
+      ["self_work__plan", reject ? { ...plan, verify: "echo bypass" } : { ...plan, steps: ["x".repeat(161), "verify"] }],
+      edit,
+      ["self_work__plan", plan],
+      ["self_work__delete", { path: "node-bot/other.js" }],
+      edit,
+      ["coding__run_tests", { path: "node-bot/test/math.test.js" }],
+    ];
+    const requests = [], commands = [];
+    const work = require("../self-work").createSelfWork({
+      repoRoot: root, graphCache: reject ? path.join(root, file) : cache, ramPercent: () => 40, isGaming: () => false,
+      runTests: async command => { commands.push(command); return { exitCode: 0, output: "ok" }; },
+      runLoop: async (prompt, policy) => (await run({ prompt, policy, script, caps: supported, requests, reject })).reply,
+    });
+    const result = await work.bench({ number: 1, title: "Fix compute", body: file }, root);
+    assert.ifError(result.error);
+    const first = requests[0];
+    if (reject) assert.doesNotMatch(JSON.stringify(first.messages), /Code graph hints/);
+    else assert.match(JSON.stringify(first.messages), /compute node-bot\/math.js:2-\d+ \| callers: caller .*callees: leaf /);
+    const schema = first.response_format.json_schema.schema.oneOf.find(item => item.properties.name.const === "self_work__plan");
+    assert.equal(schema.properties.arguments.properties.files.maxItems, 5);
+    if (reject) assert.equal(requests[1].tool_choice, "auto");
+    for (const [i, body] of requests.entries()) {
+      if (i) assert.deepEqual(body.messages.slice(0, requests[i - 1].messages.length), requests[i - 1].messages);
+    }
+    const outputs = requests.at(-1).messages.filter(m => m.role === "tool").map(m => m.content);
+    assert.match(outputs[0], /truncated/);
+    assert.ok(outputs.every(text => text.length <= 3200));
+    assert.match(outputs[1], /Plan first/);
+    assert.match(outputs[2], /before editing/);
+    assert.match(outputs[4], /before editing/);
+    assert.match(fs.readFileSync(path.join(root, file), "utf8"), /leaf\(\) \+ 1/);
+    assert.deepEqual(commands, [verify]);
+    assert.equal(result.run.lastTestPassed, true);
+  });
+}

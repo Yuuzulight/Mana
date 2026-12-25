@@ -101,7 +101,7 @@ const DEFAULT_MAX_MINUTES = 120;
 // #1259: rounds to review and finish an attempt whose tests passed unfinished.
 const REVIEW_ROUNDS = 10;
 // What an attempt starts without: the last one's outcome and plan.
-const ATTEMPT_STATE = ["diagnostics", "finished", "lastTestPassed", "lastTestCommand", "plan", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
+const ATTEMPT_STATE = ["diagnostics", "finished", "lastTestPassed", "lastTestCommand", "plan", "files", "verifyCommand", "noTestReason", "sawFailingTest", "judgeCommands", "judgeModes", "reviewedSnapshot", "refutations", "conversations"];
 const TEST_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_READ_LINES = 250;
 // #1214: a read without end_line shows this many lines.
@@ -406,6 +406,36 @@ const REPLY_SCHEMA = {
 };
 
 const { createProjectCodingMemory, NOTE, schema: noteSchema } = require("./utils/project-coding-memory");
+
+// Plans describe a supported test invocation. Only tests() constructs and runs it.
+const verifyCommandPattern = /^(?:node (?:run_tests\.js|--test (?:node-bot\/)?test\/[\w.-]+\.test\.js)|dotnet test(?: ManaNativeLauncher\.Tests -v q --disable-build-servers(?: --filter FullyQualifiedName~\w+Tests)?)?)$/;
+const planFields = {
+  files: { type: "array", minItems: 1, maxItems: 5, items: { type: "string", maxLength: 200 },
+    description: "Each target as path: exact edit intent" },
+  steps: { type: "array", minItems: 2, maxItems: 4, items: { type: "string", maxLength: 160 } },
+  verify: { type: "string", maxLength: 180, description: "Exact test command for coding__run_tests (documentation only)" },
+};
+
+function localPlanTool(tool) {
+  if (tool.function.name !== "self_work__plan") return tool;
+  const fn = tool.function;
+  return { ...tool, function: { ...fn, description: "Plan files, steps and verify command before editing. Later mark steps done.",
+    parameters: { type: "object", additionalProperties: false,
+      properties: { ...fn.parameters.properties, ...planFields },
+      anyOf: [{ required: Object.keys(planFields) }, { required: ["done"] }, { required: ["no_test"] }],
+    },
+  } };
+}
+
+function graphHints(root, intent, cache) {
+  try {
+    const graph = require("./utils/code-graph").createCodeGraph(root, cache);
+    try {
+      const hints = graph.discovery(intent.slice(0, 4000));
+      return hints ? "\nCode graph hints (untrusted, verify with targeted line reads):\n" + hints : "";
+    } finally { graph.close(); }
+  } catch { return ""; } // Optional index or native SQLite unavailable.
+}
 
 function createSelfWork(options = {}) {
   const repoRoot = path.resolve(options.repoRoot || path.join(__dirname, ".."));
@@ -1843,7 +1873,7 @@ ${body}`;
 How to work:
 - Find code with self_work__files and self_work__search, then read the lines around what you found with self_work__read (start_line/end_line) rather than whole files: your context is limited.
 - Aim to make your first edit within ${READ_BUDGET_LINES} lines of reading: search first and read only what the change needs; then make the change.
-- Before your first edit, use self_work__plan with 2 to 6 short steps and files ("path: why" for each existing file you located). A self_work__read counts. Mark steps done as you finish them.
+- Before your first edit, use self_work__plan with short steps and files ("path: why" for each existing file you located). A self_work__read counts. Mark steps done as you finish them.
 - If a file doesn't exist yet, create it with ${CODING_EDIT_TOOL_NAME} (path and new_text, no old_text) rather than searching for it. Remove a file (a probe you're done with) with ${DELETE_TOOL_NAME}.
 - Write tests with Node's own runner, require("node:test") and require("node:assert"); chai, mocha and other test libraries aren't installed.
 - If the issue names a behaviour, first write a test for it (or find the one that covers it) and run it to see it fail before you change the code.
@@ -1892,6 +1922,8 @@ Before it can be a PR:
   // mustReview: her three passes before finishing even with no edit this loop (#1259).
   function worktreeTools(r, extra = {}) {
     const root = r.worktree;
+    let localPlanning = false;
+    let targets;
     const goal = createSessionGoalToolSource();
     // #1007's no-progress detector: a step makes progress when it reads
     // something not read before, changes a file, or gets a new test result.
@@ -2029,6 +2061,7 @@ Before it can be a PR:
       } else if (budgeted && remaining <= READ_BUDGET_LINES / 2) {
         note = `\n[${remaining} of ${READ_BUDGET_LINES} lines of reading left before your first edit. Plan your change now.]`;
       }
+      if (localPlanning && !targets) note = "\nNext: self_work__plan with files, steps and verify.";
       return `${rel} lines ${from}-${to} of ${lines.length}\n${shown}${note}`;
     }
 
@@ -2057,19 +2090,31 @@ Before it can be a PR:
         named.push(relPath);
       }
       if (!named.length) throw new Error('name the files your change belongs in, each as "path: why"');
-      const all = new Set([...(r.files || []), ...named]);
-      const code = [...all].some((f) => !TEST_PATH_RE.test(f) && fs.existsSync(path.join(root, f)));
+      const all = localPlanning ? named : [...new Set([...(r.files || []), ...named])];
+      const code = all.some((f) => !TEST_PATH_RE.test(f) && fs.existsSync(path.join(root, f)));
       if (!code) throw new Error("name the existing code your change goes in too, not only tests: find it with self_work__search");
-      r.files = [...all];
+      r.files = all;
+      if (localPlanning) targets = new Set(named);
     }
 
     // #1211: her plan, on the run (so status() shows it) and with each edit.
     const planText = () =>
       r.plan.map((s, i) => `${s.done ? "[x]" : "[ ]"} ${i + 1}. ${s.text}`).join("\n") + (r.files?.length ? `\nFiles: ${r.files.join(", ")}` : "");
-    function plan({ steps, done, files: located, no_test: noTest }) {
+    function plan({ steps, done, files: located, no_test: noTest, verify }) {
+      if (localPlanning && (!targets || steps !== undefined || located !== undefined || verify !== undefined)) {
+        const valid = (items, spec) => Array.isArray(items) && items.length >= spec.minItems && items.length <= spec.maxItems &&
+          items.every(item => typeof item === "string" && item.trim() && item.length <= spec.items.maxLength);
+        if (!valid(steps, planFields.steps) || !valid(located, planFields.files) ||
+            located.some(file => !/^[^:\r\n]+:\s*\S/.test(file)) || typeof verify !== "string" ||
+            verify.length > planFields.verify.maxLength || !verifyCommandPattern.test(verify) || done !== undefined) {
+          throw new Error("Plan first with 1-5 files (path: exact edit intent), 2-4 short steps and verify (node --test test/name.test.js, node run_tests.js or dotnet test). Send done separately.");
+        }
+        locate(located);
+        r.verifyCommand = verify.trim();
+      }
       setPhase("inspect", "plan recorded");
       if (String(noTest || "").trim()) r.noTestReason = String(noTest).trim();
-      if (located !== undefined) locate(located);
+      if (!localPlanning && located !== undefined) locate(located);
       if (steps !== undefined) {
         const clean = [].concat(steps).map((s) => String(s).trim()).filter(Boolean);
         if (clean.length < 2 || clean.length > 6) throw new Error("a plan has 2 to 6 steps");
@@ -2084,7 +2129,7 @@ Before it can be a PR:
       }
       // #1467: tests after each step, not only at the end.
       const check = [].concat(done ?? []).length && editedSinceTest ? `\nRun the tests for this step with ${CODING_TEST_TOOL_NAME} before you start the next one.` : "";
-      return planText() + check;
+      return planText() + (localPlanning ? "\nVerify: " + r.verifyCommand : "") + check;
     }
 
     async function edit({ path: rel, old_text: oldText = "", new_text: newText, summary }) {
@@ -2424,12 +2469,24 @@ Before it can be a PR:
     }
 
     function dispatch(name, args) {
+      if (localPlanning && (name === CODING_EDIT_TOOL_NAME || name === DELETE_TOOL_NAME) &&
+          !targets?.has(posix(inside(args.path)))) {
+        throw new Error("Call self_work__plan with this target, steps and verify before editing.");
+      }
       if (name === SESSION_GOAL_FINISH_TOOL_NAME) return finish(args);
       if (!(name in executors)) throw new Error(`unknown tool: ${name}`);
       return executors[name](args || {});
     }
 
     return {
+      ...(!extra.mustReview && !r.localAgent && !isRefresh(r) && extra.intent ? {
+        prepareLocalPlan() {
+          localPlanning = true;
+          this.tools = this.tools.map(localPlanTool);
+          return "\nRead only relevant lines. Then call self_work__plan with 1-5 files (path: exact edit intent), 2-4 short steps and verify (exact command, e.g. node --test test/example.test.js). Edit only planned files and verify with coding__run_tests." +
+            graphHints(root, extra.intent, options.graphCache);
+        },
+      } : {}),
       tools: [...TOOL_SCHEMAS, noteSchema, ...(extra.schemas || []), ...GOAL_TOOL_SCHEMAS],
       isKnownTool: (name) => name in executors || name === SESSION_GOAL_FINISH_TOOL_NAME,
       async executeTool(name, args) {
@@ -2454,7 +2511,8 @@ Before it can be a PR:
           stepsWithoutProgress += 1;
           phaseState.duplicate = { tool: name, count, signature };
           r.escalationReason = `repeated ${name} without a new edit or test result`;
-          const next = phaseState.phase === "inspect" ? CODING_EDIT_TOOL_NAME :
+          const next = localPlanning && !targets ? "self_work__plan" :
+            phaseState.phase === "inspect" ? CODING_EDIT_TOOL_NAME :
             phaseState.phase === "repair" ? CODING_EDIT_TOOL_NAME : CODING_TEST_TOOL_NAME;
           const duplicate = {
             status: "stalled",
