@@ -204,8 +204,14 @@ function createCronScheduler(options = {}) {
 
   let timer = null;
   let running = false;
-  function start(intervalMs = 30000) {
-    if (timer) return;
+  let stopWakeups = null;
+  function start(intervalMs = 30000, eventQueue) {
+    if (timer || stopWakeups) return;
+    if (eventQueue) {
+      // jobs.json owns individual deadlines and explicit mid-game reminders.
+      stopWakeups = eventQueue.every("reminders", intervalMs, runDueJobs);
+      return;
+    }
     timer = setInterval(() => {
       // A slow agent job mustn't let the next tick run the same jobs again.
       if (running) return;
@@ -220,6 +226,8 @@ function createCronScheduler(options = {}) {
   }
 
   function stop() {
+    stopWakeups?.();
+    stopWakeups = null;
     if (timer) clearInterval(timer);
     timer = null;
   }

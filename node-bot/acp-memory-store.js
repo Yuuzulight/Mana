@@ -2363,6 +2363,8 @@ function createAcpMemoryStore(options = {}) {
 
     const turnEntities = extractEntities(`${turn.user} ${turn.assistant}`);
     recordEntityMentions(turnEntities, session.sessionId, timestamp);
+    try { options.onChatTurn?.(); }
+    catch (e) { console.warn("Chat event unavailable:", e.message); }
     // Issue #295: reinforces this turn's co-occurring entity pairs. Never
     // blocks the turn append -- a graph write failure only means this
     // turn's associations aren't recorded, not that memory itself broke.
