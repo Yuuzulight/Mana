@@ -128,4 +128,4 @@ function summaryRecords(peer) {
   };
 }
 
-module.exports = { summaryRecords, publication, decodeBody, pointer, HEAD };
+module.exports = { summaryRecords, publication, decodeBody, decode, pointer, HEAD };

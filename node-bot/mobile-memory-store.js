@@ -150,10 +150,9 @@ function createMobileMemoryStore(options = {}) {
 }
 
 function configuredMobileMemoryStore(env = process.env, primary) {
-  if (env.MANA_ELYSIA_PRIMARY === "1") {
-    return createMobileMemoryStore({ primary: primary || require("./elysia-primary").configuredPrimary(env) });
-  }
-  if (env.MANA_ELYSIA_SUMMARIES !== "1") return createMobileMemoryStore();
+  if (primary === undefined) primary = require("./elysia-primary").configuredPrimary(env);
+  if (primary) return createMobileMemoryStore({ primary });
+  if (env.MANA_ELYSIA_SUMMARIES !== "1") return createMobileMemoryStore({ dataDir: env.MOBILE_MEMORY_DIR });
   const { configuredElysia } = require("./elysia-memory");
   const root = env.MANA_ELYSIA_DIR;
   const elysia = configuredElysia({

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { openPrimary, configuredPrimary, verifyBackup } = require("../elysia-primary");
-const { createMobileMemoryStore } = require("../mobile-memory-store");
+const { createMobileMemoryStore, configuredMobileMemoryStore } = require("../mobile-memory-store");
 const { createMemoryGraph } = require("../memory-graph");
 const { createAcpMemoryStore } = require("../acp-memory-store");
 const { createSessionSearchIndex } = require("../session-search-index");
@@ -36,7 +36,7 @@ function fixture(t) {
     state: () => JSON.parse(fs.readFileSync(path.join(root, "migration-v1.json"))),
     env: device => ({
       MANA_ACP_MEMORY_DIR: dataDir, MOBILE_MEMORY_DIR: mobileDir,
-      MANA_ELYSIA_PRIMARY: "1", MANA_ELYSIA_DEVICE: device, MANA_ELYSIA_DIR: dir,
+      MANA_ELYSIA_ENABLED: "1", MANA_ELYSIA_DEVICE: device, MANA_ELYSIA_DIR: dir,
       MANA_ELYSIA_BINARY: process.env.MANA_TEST_ELYSIA, MANA_ELYSIA_KEY: "ac".repeat(32),
     }),
   };
@@ -69,8 +69,8 @@ function views(t, f, primary) {
 }
 
 test("populated migration, verified WAL backup, restart and canonical updates", async t => {
-  assert.equal(configuredPrimary({}), null);
   const f = fixture(t);
+  assert.equal(configuredPrimary({ MANA_ACP_MEMORY_DIR: f.dataDir, MOBILE_MEMORY_DIR: f.mobileDir }), null);
   const { session, facts, item, legacy } = populate(t, f);
   const store = f.open();
   const state = f.state();
@@ -189,7 +189,50 @@ test("damaged pending backup stops retry before further writes", t => {
   assert.equal(f.state().complete, false);
 });
 
-test("real CLI migration, authenticated sync, view refresh and tombstones",
+test("before migration a missing binary preserves local mode and explicit opt-out bypasses the CLI", t => {
+  const f = fixture(t);
+  const env = { ...f.env("1"), MANA_ELYSIA_BINARY: path.join(f.dir, "missing.exe") };
+  const { item } = populate(t, f);
+  assert.equal(configuredPrimary(env), null);
+  assert.deepEqual(configuredMobileMemoryStore(env).listSummaries(), [item]);
+  assert.throws(() => configuredPrimary({ ...env, MANA_ELYSIA_PRIMARY: "1" }), /unavailable/);
+  assert.equal(configuredPrimary({ ...env, MANA_ELYSIA_BINARY: process.execPath, MANA_ELYSIA_PRIMARY: "0" }), null);
+  assert.equal(fs.existsSync(f.root), false);
+});
+
+test("a pending migration cannot silently fall back even if the binary disappears", t => {
+  const f = fixture(t);
+  const env = { ...f.env("1"), MANA_ELYSIA_BINARY: path.join(f.dir, "missing.exe") };
+  f.peer.putSync = () => { throw Error("stop"); };
+  assert.throws(f.open, /stop/);
+  assert.equal(f.state().complete, false);
+  assert.throws(() => configuredPrimary(env), /unavailable/);
+  assert.throws(() => configuredMobileMemoryStore({ ...env, MANA_ELYSIA_PRIMARY: "0" }), /Restore/);
+});
+
+test("summary bridge upgrades automatically without reviving stale or deleted JSON",
+  { skip: !process.env.MANA_TEST_ELYSIA }, async t => {
+    const f = fixture(t);
+    const env = { ...f.env("3"), MANA_ELYSIA_SUMMARIES: "1" };
+    delete env.MANA_ELYSIA_ENABLED;
+    const { item } = populate(t, f);
+    const bridge = configuredMobileMemoryStore({ ...env, MANA_ELYSIA_PRIMARY: "0" });
+    await bridge.saveSummary(item);
+    await bridge.deleteSummary(item.id);
+    const current = await bridge.saveSummary({ id: "new", summary: "peer only" });
+    await bridge.close();
+    const auto = configuredMobileMemoryStore(env);
+    assert.deepEqual(await auto.listSummaries(), [current]);
+    assert.equal(f.state().complete, true);
+    await auto.close();
+    const restart = configuredPrimary(env);
+    assert.deepEqual(restart.get("mobile/new"), current);
+    assert.equal(restart.get("mobile/" + item.id), null);
+    assert.equal(restart.get("sessions/cw.json").summary, "historic");
+    await restart.close();
+  });
+
+test("existing enabled bridge auto-migrates, syncs and refuses split brain after restart",
   { skip: !process.env.MANA_TEST_ELYSIA }, async t => {
     const a = fixture(t), b = fixture(t);
     const { item } = populate(t, a);
@@ -214,5 +257,14 @@ test("real CLI migration, authenticated sync, view refresh and tombstones",
     await second.close();
     const restart = configuredPrimary(a.env("1"));
     assert.deepEqual(restart.list("mobile/"), []);
+    const env = a.env("1");
+    for (const change of [
+      { MANA_ELYSIA_BINARY: path.join(a.dir, "missing.exe") },
+      { MANA_ELYSIA_ENABLED: "0" }, { MANA_ELYSIA_PRIMARY: "0" },
+      { MANA_ELYSIA_DIR: path.join(a.dir, "different") }, { MANA_ELYSIA_DEVICE: "9" },
+      { MANA_ELYSIA_DIR: undefined, MANA_ELYSIA_ENABLED: undefined },
+    ]) {
+      assert.throws(() => configuredMobileMemoryStore({ ...env, ...change }), /primary/);
+    }
     await restart.close();
   });

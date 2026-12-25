@@ -3,8 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const Database = require("better-sqlite3");
-const { HEAD, publication, decodeBody, pointer } = require("./elysia-summaries");
+const { HEAD, publication, decodeBody, decode, pointer } = require("./elysia-summaries");
 const { openElysia } = require("./elysia-memory");
 
 const LIMIT = 1500000;
@@ -21,6 +20,7 @@ function atomic(file, value) {
 }
 
 function sqlite(file, fn) {
+  const Database = require("better-sqlite3");
   const db = new Database(file, { readonly: true, fileMustExist: true });
   try {
     check(db.pragma("integrity_check", { simple: true }) === "ok");
@@ -30,12 +30,12 @@ function sqlite(file, fn) {
 
 // Freeze one import set before touching the peer. SQLite serialization includes
 // committed WAL pages, unlike copying a potentially stale main database file.
-function backup(root, dataDir, mobileDir) {
+function backup(root, dataDir, mobileDir, readBridge) {
   const dir = fs.mkdtempSync(path.join(root, "backup-" + new Date().toISOString().replace(/:/g, "-") + "-"));
   const files = {};
   function copy(name, base = dataDir) {
     const source = path.join(base, name);
-    if (!fs.existsSync(source)) return;
+    if (!present(source)) return;
     const dest = path.join(dir, name);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const bytes = name.endsWith(".db") ? sqlite(source, db => db.serialize()) : fs.readFileSync(source);
@@ -44,12 +44,18 @@ function backup(root, dataDir, mobileDir) {
   }
   for (const name of [...documents, "memory-graph.db", "session-search.db"]) copy(name);
   const sessions = path.join(dataDir, "sessions");
-  if (fs.existsSync(sessions)) {
+  if (present(sessions)) {
     for (const file of fs.readdirSync(sessions).sort()) {
       if (file.endsWith(".json")) copy("sessions/" + file);
     }
   }
   copy("mobile-summaries.json", mobileDir);
+  const bridge = readBridge?.();
+  if (bridge) {
+    const bytes = Buffer.from(JSON.stringify(bridge));
+    fs.writeFileSync(path.join(dir, "summaries-v1.json"), bytes, { flag: "wx", flush: true, mode: 0o600 });
+    files["summaries-v1.json"] = hash(bytes);
+  }
   const manifest = path.join(dir, "manifest.json");
   atomic(manifest, { dataDir, mobileDir, files });
   return { version: 1, directory: path.basename(dir), digest: hash(fs.readFileSync(manifest)) };
@@ -75,12 +81,17 @@ function verifyBackup(root, state, dataDir, mobileDir) {
           records.set("graph", { edges, history });
         }
       });
+    } else if (name === "summaries-v1.json") {
+      // This peer was authoritative. A missing legacy ID may have been
+      // deleted there. Never revive it from an older JSON snapshot.
+      for (const item of json(file)) records.set("mobile/" + item.id, item);
     } else if (name === "mobile-summaries.json") {
       const items = json(file);
       check(Array.isArray(items));
       for (const item of items) {
         check(typeof item.id === "string" && item.id.length > 0);
-        if (!records.has("mobile/" + item.id)) records.set("mobile/" + item.id, item);
+        if (!records.has("mobile/" + item.id)) records.set("mobile/" + item.id,
+          source.files["summaries-v1.json"] ? null : item);
       }
     } else {
       const value = json(file);
@@ -96,7 +107,7 @@ function verifyBackup(root, state, dataDir, mobileDir) {
   return records;
 }
 
-function openPrimary({ root, dataDir, mobileDir, peer }) {
+function openPrimary({ root, dataDir, mobileDir, peer, readBridge, bind }) {
   fs.mkdirSync(root, { recursive: true });
   const marker = path.join(root, "migration-v1.json");
   let rows, records, busy = false, failed = false;
@@ -132,14 +143,15 @@ function openPrimary({ root, dataDir, mobileDir, peer }) {
     }
   }
   refresh();
-  let state = fs.existsSync(marker) ? json(marker) : null;
+  let state = present(marker) ? json(marker) : null;
   if (!state) {
     check(rows.size === 0);
-    state = { ...backup(root, dataDir, mobileDir), dataDir, mobileDir, complete: false };
+    state = { ...backup(root, dataDir, mobileDir, readBridge), dataDir, mobileDir, complete: false };
     atomic(marker, state);
   }
   check(state.version === 1 && typeof state.complete === "boolean");
   check(state.dataDir === dataDir && state.mobileDir === mobileDir);
+  bind?.(state.digest);
   const sentinel = "migration/" + state.digest;
   if (!state.complete) {
     const input = verifyBackup(root, state, dataDir, mobileDir);
@@ -200,17 +212,61 @@ function openPrimary({ root, dataDir, mobileDir, peer }) {
   };
 }
 
+// Treat access errors as fatal. An unreadable guard is not an absent guard.
+function present(file) {
+  try { fs.statSync(file); return true; }
+  catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 function configuredPrimary(env = process.env) {
-  if (env.MANA_ELYSIA_PRIMARY !== "1") return null;
-  const root = path.join(env.MANA_ELYSIA_DIR, "primary-v1");
-  const peer = openElysia({
-    binary: env.MANA_ELYSIA_BINARY, directory: path.join(root, "peer"),
-    device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY, store: "primary-v1",
-  });
+  const dataDir = path.resolve(env.MANA_ACP_MEMORY_DIR || path.join(__dirname, "data", "acp-memory"));
+  const mobileDir = path.resolve(env.MOBILE_MEMORY_DIR || path.join(__dirname, "data"));
+  const root = env.MANA_ELYSIA_DIR && path.isAbsolute(env.MANA_ELYSIA_DIR)
+    ? path.join(env.MANA_ELYSIA_DIR, "primary-v1") : null;
+  const guards = [...new Set([dataDir, mobileDir])].map(dir => path.join(dir, ".elysia-primary-v1.json"));
+  const existing = guards.filter(present);
+  const marked = root && present(path.join(root, "migration-v1.json"));
+  const device = env.MANA_ELYSIA_DEVICE;
+  const binary = env.MANA_ELYSIA_BINARY;
+  const enabled = env.MANA_ELYSIA_PRIMARY === "1" || (env.MANA_ELYSIA_PRIMARY !== "0" &&
+    (env.MANA_ELYSIA_ENABLED === "1" || env.MANA_ELYSIA_SUMMARIES === "1"));
+  if (existing.length || marked) {
+    if (!enabled || !marked) throw new Error("Restore the migrated Elysia primary configuration before startup");
+    for (const file of existing) {
+      const guard = json(file);
+      if (guard.root !== root || guard.device !== device ||
+          guard.digest !== json(path.join(root, "migration-v1.json")).digest) {
+        throw new Error("Elysia primary binding mismatch");
+      }
+    }
+  }
+  if (!enabled) return null;
+  if (!root || !binary || !path.isAbsolute(binary) || !device || !present(binary)) {
+    if (marked || env.MANA_ELYSIA_PRIMARY === "1") throw new Error("Elysia primary unavailable");
+    return null;
+  }
+  const peer = openElysia({ binary, directory: path.join(root, "peer"), device,
+    key: env.MANA_ELYSIA_KEY, store: "primary-v1" });
   return openPrimary({
-    root, peer,
-    dataDir: path.resolve(env.MANA_ACP_MEMORY_DIR || path.join(__dirname, "data", "acp-memory")),
-    mobileDir: path.resolve(env.MOBILE_MEMORY_DIR || path.join(__dirname, "data")),
+    root, peer, dataDir, mobileDir,
+    bind(digest) {
+      for (const file of guards) {
+        if (existing.includes(file)) continue;
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        atomic(file, { root, device, digest });
+      }
+    },
+    readBridge() {
+      const directory = path.join(env.MANA_ELYSIA_DIR, "summaries-v1");
+      if (env.MANA_ELYSIA_SUMMARIES !== "1" || !present(directory) ||
+          !fs.readdirSync(directory).length) return null;
+      const bridge = openElysia({ binary, directory, device, store: "summaries" });
+      const rows = new Map(bridge.scanSync());
+      return [...rows].filter(([key]) => key >= HEAD).map(([key, token]) => decode(rows, key, token));
+    },
   });
 }
 

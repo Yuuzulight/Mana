@@ -2,13 +2,26 @@
 
 ## Primary store and one-time migration
 
-Set `MANA_ELYSIA_PRIMARY=1` with the binary, root and device from Setup.
-Only enable on a small store with a trusted binary. Stop all other writers
-first. Keep one owner per directory. This mode takes precedence over both
-optional bridges below. Without this flag, the existing defaults and bridge
-flags continue to work without a primary store. An explicitly requested
-primary fails closed on missing CLI, invalid configuration or invalid data.
-There is no automatic fallback to stale files.
+Existing `MANA_ELYSIA_ENABLED=1` **or** `MANA_ELYSIA_SUMMARIES=1` selects
+primary storage automatically with a configured binary, absolute root and
+device. No new flag is required. Stop other writers before upgrading and
+keep one owner per directory. Check the size and privacy limits below.
+**Sync now includes private ACP memory**, even on upgraded summaries-only
+installations. Only sync with devices authorized to receive all of it.
+
+- Before first migration, set `MANA_ELYSIA_PRIMARY=0` to keep the separate
+  bridges described below. With all flags unset Mana stays local.
+- If the CLI path is missing before automatic migration, ACP stays local.
+  An enabled summaries bridge still rejects unavailable operations instead
+  of exposing stale JSON. Set `MANA_ELYSIA_PRIMARY=1` to require the primary
+  explicitly, even without bridge flags. A failing CLI scan or invalid
+  migration input stops startup.
+- During migration Mana writes `.elysia-primary-v1.json` in each legacy
+  source directory, binding it to the root, device and backup digest.
+  Pending and completed migrations fail closed if the CLI disappears,
+  configuration is disabled, or a bound source points to a different peer.
+  Restore the original configuration to resume. An opt-out alone cannot
+  reopen a migrated source.
 
 On first backend startup, Mana creates `primary-v1` under MANA_ELYSIA_DIR.
 It reads MANA_ACP_MEMORY_DIR (default node-bot/data/acp-memory) and
@@ -23,7 +36,11 @@ replacing the pending migration-v1.json with a completed version 1 marker.
 - Sessions include turns, timestamps and embedded summaries. Other documents
   include facts with invalidations, entity mentions and types, emotional
   state, graph edges with weights and validity windows, and graph history.
-  Each mobile summary has its own key. The first duplicate ID wins.
+  Each mobile summary has its own key. The first duplicate JSON ID wins.
+  If the summaries bridge was enabled and has a populated summaries-v1
+  directory, its visible records are backed up and take precedence. JSON
+  IDs absent there become tombstones because they may have been deleted.
+  Other installations import mobile-summaries.json directly.
 - The search database is backed up. Search rebuilds from live sessions,
   excluding stale FTS rows. Graph SQLite is in memory, rebuilt from the
   graph document. graph.activity() derives latest live reinforcement times.
@@ -35,19 +52,22 @@ replacing the pending migration-v1.json with a completed version 1 marker.
   migration never imports stale JSON again. Session and summary deletes use
   explicit null records so absence and deletion remain distinct across sync.
   Do not delete the marker or reuse the root for different source directories.
-- For rollback, stop Mana, preserve the entire primary-v1 directory, unset
-  the primary flag and restore the original bridge flags. The legacy sources
-  remain at their pre-import state. If restoring a backup manually, verify
-  its manifest against the marker, restore JSON to its original directories
-  and restore each SQLite snapshot into a clean destination without stale
-  WAL or SHM companions. Rollback excludes later Elysia updates and deletes.
-  Changes made in legacy mode after rollback do not merge on re-enable.
+- For offline rollback, stop Mana and preserve the whole migrated root
+  and both bound source directories. Verify the backup manifest against the
+  marker and the file hashes against the manifest. Restore into **fresh**
+  ACP and mobile directories without stale SQLite WAL or SHM files. Restore
+  session and ACP JSON plus both databases to ACP and mobile-summaries.json
+  to mobile. Point both directory settings to these copies. For bridge
+  rollback use a separate root containing the original bridge data only.
+  Set PRIMARY to 0 via MANA_ELYSIA_PRIMARY and restore the original bridge
+  flags. Rollback excludes later primary updates and deletes. Changes to
+  legacy copies do not merge on re-enable.
 
 Use the mobile store's serveOnce and sync as described below. In primary mode
 these exchange **all primary memory including private facts and history**.
 Only pair peers trusted with all of it. The network label is
-`mana:elysia:v1:primary-v1`. Existing standalone summaries-v1 and graph
-activity peers remain separate and are not imported. Quiesce writers during
+`mana:elysia:v1:primary-v1`. Legacy bridge protocols remain separate.
+Graph activity is rebuilt from graph edges. Quiesce writers during
 sync. Operations can reject while a peer exchange is active. Conflicts use
 Elysia clocks per document, including the entire facts collection or graph.
 Concurrent changes within one document can overwrite one another. Multi-record
@@ -62,6 +82,8 @@ logical deletions. They leave historical peer words, backups and pre-migration
 legacy files intact. Rolling back can expose those old records again.
 
 ## Optional bridges when primary mode is off
+
+This section assumes `MANA_ELYSIA_PRIMARY=0` on unmigrated sources.
 
 ### Mobile summary records
 
@@ -144,7 +166,9 @@ Set these variables for the Mana backend process before starting it.
 
 | Variable | Value |
 | --- | --- |
-| MANA_ELYSIA_ENABLED | Exactly 1 to enable. Unset by default. |
+| MANA_ELYSIA_ENABLED | 1 selects automatic primary migration or graph activity with explicit opt-out. |
+| MANA_ELYSIA_SUMMARIES | 1 selects automatic primary migration or summaries only with explicit opt-out. |
+| MANA_ELYSIA_PRIMARY | Unset for automatic selection, 0 for pre-migration opt-out, 1 to require primary storage. |
 | MANA_ELYSIA_BINARY | Absolute trusted path to target/debug/elysia.exe or equivalent |
 | MANA_ELYSIA_DIR | Absolute dedicated private directory per replica, outside SQLite backups |
 | MANA_ELYSIA_DEVICE | Permanent unique unsigned 64-bit decimal device ID |
