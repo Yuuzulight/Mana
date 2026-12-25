@@ -1,3 +1,5 @@
+const { aetherEstimate } = require("./aether-server");
+
 function selectSpeculativeStrategy({
   role = "resident",
   draftModelPath = "",
@@ -63,6 +65,14 @@ function createServerConfig(context) {
   // to approximate what stopping it is about to release.
   function assertVramForSwap(model, mmproj) {
     if (!context.vramGuardEnabled) return;
+    if (context.env.MANA_AETHER_KV) {
+      const { vramMb } = aetherEstimate(Number(context.env.MANA_AETHER_VRAM_MB), Number(context.env.MANA_AETHER_RAM_MB));
+      const usage = context.detectGpuVramUsage();
+      if (!Number.isFinite(usage?.freeMb) || usage.freeMb < vramMb) {
+        throw new Error("Aether requires " + vramMb + "MB verified free VRAM for staging");
+      }
+      return;
+    }
     const targetFootprintMb = estimateLoadFootprintMb(model, mmproj);
     if (targetFootprintMb === null) return;
     const usage = context.detectGpuVramUsage();
