@@ -345,6 +345,7 @@ export interface BrowserAutomationActivity {
   blockedUrl?: string | null;
   pages?: { source: string; url: string; title?: string }[];
   manualControl?: boolean;
+  takeOver?: { active: boolean; embedded?: boolean };
   viewport?: { width: number; height: number };
 }
 

@@ -1,3 +1,4 @@
+import { ArcanaPanel, safeLink } from "./ArcanaPanel";
 import { useEffect, useState } from "react";
 import { Globe, Hand, Square, FileText, ExternalLink, ArrowLeft } from "lucide-react";
 import type { ManaBackendClient } from "../api/backendClient";
@@ -25,7 +26,7 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
         const res = await client.getBrowserActivity();
         if (active) {
           setActivity(res);
-          setTakingOver(Boolean(res.manualControl));
+          setTakingOver(Boolean(res.takeOver?.active ?? res.manualControl));
           setError(null);
         }
       } catch (e) {
@@ -46,8 +47,8 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
         await client.handBackBrowser();
         setTakingOver(false);
       } else {
-        await client.takeOverBrowser();
-        setTakingOver(true);
+        const status = await client.takeOverBrowser();
+        setTakingOver(status.active);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to switch control");
@@ -55,7 +56,7 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
   };
 
   const handleCanvasClick = async (e: React.MouseEvent<HTMLImageElement>) => {
-    if (!takingOver || !activity?.viewport) return;
+    if (!takingOver || !activity?.manualControl || !activity.viewport) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.round(((e.clientX - rect.left) / rect.width) * activity.viewport.width);
     const y = Math.round(((e.clientY - rect.top) / rect.height) * activity.viewport.height);
@@ -132,7 +133,7 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
         )}
       </div>
 
-      {activity?.blockedUrl && (
+      {activity?.blockedUrl && safeLink(activity.blockedUrl) && (
         <div className="flex items-center justify-between p-2 rounded bg-[var(--mana-panel2)] border border-[var(--mana-border)]">
           <span className="truncate text-[11px]">Blocked/ad-gated: {activity.blockedUrl}</span>
           <a
@@ -147,6 +148,7 @@ export function BrowserToolPanel({ client }: BrowserToolPanelProps) {
       )}
 
       <div className="flex-1 min-h-0 overflow-y-auto space-y-1">
+        <ArcanaPanel client={client} />
         <div className="text-[11px] font-medium text-[var(--mana-muted)]">Recent Steps</div>
         {(activity?.steps ?? []).slice(-8).map((s, idx) => (
           <div
