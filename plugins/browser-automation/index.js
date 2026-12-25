@@ -1,3 +1,5 @@
+const { createHash, randomUUID } = require("node:crypto");
+const { executePanel, approvalType, refused } = require("./panel");
 const fs = require("fs");
 const path = require("path");
 const { createBrowserSession } = require("./browser-automation");
@@ -34,6 +36,7 @@ const BLOCKED_RESOURCE_TYPES = new Set(["image", "media", "font"]);
 const IDLE_CLOSE_MS = 5 * 60 * 1000;
 // #1159: tabs she may have open at once (MANA_BROWSER_MAX_TABS, 1 to 5).
 const DEFAULT_MAX_TABS = 3;
+const SESSION_OPERATIONS = new Set(["navigate", "snapshot", "click", "fill", "select", "press", "scroll", "back", "forward", "reload", "evaluate", "upload", "typeText", "clickAt", "mouseWheel"]);
 const SESSION_METHODS = ["navigate", "click", "type", "select", "scroll", "hover", "press", "drag", "back", "find", "snapshot", "lookAndClick", "devtools"];
 const CHECK_EVERY_MS = 30 * 1000;
 // #1161: console messages and requests kept per page.
@@ -48,6 +51,14 @@ let context = null;
 // #1159: her open tabs ([{ page, session }]) and which one she's on.
 let tabs = [];
 let current = 0;
+let selection = new AbortController();
+let selectionId = randomUUID();
+function changeSelection(index) {
+  selection.abort();
+  selectionId = randomUUID();
+  selection = new AbortController();
+  current = index;
+}
 let starting = null;
 let closing = null;
 let checkTimer = null;
@@ -85,6 +96,7 @@ const manualControl = require('./manual-control').createManualControl({
   async prepare(deps, fallbackUrl) {
     if (takenOver || opening) throw new Error('Browser control is already changing');
     opening = true;
+    changeSelection(current);
     epoch += 1;
     try {
       await Promise.allSettled([...agentActions]);
@@ -308,8 +320,29 @@ async function startSession(deps) {
     let frameEventsUnsupported = false;
     let childExited = false;
     const pages = new Set();
+    // Keep only bounded operation metadata from ordinary Mana calls.
+    const history = [];
+    let serial = 0;
+    const observed = new Proxy(api.client, {
+      get(client, op) {
+        if (!SESSION_OPERATIONS.has(op)) return client[op];
+        return async (pageId, ...args) => {
+          let ok = false;
+          try {
+            const result = await client[op](pageId, ...args);
+            ok = result?.ok !== false;
+            return result;
+          } finally {
+            history.push({ id: ++serial, op, pageId, ok });
+            if (history.length > 100) history.shift();
+          }
+        };
+      },
+    });
     async function createTab(options) {
-      const { pageId } = await api.client.createPage("about:blank", { ...options, signal: AbortSignal.timeout(30000) });
+      const timeout = AbortSignal.timeout(30000);
+      const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      const { pageId } = await api.client.createPage("about:blank", { ...options, signal });
       let eventSocket = null;
       let retryTimer = null;
       let retryDelay = 250;
@@ -399,10 +432,13 @@ async function startSession(deps) {
       if (typeof deps.onScreencastFrame === "function" && typeof api.client.connectEvents === "function") {
         connectEvents();
       }
-      return { page, session: createArcanaPageApiSession(api.client, pageId, { onDownload: dl => Promise.resolve((deps.onDownload || gateDeps?.onDownload)?.(dl)) }) };
+      return { pageId, page, session: createArcanaPageApiSession(observed, pageId, { onDownload: dl => Promise.resolve((deps.onDownload || gateDeps?.onDownload)?.(dl)) }) };
     }
     const apiContext = {
       transport: "page-api",
+      panel: { profile: createHash("sha256").update(path.resolve(profileDir, "arcana")).digest("hex"),
+        sessionId: randomUUID(), history },
+      client: api.client,
       pages: () => [...pages],
       createTab,
       async close() {
@@ -483,7 +519,7 @@ function tabbedSession(deps) {
     return n - 1;
   }
 
-  async function open(url) {
+  async function open(url, panel) {
     if (tabs.length >= maxTabs) throw new Error(`${tabs.length} tabs are open, the most she may have; close one first`);
     if (tabs.length + openingTabs >= maxTabs) throw new Error("The remaining tab slots are opening; wait before opening another");
     // The RAM gate applies to every tab she adds.
@@ -492,11 +528,24 @@ function tabbedSession(deps) {
     openingTabs += 1;
     let tab;
     try {
-      tab = owner.transport === "page-api" ? await owner.createTab() : await setUpTab(await owner.newPage(), deps);
+      tab = owner.transport === "page-api"
+        ? await owner.createTab(panel ? { signal: panel.signal } : undefined)
+        : await setUpTab(await owner.newPage(), deps);
+      if (panel) {
+        panel.guard();
+        const result = await owner.client.navigate(tab.pageId, url, { signal: panel.signal });
+        panel.guard();
+        if (result?.ok === false) throw new Error("Navigation refused");
+        const index = panel.before === undefined ? tabs.length : tabs.findIndex(t => t.pageId === panel.before);
+        if (index < 0) throw new Error("Missing insertion anchor");
+        tabs.splice(index, 0, tab);
+        if (index <= current) current++;
+        return { ok: true, pageId: tab.pageId };
+      }
       const result = await tab.session.navigate(url);
       if (context !== owner || epoch !== generation) throw new Error("this browser session has closed; obtain a fresh session");
       tabs.push(tab);
-      current = tabs.length - 1;
+      changeSelection(tabs.length - 1);
       return withTabs(result);
     } catch (e) {
       await tab?.page.close().catch(() => {});
@@ -509,6 +558,7 @@ function tabbedSession(deps) {
   async function close(number) {
     const i = tabNumber(number);
     if (tabs.length === 1) throw new Error("that's her only tab");
+    if (i === current) changeSelection(current);
     const [tab] = tabs.splice(i, 1);
     if (current > i || current === tabs.length) current -= 1;
     await tab.page.close().catch(() => {});
@@ -518,7 +568,8 @@ function tabbedSession(deps) {
   async function tab(args = {}) {
     if (args.do === "open") return open(args.url);
     if (args.do === "switch") {
-      current = tabNumber(args.number);
+      const index = tabNumber(args.number);
+      if (index !== current) changeSelection(index);
       return withTabs(await tabs[current].session.snapshot());
     }
     if (args.do === "close") return close(args.number);
@@ -562,6 +613,26 @@ function tabbedSession(deps) {
       agentActions.add(action);
       try { return await action; }
       finally { agentActions.delete(action); }
+    };
+  }
+  if (owner.panel) {
+    // Waiting for a human must not hold the takeover lock.
+    owner.runPanel = async (body, gate, requestSignal) => {
+      const active = tabs[current]?.pageId;
+      const signal = AbortSignal.any([requestSignal, selection.signal]);
+      function guard() {
+        signal.throwIfAborted();
+        if (context !== owner || epoch !== generation || !session || !active ||
+            body.sessionId !== owner.panel.sessionId || body.selectionId !== selectionId ||
+            active !== body.active || tabs[current]?.pageId !== active ||
+            takenOver || opening || manualControl.isActive() || personalBrowser || blocker(gateDeps))
+          throw Object.assign(new Error("Session unavailable"), { code: "stale_reference" });
+        refuseIfLocalOnly("browser automation", gateDeps.env || process.env);
+      }
+      guard();
+      lastUsedAt = (gateDeps.now || Date.now)();
+      return executePanel({ action: body.action, sessionId: owner.panel.sessionId, active, gate, signal, tabs, guard, open,
+        client: owner.client, activate: changeSelection, handoff: url => openArcanaDefaultBrowser(env, url) });
     };
   }
   return facade;
@@ -628,6 +699,7 @@ async function takeOver(deps = {}, fallbackUrl = null) {
   if (manualControl.isActive()) throw new Error('Use Done in the Browser panel to hand back manual control');
   if (takenOver || opening) return;
   opening = true;
+  changeSelection(current);
   try {
     const env = deps.env || process.env;
     if (context?.transport === "page-api" || usesArcanaPageApi(deps, env)) {
@@ -701,13 +773,13 @@ async function checkSession() {
 }
 
 function forget() {
+  changeSelection(0);
   manualControl.clear();
   epoch += 1;
   clearInterval(checkTimer);
   checkTimer = null;
   context = null;
   tabs = [];
-  current = 0;
   session = null;
 }
 
@@ -801,6 +873,32 @@ function registerBrowserAutomationRoutes(app, deps = {}) {
 
   // #1139: the Browser panel's Take over and Done.
   const checkAdminAuth = deps.checkAdminAuth || (() => true);
+
+  if (deps.approvalGate?.registerExecutor && deps.checkAdminAuth && deps.isLocalRestartRequest) {
+    deps.approvalGate.registerExecutor(approvalType, () => true);
+    app.post("/browser/panel", async (req, res) => {
+      if (!requireLocal(req, res) || !checkAdminAuth(req, res)) return;
+      const request = new AbortController();
+      res.once("close", () => request.abort());
+      res.set("Cache-Control", "no-store");
+      try {
+        if (!context?.panel || !session || takenOver || opening || manualControl.isActive() || personalBrowser)
+          return res.json(refused("stale_reference"));
+        if (req.body?.action?.op === "state")
+          return res.json({ ok: true, ...context.panel, selectionId, active: tabs[current].pageId,
+            pending: deps.approvalGate.listPending().filter(item =>
+              item.actionType === approvalType && item.payload.sessionId === context.panel.sessionId &&
+              item.payload.active === tabs[current].pageId)
+              .map(({ id, summary }) => ({ id, summary })) });
+        const result = await context.runPanel(req.body, deps.approvalGate, request.signal);
+        if (!res.destroyed) res.json(result);
+      } catch (error) {
+        const code = ["handoff_required", "stale_reference", "approval_required"].includes(error?.code)
+          ? error.code : "policy_refused";
+        if (!res.destroyed) res.json(refused(code));
+      }
+    });
+  }
 
   // #1158: the Browser panel's "Give her a file".
   app.post("/browser/offer-files", (req, res) => {
