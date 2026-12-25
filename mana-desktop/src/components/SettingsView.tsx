@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { canWipe } from "../utils/craft";
 import { visibleDuringChat } from "./DesktopHud";
 import { ContentPacks } from "./ContentPacks";
 import type { GitMode, GitTier, ToolMode } from "../api/backendClient";
@@ -148,6 +150,21 @@ export function SettingsView({
     await onUpdateSettings({ ...settings, ...patch });
   };
 
+  function changeTheme(themePreset: string, anchor: HTMLElement) {
+    const update = () => { void commit({ themePreset }); };
+    if (!canWipe(typeof document.startViewTransition === "function")) return update();
+    const rect = anchor.getBoundingClientRect();
+    const root = document.documentElement;
+    root.style.setProperty("--wipe-x", rect.left + rect.width / 2 + "px");
+    root.style.setProperty("--wipe-y", rect.top + rect.height / 2 + "px");
+    try {
+      const transition = document.startViewTransition(() => flushSync(update));
+      void transition.ready.catch(() => {}); // A skipped transition still runs update.
+    } catch {
+      update();
+    }
+  }
+
   const savePeak = () => {
     if (peakDraft === null) return;
     void commit({ musicThreshold: peakDraft }).finally(() => setPeakDraft(null));
@@ -244,7 +261,7 @@ export function SettingsView({
               <Row label="Theme preset" desc="Ported from v1.0.0 DarkTheme presets">
                 <select
                   value={settings.themePreset}
-                  onChange={(e) => void commit({ themePreset: e.target.value })}
+                  onChange={e => changeTheme(e.currentTarget.value, e.currentTarget)}
                   className="px-2.5 py-1.5 rounded bg-[var(--mana-panel)] border border-[var(--mana-border)] w-52"
                 >
                   {Object.values(THEME_PRESETS).map((p) => (
@@ -253,6 +270,11 @@ export function SettingsView({
                     </option>
                   ))}
                 </select>
+                <button type="button" aria-pressed={settings.themePreset === "manaNight"}
+                  className="ml-2 rounded px-2 py-1.5 bg-[var(--mana-panel)] border border-[var(--mana-border)]"
+                  onClick={e => changeTheme(settings.themePreset === "manaNight" ? "mana" : "manaNight", e.currentTarget)}>
+                  Mana Night
+                </button>
               </Row>
               {([
                 ["showAvatar", "Show Pet", "Display Mana in the floating companion."],

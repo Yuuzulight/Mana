@@ -273,3 +273,29 @@ test("facts carry a category: given on add, \"other\" otherwise, and moved with 
     assert.deepEqual(listed.facts.map((f) => f.category).sort(), ["about-you", "hobbies"]);
   });
 });
+
+test("a stale archive cannot affect a replacement with the same key and text", async () => {
+  const { app, store } = realStoreApp();
+  const fact = { key: "pet", text: "I have a cat", source: "human", origin: { kind: "user_stated" } };
+  store.rememberFact(fact);
+  await withServer(app, async (baseUrl) => {
+    const path = "/admin/memory/facts";
+    const list = async () => (await (await fetch(baseUrl + path)).json()).facts;
+    const archive = (expectedVersion) => send(baseUrl, "POST", path + "/PET/archive", { expectedVersion });
+    const [a] = await list();
+    assert.ok(a.archiveVersion);
+    store.rememberFact({ key: "pet", action: "archive", source: "human" });
+    store.rememberFact(fact);
+    const b = (await list()).find((row) => row.status === "active");
+    assert.notEqual(a.id, b.id);
+    const before = store.listFacts();
+    assert.equal((await archive(null)).status, 400);
+    const stale = await archive(a.archiveVersion);
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).refused, "changed");
+    assert.deepEqual(store.listFacts(), before);
+    assert.equal(store.listFacts().find((row) => row.id === b.id).status, "active");
+    assert.equal((await archive(b.archiveVersion)).status, 200);
+    assert.equal(store.listFacts().find((row) => row.id === b.id).status, "archived");
+  });
+});

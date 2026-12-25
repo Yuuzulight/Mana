@@ -28,3 +28,71 @@ body {
 body.transparent-surface {
   background: transparent;
 }
+
+body, button, input, textarea { font-variant-numeric: tabular-nums; }
+[data-removable] { overflow: hidden; }
+.hold-action {
+  position: relative;
+  isolation: isolate;
+  padding: 5px;
+  border-radius: 4px;
+  color: var(--mana-muted);
+  touch-action: none;
+  user-select: none;
+}
+.hold-action::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: #dc2626;
+  transform-origin: left;
+  transform: scaleX(0);
+}
+.hold-action:not([data-phase="idle"]) { color: var(--mana-text); background: #dc262633; }
+.hold-action[data-phase="pending"] { color: white; }
+.hold-action[data-phase="pending"]::before { transform: scaleX(1); }
+@media (prefers-reduced-motion: no-preference) {
+  .hold-action::before { transition: transform 200ms ease-out; }
+  .hold-action[data-phase="holding"]::before { transform: scaleX(1); transition: transform 2s linear; }
+}
+
+.rail-marker {
+  position: absolute;
+  top: .5rem;
+  width: 2rem;
+  height: 2rem;
+  border-radius: .5rem;
+  background: var(--mana-accent);
+  pointer-events: none;
+}
+.rail-tip {
+  position: absolute;
+  z-index: 40;
+  right: calc(100% + .65rem);
+  top: 50%;
+  translate: 0 -50%;
+  background: var(--mana-text);
+  color: var(--mana-bg);
+  white-space: nowrap;
+  border-radius: .45rem;
+  padding: .35rem .6rem;
+  font-size: .75rem;
+  pointer-events: none;
+}
+.icon-swap { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .rail-marker { transition: transform 190ms cubic-bezier(.2,.8,.2,1); }
+  .rail-tip, .preview-pop { transform-origin: right center; animation: reveal-pop 130ms ease-out; }
+  .mana-hud section { transform-origin: top center; animation: reveal-pop 150ms ease-out; }
+  .icon-swap { animation: icon-in 160ms ease-out; }
+  ::view-transition-old(root) { animation: none; }
+  ::view-transition-new(root) { animation: theme-wipe 430ms ease-out; }
+}
+@keyframes reveal-pop { from { opacity: 0; scale: .95; } }
+@keyframes icon-in { from { opacity: .35; filter: blur(2px); scale: .9; } }
+@keyframes theme-wipe {
+  from { clip-path: circle(0 at var(--wipe-x) var(--wipe-y)); }
+  to { clip-path: circle(150vmax at var(--wipe-x) var(--wipe-y)); }
+}

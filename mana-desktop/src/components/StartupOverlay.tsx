@@ -1,3 +1,4 @@
+import { outerRadius } from "../utils/craft";
 import { CheckCircle2, Loader2, AlertTriangle } from "lucide-react";
 import type { ServiceRowStatus } from "../types/mana";
 
@@ -11,7 +12,7 @@ export function StartupOverlay({ services, onDismiss }: StartupOverlayProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel)] p-5 shadow-2xl space-y-4">
+      <div style={{ borderRadius: outerRadius(8, 20) }} className="w-full max-w-md border border-[var(--mana-border)] bg-[var(--mana-panel)] p-5 shadow-2xl space-y-4">
         <div>
           <h2 className="text-base font-semibold text-[var(--mana-text)]">Starting Mana Services</h2>
           <p className="text-xs text-[var(--mana-muted)] mt-0.5">

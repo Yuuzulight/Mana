@@ -288,9 +288,11 @@ export class ManaBackendClient {
     return this.requestJson("/admin/memory/facts");
   }
 
-  async archiveMemoryFact(key: string): Promise<void> {
+  async archiveMemoryFact(key: string, expectedVersion: string): Promise<void> {
     await this.requestJson(`/admin/memory/facts/${encodeURIComponent(key)}/archive`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedVersion }),
     });
   }
 

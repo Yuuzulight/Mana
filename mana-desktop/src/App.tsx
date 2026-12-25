@@ -1,3 +1,7 @@
+import { CopyReply } from "./components/CopyReply";
+import { useChatSelection } from "./utils/useChatSelection";
+import { useRailTips } from "./utils/useRailTips";
+import { HoldAction } from "./components/HoldAction";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import DOMPurify from "dompurify";
@@ -85,7 +89,19 @@ import type {
 
 type RailTab = "artifacts" | "browser" | "videos" | "memory" | "research" | "tasks" | "doctor" | "settings";
 
+const tools = [
+  { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
+  { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
+  { id: "browser", label: "Browser (Arcana)", icon: Globe },
+  { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
+  { id: "memory", label: "Memory & Dream Mode", icon: Brain },
+  { id: "research", label: "Deep Research", icon: Telescope },
+  { id: "doctor", label: "Doctor & Diagnostics", icon: Stethoscope },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
+] as const;
+
 export default function App() {
+  const tips = useRailTips();
   const clientRef = useRef(new ManaBackendClient());
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
@@ -105,8 +121,9 @@ export default function App() {
 
   const [sessions, setSessions] = useState<ManaSessionSummary[]>([]);
   const [sessionSearch, setSessionSearch] = useState("");
-  const [activeSessionId, setActiveSessionId] = useState<string | undefined>(undefined);
-  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const { activeSessionId, turns, setTurns, assignSession, selectSession, deleteSession } =
+    useChatSelection(clientRef.current, () => abortRef.current?.abort());
+  const sessionRead = useRef(0);
   const [streamingText, setStreamingText] = useState("");
   const [streamingPlanSteps, setStreamingPlanSteps] = useState<TaskChecklistStep[]>([]);
   // #1541: background tasks she pinned during the reply being streamed.
@@ -257,9 +274,10 @@ export default function App() {
   }, [desktopControlStatus?.enabled, desktopControlStatus?.paused]);
 
   const loadSessions = async (query = sessionSearch) => {
+    const request = ++sessionRead.current;
     try {
       const list = await clientRef.current.listSessions(query.length >= 3 ? query : "");
-      setSessions(list);
+      if (sessionRead.current === request) setSessions(list);
     } catch {
       // backend still warming up
     }
@@ -271,16 +289,6 @@ export default function App() {
       if (m.summary) setMoodSummary(m.summary);
     } catch {
       // ignore
-    }
-  };
-
-  const selectSession = async (id: string) => {
-    setActiveSessionId(id);
-    try {
-      const detail = await clientRef.current.getSessionDetail(id);
-      setTurns(detail.recentTurns ?? []);
-    } catch {
-      setTurns([]);
     }
   };
 
@@ -327,6 +335,7 @@ export default function App() {
           imageBase64: pendingImage ?? undefined,
         },
         (ev) => {
+          if (ctrl.signal.aborted) return;
           if (ev.sessionId) resolvedSession = ev.sessionId;
           if (ev.expression) chosenExpression = ev.expression;
           if (ev.type === "task_widget" && ev.taskId) {
@@ -387,6 +396,7 @@ export default function App() {
         ctrl.signal
       );
 
+      if (ctrl.signal.aborted) return;
       const finalizedSteps =
         latestPlanSteps.length > 0
           ? latestPlanSteps
@@ -406,13 +416,13 @@ export default function App() {
         return copy;
       });
       if (resolvedSession && resolvedSession !== activeSessionId) {
-        setActiveSessionId(resolvedSession);
+        assignSession(resolvedSession);
       }
       const mood = detectEmotionFromText(fullReply);
       void emitCompanionState({ state: mood !== "idle" ? mood : "done" });
       void loadSessions();
     } catch (err) {
-      if ((err as Error).name !== "AbortError") {
+      if (!ctrl.signal.aborted && (err as Error).name !== "AbortError") {
         setTurns((prev) => {
           const copy = [...prev];
           copy[copy.length - 1] = {
@@ -643,8 +653,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setActiveSessionId(undefined);
-              setTurns([]);
+              void selectSession();
             }}
             className="w-full flex items-center justify-center gap-1.5 py-2 rounded-lg bg-[var(--mana-accent)] text-white font-medium hover:opacity-90"
           >
@@ -673,7 +682,7 @@ export default function App() {
             const pinned = settings?.pinnedChats.includes(s.id);
             return (
               <div
-                key={s.id}
+                key={s.id} data-removable
                 onClick={() => void selectSession(s.id)}
                 className={`group flex items-center justify-between gap-1 px-2.5 py-2 rounded-lg cursor-pointer ${
                   active
@@ -682,7 +691,7 @@ export default function App() {
                 }`}
               >
                 <span className="truncate flex-1">{s.title || s.id}</span>
-                <div className="hidden group-hover:flex items-center gap-1 shrink-0">
+                <div className="flex [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 items-center gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -694,18 +703,14 @@ export default function App() {
                   >
                     <Pin className="w-3 h-3" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={async (e) => {
-                      e.stopPropagation();
-                      await clientRef.current.deleteSession(s.id);
+                  <HoldAction label="Delete chat"
+                    perform={() => deleteSession(s.id)}
+                    refresh={async () => {
+                      setSessions(current => current.filter(item => item.id !== s.id));
                       await loadSessions();
-                    }}
-                    className="text-[var(--mana-muted)] hover:text-red-400"
-                    title="Delete chat"
-                  >
+                    }}>
                     <Trash2 className="w-3 h-3" />
-                  </button>
+                  </HoldAction>
                 </div>
               </div>
             );
@@ -847,7 +852,8 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="hidden group-hover:flex items-center gap-2 pt-1 text-[10px] text-[var(--mana-muted)]">
+                      <div className="flex items-center gap-2 pt-1 text-[10px] text-[var(--mana-muted)]">
+                        {replyText && <CopyReply text={replyText} />}
                         <button
                           type="button"
                           onClick={() => setInputText(turn.user)}
@@ -967,7 +973,9 @@ export default function App() {
               }`}
               title={micActive ? "Mute microphone" : "Listen hands-free"}
             >
-              {micActive ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              <span key={String(micActive)} className="icon-swap">
+                {micActive ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              </span>
             </button>
             <textarea
               value={inputText}
@@ -1056,33 +1064,30 @@ export default function App() {
       {/* Right Icon Tool Rail */}
       <nav
         aria-label="Tool rail"
-        className="w-11 shrink-0 border-l border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col items-center py-2 gap-2"
+        className="relative w-11 shrink-0 border-l border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col items-center py-2 gap-2"
       >
-        {(
-          [
-            { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
-            { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
-            { id: "browser", label: "Browser (Arcana)", icon: Globe },
-            { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
-            { id: "memory", label: "Memory & Dream Mode", icon: Brain },
-            { id: "research", label: "Deep Research", icon: Telescope },
-            { id: "doctor", label: "Doctor & Diagnostics", icon: Stethoscope },
-            { id: "settings", label: "Settings", icon: SettingsIcon },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
+        {railTab && <span aria-hidden="true" className="rail-marker"
+          style={{ transform: `translateY(${tools.findIndex(t => t.id === railTab) * 2.5}rem)` }} />}
+        {tools.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setRailTab((cur) => (cur === id ? null : id))}
-            title={label}
+            aria-pressed={railTab === id}
+            onMouseEnter={() => tips.show(id)}
+            onMouseLeave={tips.hide}
+            onFocus={e => { if (e.currentTarget.matches(":focus-visible")) tips.show(id, true); }}
+            onBlur={tips.hide}
+            onKeyDown={e => { if (e.key === "Escape") tips.hide(); }}
             aria-label={label}
-            className={`p-2 rounded-lg transition-colors ${
+            className={`relative p-2 rounded-lg motion-safe:transition-colors ${
               railTab === id
-                ? "bg-[var(--mana-accent)] text-white"
+                ? "text-[var(--mana-on-accent)]"
                 : "text-[var(--mana-muted)] hover:bg-[var(--mana-panel2)] hover:text-[var(--mana-text)]"
             }`}
           >
             <Icon className="w-4 h-4" />
+            {tips.visible === id && <span role="tooltip" className="rail-tip">{label}</span>}
           </button>
         ))}
       </nav>

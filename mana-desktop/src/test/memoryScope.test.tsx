@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryAndResearchPanel } from "../components/MemoryAndResearchPanel";
-import type { ManaBackendClient } from "../api/backendClient";
+import { ManaBackendClient } from "../api/backendClient";
 import type { MemoryScopeStatus } from "../types/mana";
 
 // #1596: the memory panel's stream-safe indicator and per-fact visibility.
@@ -115,4 +115,68 @@ describe("memory scope in the memory panel", () => {
     await waitFor(() => expect(client.setMemoryScopeMode).toHaveBeenCalledWith("public"));
     expect(await screen.findByText("Stream-safe: public memory only")).toBeTruthy();
   });
+});
+
+it("never carries an archive hold to a replacement or restores archived actions on refresh", async () => {
+  const client = makeClient(PRIVATE);
+  const original = { ...FACTS[1], id: "original", archiveVersion: "version-a" };
+  const archived = { ...original, status: "archived" };
+  const replacement = { ...original, id: "new", archiveVersion: "version-b", text: "New game" };
+  const facts = vi.mocked(client.getMemoryFacts);
+  facts.mockResolvedValueOnce({ facts: [original] })
+    .mockResolvedValueOnce({ facts: [archived, replacement] })
+    .mockResolvedValue({ facts: [archived, { ...replacement, status: "archived" }] });
+  client.archiveMemoryFact = vi.fn().mockResolvedValue(undefined);
+  render(<MemoryAndResearchPanel client={client} mode="memory" />);
+  const first = await screen.findByLabelText(/Archive fact/);
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(first, { key: "Enter" });
+    await act(async () => { fireEvent.click(screen.getByTitle("Refresh memory")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(client.archiveMemoryFact).not.toHaveBeenCalled();
+    expect(screen.queryByText(original.text)).toBeNull();
+    expect(screen.getByText(replacement.text)).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText(/Archive fact/), { key: "Enter" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { fireEvent.click(screen.getByTitle("Refresh memory")); });
+    expect(screen.queryByLabelText(/Archive fact/)).toBeNull();
+    expect(client.archiveMemoryFact).toHaveBeenCalledTimes(1);
+    expect(client.archiveMemoryFact).toHaveBeenCalledWith(original.key, "version-b");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("sends the displayed version even when the key changes owners before the hold finishes", async () => {
+  const client = makeClient(PRIVATE);
+  const a = { ...FACTS[1], id: "A", archiveVersion: "version-a" };
+  const b = { ...a, id: "B", text: "Replacement", archiveVersion: "version-b", status: "active" };
+  vi.mocked(client.getMemoryFacts).mockResolvedValueOnce({ facts: [a] })
+    .mockResolvedValue({ facts: [{ ...a, status: "archived" }, b] });
+  const api = new ManaBackendClient();
+  client.archiveMemoryFact = api.archiveMemoryFact.bind(api);
+  render(<MemoryAndResearchPanel client={client} mode="memory" />);
+  const button = await screen.findByLabelText(/Archive fact/);
+  const post = vi.fn(async (_url: string, init: RequestInit) => {
+    const { expectedVersion } = JSON.parse(String(init.body));
+    if (!expectedVersion || expectedVersion === b.archiveVersion) b.status = "archived";
+    return new Response(JSON.stringify({ error: "changed" }), { status: 409 });
+  });
+  vi.stubGlobal("fetch", post);
+  vi.useFakeTimers();
+  try {
+    fireEvent.keyDown(button, { key: "Enter" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toContain("/favorite%20game/archive");
+    expect(JSON.parse(String(post.mock.calls[0][1].body))).toEqual({ expectedVersion: "version-a" });
+    expect(b.status).toBe("active");
+    expect(screen.getByText(b.text)).toBeTruthy();
+    expect(screen.queryByText(a.text)).toBeNull();
+    expect(screen.getByLabelText(/Archive fact/)).not.toBe(button);
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
 });
