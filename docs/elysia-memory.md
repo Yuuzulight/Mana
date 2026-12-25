@@ -1,6 +1,102 @@
-# Optional Elysia mobile summaries and graph activity
+# Elysia memory
 
-## Mobile summary records
+## Primary store and one-time migration
+
+Existing `MANA_ELYSIA_ENABLED=1` **or** `MANA_ELYSIA_SUMMARIES=1` selects
+primary storage automatically with a configured binary, absolute root and
+device. No new flag is required. Stop other writers before upgrading and
+keep one owner per directory. Check the size and privacy limits below.
+**Sync now includes private ACP memory**, even on upgraded summaries-only
+installations. Only sync with devices authorized to receive all of it.
+
+- Before first migration, set `MANA_ELYSIA_PRIMARY=0` to keep the separate
+  bridges described below. With all flags unset Mana stays local.
+- If the CLI path is missing before automatic migration, ACP stays local.
+  An enabled summaries bridge still rejects unavailable operations instead
+  of exposing stale JSON. Set `MANA_ELYSIA_PRIMARY=1` to require the primary
+  explicitly, even without bridge flags. A failing CLI scan or invalid
+  migration input stops startup.
+- During migration Mana writes `.elysia-primary-v1.json` in each legacy
+  source directory, binding it to the root, device and backup digest.
+  Pending and completed migrations fail closed if the CLI disappears,
+  configuration is disabled, or a bound source points to a different peer.
+  Restore the original configuration to resume. An opt-out alone cannot
+  reopen a migrated source.
+
+On first backend startup, Mana creates `primary-v1` under MANA_ELYSIA_DIR.
+It reads MANA_ACP_MEMORY_DIR (default node-bot/data/acp-memory) and
+MOBILE_MEMORY_DIR (default node-bot/data). A timestamped backup directory
+contains the source JSON and consistent SQLite snapshots including committed
+WAL pages. Before import, Mana checks the manifest and file SHA-256 hashes,
+SQLite integrity and the input shapes. It preflights the key budget and
+publishes into a separate peer directory. It reopens the records by scan
+and checks every imported value and a replica sentinel before atomically
+replacing the pending migration-v1.json with a completed version 1 marker.
+
+- Sessions include turns, timestamps and embedded summaries. Other documents
+  include facts with invalidations, entity mentions and types, emotional
+  state, graph edges with weights and validity windows, and graph history.
+  Each mobile summary has its own key. The first duplicate JSON ID wins.
+  If the summaries bridge was enabled and has a populated summaries-v1
+  directory, its visible records are backed up and take precedence. JSON
+  IDs absent there become tombstones because they may have been deleted.
+  Other installations import mobile-summaries.json directly.
+- The search database is backed up. Search rebuilds from live sessions,
+  excluding stale FTS rows. Graph SQLite is in memory, rebuilt from the
+  graph document. graph.activity() derives latest live reinforcement times.
+  Startup and peer reconciliation refresh these views. Embeddings, audit logs,
+  snapshots, archives and vault files remain local. Legacy file maintenance
+  is disabled in primary mode to avoid archiving stale files.
+- If a pending backup included the summaries bridge, every retry requires
+  `MANA_ELYSIA_SUMMARIES=1` and a readable original `summaries-v1` peer,
+  even if it had no visible summaries. Restore both before retrying. A
+  completed migration no longer depends on the old bridge.
+- A pending migration reuses its verified backup only when both source
+  guards match the root, device and backup digest. If startup stopped before
+  both guards were installed, the empty peer gets a fresh snapshot that
+  includes intervening legacy writes. A summaries bridge still supersedes
+  pre-existing JSON, while new JSON IDs added during the outage survive.
+  Conflicting new IDs stop migration for manual reconciliation.
+  Once the peer contains staged or published data, recovery refuses to
+  mix snapshots if a guard is missing or mismatched.
+  Matching committed records and immutable chunks are reused. A completed
+  migration never imports stale JSON again. Session and summary deletes use
+  explicit null records so absence and deletion remain distinct across sync.
+  Do not delete the marker or reuse the root for different source directories.
+- For offline rollback, stop Mana and preserve the whole migrated root
+  and both bound source directories. Verify the backup manifest against the
+  marker and the file hashes against the manifest. Restore into **fresh**
+  ACP and mobile directories without stale SQLite WAL or SHM files. Restore
+  session and ACP JSON plus both databases to ACP and mobile-summaries.json
+  to mobile. Point both directory settings to these copies. For bridge
+  rollback use a separate root containing the original bridge data only.
+  Set PRIMARY to 0 via MANA_ELYSIA_PRIMARY and restore the original bridge
+  flags. Rollback excludes later primary updates and deletes. Changes to
+  legacy copies do not merge on re-enable.
+
+Use the mobile store's serveOnce and sync as described below. In primary mode
+these exchange **all primary memory including private facts and history**.
+Only pair peers trusted with all of it. The network label is
+`mana:elysia:v1:primary-v1`. Legacy bridge protocols remain separate.
+Graph activity is rebuilt from graph edges. Quiesce writers during
+sync. Operations can reject while a peer exchange is active. Conflicts use
+Elysia clocks per document, including the entire facts collection or graph.
+Concurrent changes within one document can overwrite one another. Multi-record
+operations are not atomic. A failed publication requires reopening the store.
+
+The CLI launches a process per new eight-byte word and ACP blocks until
+publication completes. The 1,500,000-byte per-document limit and 204,600-key
+peer ceiling include overhead and historical data in the total key budget.
+Even small migrations may take minutes. This mode is unsuitable for large
+archives. Protect backups and peers as plaintext private data. Privacy wipes create
+logical deletions. They leave historical peer words, backups and pre-migration
+legacy files intact. Rolling back can expose those old records again.
+
+## Optional bridges when primary mode is off
+
+This section assumes `MANA_ELYSIA_PRIMARY=0` on unmigrated sources.
+
+### Mobile summary records
 
 Set MANA_ELYSIA_SUMMARIES=1 and configure the binary, root directory, device
 and network key below. This flag works independently of MANA_ELYSIA_ENABLED,
@@ -59,7 +155,7 @@ and deleted content persists, counts against the Elysia key limit and syncs
 to peers. There is no garbage collection or secure erasure. A native atomic
 blob API would remove the process-per-word cost and address-space constraints.
 
-## Graph activity
+### Graph activity
 
 Mana keeps SQLite as the authority for edges, weight, history, backup and recall.
 With the bridge enabled, successful graph reinforcements involving at least two
@@ -81,7 +177,9 @@ Set these variables for the Mana backend process before starting it.
 
 | Variable | Value |
 | --- | --- |
-| MANA_ELYSIA_ENABLED | Exactly 1 to enable. Unset by default. |
+| MANA_ELYSIA_ENABLED | 1 selects automatic primary migration or graph activity with explicit opt-out. |
+| MANA_ELYSIA_SUMMARIES | 1 selects automatic primary migration or summaries only with explicit opt-out. |
+| MANA_ELYSIA_PRIMARY | Unset for automatic selection, 0 for pre-migration opt-out, 1 to require primary storage. |
 | MANA_ELYSIA_BINARY | Absolute trusted path to target/debug/elysia.exe or equivalent |
 | MANA_ELYSIA_DIR | Absolute dedicated private directory per replica, outside SQLite backups |
 | MANA_ELYSIA_DEVICE | Permanent unique unsigned 64-bit decimal device ID |
@@ -164,7 +262,7 @@ With node-bot dependencies installed and MANA_TEST_ELYSIA set to the absolute
 CLI path, run from Mana root
 
 ```
-node --test --test-concurrency=1 node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js node-bot/test/mobile-memory-store.test.js
+node --test --test-concurrency=1 node-bot/test/dream-mode.test.js node-bot/test/privacy-data-capability.test.js node-bot/test/acp-memory-store.test.js node-bot/test/session-search-index.test.js node-bot/test/elysia-primary.test.js node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js node-bot/test/mobile-memory-store.test.js
 ```
 
 Real CLI cases skip when the test binary variable is absent. The conflict

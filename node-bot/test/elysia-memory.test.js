@@ -135,7 +135,8 @@ function mobileFixture(t) {
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   function open(device, secret = key) {
     const store = configuredMobileMemoryStore({
-      MANA_ELYSIA_SUMMARIES: "1", MANA_ELYSIA_BINARY: binary,
+      MANA_ELYSIA_PRIMARY: "0", MANA_ELYSIA_SUMMARIES: "1", MANA_ELYSIA_BINARY: binary,
+      MANA_ACP_MEMORY_DIR: path.join(root, device, "acp"), MOBILE_MEMORY_DIR: path.join(root, device, "mobile"),
       MANA_ELYSIA_DIR: path.dirname(dir(device)), MANA_ELYSIA_DEVICE: device,
       MANA_ELYSIA_KEY: secret,
     });

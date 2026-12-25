@@ -65,6 +65,36 @@ function createMobileMemoryStore(options = {}) {
   const now = options.now || (() => new Date().toISOString());
   const filePath = path.join(dataDir, "mobile-summaries.json");
 
+  if (options.primary) {
+    const primary = options.primary;
+    function key(id) {
+      const normalized = cleanText(id, 120);
+      if (!normalized) throw new Error("summary id is required");
+      return "mobile/" + normalized;
+    }
+    function save(input, replace) {
+      const record = normalizeSummary(input, now());
+      const id = key(record.id);
+      const existing = primary.get(id);
+      if (!replace && existing) return existing;
+      primary.put(id, record);
+      return record;
+    }
+    return {
+      backend: "elysia", configured: true,
+      async saveSummary(input) { return save(input, false); },
+      async putSummary(input) { return save(input, true); },
+      async getSummary(id) { return primary.get(key(id)); },
+      async deleteSummary(id) { primary.put(key(id), null); },
+      async listSummaries({ prefix = "", direction } = {}) {
+        return primary.list("mobile/" + prefix).map(id => primary.get(id))
+          .filter(item => !direction || item.direction === direction)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      },
+      sync: primary.sync, serveOnce: primary.serveOnce, close: primary.close,
+    };
+  }
+
   if (options.elysia !== undefined) {
     const records = require("./elysia-summaries").summaryRecords(options.elysia);
     function key(value) {
@@ -119,8 +149,10 @@ function createMobileMemoryStore(options = {}) {
   };
 }
 
-function configuredMobileMemoryStore(env = process.env) {
-  if (env.MANA_ELYSIA_SUMMARIES !== "1") return createMobileMemoryStore();
+function configuredMobileMemoryStore(env = process.env, primary) {
+  if (primary === undefined) primary = require("./elysia-primary").configuredPrimary(env);
+  if (primary) return createMobileMemoryStore({ primary });
+  if (env.MANA_ELYSIA_SUMMARIES !== "1") return createMobileMemoryStore({ dataDir: env.MOBILE_MEMORY_DIR });
   const { configuredElysia } = require("./elysia-memory");
   const root = env.MANA_ELYSIA_DIR;
   const elysia = configuredElysia({

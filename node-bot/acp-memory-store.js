@@ -421,7 +421,7 @@ function sessionFilename(sessionId) {
   return `${Buffer.from(String(sessionId || "default")).toString("base64url")}.json`;
 }
 
-function readJsonObject(filePath) {
+function readLocalJson(filePath) {
   if (!fs.existsSync(filePath)) {
     return null;
   }
@@ -438,7 +438,7 @@ function readJsonObject(filePath) {
   return parsed;
 }
 
-function writeJsonObject(filePath, value) {
+function writeLocalJson(filePath, value) {
   const tempPath = `${filePath}.tmp`;
   fs.writeFileSync(tempPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
   fs.renameSync(tempPath, filePath);
@@ -714,7 +714,30 @@ function createAcpMemoryStore(options = {}) {
   // failure. Same injection convention as computeEmbeddingsFn.
   const rerankFn = typeof options.rerankFn === "function" ? options.rerankFn : null;
 
-  ensureDir(sessionsDir);
+  const factEmbeddingsPath = path.join(dataDir, "fact-embeddings.json");
+  const primary = options.primary;
+  ensureDir(primary ? dataDir : sessionsDir);
+  const recordId = file => path.relative(dataDir, file).split(path.sep).join("/");
+  function readJsonObject(file) {
+    if (!primary || file === factEmbeddingsPath) return readLocalJson(file);
+    return primary.get(recordId(file));
+  }
+  function writeJsonObject(file, value) {
+    if (!primary || file === factEmbeddingsPath) return writeLocalJson(file, value);
+    primary.put(recordId(file), value);
+    if (file.startsWith(sessionsDir + path.sep)) reindex(value);
+  }
+  function reindex(session) {
+    if (!sessionSearchIndex) return;
+    sessionSearchIndex.removeSessions([session.sessionId]);
+    for (const turn of session.turns || []) {
+      sessionSearchIndex.indexTurn({ sessionId: session.sessionId, turn });
+    }
+  }
+  if (primary && sessionSearchIndex) primary.attach(() => {
+    sessionSearchIndex.removeSessions(sessionSearchIndex.listSessionIds());
+    for (const id of primary.list("sessions/")) reindex(primary.get(id));
+  });
 
   function filePathForSession(sessionId) {
     return path.join(sessionsDir, sessionFilename(sessionId));
@@ -1519,7 +1542,6 @@ function createAcpMemoryStore(options = {}) {
   // after the first read and persisted beside facts.json so a restart does
   // not re-embed every fact. Keyed by fact id; the stored hash of the
   // embedded text makes a patched fact's old vector a cache miss.
-  const factEmbeddingsPath = path.join(dataDir, "fact-embeddings.json");
   let factEmbeddings = null;
   let factEmbeddingBackfill = null;
   // ponytail: fixed batch per backfill; the rest fill in on later turns.
@@ -2179,6 +2201,14 @@ function createAcpMemoryStore(options = {}) {
   function deleteSession(sessionId) {
     require("./utils/cloud-privacy-proxy").closeSession(sessionId);
     const filePath = filePathForSession(cleanText(sessionId, 240));
+    if (primary) {
+      const id = recordId(filePath);
+      const session = primary.get(id);
+      if (!session) return false;
+      primary.put(id, null);
+      sessionSearchIndex?.removeSessions([session.sessionId]);
+      return true;
+    }
     if (!fs.existsSync(filePath)) {
       return false;
     }
@@ -2187,7 +2217,7 @@ function createAcpMemoryStore(options = {}) {
   }
 
   function listSessions() {
-    const files = fs
+    const files = primary ? primary.list("sessions/").map(id => id.slice(9)) : fs
       .readdirSync(sessionsDir)
       .filter((file) => file.endsWith(".json"));
 
@@ -2343,7 +2373,7 @@ function createAcpMemoryStore(options = {}) {
 
     if (sessionSearchIndex) {
       try {
-        sessionSearchIndex.indexTurn({ sessionId: session.sessionId, turn });
+        if (!primary) sessionSearchIndex.indexTurn({ sessionId: session.sessionId, turn });
       } catch (e) {
         // Search is a nicety layered on top of the real session record
         // (saveSession below) -- never let an indexing failure break the
@@ -2857,6 +2887,7 @@ function createAcpMemoryStore(options = {}) {
   }
 
   return {
+    primary,
     dataDir,
     sessionsDir,
     ensureSession,

@@ -36,12 +36,17 @@ function oneLine(text, maxChars) {
 // #673: a file the reviewer pruned stays pruned until it changes -- pruning
 // clears its summary, so without that check the cached-summary branch
 // missed it, the file was re-read, and the prune was lost.
-async function loadSessionSummaries({ sessionsDir, meta, maxFiles }) {
-  const names = await fs.promises.readdir(sessionsDir);
+async function loadSessionSummaries({ sessionsDir, meta, maxFiles, primary }) {
+  const names = primary ? primary.list("sessions/").map(id => id.slice(9))
+    : await fs.promises.readdir(sessionsDir);
   const jsonFiles = names.filter((f) => f.endsWith(".json"));
   const statsAll = (
     await Promise.all(
       jsonFiles.map(async (f) => {
+        if (primary) {
+          const session = primary.get("sessions/" + f);
+          return { file: f, mtime: Date.parse(session.updatedAt || session.createdAt) || 0, session };
+        }
         const p = path.join(sessionsDir, f);
         try {
           return { file: f, mtime: (await fs.promises.stat(p)).mtimeMs, path: p };
@@ -63,12 +68,12 @@ async function loadSessionSummaries({ sessionsDir, meta, maxFiles }) {
       processed++;
       continue;
     }
-    if (prev && prev.mtime === s.mtime && prev.summary) {
+    if (!primary && prev && prev.mtime === s.mtime && prev.summary) {
       summaries.push(prev.summary);
       processedFiles.push({ file: s.file, summary: prev.summary, mtime: prev.mtime });
     } else {
       try {
-        const obj = JSON.parse((await fs.promises.readFile(s.path, "utf8")) || "null") || {};
+        const obj = s.session || JSON.parse((await fs.promises.readFile(s.path, "utf8")) || "null") || {};
         const summ =
           typeof obj.summary === "string" ? obj.summary.replace(/\s+/g, " ").trim() : "";
         if (summ) summaries.push(summ);
