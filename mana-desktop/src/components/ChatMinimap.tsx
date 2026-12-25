@@ -291,7 +291,7 @@ export function ChatMinimap({ entries, activeIndex, onSelectTurn }: ChatMinimapP
           role="tooltip"
           data-testid="minimap-preview"
           style={{ top: `${clampedTopPct}%` }}
-          className="pointer-events-none absolute right-full mr-2 -translate-y-1/2 z-30 w-64 max-w-[260px] overflow-hidden rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel)] shadow-lg px-3 py-2 text-left"
+          className="preview-pop pointer-events-none absolute right-full mr-2 -translate-y-1/2 z-30 w-64 max-w-[260px] overflow-hidden rounded-xl border border-[var(--mana-border)] bg-[var(--mana-panel)] shadow-lg px-3 py-2 text-left"
         >
           <div className="flex items-center justify-between gap-2 mb-0.5 text-[10px] text-[var(--mana-muted)]">
             <span>Turn {previewEntry.index + 1}</span>

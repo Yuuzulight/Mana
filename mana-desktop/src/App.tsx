@@ -1,3 +1,4 @@
+import { useRailTips } from "./utils/useRailTips";
 import { HoldAction } from "./components/HoldAction";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -86,7 +87,19 @@ import type {
 
 type RailTab = "artifacts" | "browser" | "videos" | "memory" | "research" | "tasks" | "doctor" | "settings";
 
+const tools = [
+  { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
+  { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
+  { id: "browser", label: "Browser (Arcana)", icon: Globe },
+  { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
+  { id: "memory", label: "Memory & Dream Mode", icon: Brain },
+  { id: "research", label: "Deep Research", icon: Telescope },
+  { id: "doctor", label: "Doctor & Diagnostics", icon: Stethoscope },
+  { id: "settings", label: "Settings", icon: SettingsIcon },
+] as const;
+
 export default function App() {
+  const tips = useRailTips();
   const clientRef = useRef(new ManaBackendClient());
   const ttsQueueRef = useRef(new StreamingTtsQueue(clientRef.current));
   const abortRef = useRef<AbortController | null>(null);
@@ -961,7 +974,9 @@ export default function App() {
               }`}
               title={micActive ? "Mute microphone" : "Listen hands-free"}
             >
-              {micActive ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              <span key={String(micActive)} className="icon-swap">
+                {micActive ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+              </span>
             </button>
             <textarea
               value={inputText}
@@ -1050,33 +1065,30 @@ export default function App() {
       {/* Right Icon Tool Rail */}
       <nav
         aria-label="Tool rail"
-        className="w-11 shrink-0 border-l border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col items-center py-2 gap-2"
+        className="relative w-11 shrink-0 border-l border-[var(--mana-border)] bg-[var(--mana-panel)] flex flex-col items-center py-2 gap-2"
       >
-        {(
-          [
-            { id: "tasks", label: "Tasks & Proposals", icon: ListTodo },
-            { id: "artifacts", label: "Artifacts (Folio)", icon: FileCode2 },
-            { id: "browser", label: "Browser (Arcana)", icon: Globe },
-            { id: "videos", label: "Videos (MiniMax H3)", icon: Clapperboard },
-            { id: "memory", label: "Memory & Dream Mode", icon: Brain },
-            { id: "research", label: "Deep Research", icon: Telescope },
-            { id: "doctor", label: "Doctor & Diagnostics", icon: Stethoscope },
-            { id: "settings", label: "Settings", icon: SettingsIcon },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
+        {railTab && <span aria-hidden="true" className="rail-marker"
+          style={{ transform: `translateY(${tools.findIndex(t => t.id === railTab) * 2.5}rem)` }} />}
+        {tools.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setRailTab((cur) => (cur === id ? null : id))}
-            title={label}
+            aria-pressed={railTab === id}
+            onMouseEnter={() => tips.show(id)}
+            onMouseLeave={tips.hide}
+            onFocus={e => { if (e.currentTarget.matches(":focus-visible")) tips.show(id, true); }}
+            onBlur={tips.hide}
+            onKeyDown={e => { if (e.key === "Escape") tips.hide(); }}
             aria-label={label}
-            className={`p-2 rounded-lg transition-colors ${
+            className={`relative p-2 rounded-lg motion-safe:transition-colors ${
               railTab === id
-                ? "bg-[var(--mana-accent)] text-white"
+                ? "text-[var(--mana-on-accent)]"
                 : "text-[var(--mana-muted)] hover:bg-[var(--mana-panel2)] hover:text-[var(--mana-text)]"
             }`}
           >
             <Icon className="w-4 h-4" />
+            {tips.visible === id && <span role="tooltip" className="rail-tip">{label}</span>}
           </button>
         ))}
       </nav>
