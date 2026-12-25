@@ -173,7 +173,33 @@ function createCodeGraph(workspace, cache = path.join(require("node:os").homedir
     }
     return { results, truncated };
   }
-  return { refresh, query, close: () => db.close() };
+  // One snapshot per attempt. Prefer explicit identifiers over file hints.
+  function discovery(issue) {
+    const terms = [...new Set(issue.match(/[A-Za-z_$][\w$]{2,119}/g) || [])].slice(0, 48);
+    const paths = [...new Set(issue.match(/[\w./-]+\.\w+\b/g) || [])].filter(safeName).slice(0, 8);
+    if (!terms.length && !paths.length) return "";
+    refresh();
+    const hits = new Map();
+    for (const [column, values] of [["name", terms], ["file", paths]]) {
+      const find = db.prepare("SELECT id,name,file,start_line,end_line FROM symbols WHERE " + column +
+        "=? AND kind!='module' ORDER BY file,start_line LIMIT 4");
+      for (const value of values) {
+        for (const row of find.all(value)) {
+          hits.set(row.id, { ...row, score: (terms.includes(row.name) ? 2 : 0) + Number(paths.includes(row.file)) });
+        }
+      }
+    }
+    const label = row => row.name + " " + row.file + ":" + row.start_line + "-" + row.end_line;
+    const neighbors = (from, to) => db.prepare("SELECT s.name,s.file,s.start_line,s.end_line FROM edges e " +
+      "JOIN symbols s ON s.id=e." + to + " WHERE e." + from + "=? AND e.kind='calls' ORDER BY s.file,s.start_line LIMIT 2");
+    const callers = neighbors("dst_id", "src_id");
+    const callees = neighbors("src_id", "dst_id");
+    return [...hits.values()].sort((a, b) => b.score - a.score).slice(0, 4).map(row =>
+      label(row) + " | callers: " + (callers.all(row.id).map(label).join(", ") || "-") +
+      " | callees: " + (callees.all(row.id).map(label).join(", ") || "-")
+    ).join("\n").slice(0, 1400);
+  }
+  return { refresh, query, discovery, close: () => db.close() };
 }
 
 module.exports = { createCodeGraph };

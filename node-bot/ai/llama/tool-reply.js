@@ -37,6 +37,14 @@ function rejectsConstraint(reason) {
     /^["'`]?(?:response_format|json_schema|tool_choice)["'`]?\s+(?:is\s+)?(?:unsupported|invalid|not supported)\b/i.test(message);
 }
 
+// Keep the full result for approval and goal review. Only cap the model copy.
+function boundedResult(text, contextSize) {
+  const limit = Math.max(512, Math.min(3200, Math.floor(contextSize / 6)));
+  if (text.length <= limit) return text;
+  const note = "\n[truncated; narrow the search or read a smaller line range]\n";
+  return text.slice(0, limit - note.length - 256) + note + text.slice(-256);
+}
+
 function createToolReply(context) {
 async function runToolAwareReply(
     prompt,
@@ -112,6 +120,9 @@ async function runToolAwareReply(
     const deadline = startedAt + timeLimitMs;
     const MAX_CONSECUTIVE_TOOL_ERRORS = 3;
 
+    // Build once before the first POST. Never rewrite the cached prefix on a retry.
+    const planning = localWork && typeof toolPolicy.prepareLocalPlan === "function";
+    if (planning) prompt += toolPolicy.prepareLocalPlan();
     const messages = context.buildMessages(
       overrideSystemPrompt || context.systemPromptOf(),
       prompt,
@@ -500,7 +511,7 @@ async function runToolAwareReply(
         messages.push({
           role: "tool",
           tool_call_id: call.id,
-          content: resultText,
+          content: planning ? boundedResult(resultText, contextSize) : resultText,
         });
       }
 
