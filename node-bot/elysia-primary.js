@@ -309,7 +309,7 @@ function configuredPrimary(env = process.env) {
     if (marked || env.MANA_ELYSIA_PRIMARY === "1") throw new Error("Elysia primary unavailable");
     return null;
   }
-  const peer = openElysia({ binary, directory: path.join(root, "peer"), device,
+  const peer = openElysia({ ffi: env.MANA_ELYSIA_FFI, binary, directory: path.join(root, "peer"), device,
     key: env.MANA_ELYSIA_KEY, store: "primary-v1" });
   return openPrimary({
     root, peer, dataDir, mobileDir, device,
@@ -317,7 +317,7 @@ function configuredPrimary(env = process.env) {
       const directory = path.join(env.MANA_ELYSIA_DIR, "summaries-v1");
       if (env.MANA_ELYSIA_SUMMARIES !== "1" || !present(directory) ||
           !fs.readdirSync(directory).length) return null;
-      const bridge = openElysia({ binary, directory, device, store: "summaries" });
+      const bridge = openElysia({ ffi: env.MANA_ELYSIA_FFI, binary, directory, device, store: "summaries" });
       const rows = new Map(bridge.scanSync());
       return [...rows].filter(([key]) => key >= HEAD).map(([key, token]) => decode(rows, key, token));
     },
