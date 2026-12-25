@@ -70,7 +70,8 @@ export function restore(host, item, update, signal) {
         if (!live()) return
       }
       const selected = rows[active]
-      if (selected.pageId) {
+      // Mana remounts on activation. Keep retry and handoff controls until every tab opens.
+      if (rows.every(row => row.pageId)) {
         try {
           await perform(host, { op: 'activate', pageId: selected.pageId }, signal)
           if (!live()) return

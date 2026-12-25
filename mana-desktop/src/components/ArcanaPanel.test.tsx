@@ -125,3 +125,49 @@ test("panel IPC carries launcher auth and cancellation to the local route", asyn
     }));
   } finally { vi.unstubAllGlobals(); }
 });
+
+test("partial restore keeps recovery controls across polls and retries only the missing tab", async () => {
+  const missing = "https://example.org/missing";
+  const selected = "https://example.org/selected";
+  localStorage.setItem(JSON.stringify(["arcana.v1", " p ", "workspaces"]), JSON.stringify([
+    ["Pair", { active: 1, tabs: [{ url: missing }, { url: selected }] }],
+  ]));
+  const { client, state, click, tick } = await setup();
+  const poll = client.browserPanel;
+  const actions: Action[] = [];
+  const opened: string[] = [];
+  let fail = true;
+  client.browserPanel = (async (body: { action: Action }, signal: AbortSignal) => {
+    const { action } = body;
+    if (action.op === "state") return poll(body, signal);
+    actions.push(action);
+    if (action.op === "activate") {
+      state.active = action.pageId!;
+      return { ok: true };
+    }
+    if (action.url === missing && fail) {
+      fail = false;
+      return { ok: false, code: "handoff_required" };
+    }
+    opened.push(action.url!);
+    return { ok: true, pageId: action.url === selected ? "saved" : "retried" };
+  }) as ManaBackendClient["browserPanel"];
+
+  await click("Restore");
+  await tick();
+  await tick();
+  expect(screen.getByText("Open in default browser")).toBeInTheDocument();
+  expect(state.active).toBe("one");
+  expect(opened).toEqual([selected]);
+  await click("Retry");
+  await tick();
+  expect(actions).toEqual([
+    { op: "open", url: missing },
+    { op: "open", url: selected },
+    { op: "open", url: missing, before: "saved" },
+    { op: "activate", pageId: "saved" },
+  ]);
+  expect(opened).toEqual([selected, missing]);
+  expect(state.active).toBe("saved");
+  expect(screen.queryByText("Retry")).toBeNull();
+});
