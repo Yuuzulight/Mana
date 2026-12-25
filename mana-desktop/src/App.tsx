@@ -1,3 +1,4 @@
+import { CopyReply } from "./components/CopyReply";
 import { useChatSelection } from "./utils/useChatSelection";
 import { useRailTips } from "./utils/useRailTips";
 import { HoldAction } from "./components/HoldAction";
@@ -851,7 +852,8 @@ export default function App() {
                         </div>
                       )}
 
-                      <div className="hidden group-hover:flex items-center gap-2 pt-1 text-[10px] text-[var(--mana-muted)]">
+                      <div className="flex items-center gap-2 pt-1 text-[10px] text-[var(--mana-muted)]">
+                        {replyText && <CopyReply text={replyText} />}
                         <button
                           type="button"
                           onClick={() => setInputText(turn.user)}

@@ -25,7 +25,7 @@ export function HoldAction({ label, children, perform, refresh }: Props) {
   const phase = useRef<Phase>("idle");
   const timer = useRef<number>();
   const [state, setState] = useState<Phase>("idle");
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState("");
   function change(event: Parameters<typeof advance>[1]) {
     phase.current = advance(phase.current, event);
     setState(phase.current);
@@ -46,21 +46,24 @@ export function HoldAction({ label, children, perform, refresh }: Props) {
 
   function start(button: HTMLButtonElement) {
     if (phase.current !== "idle") return;
-    setFailed(false);
+    setError("");
     change("start");
     timer.current = window.setTimeout(async () => {
       if (phase.current !== "holding") return;
       change("elapsed");
       let animation;
+      let completed = false;
       try {
         await perform();
+        completed = true;
         animation = await collapse(button.closest<HTMLElement>("[data-removable]"));
         await refresh();
       } catch {
-        setFailed(true);
+        setError(completed ? "Refresh failed" : "Failed");
       } finally {
         animation?.cancel();
-        change("reset");
+        // A failed refresh must never replay a successful mutation.
+        if (!completed) change("reset");
       }
     }, HOLD_MS);
   }
@@ -86,6 +89,6 @@ export function HoldAction({ label, children, perform, refresh }: Props) {
     }}
     onKeyUp={e => { if (e.key === " " || e.key === "Enter") cancel(); }}>
     {children}
-    {failed && <span role="alert">Failed</span>}
+    {error && <span role="alert">{error}</span>}
   </button>;
 }
