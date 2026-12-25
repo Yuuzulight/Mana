@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/Yuuzulight/Mana/releases/latest"><img src="https://img.shields.io/github/v/release/Yuuzulight/Mana?style=flat&colorA=080f12&colorB=1fa669" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Yuuzulight/Mana.svg?style=flat&colorA=080f12&colorB=1fa669" alt="License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Mashiron--NC--1.0-1fa669.svg?style=flat&colorA=080f12&colorB=1fa669" alt="License"></a>
   <a href="https://github.com/Yuuzulight/Mana/issues"><img src="https://img.shields.io/github/issues/Yuuzulight/Mana.svg?style=flat&colorA=080f12&colorB=1fa669" alt="Open issues"></a>
   <a href="https://github.com/sponsors/Yuuzulight"><img src="https://img.shields.io/github/sponsors/Yuuzulight?style=flat&colorA=080f12&colorB=1fa669" alt="Sponsors"></a>
 </p>
@@ -28,7 +28,7 @@
   [<a href="docs/quick_start_windows.md">Quick start</a>]
 </p>
 
-**License (code): Apache License 2.0 — © 2026 Mashiron Labs.** See LICENSE and NOTICE.
+**[Mashiron License, Version 1.0 — Non-Commercial (Mashiron-NC-1.0)](LICENSE)** © 2026 Mashiron Labs. Commercial use and third-party AI training require a separate written agreement with Mashiron Labs. See [NOTICE](NOTICE) for attribution.
 
 **Artwork (images/sprites/avatar models): All rights reserved.** The images in `sprites/` and any avatar model files are proprietary and may not be reused without permission; see LICENSE-ARTWORK.
 

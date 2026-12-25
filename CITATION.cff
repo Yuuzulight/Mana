@@ -2,6 +2,7 @@ cff-version: 1.2.0
 message: "If you use Mana in your work, please cite it using this metadata."
 type: software
 title: Mana
+license-url: "https://github.com/Yuuzulight/Mana/blob/main/LICENSE"
 authors:
   - name: Mashiron Labs
 repository-code: "https://github.com/Yuuzulight/Mana"
