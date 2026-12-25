@@ -1,6 +1,69 @@
-# Optional Elysia mobile summaries and graph activity
+# Elysia memory
 
-## Mobile summary records
+## Primary store and one-time migration
+
+Set `MANA_ELYSIA_PRIMARY=1` with the binary, root and device from Setup.
+Only enable on a small store with a trusted binary. Stop all other writers
+first. Keep one owner per directory. This mode takes precedence over both
+optional bridges below. Without this flag, the existing defaults and bridge
+flags continue to work without a primary store. An explicitly requested
+primary fails closed on missing CLI, invalid configuration or invalid data.
+There is no automatic fallback to stale files.
+
+On first backend startup, Mana creates `primary-v1` under MANA_ELYSIA_DIR.
+It reads MANA_ACP_MEMORY_DIR (default node-bot/data/acp-memory) and
+MOBILE_MEMORY_DIR (default node-bot/data). A timestamped backup directory
+contains the source JSON and consistent SQLite snapshots including committed
+WAL pages. Before import, Mana checks the manifest and file SHA-256 hashes,
+SQLite integrity and the input shapes. It preflights the key budget and
+publishes into a separate peer directory. It reopens the records by scan
+and checks every imported value and a replica sentinel before atomically
+replacing the pending migration-v1.json with a completed version 1 marker.
+
+- Sessions include turns, timestamps and embedded summaries. Other documents
+  include facts with invalidations, entity mentions and types, emotional
+  state, graph edges with weights and validity windows, and graph history.
+  Each mobile summary has its own key. The first duplicate ID wins.
+- The search database is backed up. Search rebuilds from live sessions,
+  excluding stale FTS rows. Graph SQLite is in memory, rebuilt from the
+  graph document. graph.activity() derives latest live reinforcement times.
+  Startup and peer reconciliation refresh these views. Embeddings, audit logs,
+  snapshots, archives and vault files remain local. Legacy file maintenance
+  is disabled in primary mode to avoid archiving stale files.
+- A pending migration resumes from the same verified backup on restart.
+  Matching committed records and immutable chunks are reused. A completed
+  migration never imports stale JSON again. Session and summary deletes use
+  explicit null records so absence and deletion remain distinct across sync.
+  Do not delete the marker or reuse the root for different source directories.
+- For rollback, stop Mana, preserve the entire primary-v1 directory, unset
+  the primary flag and restore the original bridge flags. The legacy sources
+  remain at their pre-import state. If restoring a backup manually, verify
+  its manifest against the marker, restore JSON to its original directories
+  and restore each SQLite snapshot into a clean destination without stale
+  WAL or SHM companions. Rollback excludes later Elysia updates and deletes.
+  Changes made in legacy mode after rollback do not merge on re-enable.
+
+Use the mobile store's serveOnce and sync as described below. In primary mode
+these exchange **all primary memory including private facts and history**.
+Only pair peers trusted with all of it. The network label is
+`mana:elysia:v1:primary-v1`. Existing standalone summaries-v1 and graph
+activity peers remain separate and are not imported. Quiesce writers during
+sync. Operations can reject while a peer exchange is active. Conflicts use
+Elysia clocks per document, including the entire facts collection or graph.
+Concurrent changes within one document can overwrite one another. Multi-record
+operations are not atomic. A failed publication requires reopening the store.
+
+The CLI launches a process per new eight-byte word and ACP blocks until
+publication completes. The 1,500,000-byte per-document limit and 204,600-key
+peer ceiling include overhead and historical data in the total key budget.
+Even small migrations may take minutes. This mode is unsuitable for large
+archives. Protect backups and peers as plaintext private data. Privacy wipes create
+logical deletions. They leave historical peer words, backups and pre-migration
+legacy files intact. Rolling back can expose those old records again.
+
+## Optional bridges when primary mode is off
+
+### Mobile summary records
 
 Set MANA_ELYSIA_SUMMARIES=1 and configure the binary, root directory, device
 and network key below. This flag works independently of MANA_ELYSIA_ENABLED,
@@ -59,7 +122,7 @@ and deleted content persists, counts against the Elysia key limit and syncs
 to peers. There is no garbage collection or secure erasure. A native atomic
 blob API would remove the process-per-word cost and address-space constraints.
 
-## Graph activity
+### Graph activity
 
 Mana keeps SQLite as the authority for edges, weight, history, backup and recall.
 With the bridge enabled, successful graph reinforcements involving at least two
@@ -164,7 +227,7 @@ With node-bot dependencies installed and MANA_TEST_ELYSIA set to the absolute
 CLI path, run from Mana root
 
 ```
-node --test --test-concurrency=1 node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js node-bot/test/mobile-memory-store.test.js
+node --test --test-concurrency=1 node-bot/test/dream-mode.test.js node-bot/test/privacy-data-capability.test.js node-bot/test/acp-memory-store.test.js node-bot/test/session-search-index.test.js node-bot/test/elysia-primary.test.js node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js node-bot/test/mobile-memory-store.test.js
 ```
 
 Real CLI cases skip when the test binary variable is absent. The conflict

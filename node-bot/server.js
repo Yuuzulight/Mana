@@ -938,8 +938,9 @@ const ttsRuntime = createTtsRuntime({
 
 // Full-text search over past conversation turns -- an independent SQLite
 // FTS5 index, not the source of truth for session content
-// (acp-memory-store.js's own per-session JSON files still are).
-const sessionSearchIndex = createSessionSearchIndex();
+// (ACP sessions come from the primary peer or legacy JSON).
+const primary = require("./elysia-primary").configuredPrimary();
+const sessionSearchIndex = createSessionSearchIndex(primary ? { dbPath: ":memory:" } : {});
 
 // Issue #295 (round-2 scoping of #285): a Hebbian associative graph over
 // entity keys, reinforced on every appendTurn() and consulted as a second
@@ -948,7 +949,8 @@ const sessionSearchIndex = createSessionSearchIndex();
 // SQLite upsert with no model call, and every consumer of it degrades
 // gracefully to today's behavior on any failure.
 const memoryGraph = createMemoryGraph({
-  elysia: require("./elysia-memory").configuredElysia(),
+  primary,
+  elysia: primary ? null : require("./elysia-memory").configuredElysia(),
 });
 
 // #426 sub-project 1: one shared snapshot/rollback store, threaded into
@@ -967,6 +969,7 @@ let memoryGate = null;
 
 // ACP memory store (conversation/session memory)
 const acpMemoryStore = createAcpMemoryStore({
+  primary,
   onChatTurn: () => {
     eventQueue?.enqueue("inbox", "chat");
     eventQueue?.run("inbox", "chat", require("./proactive").flush)
@@ -1672,7 +1675,7 @@ async function asyncLoadBackgroundMemory() {
     const sessionsDir =
       (acpMemoryStore && acpMemoryStore.sessionsDir) ||
       path.join(ACP_MEMORY_DIR, "sessions");
-    if (!fs.existsSync(sessionsDir)) {
+    if (!primary && !fs.existsSync(sessionsDir)) {
       BACKGROUND_MEMORY_BLOCK = "";
       BACKGROUND_MEMORY_META = { files: {} };
       try {
@@ -1684,6 +1687,7 @@ async function asyncLoadBackgroundMemory() {
     // #673: the loader itself lives in dream-mode.js (unit tested there,
     // including that a pruned summary stays pruned).
     const { summaries, processedFiles, processed, totalFiles } = await loadSessionSummaries({
+      primary,
       sessionsDir,
       meta: BACKGROUND_MEMORY_META,
       maxFiles: Number(process.env.MANA_BACKGROUND_MEMORY_MAX_FILES || 200),
@@ -2483,7 +2487,7 @@ function registerRoutes(app, upload, deps = {}) {
   // tests unless one is injected: the real one works on node-bot/data.
   const memoryMaintenance =
     deps.memoryMaintenance ||
-    (process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT
+    (primary || process.env.NODE_ENV === "test" || process.env.NODE_TEST_CONTEXT
       ? null
       : createMemoryMaintenance({
           projectMemory: require("./utils/project-coding-memory").createProjectCodingMemory(),
@@ -2668,7 +2672,7 @@ function registerRoutes(app, upload, deps = {}) {
   });
 
   let editorIntegrations = deps.editors || null;
-  const mobileMemoryStore = deps.mobileMemoryStore || configuredMobileMemoryStore();
+  const mobileMemoryStore = deps.mobileMemoryStore || configuredMobileMemoryStore(process.env, primary);
   function getEditorIntegrations() {
     if (!editorIntegrations) {
       editorIntegrations = createEditorIntegrations({ snapshotStore });
@@ -3708,7 +3712,7 @@ function registerRoutes(app, upload, deps = {}) {
         mobileMemoryStore.configured ? "configured" : "degraded",
         mobileMemoryStore.configured,
         mobileMemoryStore.configured
-          ? "Elysia mobile summaries configured. Storage opens on demand."
+          ? (primary ? "Elysia primary memory configured." : "Elysia mobile summaries configured. Storage opens on demand.")
           : "Elysia mobile summaries unavailable. Check configuration.",
       ) : makeHealthComponent(
         mobileMemoryStore?.filePath ? "available" : "degraded",

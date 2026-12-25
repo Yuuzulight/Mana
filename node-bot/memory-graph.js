@@ -30,7 +30,7 @@ const DEFAULT_MAX_DEGREE = 50;
 // options.dbPath: injectable so tests never write into node-bot's real data
 // directory (same pattern as session-search-index.js/approval-gate.js).
 function createMemoryGraph(options = {}) {
-  const dbPath = options.dbPath || DEFAULT_DB_PATH;
+  const dbPath = options.primary ? ":memory:" : options.dbPath || DEFAULT_DB_PATH;
   const maxEdges = Math.max(1, Number(options.maxEdges) || DEFAULT_MAX_EDGES);
   const maxDegree = Math.max(1, Number(options.maxDegree) || DEFAULT_MAX_DEGREE);
   const now = options.now || (() => new Date().toISOString());
@@ -82,6 +82,40 @@ function createMemoryGraph(options = {}) {
     CREATE INDEX IF NOT EXISTS idx_memory_graph_edge_history_node_a ON memory_graph_edge_history(node_a);
     CREATE INDEX IF NOT EXISTS idx_memory_graph_edge_history_node_b ON memory_graph_edge_history(node_b);
   `);
+
+  const primary = options.primary;
+  function snapshot() {
+    return {
+      edges: db.prepare("SELECT * FROM memory_graph_edges ORDER BY node_a,node_b").all(),
+      history: db.prepare("SELECT * FROM memory_graph_edge_history ORDER BY rowid").all(),
+    };
+  }
+  if (primary) primary.attach(db.transaction(() => {
+    const graph = primary.get("graph") || { edges: [], history: [] };
+    db.exec("DELETE FROM memory_graph_edges; DELETE FROM memory_graph_edge_history");
+    const edge = db.prepare("INSERT INTO memory_graph_edges VALUES (?,?,?,?,?,?)");
+    for (const row of graph.edges) {
+      edge.run(row.node_a, row.node_b, row.weight, row.last_reinforced_at,
+        row.valid_from ?? row.last_reinforced_at, row.invalidated_at ?? null);
+    }
+    const archive = db.prepare("INSERT INTO memory_graph_edge_history VALUES (?,?,?,?,?)");
+    for (const row of graph.history) {
+      archive.run(row.node_a, row.node_b, row.weight, row.valid_from, row.invalidated_at);
+    }
+  }));
+
+  function activity() {
+    const times = new Map();
+    for (const row of snapshot().edges) {
+      if (row.invalidated_at) continue;
+      for (const name of [row.node_a, row.node_b]) {
+        const key = entityKey(name);
+        const time = BigInt(Date.parse(row.last_reinforced_at));
+        if (!times.has(key) || times.get(key) < time) times.set(key, time);
+      }
+    }
+    return times;
+  }
 
   const edgeExistsStmt = db.prepare(
     "SELECT 1 FROM memory_graph_edges WHERE node_a = ? AND node_b = ? AND invalidated_at IS NULL",
@@ -196,6 +230,7 @@ function createMemoryGraph(options = {}) {
         reinforcePair(unique[i], unique[j]);
       }
     }
+    if (primary) primary.put("graph", snapshot());
     return unique;
   });
 
@@ -283,6 +318,7 @@ function createMemoryGraph(options = {}) {
     const counts = countHistoryStmt.get(String(iso), String(iso));
     db.prepare("DELETE FROM memory_graph_edges WHERE invalidated_at IS NOT NULL AND invalidated_at < ?").run(String(iso));
     db.prepare("DELETE FROM memory_graph_edge_history WHERE invalidated_at < ?").run(String(iso));
+    if (primary) primary.put("graph", snapshot());
     return counts;
   });
 
@@ -366,6 +402,7 @@ function createMemoryGraph(options = {}) {
 
   return {
     elysia,
+    activity,
     reinforce,
     getNeighbors,
     personalizedPageRank,

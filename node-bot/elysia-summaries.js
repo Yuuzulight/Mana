@@ -15,14 +15,14 @@ function check(condition) {
   if (!condition) throw new Error("Invalid or incomplete Elysia summary");
 }
 
-function decode(rows, address, token) {
+function decodeBody(rows, address, token, limit) {
   function read(index) {
     const value = rows.get(chunk(token, index));
     check(value !== undefined);
     return value;
   }
   const length = Number(read(0));
-  check(length > 0 && length <= LIMIT);
+  check(length > 0 && length <= limit);
   const bytes = Buffer.alloc(Math.ceil((32 + length) / 8) * 8);
   for (let offset = 0; offset < bytes.length; offset += 8) {
     bytes.writeBigUInt64BE(read(1 + offset / 8), offset);
@@ -30,8 +30,13 @@ function decode(rows, address, token) {
   const body = bytes.subarray(32, 32 + length);
   check(bytes.readBigUInt64BE() === token && digest(body).equals(bytes.subarray(0, 32)));
   const record = JSON.parse(body.toString("utf8"));
-  check(typeof record?.id === "string" && pointer(record.id) === address &&
-    typeof record.createdAt === "string" && typeof record.summary === "string" &&
+  check(typeof record?.id === "string" && pointer(record.id) === address);
+  return record;
+}
+
+function decode(rows, address, token) {
+  const record = decodeBody(rows, address, token, LIMIT);
+  check(typeof record.createdAt === "string" && typeof record.summary === "string" &&
     typeof record.source === "string" && typeof record.chatId === "string" &&
     typeof record.title === "string" && ["phone-to-pc", "pc-to-phone"].includes(record.direction));
   return record;
@@ -45,9 +50,9 @@ function lookup(rows, id) {
   return record;
 }
 
-async function publish(peer, rows, record) {
+function* publication(rows, record, limit = LIMIT) {
   const body = Buffer.from(JSON.stringify(record));
-  check(body.length <= LIMIT);
+  check(body.length <= limit);
   const hash = digest(body);
   const token = hash.readBigUInt64BE();
   const bytes = Buffer.alloc(Math.ceil((32 + body.length) / 8) * 8);
@@ -64,8 +69,12 @@ async function publish(peer, rows, record) {
     if (rows.has(address)) check(rows.get(address) === word);
     else staged.set(address, word);
   }
-  for (const [address, word] of staged) await peer.put(address, word);
-  await peer.put(pointer(record.id), token);
+  yield* staged;
+  yield [pointer(record.id), token];
+}
+
+async function publish(peer, rows, record) {
+  for (const [address, word] of publication(rows, record)) await peer.put(address, word);
   return record;
 }
 
@@ -119,4 +128,4 @@ function summaryRecords(peer) {
   };
 }
 
-module.exports = { summaryRecords };
+module.exports = { summaryRecords, publication, decodeBody, pointer, HEAD };

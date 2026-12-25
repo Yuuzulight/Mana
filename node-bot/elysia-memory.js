@@ -22,7 +22,7 @@ function entityKey(entity) {
 // Each CLI invocation owns one Peer and releases its directory lock on exit.
 // Queue through process termination, including after timeouts and failed sessions.
 function openElysia({ binary, directory, device, key, store = "graph" }) {
-  if (store !== "graph" && store !== "summaries") throw new Error("Unknown Elysia store");
+  if (store !== "graph" && store !== "summaries" && store !== "primary-v1") throw new Error("Unknown Elysia store");
   if (typeof binary !== "string" || typeof directory !== "string" ||
       !path.isAbsolute(binary) || !path.isAbsolute(directory)) {
     throw new Error("Absolute Elysia paths required");
@@ -80,7 +80,24 @@ function openElysia({ binary, directory, device, key, store = "graph" }) {
     return result;
   }
 
+  // ACP callers require synchronous acknowledgement. Only the dedicated
+  // primary owner uses these methods, excluding writes during peer exchanges.
+  function blocking(op, args) {
+    if (pending || closed) throw new Error("Elysia busy or closed");
+    return require("node:child_process").execFileSync(binary, [directory, id, op, ...args], {
+      env: { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH },
+      windowsHide: true, timeout: 30000, maxBuffer: 10 * 1024 * 1024,
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  }
+
   return {
+    scanSync() {
+      const rows = blocking("scan", ["0", String(MAX)]);
+      return rows ? rows.split(/\r?\n/).map(line =>
+        line.split(" ").map(part => BigInt(word(part)))) : [];
+    },
+    putSync(k, v) { blocking("put", [word(k), word(v)]); },
     async get(k) {
       const value = await run("get", [word(k)]);
       return value === null ? null : BigInt(word(value));

@@ -149,6 +149,10 @@ All exports were processed locally on your machine.
     const dataDir = acpMemoryStore.dataDir;
     if (dataDir && fs.existsSync(dataDir)) {
       const readIfExists = (rel) => {
+        if (acpMemoryStore.primary && rel !== "vault-sync.json") {
+          const value = acpMemoryStore.primary.get(rel);
+          return value === null ? null : JSON.stringify(value);
+        }
         const full = path.join(dataDir, rel);
         if (fs.existsSync(full)) {
           try {
@@ -206,7 +210,7 @@ All exports were processed locally on your machine.
   }
 
   // Native launcher settings from AppData if available
-  const localAppData = process.env.LOCALAPPDATA;
+  const localAppData = context.localAppData ?? process.env.LOCALAPPDATA;
   if (localAppData) {
     const launcherSettingsPath = path.join(localAppData, "Mana", "native-launcher-settings.json");
     if (fs.existsSync(launcherSettingsPath)) {
@@ -259,11 +263,13 @@ function wipeData(category, context = {}) {
         if (typeof acpMemoryStore.deleteSession === "function") {
           try {
             acpMemoryStore.deleteSession(s.sessionId);
-          } catch {}
+          } catch (error) {
+            if (acpMemoryStore.primary) throw error;
+          }
         }
       }
     }
-    if (acpMemoryStore?.sessionsDir && fs.existsSync(acpMemoryStore.sessionsDir)) {
+    if (!acpMemoryStore?.primary && acpMemoryStore?.sessionsDir && fs.existsSync(acpMemoryStore.sessionsDir)) {
       try {
         const files = fs.readdirSync(acpMemoryStore.sessionsDir);
         for (const f of files) {
@@ -287,6 +293,10 @@ function wipeData(category, context = {}) {
         "fact-embeddings.json",
       ];
       for (const t of targets) {
+        if (acpMemoryStore.primary && t !== "facts-log.jsonl" && t !== "fact-embeddings.json") {
+          acpMemoryStore.primary.put(t, null);
+          continue;
+        }
         const p = path.join(dataDir, t);
         if (fs.existsSync(p)) {
           try {
