@@ -30,7 +30,7 @@ function sqlite(file, fn) {
 
 // Freeze one import set before touching the peer. SQLite serialization includes
 // committed WAL pages, unlike copying a potentially stale main database file.
-function backup(root, dataDir, mobileDir, readBridge, previous) {
+function backup(root, dataDir, mobileDir, bridge, previous, prior) {
   const dir = fs.mkdtempSync(path.join(root, "backup-" + new Date().toISOString().replace(/:/g, "-") + "-"));
   const files = {};
   function copy(name, base = dataDir) {
@@ -50,13 +50,11 @@ function backup(root, dataDir, mobileDir, readBridge, previous) {
     }
   }
   copy("mobile-summaries.json", mobileDir);
-  const bridge = readBridge?.();
   let bridgeLegacyIds;
   if (bridge) {
     // The old bridge supersedes JSON that existed before the first
     // snapshot. A local restart may have appended new IDs in the gap.
     if (previous) {
-      const prior = readManifest(root, previous, dataDir, mobileDir);
       bridgeLegacyIds = prior.bridgeLegacyIds;
       if (!bridgeLegacyIds) {
         const name = "mobile-summaries.json";
@@ -192,9 +190,24 @@ function openPrimary({ root, dataDir, mobileDir, peer, readBridge, device }) {
   // replacement marker can also coexist with the previous guard digest.
   // Never mix a fresh snapshot with already published or staged words.
   const bound = guards.map(matches).every(Boolean);
-  if (!state || !bound) {
-    if (state?.complete || rows.size) throw new Error("Elysia primary binding mismatch");
-    state = { ...backup(root, dataDir, mobileDir, readBridge, state), dataDir, mobileDir, complete: false };
+  if (!bound && (state?.complete || rows.size)) throw new Error("Elysia primary binding mismatch");
+  // A pending import must retain its original summary authority, including
+  // an empty bridge whose absent IDs encode deletions. Check before changing
+  // the marker, writing guards or continuing a partially staged publication.
+  const prior = state && !state.complete ? readManifest(root, state, dataDir, mobileDir) : null;
+  let bridge;
+  if (prior?.files["summaries-v1.json"]) {
+    try {
+      bridge = readBridge?.();
+      if (!Array.isArray(bridge)) throw new Error("Missing summaries-v1 source");
+    } catch (cause) {
+      throw new Error("Authoritative summary bridge unavailable. Restore MANA_ELYSIA_SUMMARIES=1 and the original summaries-v1 directory.", { cause });
+    }
+  } else if (!bound) {
+    bridge = readBridge?.();
+  }
+  if (!bound) {
+    state = { ...backup(root, dataDir, mobileDir, bridge, state, prior), dataDir, mobileDir, complete: false };
     atomic(marker, state);
     for (const file of guards) {
       fs.mkdirSync(path.dirname(file), { recursive: true });

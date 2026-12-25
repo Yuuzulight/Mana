@@ -312,6 +312,96 @@ test("guard loss after staging cannot replace the frozen backup", t => {
   assert.equal(f.peer.writes, 1);
 });
 
+for (const outage of ["flag unset", "directory missing"]) {
+  test("authoritative bridge unavailable after first guard crash: " + outage, async t => {
+    const f = fixture(t);
+    const env = { ...f.env("1"), MANA_ELYSIA_SUMMARIES: "1" };
+    const directory = path.join(f.dir, "summaries-v1");
+    const stale = createMobileMemoryStore({ dataDir: f.mobileDir, now: () => at })
+      .saveSummary({ id: "deleted", summary: "stale JSON" });
+    let live;
+    if (env.MANA_ELYSIA_BINARY) {
+      const bridge = configuredMobileMemoryStore({ ...env, MANA_ELYSIA_PRIMARY: "0" });
+      await bridge.saveSummary(stale);
+      await bridge.deleteSummary(stale.id);
+      live = await bridge.saveSummary({ id: "live", summary: "bridge only" });
+      await bridge.close();
+    } else {
+      env.MANA_ELYSIA_BINARY = process.execPath;
+      live = { ...stale, id: "live", summary: "bridge only" };
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, "fixture"), "");
+      const { publication } = require("../elysia-summaries");
+      const visible = new Map(publication(new Map(), live));
+      t.mock.method(require("node:child_process"), "execFileSync", (_, args) => {
+        const [dir, , op, k, v] = args;
+        const rows = dir === directory ? visible : f.rows;
+        if (op === "scan") return [...rows].map(pair => pair.join(" ")).join("\n");
+        assert.equal(op, "put");
+        f.peer.putSync(BigInt(k), BigInt(v));
+        return "";
+      });
+    }
+    const rename = fs.renameSync;
+    const crash = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to === path.join(f.dataDir, ".elysia-primary-v1.json")) throw Error("first guard crash");
+      return rename(from, to);
+    });
+    assert.throws(() => configuredPrimary(env), /first guard crash/);
+    crash.mock.restore();
+    const pending = f.state();
+    assert.equal(pending.complete, false);
+    const frozen = verifyBackup(f.root, pending, f.dataDir, f.mobileDir);
+    assert.equal(frozen.get("mobile/deleted"), null);
+    assert.deepEqual(frozen.get("mobile/live"), live);
+    const retry = { ...env };
+    if (outage === "flag unset") delete retry.MANA_ELYSIA_SUMMARIES;
+    else rename(directory, directory + ".offline");
+    assert.throws(() => configuredPrimary(retry), /authoritative summary bridge unavailable/i);
+    assert.deepEqual(f.state(), pending);
+    for (const dir of [f.dataDir, f.mobileDir]) {
+      assert.equal(fs.existsSync(path.join(dir, ".elysia-primary-v1.json")), false);
+    }
+    const peer = require("../elysia-memory").openElysia({
+      binary: env.MANA_ELYSIA_BINARY, device: "1", directory: path.join(f.root, "peer"), store: "primary-v1",
+    });
+    assert.deepEqual(peer.scanSync(), []);
+    await peer.close();
+    if (outage === "directory missing") rename(directory + ".offline", directory);
+    const restored = configuredPrimary(env);
+    assert.equal(f.state().complete, true);
+    assert.deepEqual(restored.get("mobile/live"), live);
+    assert.equal(restored.get("mobile/deleted"), null);
+    assert.deepEqual(restored.list("mobile/"), ["mobile/live"]);
+    await restored.close();
+  });
+}
+
+test("a bound pending import also requires its original empty bridge", t => {
+  const f = fixture(t);
+  createMobileMemoryStore({ dataDir: f.mobileDir, now: () => at })
+    .saveSummary({ id: "deleted", summary: "stale JSON" });
+  const open = readBridge => openPrimary({ ...f, device: "1", readBridge });
+  const put = f.peer.putSync;
+  f.peer.putSync = function(k, v) {
+    put.call(this, k, v);
+    throw Error("staging interrupted");
+  };
+  assert.throws(() => open(() => []), /staging interrupted/);
+  const pending = f.state();
+  f.peer.putSync = put;
+  for (const read of [undefined, () => null, () => { throw Error("scan failed"); }]) {
+    assert.throws(() => open(read), /authoritative summary bridge unavailable/i);
+    assert.deepEqual(f.state(), pending);
+    assert.equal(f.peer.writes, 1);
+  }
+  const restored = open(() => []);
+  assert.equal(restored.get("mobile/deleted"), null);
+  assert.deepEqual(restored.list("mobile/"), []);
+  assert.equal(f.state().complete, true);
+  assert.equal(open().get("mobile/deleted"), null);
+});
+
 test("summary bridge upgrades automatically without reviving stale or deleted JSON",
   { skip: !process.env.MANA_TEST_ELYSIA }, async t => {
     const f = fixture(t);

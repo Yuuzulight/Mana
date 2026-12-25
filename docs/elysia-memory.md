@@ -47,6 +47,10 @@ replacing the pending migration-v1.json with a completed version 1 marker.
   Startup and peer reconciliation refresh these views. Embeddings, audit logs,
   snapshots, archives and vault files remain local. Legacy file maintenance
   is disabled in primary mode to avoid archiving stale files.
+- If a pending backup included the summaries bridge, every retry requires
+  `MANA_ELYSIA_SUMMARIES=1` and a readable original `summaries-v1` peer,
+  even if it had no visible summaries. Restore both before retrying. A
+  completed migration no longer depends on the old bridge.
 - A pending migration reuses its verified backup only when both source
   guards match the root, device and backup digest. If startup stopped before
   both guards were installed, the empty peer gets a fresh snapshot that
