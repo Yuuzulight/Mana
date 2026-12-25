@@ -118,7 +118,7 @@ function configuredElysia(env = process.env) {
       device: env.MANA_ELYSIA_DEVICE, key: env.MANA_ELYSIA_KEY,
     });
   } catch {
-    console.warn("Invalid Elysia configuration. Continuing with SQLite.");
+    console.warn("Invalid Elysia configuration. Peer unavailable.");
     return null;
   }
 }

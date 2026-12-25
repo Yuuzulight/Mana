@@ -110,3 +110,139 @@ test("closing a listening peer releases its lock and drains pending writes", rea
   await queued;
   assert.equal(await open("9").get(9n), 8n);
 });
+
+const { configuredMobileMemoryStore, createMobileMemoryStore } = require("../mobile-memory-store");
+const clock = process.env.MANA_TEST_ELYSIA_CLOCK;
+
+function mobileFixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mana-mobile-peer-"));
+  const dir = device => path.join(root, device, "summaries-v1");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  function open(device, secret = key) {
+    const store = configuredMobileMemoryStore({
+      MANA_ELYSIA_SUMMARIES: "1", MANA_ELYSIA_BINARY: binary,
+      MANA_ELYSIA_DIR: path.dirname(dir(device)), MANA_ELYSIA_DEVICE: device,
+      MANA_ELYSIA_KEY: secret,
+    });
+    t.after(() => store.close());
+    return store;
+  }
+  return { open, dir };
+}
+
+test("mobile API persists a complete record and reconciles updates and tombstones", real, async t => {
+  const { open } = mobileFixture(t);
+  let a = open("8");
+  const b = open("1");
+  const express = require("express");
+  const app = express();
+  app.use(express.json());
+  require("../mobile-routes").registerMobileRoutes(app, {
+    mobileAuth: { requireAuth: (req, res, next) => next() },
+    mobileMemoryStore: a,
+  });
+  const http = app.listen(0, "127.0.0.1");
+  t.after(() => http.close());
+  await require("node:events").once(http, "listening");
+  const api = "http://127.0.0.1:" + http.address().port + "/mobile/summaries";
+  const input = { id: "trip/雪", title: "Travel", chatId: "c1", summary: "Meet at 旅行 🚆" };
+  const response = await fetch(api, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+  assert.equal(response.status, 200);
+  const { summary: saved } = await response.json();
+  assert.equal(saved.summary, input.summary);
+  assert.equal(saved.id, input.id);
+  assert.deepEqual((await (await fetch(api + "?prefix=trip/")).json()).summaries, [saved]);
+  await a.close();
+  a = open("8");
+  assert.deepEqual(await a.getSummary(input.id), saved);
+  assert.deepEqual(await a.saveSummary({ ...input, summary: "duplicate" }), saved);
+  const bad = open("3", "df".repeat(32));
+  assert.deepEqual(await exchange(a, bad), ["rejected", "rejected"]);
+  assert.deepEqual(await bad.listSummaries(), []);
+  const ok = ["fulfilled", "fulfilled"];
+  assert.deepEqual(await exchange(a, b), ok);
+  assert.deepEqual(await b.getSummary(input.id), saved);
+  const other = await b.saveSummary({ id: "home", summary: "Keep me" });
+  await a.putSummary({ ...input, summary: "old".repeat(40) });
+  const winner = await b.putSummary({ ...input, title: "Updated", summary: "new" });
+  assert.deepEqual(await exchange(a, b), ok);
+  assert.deepEqual(await exchange(b, a), ok);
+  for (const store of [a, b]) {
+    assert.deepEqual(await store.getSummary(input.id), winner);
+    assert.deepEqual(await store.listSummaries({ prefix: "trip/" }), [winner]);
+  }
+  await b.deleteSummary(input.id);
+  assert.deepEqual(await exchange(a, b), ok);
+  assert.deepEqual(await exchange(b, a), ok);
+  for (const store of [a, b]) {
+    assert.equal(await store.getSummary(input.id), null);
+    assert.deepEqual(await store.listSummaries(), [other]);
+  }
+  await a.close();
+  assert.deepEqual(await open("8").listSummaries(), [other]);
+});
+
+test("interrupted staging keeps old summary readable after restart and sync", real, async t => {
+  const { open, dir } = mobileFixture(t);
+  const peer = openElysia({ binary, directory: dir("1"), device: "1", key });
+  const a = createMobileMemoryStore({ elysia: peer });
+  const old = await a.saveSummary({ id: "id", summary: "original" });
+  const put = peer.put;
+  let count = 0;
+  peer.put = (...args) => {
+    if (++count === 5) throw new Error("interruption");
+    return put(...args);
+  };
+  await assert.rejects(a.putSummary({ id: "id", summary: "partial" }), /interruption/);
+  assert.equal(count, 5);
+  await a.close();
+  const restarted = open("1");
+  const b = open("2");
+  assert.deepEqual(await restarted.getSummary("id"), old);
+  assert.deepEqual(await exchange(b, restarted), ["fulfilled", "fulfilled"]);
+  assert.deepEqual(await b.listSummaries(), [old]);
+});
+
+test("equal HLC summary pointers converge on larger device ID", {
+  skip: !(binary && clock) && "Set MANA_TEST_ELYSIA and MANA_TEST_ELYSIA_CLOCK",
+}, async t => {
+  const { open, dir } = mobileFixture(t);
+  const a = open("9");
+  const b = open("1");
+  const winner = await a.saveSummary({ id: "same", summary: "winner" });
+  await b.saveSummary({ id: "same", summary: "later loser" });
+  for (const id of ["9", "1"]) {
+    require("node:child_process").execFileSync(clock, [dir(id), id], { windowsHide: true });
+  }
+  for (const [server, client] of [[b, a], [a, b]]) {
+    assert.deepEqual(await exchange(server, client), ["fulfilled", "fulfilled"]);
+    assert.deepEqual(await a.getSummary("same"), winner);
+    assert.deepEqual(await b.getSummary("same"), winner);
+  }
+});
+
+test("unavailable opt-in store cannot replace or expose legacy JSON", async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "mana-fallback-"));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const legacy = createMobileMemoryStore({ dataDir });
+  const record = legacy.saveSummary({ id: "old", summary: "legacy" });
+  const unavailable = createMobileMemoryStore({ dataDir, elysia: null });
+  await assert.rejects(unavailable.listSummaries(), /configuration/);
+  await assert.rejects(unavailable.saveSummary(record), /configuration/);
+  assert.deepEqual(createMobileMemoryStore({ dataDir }).listSummaries(), [record]);
+});
+
+test("incomplete published payload fails closed for get and prefix scan", real, async t => {
+  const { dir } = mobileFixture(t);
+  const peer = openElysia({ binary, directory: dir("1"), device: "1", key });
+  const store = createMobileMemoryStore({ elysia: peer });
+  await store.saveSummary({ id: "trip/1", summary: "record" });
+  const [[chunk]] = await peer.scan();
+  assert.ok(chunk < (1n << 63n));
+  await peer.delete(chunk);
+  await assert.rejects(store.getSummary("trip/1"), /incomplete/);
+  await assert.rejects(store.listSummaries({ prefix: "trip/" }), /incomplete/);
+  await store.close();
+});

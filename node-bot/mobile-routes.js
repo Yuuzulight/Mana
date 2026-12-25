@@ -9,7 +9,7 @@ const { createActiveVoiceDevice } = require("./active-voice-device");
 const { createMobileAuth } = require("./mobile-auth");
 const { uploadDestination } = require("./utils/live-dirs");
 const { EMOTION_TAGS } = require("./utils/emotion-tags");
-const { createMobileMemoryStore } = require("./mobile-memory-store");
+const { configuredMobileMemoryStore } = require("./mobile-memory-store");
 const { verifyTotpCode: defaultVerifyTotpCode } = require("./totp");
 const {
   ValidationError,
@@ -141,7 +141,7 @@ class RateLimiter {
 function getRequiredDeps(deps) {
   return {
     mobileAuth: deps.mobileAuth || createDefaultMobileAuth(),
-    mobileMemoryStore: deps.mobileMemoryStore || createMobileMemoryStore(),
+    mobileMemoryStore: deps.mobileMemoryStore || configuredMobileMemoryStore(),
     buildAssistantReply: deps.buildAssistantReply,
     synthesizeReply: deps.synthesizeReply,
     runWhisper: deps.runWhisper,
@@ -447,9 +447,9 @@ function registerMobileRoutes(app, deps = {}) {
     }
   });
 
-  router.post("/summaries", requireMobileOrDeviceAuth, (req, res) => {
+  router.post("/summaries", requireMobileOrDeviceAuth, async (req, res) => {
     try {
-      const summary = mobileMemoryStore.saveSummary({
+      const summary = await mobileMemoryStore.saveSummary({
         id: optionalString(req.body?.id, "id", ""),
         source: optionalString(req.body?.source, "source", "phone") || "phone",
         direction: "phone-to-pc",
@@ -466,11 +466,12 @@ function registerMobileRoutes(app, deps = {}) {
     }
   });
 
-  router.get("/summaries", requireMobileOrDeviceAuth, (req, res) => {
+  router.get("/summaries", requireMobileOrDeviceAuth, async (req, res) => {
     try {
       const direction = cleanText(req.query?.direction);
       const filter = direction ? { direction } : {};
-      return res.json({ summaries: mobileMemoryStore.listSummaries(filter) });
+      if (req.query?.prefix) filter.prefix = String(req.query.prefix);
+      return res.json({ summaries: await mobileMemoryStore.listSummaries(filter) });
     } catch (error) {
       return res.status(500).json({ error: error.message });
     }

@@ -96,7 +96,7 @@ const { registerVTubeRoutes } = require("./vtube-routes");
 const { createVTubeRuntime } = require("./vtube-runtime");
 	const { registerMobileRoutes } = require("./mobile-routes");
 	const { createMobileAuth } = require("./mobile-auth");
-	const { createMobileMemoryStore } = require("./mobile-memory-store");
+	const { configuredMobileMemoryStore } = require("./mobile-memory-store");
 	const {
   registerCoreRoutes,
   isLocalRestartRequest,
@@ -2668,7 +2668,7 @@ function registerRoutes(app, upload, deps = {}) {
   });
 
   let editorIntegrations = deps.editors || null;
-  const mobileMemoryStore = deps.mobileMemoryStore || createMobileMemoryStore();
+  const mobileMemoryStore = deps.mobileMemoryStore || configuredMobileMemoryStore();
   function getEditorIntegrations() {
     if (!editorIntegrations) {
       editorIntegrations = createEditorIntegrations({ snapshotStore });
@@ -3704,7 +3704,13 @@ function registerRoutes(app, upload, deps = {}) {
           ? "Mobile auth is configured."
           : "Mobile auth secrets are missing.",
       ),
-      localMemory: makeHealthComponent(
+      localMemory: mobileMemoryStore?.backend === "elysia" ? makeHealthComponent(
+        mobileMemoryStore.configured ? "configured" : "degraded",
+        mobileMemoryStore.configured,
+        mobileMemoryStore.configured
+          ? "Elysia mobile summaries configured. Storage opens on demand."
+          : "Elysia mobile summaries unavailable. Check configuration.",
+      ) : makeHealthComponent(
         mobileMemoryStore?.filePath ? "available" : "degraded",
         Boolean(mobileMemoryStore?.filePath),
         mobileMemoryStore?.filePath

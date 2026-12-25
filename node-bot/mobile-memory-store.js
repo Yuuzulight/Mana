@@ -65,14 +65,36 @@ function createMobileMemoryStore(options = {}) {
   const now = options.now || (() => new Date().toISOString());
   const filePath = path.join(dataDir, "mobile-summaries.json");
 
+  if (options.elysia !== undefined) {
+    const records = require("./elysia-summaries").summaryRecords(options.elysia);
+    function key(value) {
+      const id = cleanText(value, 120);
+      if (!id) throw new Error("summary id is required");
+      return id;
+    }
+    return {
+      backend: "elysia",
+      configured: Boolean(options.elysia),
+      async saveSummary(input) { return records.put(normalizeSummary(input, now()), false); },
+      async putSummary(input) { return records.put(normalizeSummary(input, now()), true); },
+      async getSummary(id) { return records.get(key(id)); },
+      async deleteSummary(id) { return records.delete(key(id)); },
+      async listSummaries({ prefix = "", direction } = {}) {
+        const summaries = await records.list(prefix);
+        return direction ? summaries.filter(item => item.direction === direction) : summaries;
+      },
+      serveOnce: records.serveOnce,
+      sync: records.sync,
+      close: records.close,
+    };
+  }
+
   ensureDir(dataDir);
 
   function listSummaries(filter = {}) {
     const summaries = readJsonArray(filePath);
-    if (!filter.direction) {
-      return summaries;
-    }
-    return summaries.filter((item) => item.direction === filter.direction);
+    return summaries.filter(item => (!filter.direction || item.direction === filter.direction) &&
+      (!filter.prefix || item.id.startsWith(filter.prefix)));
   }
 
   function saveSummary(input) {
@@ -97,6 +119,19 @@ function createMobileMemoryStore(options = {}) {
   };
 }
 
+function configuredMobileMemoryStore(env = process.env) {
+  if (env.MANA_ELYSIA_SUMMARIES !== "1") return createMobileMemoryStore();
+  const { configuredElysia } = require("./elysia-memory");
+  const root = env.MANA_ELYSIA_DIR;
+  const elysia = configuredElysia({
+    ...env,
+    MANA_ELYSIA_ENABLED: "1",
+    MANA_ELYSIA_DIR: root && path.join(root, "summaries-v1"),
+  });
+  return createMobileMemoryStore({ elysia });
+}
+
 module.exports = {
+  configuredMobileMemoryStore,
   createMobileMemoryStore,
 };

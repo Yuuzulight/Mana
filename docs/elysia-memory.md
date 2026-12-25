@@ -1,4 +1,63 @@
-# Optional Elysia graph activity memory
+# Optional Elysia mobile summaries and graph activity
+
+## Mobile summary records
+
+Set MANA_ELYSIA_SUMMARIES=1 and configure the binary, root directory, device
+and network key below. This flag works independently of MANA_ELYSIA_ENABLED,
+which controls only graph activity. Each device uses a separate root. Summary
+records live in its dedicated summaries-v1 subdirectory. Never mix raw writes
+or the graph peer into this directory. Use one process and one store per replica.
+
+The existing authenticated POST /mobile/summaries awaits durable publication
+before returning. Duplicate normalized IDs keep the first visible record.
+GET /mobile/summaries accepts direction and a case-sensitive ID prefix via
+?prefix=trip/. Synced records appear on the next read. Only pair trusted peers
+authorized to see every summary. Payloads include full text and metadata in
+plaintext, including historical versions. This does not replicate ACP facts,
+private vault files or SQLite databases.
+
+Use the backend's mobileMemoryStore or, while Mana is stopped, call
+`require("./mobile-memory-store").configuredMobileMemoryStore()` from node-bot.
+With summaries enabled, await these methods.
+
+- saveSummary(input) preserves Mana's existing normalization and duplicate behavior.
+- putSummary(input) explicitly replaces a record with the same normalized ID.
+- getSummary(id) returns the full record or null. listSummaries({ prefix, direction })
+  filters verified records and sorts by creation time and ID.
+- deleteSummary(id) publishes a tombstone. A subsequent write can recreate the ID.
+- serveOnce(port, onListening) and sync(address) use the authenticated loopback
+  protocol described below. For the sample script, substitute the configured
+  mobile store for peer and replace the get call with listSummaries().
+- close() drains accepted work, including a listener until connection or timeout.
+
+The default remains local mobile-summaries.json. No automatic migration,
+dual writing or failover to potentially stale records occurs. Invalid enabled
+configuration and I/O errors reject summary operations while the rest of Mana
+keeps its local stores. Remove the flag and restart to return to the untouched
+JSON store. This will not carry over Elysia-only updates or deletions.
+
+### Publication and limits
+
+Each stable ID maps to a high-bit-set 63-bit hash address. Its single value
+selects a version using the first 64 bits of SHA-256 over normalized JSON.
+Low-half addresses derived from version and position hold the length,
+full digest and bytes. Writers stage immutable words before committing the
+pointer. One scan supplies a consistent read snapshot. Readers verify length,
+digest, schema and ID before returning content. Earlier failures leave orphan
+words invisible. A failure during pointer publication has an uncertain outcome,
+so reopen and read before retrying. Peer reconciliation commits received rows
+together. Concurrent versions compete only on the pointer's Elysia clock.
+Known local address collisions reject writes. Independent hash collisions
+remain possible and can cause unavailable or lost records. Back up each store.
+
+The queue accepts 32 operations. Each write takes one process per new 8-byte
+word and a final pointer process. Full scans include all historical chunks.
+The JSON bound is 32 KiB. Use only for low-volume summaries. Unreferenced
+and deleted content persists, counts against the Elysia key limit and syncs
+to peers. There is no garbage collection or secure erasure. A native atomic
+blob API would remove the process-per-word cost and address-space constraints.
+
+## Graph activity
 
 Mana keeps SQLite as the authority for edges, weight, history, backup and recall.
 With the bridge enabled, successful graph reinforcements involving at least two
@@ -93,9 +152,22 @@ With node-bot dependencies installed and MANA_TEST_ELYSIA set to the absolute
 CLI path, run from Mana root
 
 ```
-node --test --test-concurrency=1 node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js
+node --test --test-concurrency=1 node-bot/test/elysia-memory.test.js node-bot/test/memory-graph.test.js node-bot/test/mobile-memory-store.test.js
 ```
 
 Real CLI cases skip when the test binary variable is absent. The conflict
 fixture orders physical writes on independent peers and verifies the later
-lower value from the lower device ID wins. It does not force identical-clock ties.
+lower value from the lower device ID wins. For the extra equal-clock test,
+build the test helper against the same isolated debug build before running
+the command above. From Mana root in PowerShell use
+
+```powershell
+$d = Split-Path $env:MANA_TEST_ELYSIA
+$lib = (Get-ChildItem "$d/deps/libelysia_core*.rlib").FullName
+rustc --edition=2021 node-bot/test/elysia-clock.rs -L "dependency=$d/deps" --extern "elysia_core=$lib" -o "$d/clock.exe"
+$env:MANA_TEST_ELYSIA_CLOCK = "$d/clock.exe"
+```
+
+Only use the helper on disposable test fixtures. It calls the pinned
+Peer::write with the same future timestamp on both pointers to force a device-ID
+tie-break. The HTTP fixture injects an auth stub. Peer authentication is real.
