@@ -109,10 +109,12 @@ function createServerConfig(context) {
   // opts back in.
   function buildServerEnv() {
     const env = { ...context.env };
-    if (env.MANA_LLAMA_UNIFIED_MEMORY === "1") env.GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1";
-    if (env.MANA_AETHER_KV && (context.platform ?? process.platform) === "win32") {
-      // Windows environment names are case insensitive, even after copying process.env.
-      const names = new Set(Object.keys(env).map(key => key.toUpperCase()));
+    // Spreading process.env loses Windows case-insensitive lookup. Preserve child key spelling.
+    const windows = (context.platform ?? process.platform) === "win32";
+    const names = windows ? new Map(Object.keys(env).map(key => [key.toUpperCase(), key])) : null;
+    const read = key => env[names?.get(key) ?? key];
+    if (read("MANA_LLAMA_UNIFIED_MEMORY") === "1") env.GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1";
+    if (windows && read("MANA_AETHER_KV")) {
       for (const key of ["AETHER_MOE_PREAD", "AETHER_MOE_STAGING_ONLY"]) {
         if (!names.has(key)) env[key] = "1";
       }

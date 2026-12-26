@@ -345,6 +345,11 @@ test("Windows Aether defaults preserve independent overrides and the parent envi
   assert.deepEqual(child({ ...base, AETHER_MOE_STAGING_ONLY: "0" }), { ...off, AETHER_MOE_PREAD: "1" });
   const mixed = { ...base, aether_moe_pread: "0", AETHER_MOE_STAGING_ONLY: "" };
   assert.deepEqual(child(mixed), mixed);
+  const kv = { mana_aether_kv: "aq4_0" };
+  assert.deepEqual(child(kv), { ...kv, AETHER_MOE_PREAD: "1", AETHER_MOE_STAGING_ONLY: "1" });
+  const unified = { mana_llama_unified_memory: "1" };
+  assert.deepEqual(child(unified), { ...unified, GGML_CUDA_ENABLE_UNIFIED_MEMORY: "1" });
+  assert.deepEqual(child({ ...kv, ...unified }, "linux"), { ...kv, ...unified });
   assert.deepEqual(child(base, "linux"), base);
   assert.deepEqual(child({}), {});
 });
