@@ -66,7 +66,9 @@ test("private desktop enforces refs, privacy, dry-run, focus, and verifies UIA e
   const ping = await call("ping");
   assert.ok(ping.fixture);
   const windows = await call("list_windows");
-  assert.ok(windows.every(w => w.pid === ping.pid && w.bounds.width > 0));
+  assert.notEqual(ping.pid, ping.fixturePid);
+  assert.equal(windows.length, 2);
+  assert.ok(windows.every(w => w.pid === ping.fixturePid && w.bounds.width > 0));
   const { hwnd } = windows.find(w => w.title === "Mana fixture");
   const alternate = windows.find(w => w.title === "Mana alternate").hwnd;
   const snapshot = async () => {
@@ -76,6 +78,9 @@ test("private desktop enforces refs, privacy, dry-run, focus, and verifies UIA e
     return { ref: elements.find(e => e.name === "Count").ref, hwnd };
   };
   await assert.rejects(call("focus_window", { hwnd: "0" }));
+  const childHandle = (await call("fixture_state")).focus;
+  assert.ok(childHandle !== "0" && childHandle !== hwnd);
+  await assert.rejects(call("focus_window", { hwnd: childHandle }));
   await call("focus_window", { hwnd: alternate, dryRun: true });
   assert.equal((await call("fixture_state")).active, hwnd);
   const stale = await snapshot();
@@ -97,10 +102,12 @@ test("private desktop enforces refs, privacy, dry-run, focus, and verifies UIA e
   assert.equal(state.text, "");
   await call("focus_window", { hwnd });
   const input = await edit();
-  await call("type", { ...input, text: "hello \u2605" });
+  const typed = await call("type", { ...input, text: "hello \u2605" });
+  assert.ok(typed.phases.dispatch < 1000, "Unexpected UIA auto-focus wait on type");
   await call("hotkey", { ...input, key: "Ctrl+A" });
   assert.equal((await call("fixture_state")).selected, "hello \u2605");
-  await call("click", await snapshot());
+  const clicked = await call("click", await snapshot());
+  assert.ok(clicked.phases.dispatch < 1000, "Unexpected UIA auto-focus wait on click");
   assert.equal((await call("fixture_state")).clicks, 1);
   assert.equal((await call("ping")).pid, ping.pid);
 });

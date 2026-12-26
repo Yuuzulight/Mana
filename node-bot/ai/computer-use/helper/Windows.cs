@@ -32,7 +32,7 @@ static class WindowGuard
     static Target Inspect(nint h)
     {
         var thread = GetWindowThreadProcessId(h, out int pid);
-        if (thread == 0 || !IsWindowVisible(h) || GetAncestor(h, 2) != h || (Test && pid != Environment.ProcessId))
+        if (thread == 0 || !IsWindowVisible(h) || GetAncestor(h, 2) != h || (Test && !Fixture.Owns(h, pid)))
             throw new Exception();
         using var process = Process.GetProcessById(pid);
         if (!Test && !string.Equals(process.ProcessName, Path.GetFileNameWithoutExtension(Allowed), StringComparison.OrdinalIgnoreCase))

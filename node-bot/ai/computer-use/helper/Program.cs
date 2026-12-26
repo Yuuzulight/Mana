@@ -95,9 +95,15 @@ static class Program
 
     static object Run(string method, JsonElement p)
     {
+        var timer = Stopwatch.StartNew();
+        var phases = new Dictionary<string, double>();
+        void Mark(string label) {
+            phases[label] = timer.Elapsed.TotalMilliseconds;
+            timer.Restart();
+        }
         string Arg(string key) => p.GetProperty(key).GetString() ?? throw new Exception();
         bool dry = p.TryGetProperty("dryRun", out var flag) && flag.GetBoolean();
-        if (method == "ping") return new { pid = Environment.ProcessId, fixture = WindowGuard.Test };
+        if (method == "ping") return new { pid = Environment.ProcessId, fixture = WindowGuard.Test, fixturePid = WindowGuard.Test ? Fixture.Pid : 0 };
         if (method == "fixture_drift" && WindowGuard.Test) { Fixture.Drift(); return Fixture.State(); }
         if (method == "fixture_state" && WindowGuard.Test) return Fixture.State();
         if (method is "list_windows" or "snapshot" or "focus_window") refs.Clear();
@@ -109,19 +115,25 @@ static class Program
             var target = WindowGuard.Check(h);
             var rows = new List<object>();
             visited = 0;
+            Mark("validate");
             Walk(AutomationElement.FromHandle(h), target.Pid, rows, 0);
+            Mark("walk");
             WindowGuard.Check(h);
-            return new { hwnd = h.ToString(), elements = rows, truncated = visited >= 256 || rows.Count >= 80 };
+            Mark("finish");
+            return new { phases, hwnd = h.ToString(), elements = rows, truncated = visited >= 256 || rows.Count >= 80 };
         }
         if (method == "focus_window")
         {
             WindowGuard.Check(h, false);
+            Mark("validate");
             if (!dry) WindowGuard.Focus(h);
+            Mark("dispatch");
         }
         else
         {
             if (h != root || !refs.TryGetValue(Arg("ref"), out var entry)) throw new Exception();
             Validate(entry);
+            Mark("validate");
             var e = entry.Element;
             Action action;
             if (method == "type" && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v) &&
@@ -129,26 +141,32 @@ static class Program
             {
                 string text = Arg("text");
                 if (text.Length > 4096 || text.Contains('\0')) throw new Exception();
-                action = () => value.SetValue(text);
+                action = e.Current.NativeWindowHandle != 0 ? NativePatterns.Bind(e, root, text) : () => value.SetValue(text);
             }
-            else if (method == "hotkey") { Key(entry, Arg("key"), dry); action = () => {}; }
+            else if (method == "hotkey") action = () => Key(entry, Arg("key"), dry);
             else if (method != "click") throw new Exception();
-            else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) action = ((InvokePattern)invoke).Invoke;
+            else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) action = e.Current.NativeWindowHandle != 0 ? NativePatterns.Bind(e, root, null) : ((InvokePattern)invoke).Invoke;
             else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) action = ((TogglePattern)toggle).Toggle;
             else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var select)) action = ((SelectionItemPattern)select).Select;
             else throw new Exception();
+            Mark("pattern");
             Validate(entry);
-            if (!dry) action();
+            Mark("recheck");
+            if (!dry || method == "hotkey") action();
+            Mark("dispatch");
             WindowGuard.Check(h);
         }
-        return new { ok = true, dryRun = dry };
+        Mark("finish");
+        return new { ok = true, dryRun = dry, phases };
     }
 
     static void Main(string[] args)
     {
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-        WindowGuard.Test = args is ["--fixture"];
+        if (args is ["--owned-window"]) { Fixture.Serve(); return; }
+        Fixture.CompareFocus = args is ["--fixture-auto-focus"];
+        WindowGuard.Test = Fixture.CompareFocus || args is ["--fixture"];
         if (WindowGuard.Test) { Fixture.Start(); WindowGuard.Allowed = Environment.ProcessPath!; }
         else if (args is ["--allow", var path] && Path.IsPathFullyQualified(path) &&
             path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&

@@ -10,9 +10,9 @@ function validPath(file) {
 }
 
 // One in-flight operation. Never retry an action after a timeout or transport loss.
-function createClient({ allow, fixture = false } = {}) {
+function createClient({ allow, fixture = false, compareFocus = false } = {}) {
   if (!fixture && !validPath(allow)) throw new Error("Explicit executable path required");
-  const child = spawn(executable, fixture ? ["--fixture"] : ["--allow", allow], {
+  const child = spawn(executable, fixture ? [compareFocus ? "--fixture-auto-focus" : "--fixture"] : ["--allow", allow], {
     windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
   let pending, closed = false, id = 0;
