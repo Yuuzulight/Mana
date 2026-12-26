@@ -15,6 +15,7 @@ static class Program
     static readonly Dictionary<string, Entry> refs = new();
     static nint root;
     static int visited;
+    static bool depthTruncated;
     static readonly Regex sensitive = new(@"password|passcode|passphrase|one.?time|otp|2fa|cvv|cvc|card.?number|secret|token|credential|recovery.?key|seed.?phrase|master.?key|pin|security.?code|api.?key", RegexOptions.IgnoreCase);
     static bool Protected(AutomationElement e, AutomationElement.AutomationElementInformation info) =>
         e.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is not false ||
@@ -24,26 +25,51 @@ static class Program
     static bool Focused(AutomationElement.AutomationElementInformation c) =>
         WindowGuard.Test ? c.NativeWindowHandle != 0 && Fixture.Focused == c.NativeWindowHandle : c.HasKeyboardFocus;
 
+    // Request only the visited element. Never prefetch unfiltered descendants or text values.
+    static CacheRequest SnapshotCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        foreach (var property in new[] {
+            AutomationElement.ProcessIdProperty, AutomationElement.IsOffscreenProperty,
+            AutomationElement.IsPasswordProperty, AutomationElement.NameProperty,
+            AutomationElement.AutomationIdProperty, AutomationElement.HelpTextProperty,
+            AutomationElement.BoundingRectangleProperty, AutomationElement.ControlTypeProperty,
+            AutomationElement.IsEnabledProperty, AutomationElement.NativeWindowHandleProperty,
+            AutomationElement.HasKeyboardFocusProperty, AutomationElement.IsValuePatternAvailableProperty
+        }) cache.Add(property);
+        return cache;
+    }
+    static readonly CacheRequest snapshotCache = SnapshotCache();
+
     static void Walk(AutomationElement parent, int pid, List<object> rows, int depth)
     {
-        if (depth >= 12 || visited >= 256) return;
+        if (visited >= 256) return;
         var walker = TreeWalker.ControlViewWalker;
-        for (var e = walker.GetFirstChild(parent); e != null && visited < 256 && rows.Count < 80;
-             e = walker.GetNextSibling(e))
+        if (depth >= 12)
+        {
+            // A leaf at the boundary is complete. Probe only for an omitted child.
+            depthTruncated |= walker.GetFirstChild(parent) != null;
+            return;
+        }
+        for (var e = walker.GetFirstChild(parent, snapshotCache); e != null && visited < 256 && rows.Count < 80;
+             e = walker.GetNextSibling(e, snapshotCache))
         {
             visited++;
-            var c = e.Current;
-            if (c.ProcessId != pid || c.IsOffscreen || Protected(e, c)) continue;
+            var c = e.Cached;
+            if (c.ProcessId != pid || c.IsOffscreen ||
+                e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true) is not false ||
+                sensitive.IsMatch(c.Name + " " + c.AutomationId + " " + c.HelpText)) continue;
             var b = c.BoundingRectangle;
             var type = c.ControlType.ProgrammaticName.Split('.').Last();
             if (!b.IsEmpty && type is not ("Pane" or "Group" or "TitleBar" or "MenuBar" or "ScrollBar"))
             {
                 string id = Guid.NewGuid().ToString("N");
                 refs.Add(id, new(e, e.GetRuntimeId(), c.Name, c.AutomationId, c.ControlType));
-                string? value = e.TryGetCurrentPattern(ValuePattern.Pattern, out var v)
+                string? value = e.GetCachedPropertyValue(AutomationElement.IsValuePatternAvailableProperty) is true &&
+                    !Protected(e, e.Current) && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v)
                     ? Short(((ValuePattern)v).Current.Value) : null;
-                rows.Add(new { @ref = id, controlType = type, name = Short(c.Name),
-                    automationId = Short(c.AutomationId), value,
+                rows.Add(new { @ref = id, controlType = type, name = c.Name,
+                    automationId = c.AutomationId, value,
                     bounds = new { x = b.X, y = b.Y, width = b.Width, height = b.Height },
                     isEnabled = c.IsEnabled, isOffscreen = c.IsOffscreen, focused = Focused(c) });
             }
@@ -104,23 +130,28 @@ static class Program
         string Arg(string key) => p.GetProperty(key).GetString() ?? throw new Exception();
         bool dry = p.TryGetProperty("dryRun", out var flag) && flag.GetBoolean();
         if (method == "ping") return new { pid = Environment.ProcessId, fixture = WindowGuard.Test, fixturePid = WindowGuard.Test ? Fixture.Pid : 0 };
+        if (WindowGuard.Test && method is ("fixture_depth" or "fixture_ids"))
+            return Fixture.Configure(method);
+        if (method == "fixture_repaint" && WindowGuard.Test) { Fixture.Repaint(); return Fixture.State(); }
         if (method == "fixture_drift" && WindowGuard.Test) { Fixture.Drift(); return Fixture.State(); }
         if (method == "fixture_state" && WindowGuard.Test) return Fixture.State();
-        if (method is "list_windows" or "snapshot" or "focus_window") refs.Clear();
+        if (method is "list_windows" or "snapshot" or "focus_window") { refs.Clear(); Pixels.Clear(); }
         if (method == "list_windows") return WindowGuard.List();
         nint h = method == "snapshot" && !p.TryGetProperty("hwnd", out _) ? WindowGuard.Foreground : nint.Parse(Arg("hwnd"));
+        if (method == "capture_window") return Pixels.Capture(h, dry);
         if (method == "snapshot")
         {
             root = h;
             var target = WindowGuard.Check(h);
             var rows = new List<object>();
             visited = 0;
+            depthTruncated = false;
             Mark("validate");
             Walk(AutomationElement.FromHandle(h), target.Pid, rows, 0);
             Mark("walk");
             WindowGuard.Check(h);
             Mark("finish");
-            return new { phases, hwnd = h.ToString(), elements = rows, truncated = visited >= 256 || rows.Count >= 80 };
+            return new { phases, hwnd = h.ToString(), elements = rows, truncated = depthTruncated || visited >= 256 || rows.Count >= 80 };
         }
         if (method == "focus_window")
         {
@@ -131,12 +162,34 @@ static class Program
         }
         else
         {
-            if (h != root || !refs.TryGetValue(Arg("ref"), out var entry)) throw new Exception();
+            bool point = method is "click_point" or "type_at_point";
+            AutomationElement Resolve() => Pixels.Resolve(h, Arg("captureId"), p.GetProperty("x").GetInt32(), p.GetProperty("y").GetInt32());
+            Entry entry;
+            if (point)
+            {
+                int x = p.GetProperty("x").GetInt32(), y = p.GetProperty("y").GetInt32();
+                string id = Arg("captureId");
+                if (Pixels.Hit(h, id, x, y) == h)
+                {
+                    refs.Clear();
+                    Mark("validate");
+                    Pixels.Canvas(h, id, x, y, method == "type_at_point" ? Arg("text") : null, dry);
+                    Mark("dispatch");
+                    return new { ok = true, dryRun = dry, delivery = "client", phases };
+                }
+                var hit = Resolve();
+                var c = hit.Current;
+                root = h;
+                refs.Clear();
+                entry = new(hit, hit.GetRuntimeId(), c.Name, c.AutomationId, c.ControlType);
+                if (method == "type_at_point" && c.ControlType != ControlType.Edit) throw new Exception();
+            }
+            else entry = h == root ? refs[Arg("ref")] : throw new Exception();
             Validate(entry);
             Mark("validate");
             var e = entry.Element;
             Action action;
-            if (method == "type" && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v) &&
+            if ((method is "type" or "type_at_point") && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v) &&
                 v is ValuePattern value && !value.Current.IsReadOnly)
             {
                 string text = Arg("text");
@@ -144,13 +197,25 @@ static class Program
                 action = e.Current.NativeWindowHandle != 0 ? NativePatterns.Bind(e, root, text) : () => value.SetValue(text);
             }
             else if (method == "hotkey") action = () => Key(entry, Arg("key"), dry);
-            else if (method != "click") throw new Exception();
+            else if (method is "toggle" or "select") action = NativePatterns.Bind(e, root, null, method);
+            else if (method == "scroll")
+            {
+                var scroll = (ScrollPattern)e.GetCurrentPattern(ScrollPattern.Pattern);
+                if (!scroll.Current.VerticallyScrollable) throw new Exception();
+                var amount = Arg("direction") switch {
+                    "up" => ScrollAmount.SmallDecrement, "down" => ScrollAmount.SmallIncrement, _ => throw new Exception()
+                };
+                action = NativePatterns.Bind(e, root, null, method, amount);
+            }
+            else if (method is not ("click" or "click_point")) throw new Exception();
             else if (e.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) action = e.Current.NativeWindowHandle != 0 ? NativePatterns.Bind(e, root, null) : ((InvokePattern)invoke).Invoke;
             else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) action = ((TogglePattern)toggle).Toggle;
             else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var select)) action = ((SelectionItemPattern)select).Select;
             else throw new Exception();
             Mark("pattern");
             Validate(entry);
+            if (point && !entry.Id.SequenceEqual(Resolve().GetRuntimeId())) throw new Exception();
+            if (point || !dry) Pixels.Clear();
             Mark("recheck");
             if (!dry || method == "hotkey") action();
             Mark("dispatch");
@@ -165,6 +230,7 @@ static class Program
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         if (args is ["--owned-window"]) { Fixture.Serve(); return; }
+        if (Pixels.SetThreadDpiAwarenessContext(-4) == 0) return;
         Fixture.CompareFocus = args is ["--fixture-auto-focus"];
         WindowGuard.Test = Fixture.CompareFocus || args is ["--fixture"];
         if (WindowGuard.Test) { Fixture.Start(); WindowGuard.Allowed = Environment.ProcessPath!; }
@@ -187,6 +253,7 @@ static class Program
             }
             catch
             {
+                Pixels.Clear();
                 refs.Clear();
                 Console.WriteLine(JsonSerializer.Serialize(new { jsonrpc = "2.0", id,
                     error = new { code = -32001, message = "Refused or unavailable target, ref or operation" } }));

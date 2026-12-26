@@ -63,7 +63,7 @@ static class WindowGuard
     {
         listed.Clear();
         var rows = new List<object>();
-        if (!EnumWindows((h, _) => {
+        bool AddWindow(nint h, nint unused) {
             try
             {
                 var t = Inspect(h);
@@ -75,7 +75,9 @@ static class WindowGuard
             }
             catch { /* Unavailable and disallowed windows are omitted. */ }
             return true;
-        }, 0)) throw new Exception();
+        }
+        if (Test) foreach (var h in Fixture.Handles) AddWindow(h, 0);
+        else if (!EnumWindows(AddWindow, 0)) throw new Exception();
         return rows;
     }
 
