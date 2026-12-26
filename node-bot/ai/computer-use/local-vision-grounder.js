@@ -9,14 +9,19 @@ const schema = {
   },
 };
 
-function post(endpoint, body, signal, timeout) {
-  // No resolver, global agent, environment proxy, redirect handling or socket reuse.
+function parseEndpoint(endpoint) {
   const match = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::([1-9]\d{0,4}))?\/v1\/chat\/completions$/.exec(endpoint);
   if (!match || +match[2] > 65535) throw new Error("Expected loopback vision endpoint");
   const host = match[1] === "[::1]" ? "::1" : "127.0.0.1";
+  return { host, port: match[2] || 80 };
+}
+
+function post(endpoint, body, signal, timeout) {
+  // No resolver, global agent, environment proxy, redirect handling or socket reuse.
+  const { host, port } = parseEndpoint(endpoint);
   return new Promise((resolve, reject) => {
     const req = http.request({
-      host, port: match[2] || 80, path: "/v1/chat/completions", method: "POST",
+      host, port, path: "/v1/chat/completions", method: "POST",
       agent: false, signal, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
     }, res => {
       if (res.statusCode !== 200) return req.destroy(new Error("Local vision HTTP failure"));
@@ -66,6 +71,7 @@ function decode(raw, width, height) {
 
 function createLocalVisionGrounder(endpoint, model, timeout = 8000) {
   return {
+    validateEndpoint() { parseEndpoint(endpoint); },
     async locate({ target, frame, signal }) {
       const { width, height } = frame.bounds;
       const header = Buffer.from(frame.png.slice(0, 32), "base64");

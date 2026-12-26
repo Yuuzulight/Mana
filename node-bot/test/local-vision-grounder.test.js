@@ -28,6 +28,27 @@ test("reject nonlocal or ambiguous endpoints and mismatched PNG", async () => {
     frame: { ...frame, bounds: { width: 2, height: 1 } } }), /dimensions/);
 });
 
+test("invalid endpoint blocks capture and HTTP only after a complete UIA miss", async t => {
+  const request = t.mock.method(http, "request", () => assert.fail("unexpected HTTP request"));
+  const grounder = localGrounder({ MANA_WINDOWS_LOCAL_VLM: "1", MANA_WINDOWS_VLM_MODEL: "stub",
+    MANA_WINDOWS_VLM_ENDPOINT: "http://example.org/v1/chat/completions" });
+  const calls = [];
+  const elements = [];
+  const rpc = (method, args) => {
+    calls.push(method);
+    if (method === "snapshot") return { elements, truncated: false };
+    if (method === "capture_window") return frame;
+    return args.ref;
+  };
+  const run = () => lookup(rpc, grounder, "click", { hwnd: "1", target });
+  await assert.rejects(run(), /loopback/);
+  assert.deepEqual(calls, ["snapshot"]);
+  elements.push({ name: target, ref: "button" });
+  assert.equal(await run(), "button");
+  assert.deepEqual(calls, ["snapshot", "snapshot", "click"]);
+  assert.equal(request.mock.callCount(), 0);
+});
+
 test("HTTP errors, redirects, timeout and malformed points never dispatch", async t => {
   let send, requests = 0;
   const endpoint = await stub(t, (req, res) => { requests++; req.resume(); send(res); });
