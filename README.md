@@ -104,7 +104,7 @@ Use [node-bot/.env.sample](node-bot/.env.sample) as a reference for your private
 ## Privacy, Safety and Licensing
 
 - **Local defaults.** Keep `MANA_ALLOW_REMOTE_AI=0` for local replies. Choose a local voice such as [Qwen3-TTS](docs/qwen3_tts.md) for offline speech. [Hosted Fish Audio](docs/fish_speech_tts.md) can be selected automatically, so set your local provider explicitly. Hosted speech sends reply text to its provider independently of the chat setting.
-- **Access.** Keep the backend on loopback. Review [web access](docs/web_access_setup.md) and [mobile access](docs/mobile_pwa_cloudflare.md) before connecting other services. The default `smart` approval mode asks before non-read-only tools run. Destructive tools always require approval.
+- **Access.** Keep the backend on loopback. Review [web access](docs/web_access_setup.md) and [mobile access](docs/mobile_pwa_cloudflare.md) before connecting other services. The default `smart` approval mode allows reads and low-risk actions such as changing the volume or launching apps without the standard prompt. Some tools have separate approval gates. Destructive tools always require approval.
 - **Software.** © 2026 Mashiron Labs. The [Mashiron License, Version 1.0 — Non-Commercial (Mashiron-NC-1.0)](LICENSE) requires a separate written agreement for commercial use and third-party AI training. See [NOTICE](NOTICE) for attribution.
 - **Artwork.** All rights reserved. Images, sprites and avatar models are proprietary and may not be reused without permission. See [LICENSE-ARTWORK](LICENSE-ARTWORK).
 - **Live2D Cubism Core** belongs to Live2D Inc. and is obtained separately during setup under its own terms. See [third-party notices](THIRD_PARTY.md).
