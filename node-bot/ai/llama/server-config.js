@@ -108,10 +108,18 @@ function createServerConfig(context) {
   // so it's the unified memory, not the kill. MANA_LLAMA_UNIFIED_MEMORY=1
   // opts back in.
   function buildServerEnv() {
-    if (context.env.MANA_LLAMA_UNIFIED_MEMORY === "1") {
-      return { ...context.env, GGML_CUDA_ENABLE_UNIFIED_MEMORY: "1" };
+    const env = { ...context.env };
+    // Spreading process.env loses Windows case-insensitive lookup. Preserve child key spelling.
+    const windows = (context.platform ?? process.platform) === "win32";
+    const names = windows ? new Map(Object.keys(env).map(key => [key.toUpperCase(), key])) : null;
+    const read = key => env[names?.get(key) ?? key];
+    if (read("MANA_LLAMA_UNIFIED_MEMORY") === "1") env.GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1";
+    if (windows && read("MANA_AETHER_KV")) {
+      for (const key of ["AETHER_MOE_PREAD", "AETHER_MOE_STAGING_ONLY"]) {
+        if (!names.has(key)) env[key] = "1";
+      }
     }
-    return context.env;
+    return env;
   }
 
 function buildServerArgs(model, port, mmproj = null, profile = null, bin = null) {
