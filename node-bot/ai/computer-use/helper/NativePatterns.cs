@@ -16,7 +16,9 @@ static class NativePatterns
         Element ElementFromHandle(nint hwnd);
         void _VtblGap2_7();
         Walker ControlViewWalker();
-        void _VtblGap3_44();
+        void _VtblGap3_43();
+        [return: MarshalAs(UnmanagedType.Bool)]
+        bool GetAutoFocus();
         void SetAutoFocus([MarshalAs(UnmanagedType.Bool)] bool enabled);
     }
     [ComImport, Guid("d22108aa-8ac5-49a5-837b-37bbb3d7591e"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -51,7 +53,12 @@ static class NativePatterns
 
     static readonly Client client = (Client)Activator.CreateInstance(Type.GetTypeFromCLSID(
         new Guid("e22ad333-b25f-460c-83d0-0581107395c9"), true)!)!;
-    static NativePatterns() => client.SetAutoFocus(WindowGuard.Test && Fixture.CompareFocus);
+    static NativePatterns()
+    {
+        bool autoFocus = WindowGuard.Test && Fixture.CompareFocus;
+        client.SetAutoFocus(autoFocus);
+        if (client.GetAutoFocus() != autoFocus) throw new Exception();
+    }
 
     public static Action Bind(AutomationElement e, nint root, string? text, string method = "", ScrollAmount amount = ScrollAmount.NoAmount)
     {

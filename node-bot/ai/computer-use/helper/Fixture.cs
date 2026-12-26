@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
@@ -31,6 +32,7 @@ static class Fixture
     public static JsonElement State() => Request("state");
     public static nint Active => nint.Parse(State().GetProperty("active").GetString()!);
     public static nint Focused => nint.Parse(State().GetProperty("focus").GetString()!);
+    public static void Repaint() => Request("repaint");
     public static void Drift() => Activate(alternate);
     public static void Activate(nint h)
     {
@@ -54,6 +56,49 @@ static class Fixture
         if (main == 0 || alternate == 0 || main == alternate) throw new Exception();
     }
 
+    // No child controls or UIA providers for either painted region.
+    sealed class Canvas : Form
+    {
+        readonly Rectangle counter = new(12, 12, 140, 36), field = new(12, 60, 240, 36);
+        Point? down;
+        bool editing;
+        public int Count;
+        public string Typed = "";
+        public int Messages;
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.FillRectangle(Brushes.LightBlue, counter);
+            e.Graphics.FillRectangle(Brushes.White, field);
+            e.Graphics.DrawString("Count " + Count, Font, Brushes.Black, counter);
+            e.Graphics.DrawString(Typed, Font, Brushes.Black, field);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg is 0x201 or 0x202)
+            {
+                Messages++;
+                var pt = new Point((int)m.LParam);
+                if (m.Msg == 0x201) down = pt;
+                else
+                {
+                    editing = down == pt && field.Contains(pt);
+                    if (down == pt && counter.Contains(pt)) Count++;
+                    down = null;
+                    Invalidate();
+                }
+                return;
+            }
+            if (m.Msg == 0x102)
+            {
+                Messages++;
+                if (editing) Typed += (char)m.WParam;
+                Invalidate();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     public static void Serve()
     {
         string desktop = Guid.NewGuid().ToString("N");
@@ -63,8 +108,8 @@ static class Fixture
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.ThreadException += (_, _) => Environment.Exit(2);
         var form = new Form { Text = "Mana fixture", Width = 420 };
-        var other = new Form { Text = "Mana alternate", Left = 500, StartPosition = FormStartPosition.Manual };
-        other.Controls.Add(new TextBox());
+        var other = new Canvas { FormBorderStyle = FormBorderStyle.None, Text = "Mana alternate", Left = 500, StartPosition = FormStartPosition.Manual };
+
         int clicks = 0, enters = 0, escapes = 0;
         var edit = new TextBox { Name = "input", AccessibleName = "Input", Width = 260 };
         edit.KeyDown += (_, e) => {
@@ -85,16 +130,23 @@ static class Fixture
         {
             target.WindowState = FormWindowState.Normal;
             target.Activate();
-            target.Controls[0].Focus();
+            if (target == form) edit.Focus();
+            else target.Focus();
         }
         string Handle(string command)
         {
             if (command == "main") ActivateForm(form);
             else if (command == "alternate") ActivateForm(other);
+            else if (command == "repaint") other.BackColor = Color.Tan;
             else if (command != "state") throw new Exception();
+            var canvas = other.PointToScreen(Point.Empty);
             var origin = form.PointToScreen(System.Drawing.Point.Empty);
             int width = form.ClientSize.Width, height = form.ClientSize.Height;
             return JsonSerializer.Serialize(new {
+                canvasClicks = other.Count, canvasText = other.Typed, messages = other.Messages,
+                canvasBounds = new { x = canvas.X, y = canvas.Y, width = other.ClientSize.Width, height = other.ClientSize.Height },
+                canvasDpi = other.DeviceDpi,
+                canvasChildren = other.Controls.Count,
                 width, height, bounds = new { x = origin.X, y = origin.Y, width, height }, dpi = form.DeviceDpi,
                 enabled = check.Checked, index = list.SelectedIndex, top = list.TopIndex,
                 clicks, enters, escapes, text = edit.Text, selected = edit.SelectedText,

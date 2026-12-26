@@ -26,29 +26,39 @@ Use latest refs for `toggle`, `select` and `scroll` (direction `up` or `down`). 
 
 `capture_window` returns **unredacted** client pixels, including any visible sensitive text, as base64 PNG. Use only with a dedicated non-sensitive app. The helper calls PrintWindow with PW_CLIENTONLY into a CPU bitmap, capped at 8,388,608 pixels and 8 MiB encoded PNG. Bounds are the client origin in screen pixels and its physical width and height. DPI is GetDpiForWindow. Use integer PNG offsets directly, without rescaling. For example, subtract bounds.x and bounds.y from a UIA screen center and floor both results. Pass hwnd, captureId, x and y to `click_point` or add text for `type_at_point`. Dry capture returns geometry only.
 
-A point must be inside the latest capture and hit a visible direct child HWND supporting the appropriate UIA pattern. The helper checks identity, foreground, geometry, DPI, hit and runtime ID again before dispatch. The operation invokes the control or replaces a writable edit value. It cannot interact with arbitrary canvas pixels. Capture again after actions, listings, snapshots or errors. A token cannot freeze application content. PrintWindow output depends on the target renderer.
+A point must be inside the latest capture and less than ten seconds old. The helper rechecks identity, foreground, geometry, DPI and hit. For a direct child HWND it verifies the UIA runtime ID, then invokes a control or replaces a writable edit value. It never redirects a failed child operation to the root.
 
-`lookup_click` and `lookup_type` accept hwnd and target (exact automation ID or name), plus text for typing. Only a complete, unambiguous miss permits automatic capture. A dry miss returns unresolved without reading pixels. Enable `MANA_WINDOWS_LOCAL_VLM=1` **and** inject a trusted local visionAdapter into createSource with async locate({ target, frame, signal }) returning { x, y }. No model is bundled or started. The demo injects MockVisionGrounder with deterministic fixture centers for missing aliases. This tests routing and dispatch, not visual recognition.
+For a childless top-level canvas the helper requires active keyboard focus on the root, no foreign mouse capture, no menu or move loop, and an identical second PrintWindow rendering before dispatch. A dry run checks these conditions without delivering input. The helper addresses WM_LBUTTONDOWN and WM_LBUTTONUP to that exact HWND. Typing clicks first and sends WM_CHAR for each of 1 to 256 BMP characters excluding controls and surrogates. This inserts text according to the target's own handling. No global input, cursor motion, clipboard, synthetic key chords or cross-window routing. Each message rechecks target identity, geometry, hit and focus. SendMessageTimeout allows up to 250 ms per message with a three-second sequence budget and the outer eight-second RPC deadline. Partial delivery remains possible. Do not replay a failure. Successful delivery does not prove an arbitrary app accepted the action.
+
+Capture again after an action, listing, snapshot or error. A token cannot freeze application content. PrintWindow output depends on the renderer. A changing canvas may be refused. Canvas pixels carry no accessible labels or password flags. Only use dedicated, non-sensitive windows.
+
+`lookup_click` and `lookup_type` accept hwnd and target (exact automation ID or name), plus text for typing. Only a complete, unambiguous miss permits automatic capture. A dry miss returns unresolved without reading pixels. Enable `MANA_WINDOWS_LOCAL_VLM=1` **and** inject a trusted local visionAdapter into createSource with async locate({ target, frame, signal }) returning { x, y }. No model is bundled or started. The demo injects MockVisionGrounder with fixed client points on a custom-painted form that has no child HWNDs and an empty UIA snapshot. Independent fixture counters verify down/up counts and the exact typed string. This tests routing and dispatch, not visual recognition.
 
 ## Measured results
 
-[Raw samples and phase timings](benchmark.json) on Windows 10.0.26300, Node v22.23.4, .NET 10 Release, below normal priority. The separate WinForms fixture runs on a private non-input desktop. Only the two HWNDs and PID from its startup pipe are admitted. The demo checks both PIDs and waits for fixture exit. The verified demo took 3499.647 ms including startup and cleanup. The benchmark took 59142.623 ms.
+[Raw samples and phase timings](benchmark.json) on Windows 10.0.26300, Node v22.23.4, .NET 10 Release, below normal priority. The separate WinForms fixture runs on a private non-input desktop. Only the two HWNDs and PID from its startup pipe are admitted. The demo checks both PIDs and waits for fixture exit. The verified demo took 3764.084 ms including startup and cleanup. The benchmark took 59324.232 ms.
 
-Cold means first use per operation in one persistent helper, excluding process startup. Cold focus moves to the alternate form. Each warm focus returns from it. Each row has 25 subsequent samples with nearest-rank percentiles. Times include Node RPC, validation, reply, independent fixture state RPC and assertions. No waits are subtracted. Click point excludes the separately measured capture. Selection still spends about two seconds in dispatch.
+Cold means first use per operation in one persistent helper, excluding process startup. Cold focus moves to the alternate form. Each warm focus returns from it. Each row has 25 subsequent samples with nearest-rank percentiles. Times include Node RPC, validation, reply, independent fixture state RPC and assertions. No waits are subtracted. Capture and point click now use the smaller, childless canvas. Their timings are not directly comparable to the prior main-window UIA path. Point click excludes initial capture and includes the fresh rendering check. Selection still spends about two seconds in dispatch.
 
 | Operation | Cold ms | Warm median ms | Warm p95 ms | Verified effect |
 |---|---:|---:|---:|---|
-| snapshot | 194.366 | 77.982 | 114.410 | Prior text, focus and filtered controls |
-| click | 12.096 | 10.993 | 22.562 | One increment |
-| type | 20.318 | 13.965 | 20.186 | Unicode value |
-| focus_window | 17.175 | 4.368 | 8.771 | Active HWND |
-| toggle | 12.903 | 12.688 | 21.121 | Alternating check state |
-| select | 2052.789 | 2043.120 | 2060.032 | Alternating selected index |
-| scroll | 472.128 | 14.330 | 25.396 | Top row changes by one |
-| capture_window | 28.307 | 9.270 | 13.244 | PNG header, dimensions, client bounds and DPI |
-| click_point | 21.213 | 19.976 | 27.266 | Second increment |
+| snapshot | 247.689 | 88.624 | 108.718 | Prior text, focus and filtered controls |
+| click | 19.452 | 14.928 | 18.557 | One increment |
+| type | 35.025 | 18.921 | 23.204 | Unicode value |
+| focus_window | 21.033 | 5.145 | 7.353 | Active HWND |
+| toggle | 21.446 | 16.335 | 19.453 | Alternating check state |
+| select | 2060.208 | 2054.515 | 2068.010 | Alternating selected index |
+| scroll | 496.696 | 17.735 | 23.508 | Top row changes by one |
+| capture_window | 40.753 | 5.143 | 7.808 | Canvas PNG dimensions, bounds and DPI |
+| click_point | 12.268 | 7.369 | 12.309 | Canvas increment and two messages |
 
-### Diagnosing the two-second wait
+### Selection and snapshot profiling
+
+The [81b3a98b baseline](benchmark-81b3a98b.json) remains separate. Its snapshot p95 was 114.410 ms, of which the walk phase had p95 112.854 ms. The helper now requests UIA metadata together for each visited element, preserving the traversal limits. Values are read only after filtering and rechecking sensitive flags. No subtree or text-value prefetch is used. All action validation remains live. Walk p95 measured 106.9399 ms. Total snapshot p95 fell to 108.718 ms but median rose from 77.982 to 88.624 ms. Machine load varied, so this does not establish a general speedup.
+
+The native client reads back AutoSetFocus after setting it. Two consecutive selections with automatic focus enabled took 2026.351 and 2024.679 ms inside Select. A diagnostic using native FindFirst by runtime ID with automatic focus disabled still took 2021.080 and 2014.593 ms, including the second selection with unchanged list focus. The bounded production walker was retained. With automatic focus off, the full benchmark recorded a median 2016.8328 ms inside Select. Neither trial established a faster selection mechanism. No inaccessible provider delay was subtracted or replaced with a fixture shortcut.
+
+### Earlier Invoke and SetValue diagnostic
 
 The [original samples](benchmark-baseline.json) at `846b7ec7` used an in-process fixture and stopped timing at the decoded reply. Original median/p95 ms were 18.661/22.764 for snapshot, 2014.785/2020.922 for click, 2013.262/2023.854 for type and 2.866/4.492 for focus. The old demo took 4589.108 ms. Fixture and timing differences prevent a direct comparison of small changes.
 

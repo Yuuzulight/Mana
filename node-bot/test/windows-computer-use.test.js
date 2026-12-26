@@ -242,3 +242,70 @@ test("registry refuses malformed point args and revocation during grounding bloc
   await assert.rejects(source.executeTool("computer_use__lookup_click", { hwnd: "1", target: "missing" }), /interrupted/);
   assert.deepEqual(calls, ["snapshot", "capture_window"]);
 });
+
+async function canvasFixture(t) {
+  const { call, state } = await isolated(t);
+  const hwnd = (await call("list_windows")).find(w => w.title === "Mana alternate").hwnd;
+  await call("focus_window", { hwnd });
+  const snapshot = await call("snapshot", { hwnd });
+  assert.deepEqual(snapshot.elements, []);
+  assert.equal(snapshot.truncated, false);
+  assert.equal((await state()).canvasChildren, 0);
+  const point = async () => {
+    const { captureId, bounds, dpi } = await call("capture_window", { hwnd });
+    assert.deepEqual(bounds, (await state()).canvasBounds);
+    assert.equal(dpi, (await state()).canvasDpi);
+    return { hwnd, captureId, x: 40, y: 24 };
+  };
+  return { call, state, hwnd, point };
+}
+
+test("childless canvas receives exact targeted messages after automatic lookup misses", { skip }, async t => {
+  const { call, state, hwnd } = await canvasFixture(t);
+  const mock = new MockVisionGrounder({ count: { x: 40, y: 24 }, input: { x: 40, y: 72 } });
+  const calls = [];
+  const rpc = (name, args) => { calls.push(name); return call(name, args); };
+  const text = "Mana \u2605";
+  await lookup(rpc, mock, "click", { hwnd, target: "count" });
+  await lookup(rpc, mock, "type", { hwnd, target: "input", text });
+  assert.deepEqual(calls, ["snapshot", "capture_window", "click_point", "snapshot", "capture_window", "type_at_point"]);
+  const s = await state();
+  assert.equal(s.canvasClicks, 1);
+  assert.equal(s.canvasText, text);
+  assert.equal(s.messages, 4 + text.length);
+  assert.equal(s.clicks, 0);
+  assert.equal(s.text, "");
+});
+
+test("canvas dry runs, stale tokens, invalid text, bounds and wrong targets send zero messages", { skip }, async t => {
+  const { call, state, point, hwnd } = await canvasFixture(t);
+  const before = await state();
+  await call("click_point", { ...await point(), dryRun: true });
+  await call("type_at_point", { ...await point(), y: 72, text: "preview", dryRun: true });
+  for (const invalid of [{ hwnd: "0" }, { x: -1 }, { y: -1 }, { x: before.canvasBounds.width },
+    { y: before.canvasBounds.height }, { x: 1.2 }, { captureId: "stale" }]) {
+    await assert.rejects(call("click_point", { ...await point(), ...invalid }));
+  }
+  for (const text of ["", "a\nb", "x".repeat(257), "\u{1F600}"]) {
+    await assert.rejects(call("type_at_point", { ...await point(), y: 72, text }));
+  }
+  const stale = await point();
+  await point();
+  await assert.rejects(call("click_point", stale));
+  assert.deepEqual(await state(), before);
+  const painted = await point();
+  await call("fixture_repaint");
+  await assert.rejects(call("click_point", painted));
+  assert.deepEqual(await state(), before);
+  const used = await point();
+  await call("click_point", used);
+  await assert.rejects(call("click_point", used));
+  assert.equal((await state()).messages, 2);
+  const drift = await point();
+  const main = (await call("list_windows")).find(w => w.hwnd !== hwnd);
+  await call("focus_window", { hwnd: main.hwnd });
+  await assert.rejects(call("click_point", drift));
+  await assert.rejects(call("click_point", { ...drift, hwnd: main.hwnd }));
+  assert.equal((await state()).messages, 2);
+  assert.equal((await state()).clicks, 0);
+});

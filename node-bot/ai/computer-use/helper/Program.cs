@@ -24,23 +24,42 @@ static class Program
     static bool Focused(AutomationElement.AutomationElementInformation c) =>
         WindowGuard.Test ? c.NativeWindowHandle != 0 && Fixture.Focused == c.NativeWindowHandle : c.HasKeyboardFocus;
 
+    // Request only the visited element. Never prefetch unfiltered descendants or text values.
+    static CacheRequest SnapshotCache()
+    {
+        var cache = new CacheRequest { TreeScope = TreeScope.Element };
+        foreach (var property in new[] {
+            AutomationElement.ProcessIdProperty, AutomationElement.IsOffscreenProperty,
+            AutomationElement.IsPasswordProperty, AutomationElement.NameProperty,
+            AutomationElement.AutomationIdProperty, AutomationElement.HelpTextProperty,
+            AutomationElement.BoundingRectangleProperty, AutomationElement.ControlTypeProperty,
+            AutomationElement.IsEnabledProperty, AutomationElement.NativeWindowHandleProperty,
+            AutomationElement.HasKeyboardFocusProperty, AutomationElement.IsValuePatternAvailableProperty
+        }) cache.Add(property);
+        return cache;
+    }
+    static readonly CacheRequest snapshotCache = SnapshotCache();
+
     static void Walk(AutomationElement parent, int pid, List<object> rows, int depth)
     {
         if (depth >= 12 || visited >= 256) return;
         var walker = TreeWalker.ControlViewWalker;
-        for (var e = walker.GetFirstChild(parent); e != null && visited < 256 && rows.Count < 80;
-             e = walker.GetNextSibling(e))
+        for (var e = walker.GetFirstChild(parent, snapshotCache); e != null && visited < 256 && rows.Count < 80;
+             e = walker.GetNextSibling(e, snapshotCache))
         {
             visited++;
-            var c = e.Current;
-            if (c.ProcessId != pid || c.IsOffscreen || Protected(e, c)) continue;
+            var c = e.Cached;
+            if (c.ProcessId != pid || c.IsOffscreen ||
+                e.GetCachedPropertyValue(AutomationElement.IsPasswordProperty, true) is not false ||
+                sensitive.IsMatch(c.Name + " " + c.AutomationId + " " + c.HelpText)) continue;
             var b = c.BoundingRectangle;
             var type = c.ControlType.ProgrammaticName.Split('.').Last();
             if (!b.IsEmpty && type is not ("Pane" or "Group" or "TitleBar" or "MenuBar" or "ScrollBar"))
             {
                 string id = Guid.NewGuid().ToString("N");
                 refs.Add(id, new(e, e.GetRuntimeId(), c.Name, c.AutomationId, c.ControlType));
-                string? value = e.TryGetCurrentPattern(ValuePattern.Pattern, out var v)
+                string? value = e.GetCachedPropertyValue(AutomationElement.IsValuePatternAvailableProperty) is true &&
+                    !Protected(e, e.Current) && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v)
                     ? Short(((ValuePattern)v).Current.Value) : null;
                 rows.Add(new { @ref = id, controlType = type, name = Short(c.Name),
                     automationId = Short(c.AutomationId), value,
@@ -104,6 +123,7 @@ static class Program
         string Arg(string key) => p.GetProperty(key).GetString() ?? throw new Exception();
         bool dry = p.TryGetProperty("dryRun", out var flag) && flag.GetBoolean();
         if (method == "ping") return new { pid = Environment.ProcessId, fixture = WindowGuard.Test, fixturePid = WindowGuard.Test ? Fixture.Pid : 0 };
+        if (method == "fixture_repaint" && WindowGuard.Test) { Fixture.Repaint(); return Fixture.State(); }
         if (method == "fixture_drift" && WindowGuard.Test) { Fixture.Drift(); return Fixture.State(); }
         if (method == "fixture_state" && WindowGuard.Test) return Fixture.State();
         if (method is "list_windows" or "snapshot" or "focus_window") { refs.Clear(); Pixels.Clear(); }
@@ -137,6 +157,16 @@ static class Program
             Entry entry;
             if (point)
             {
+                int x = p.GetProperty("x").GetInt32(), y = p.GetProperty("y").GetInt32();
+                string id = Arg("captureId");
+                if (Pixels.Hit(h, id, x, y) == h)
+                {
+                    refs.Clear();
+                    Mark("validate");
+                    Pixels.Canvas(h, id, x, y, method == "type_at_point" ? Arg("text") : null, dry);
+                    Mark("dispatch");
+                    return new { ok = true, dryRun = dry, delivery = "client", phases };
+                }
                 var hit = Resolve();
                 var c = hit.Current;
                 root = h;
@@ -157,8 +187,7 @@ static class Program
                 action = e.Current.NativeWindowHandle != 0 ? NativePatterns.Bind(e, root, text) : () => value.SetValue(text);
             }
             else if (method == "hotkey") action = () => Key(entry, Arg("key"), dry);
-            else if (method == "toggle") action = NativePatterns.Bind(e, root, null, method);
-            else if (method == "select") action = NativePatterns.Bind(e, root, null, method);
+            else if (method is "toggle" or "select") action = NativePatterns.Bind(e, root, null, method);
             else if (method == "scroll")
             {
                 var scroll = (ScrollPattern)e.GetCurrentPattern(ScrollPattern.Pattern);
