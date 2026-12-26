@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import nbformat
 from build_mana_dataset import PUBLIC, extract, rows, write
-from grounding import canvas, example, pixel
+from grounding import canvas, example, pixel, strict
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1] / "node-bot"
@@ -38,6 +38,21 @@ class Contracts(unittest.TestCase):
                     self.assertFalse(scope["correct"](bad, judge))
             else:
                 self.assertIn((HERE/"grounding.py").read_text().strip(), source)
+
+    def test_exact_abstentions(self):
+        book = nbformat.read(HERE / "mana_ui_grounding_vlm_lora.ipynb", as_version=4)
+        cell = next(c.source for c in book.cells if c.source.startswith("def evaluate("))
+        scores = []
+        scope = {"strict": strict, "print": scores.append, "predict": lambda row: row[0]}
+        exec(cell.split("evaluate(test)")[0], scope)
+        for status in ("missing", "ambiguous"):
+            expected = dict(status=status, unit="grid1000", x=0, y=0)
+            for axis in ("x", "y"):
+                for value in (False, 0.0, 0):
+                    with self.subTest(status=status, axis=axis, value=value):
+                        raw = json.dumps({**expected, axis: value})
+                        scope["evaluate"]([(raw, None, json.dumps(expected), None)])
+                        self.assertEqual(scores.pop()["exact_abstentions"], int(type(value) is int))
 
     def test_allowlist(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"TOKEN": "ENV_CANARY"}):
