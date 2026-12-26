@@ -957,6 +957,7 @@ async function buildAssistantReply(
     // #646: this pass's entry in GET /agent/activity; its stop flag is
     // read by the executeTool wrapper below.
     let activityRun = null;
+    let windowsSource;
     let fallbackAttempt = null;
     async function replyMaybeWithTools(promptText) {
       fallbackAttempt?.signal.throwIfAborted();
@@ -1227,6 +1228,13 @@ async function buildAssistantReply(
                     voice: replyMeta.voice === true,
                     snapshotStore: context.snapshotStore,
                   }),
+                  ...(process.env.MANA_WINDOWS_UIA === "1" && !useRemoteChat
+                    ? [windowsSource ??= require("./computer-use").createSource({
+                        session: context.desktopControlSession, sessionId,
+                        signal: memoryExtraMessages.signal,
+                        isGaming: context.deps.isGaming || context.gamingWatch.isGaming,
+                      })]
+                    : []),
                   ...(typeof context.createDesktopControlToolSource === "function" &&
                   context.desktopControlSession &&
                   context.desktopControlDriver
@@ -1950,7 +1958,10 @@ async function buildAssistantReply(
     }
     turnSignal?.throwIfAborted();
     return reply;
-    } finally { fallbackAttempt.close(); }
+    } finally {
+      fallbackAttempt.close();
+      await windowsSource?.close();
+    }
   }
 
 async function buildGroupReaction({ sessionId, userText, sister, reply, signal = context.memoryGate?.scopeSignal?.() }) {

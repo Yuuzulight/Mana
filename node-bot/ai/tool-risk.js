@@ -112,6 +112,13 @@ const BUILTIN_TIERS = {
   desktop__media: "low",
   desktop__set_volume: "low",
   desktop__open_app: "low",
+  computer_use__ping: "read",
+  computer_use__list_windows: "read",
+  computer_use__snapshot: "read",
+  computer_use__focus_window: "write",
+  computer_use__click: "write",
+  computer_use__type: "write",
+  computer_use__hotkey: "write",
   desktop_control__read_screen: "read",
   desktop_control__move: "write",
   desktop_control__click: "write",
@@ -229,7 +236,7 @@ const ASK_THEMSELVES_AFTER_UNTRUSTED = new Set(["git__change", "git__push", "git
 // screen) don't make vision__look ask: a screenshot stays on this PC.
 function asksAfterUntrusted(name, risk, sources) {
   if (name === "vision__look" && [...sources].every((s) => s === GAME_WIKI_SOURCE)) return false;
-  return ASK_AFTER_UNTRUSTED.has(name) || String(name).startsWith("desktop__") || String(name).startsWith("desktop_control__") || risk.tier === "network";
+  return ASK_AFTER_UNTRUSTED.has(name) || String(name).startsWith("desktop__") || String(name).startsWith("computer_use__") || String(name).startsWith("desktop_control__") || risk.tier === "network";
 }
 
 // Outside content arriving through a tool: a framed result (email,

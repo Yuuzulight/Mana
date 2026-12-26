@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import os from "node:os";
+import { createClient } from "../node-bot/ai/computer-use/client.js";
+
+const benchmark = process.argv.includes("--benchmark");
+const compareFocus = process.argv.includes("--compare-focus");
+assert.ok(!benchmark || !compareFocus, "Run the focus diagnostic separately");
+const start = performance.now();
+const client = createClient({ fixture: true, compareFocus });
+const samples = { snapshot: [], click: [], type: [], focus_window: [] };
+const round = value => Number(value.toFixed(3));
+let childPid;
+
+async function run(method, params, verify, measure = false) {
+  const before = performance.now();
+  const result = await client.call(method, params);
+  const reply = performance.now() - before;
+  if (verify) await verify(result, await client.call("fixture_state"));
+  const ms = round(performance.now() - before);
+  if (!benchmark) console.log(method, ms, "ms", result.phases ?? "");
+  if (measure) samples[method].push({ ms, reply: round(reply), ...result.phases });
+  return result;
+}
+
+try {
+  const { pid, fixture, fixturePid } = await run("ping");
+  assert.equal(fixture, true);
+  assert.notEqual(fixturePid, pid);
+  assert.ok(Number.isSafeInteger(fixturePid) && fixturePid > 0);
+  childPid = fixturePid;
+  const windows = await run("list_windows");
+  assert.equal(windows.length, 2);
+  assert.ok(windows.every(w => w.pid === fixturePid));
+  const { hwnd } = windows.find(w => w.title === "Mana fixture");
+  const other = windows.find(w => w.title === "Mana alternate").hwnd;
+  let last = "";
+  for (let i = 0; i < (benchmark ? 28 : 1); i++) {
+    const measure = i >= 3;
+    await run("focus_window", { hwnd: other }, (_, s) => assert.equal(s.active, other));
+    await run("focus_window", { hwnd }, (_, s) => assert.equal(s.active, hwnd), measure);
+    let edit, button;
+    await run("snapshot", { hwnd }, ({ elements }, s) => {
+      edit = elements.find(e => e.automationId === "input");
+      button = elements.find(e => e.automationId === "count");
+      assert.equal(s.text, last);
+      assert.equal(edit.value, s.text);
+      assert.ok(edit.focused && s.focused);
+      assert.equal(button.name, "Count");
+      assert.equal(elements.filter(e => e.controlType === "Edit").length, 1);
+    }, measure);
+    const text = "Mana \u2605 " + i;
+    await run("type", { hwnd, ref: edit.ref, text }, (_, s) => assert.equal(s.text, text), measure);
+    last = text;
+    if (!benchmark) {
+      for (const key of ["Ctrl+A", "Enter", "Escape"]) {
+        await run("hotkey", { hwnd, ref: edit.ref, key }, (_, s) => {
+          if (key === "Ctrl+A") assert.equal(s.selected, text);
+          else assert.equal(key === "Enter" ? s.enters : s.escapes, 1);
+        });
+      }
+    }
+    await run("click", { hwnd, ref: button.ref }, (_, s) => assert.equal(s.clicks, i + 1), measure);
+  }
+  const end = await client.call("ping");
+  assert.equal(end.pid, pid);
+  assert.equal(end.fixturePid, fixturePid);
+} finally {
+  await client.close();
+  // Verify the owned UI process also exited on its controller pipe EOF.
+  if (childPid) {
+    const deadline = performance.now() + 2000;
+    for (;;) {
+      try { process.kill(childPid, 0); }
+      catch (error) {
+        if (error.code === "ESRCH") break;
+        throw error;
+      }
+      assert.ok(performance.now() < deadline, "Fixture did not exit");
+      await delay(10);
+    }
+  }
+}
+const elapsedMs = round(performance.now() - start);
+if (!benchmark) {
+  console.log("Verified demo including startup and cleanup", elapsedMs, "ms");
+  assert.ok(elapsedMs < 30000);
+} else {
+  const results = {};
+  for (const [method, rows] of Object.entries(samples)) {
+    assert.equal(rows.length, 25);
+    const metrics = {};
+    for (const key of Object.keys(rows[0])) {
+      const values = rows.map(row => row[key]);
+      const sorted = [...values].sort((a, b) => a - b);
+      metrics[key] = { median: sorted[12], p95: sorted[23], values };
+    }
+    const { ms, ...detail } = metrics;
+    results[method] = { median: ms.median, p95: ms.p95, ms: ms.values, detail };
+    console.log(method, "median", ms.median, "p95", ms.p95, "ms");
+  }
+  const report = {
+    date: new Date().toISOString(), node: process.version, windows: os.release(),
+    fixture: "Separate WinForms process, pinned PID and two HWNDs, private non-input desktop",
+    timing: "Node call through independent state RPC and assertions in ms. Three warmups then 25 samples, nearest rank. Detail includes reply-only and helper phases.",
+    elapsedMs, results,
+  };
+  writeFileSync(new URL("../node-bot/ai/computer-use/benchmark.json", import.meta.url), JSON.stringify(report, null, 2) + "\n");
+}

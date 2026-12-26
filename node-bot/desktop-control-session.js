@@ -117,6 +117,7 @@ function createDesktopControlSession({
   function revokeApp(sessionId, app) {
     const state = ensure(sessionId);
     const norm = normalizeAppName(app);
+    if (norm && state.activeAbort?.uiaApp === norm) abortActive(state, "Windows UIA approval revoked");
     if (norm) state.allowedApps.delete(norm);
     recordAction(sessionId, { app: norm || null, action: "revoke_app", status: "ok", summary: `Revoked ${norm || "app"} permission` });
     return getState(sessionId);
@@ -161,8 +162,11 @@ function createDesktopControlSession({
     return getState(sessionId);
   }
 
-  function beginAction(sessionId) {
+  function beginAction(sessionId, { uiaApp } = {}) {
     const state = ensure(sessionId);
+    if (state.activeAbort && (uiaApp || state.activeAbort.uiaApp)) {
+      throw new Error("Desktop action already in progress");
+    }
     if (!state.enabled) {
       throw new Error("Desktop control is off for this session. Turn on Desktop Control first.");
     }
@@ -170,6 +174,7 @@ function createDesktopControlSession({
       throw new Error(`Desktop control is paused (${state.pauseReason || "user took over"}). Resume control to continue.`);
     }
     const ctrl = new AbortController();
+    if (uiaApp) ctrl.uiaApp = normalizeAppName(uiaApp);
     const startEpoch = state.epoch;
     state.activeAbort = ctrl;
     return {
