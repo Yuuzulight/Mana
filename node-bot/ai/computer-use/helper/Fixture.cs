@@ -32,6 +32,7 @@ static class Fixture
     public static JsonElement State() => Request("state");
     public static nint Active => nint.Parse(State().GetProperty("active").GetString()!);
     public static nint Focused => nint.Parse(State().GetProperty("focus").GetString()!);
+    public static JsonElement Configure(string command) => Request(command);
     public static void Repaint() => Request("repaint");
     public static void Drift() => Activate(alternate);
     public static void Activate(nint h)
@@ -126,6 +127,29 @@ static class Fixture
             new TextBox { Top = 90, UseSystemPasswordChar = true, Text = "hidden-canary" },
             new TextBox { Top = 125, Name = "secret", Text = "private-canary" } });
 
+        int firstClicks = 0, secondClicks = 0;
+        void AddIdentifiers()
+        {
+            string prefix = new string('x', 256);
+            var first = new Button { Name = prefix + "A", AccessibleName = new string('y', 256) + "A", Top = 190 };
+            var second = new Button { Name = prefix + "B", AccessibleName = new string('y', 256) + "B", Top = 190, Left = 100 };
+            first.Click += (_, _) => firstClicks++;
+            second.Click += (_, _) => secondClicks++;
+            form.Controls.AddRange(new Control[] { first, second });
+        }
+        void AddDepth()
+        {
+            Control parent = form;
+            for (int level = 1; level <= 12; level++)
+            {
+                var panel = new Panel { AccessibleName = "Level " + level, Width = 150, Height = 40,
+                    Top = level == 1 ? 190 : 0 };
+                parent.Controls.Add(panel);
+                parent = panel;
+            }
+            parent.Controls.Add(new Button { Name = "beyondDepth", Text = "Deep" });
+        }
+
         void ActivateForm(Form target)
         {
             target.WindowState = FormWindowState.Normal;
@@ -137,6 +161,8 @@ static class Fixture
         {
             if (command == "main") ActivateForm(form);
             else if (command == "alternate") ActivateForm(other);
+            else if (command == "fixture_ids") AddIdentifiers();
+            else if (command == "fixture_depth") AddDepth();
             else if (command == "repaint") other.BackColor = Color.Tan;
             else if (command != "state") throw new Exception();
             var canvas = other.PointToScreen(Point.Empty);
@@ -146,6 +172,7 @@ static class Fixture
                 canvasClicks = other.Count, canvasText = other.Typed, messages = other.Messages,
                 canvasBounds = new { x = canvas.X, y = canvas.Y, width = other.ClientSize.Width, height = other.ClientSize.Height },
                 canvasDpi = other.DeviceDpi,
+                firstClicks, secondClicks,
                 canvasChildren = other.Controls.Count,
                 width, height, bounds = new { x = origin.X, y = origin.Y, width, height }, dpi = form.DeviceDpi,
                 enabled = check.Checked, index = list.SelectedIndex, top = list.TopIndex,

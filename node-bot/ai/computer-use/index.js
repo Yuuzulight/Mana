@@ -7,7 +7,7 @@ const { lookup, localGrounder } = require("./vision");
 const prefix = "computer_use__";
 const fields = {
   direction: { type: "string", enum: ["up", "down"] },
-  target: { type: "string", maxLength: 256, description: "Exact name or automation ID" },
+  target: { type: "string", description: "Exact name or automation ID" },
   captureId: { type: "string", description: "Latest client capture token" },
   x: { type: "integer", minimum: 0 },
   y: { type: "integer", minimum: 0 },

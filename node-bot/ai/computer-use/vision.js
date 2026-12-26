@@ -15,9 +15,13 @@ function localGrounder(env, adapter) {
 async function lookup(call, grounder, method, { hwnd, target, dryRun = false, ...rest }, signal) {
   if (!["click", "type"].includes(method) || !target.trim()) throw new Error("Invalid lookup");
   const { elements, truncated } = await call("snapshot", { hwnd });
+  if (truncated !== false || !Array.isArray(elements)) throw new Error("Ambiguous or incomplete lookup");
   const matches = elements.filter(e => e.name === target || e.automationId === target);
-  if (truncated || matches.length > 1) throw new Error("Ambiguous or incomplete lookup");
+  if (matches.length > 1) throw new Error("Ambiguous or incomplete lookup");
   if (matches.length) return call(method, { hwnd, ref: matches[0].ref, dryRun, ...rest });
+  // A shared identifier prefix is ambiguous, even for a vision adapter.
+  if (elements.filter(e => e.name?.startsWith(target) || e.automationId?.startsWith(target)).length > 1)
+    throw new Error("Ambiguous identifier prefix");
   if (dryRun) return { dryRun, resolved: false };
   if (!grounder) throw new Error("Local vision disabled");
   const frame = await call("capture_window", { hwnd });

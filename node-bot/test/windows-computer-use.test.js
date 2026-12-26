@@ -205,7 +205,7 @@ test("only complete misses invoke the deterministic local adapter, exactly once"
 });
 
 test("lookup refuses uncertain snapshots and invalid local coordinates without dispatch", async () => {
-  for (const snapshot of [{ elements: [], truncated: true }, { elements: [{ name: "x" }, { name: "x" }] }, { elements: [] }]) {
+  for (const snapshot of [{ elements: [], truncated: true }, { elements: [{ name: "x" }, { name: "x" }], truncated: false }, { elements: [] }, { elements: [], truncated: false }]) {
     const calls = [];
     const rpc = async method => {
       calls.push(method);
@@ -213,7 +213,7 @@ test("lookup refuses uncertain snapshots and invalid local coordinates without d
     };
     const mock = new MockVisionGrounder({ x: { x: 10, y: 0 } });
     await assert.rejects(lookup(rpc, mock, "click", { hwnd: "1", target: "x" }), /Ambiguous|Invalid vision/);
-    assert.deepEqual(calls, snapshot.truncated || snapshot.elements.length ? ["snapshot"] : ["snapshot", "capture_window"]);
+    assert.deepEqual(calls, snapshot.truncated !== false || snapshot.elements.length ? ["snapshot"] : ["snapshot", "capture_window"]);
   }
 });
 
@@ -231,7 +231,7 @@ test("registry refuses malformed point args and revocation during grounding bloc
     } },
     connect: () => ({ close() {}, async call(method) {
       calls.push(method);
-      return method === "snapshot" ? { elements: [] } : { bounds: { width: 2, height: 2 } };
+      return method === "snapshot" ? { elements: [], truncated: false } : { bounds: { width: 2, height: 2 } };
     } }),
   });
   t.after(() => source.close());
@@ -308,4 +308,59 @@ test("canvas dry runs, stale tokens, invalid text, bounds and wrong targets send
   await assert.rejects(call("click_point", { ...drift, hwnd: main.hwnd }));
   assert.equal((await state()).messages, 2);
   assert.equal((await state()).clicks, 0);
+});
+
+function instrumentLookup(t, call) {
+  const session = createDesktopControlSession();
+  session.setEnabled("a", true);
+  session.allowApp("a", "example.exe");
+  const calls = [];
+  const source = createSource({
+    session, sessionId: "a", isGaming: () => false,
+    env: { MANA_WINDOWS_UIA: "1", MANA_WINDOWS_UIA_EXE: "C:\\trusted\\example.exe", MANA_WINDOWS_LOCAL_VLM: "1" },
+    visionAdapter: { async locate() { calls.push("grounder"); return null; } },
+    connect: () => ({
+      close() {},
+      call(method, ...args) { calls.push(method); return call(method, ...args); },
+    }),
+  });
+  t.after(() => source.close());
+  return { calls, click: (hwnd, target) => source.executeTool("computer_use__lookup_click", { hwnd, target }) };
+}
+
+test("depth-limited helper snapshot blocks capture and grounding before any action", { skip }, async t => {
+  const { call, hwnd, state } = await isolated(t);
+  await call("fixture_depth");
+  const snapshot = await call("snapshot", { hwnd });
+  assert.equal(snapshot.truncated, true);
+  assert.ok(snapshot.elements.length < 80);
+  assert.ok(!snapshot.elements.some(e => e.automationId === "beyondDepth"));
+  const { calls, click } = instrumentLookup(t, call);
+  const before = await state();
+  await assert.rejects(click(hwnd, "beyondDepth"), /incomplete/);
+  await assert.rejects(click(hwnd, "Count"), /incomplete/);
+  assert.deepEqual(calls, ["snapshot", "snapshot"]);
+  assert.deepEqual(await state(), before);
+});
+
+test("helper and registry retain full names and IDs sharing 256-character prefixes", { skip }, async t => {
+  const { call, hwnd, state } = await isolated(t);
+  await call("fixture_ids");
+  const ids = "x".repeat(256), names = "y".repeat(256);
+  const { elements, truncated } = await call("snapshot", { hwnd });
+  assert.equal(truncated, false);
+  for (const suffix of ["A", "B"]) {
+    assert.ok(elements.some(e => e.automationId === ids + suffix && e.name === names + suffix));
+  }
+  const { calls, click } = instrumentLookup(t, call);
+  await assert.rejects(click(hwnd, ids), /Ambiguous/);
+  await assert.rejects(click(hwnd, names), /Ambiguous/);
+  assert.deepEqual(calls.splice(0), ["snapshot", "snapshot"]);
+  await click(hwnd, ids + "B");
+  const first = await state();
+  assert.deepEqual([first.firstClicks, first.secondClicks], [0, 1]);
+  await click(hwnd, names + "A");
+  const second = await state();
+  assert.deepEqual([second.firstClicks, second.secondClicks], [1, 1]);
+  assert.deepEqual(calls, ["snapshot", "click", "snapshot", "click"]);
 });

@@ -15,6 +15,7 @@ static class Program
     static readonly Dictionary<string, Entry> refs = new();
     static nint root;
     static int visited;
+    static bool depthTruncated;
     static readonly Regex sensitive = new(@"password|passcode|passphrase|one.?time|otp|2fa|cvv|cvc|card.?number|secret|token|credential|recovery.?key|seed.?phrase|master.?key|pin|security.?code|api.?key", RegexOptions.IgnoreCase);
     static bool Protected(AutomationElement e, AutomationElement.AutomationElementInformation info) =>
         e.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty, true) is not false ||
@@ -42,8 +43,14 @@ static class Program
 
     static void Walk(AutomationElement parent, int pid, List<object> rows, int depth)
     {
-        if (depth >= 12 || visited >= 256) return;
+        if (visited >= 256) return;
         var walker = TreeWalker.ControlViewWalker;
+        if (depth >= 12)
+        {
+            // A leaf at the boundary is complete. Probe only for an omitted child.
+            depthTruncated |= walker.GetFirstChild(parent) != null;
+            return;
+        }
         for (var e = walker.GetFirstChild(parent, snapshotCache); e != null && visited < 256 && rows.Count < 80;
              e = walker.GetNextSibling(e, snapshotCache))
         {
@@ -61,8 +68,8 @@ static class Program
                 string? value = e.GetCachedPropertyValue(AutomationElement.IsValuePatternAvailableProperty) is true &&
                     !Protected(e, e.Current) && e.TryGetCurrentPattern(ValuePattern.Pattern, out var v)
                     ? Short(((ValuePattern)v).Current.Value) : null;
-                rows.Add(new { @ref = id, controlType = type, name = Short(c.Name),
-                    automationId = Short(c.AutomationId), value,
+                rows.Add(new { @ref = id, controlType = type, name = c.Name,
+                    automationId = c.AutomationId, value,
                     bounds = new { x = b.X, y = b.Y, width = b.Width, height = b.Height },
                     isEnabled = c.IsEnabled, isOffscreen = c.IsOffscreen, focused = Focused(c) });
             }
@@ -123,6 +130,8 @@ static class Program
         string Arg(string key) => p.GetProperty(key).GetString() ?? throw new Exception();
         bool dry = p.TryGetProperty("dryRun", out var flag) && flag.GetBoolean();
         if (method == "ping") return new { pid = Environment.ProcessId, fixture = WindowGuard.Test, fixturePid = WindowGuard.Test ? Fixture.Pid : 0 };
+        if (WindowGuard.Test && method is ("fixture_depth" or "fixture_ids"))
+            return Fixture.Configure(method);
         if (method == "fixture_repaint" && WindowGuard.Test) { Fixture.Repaint(); return Fixture.State(); }
         if (method == "fixture_drift" && WindowGuard.Test) { Fixture.Drift(); return Fixture.State(); }
         if (method == "fixture_state" && WindowGuard.Test) return Fixture.State();
@@ -136,12 +145,13 @@ static class Program
             var target = WindowGuard.Check(h);
             var rows = new List<object>();
             visited = 0;
+            depthTruncated = false;
             Mark("validate");
             Walk(AutomationElement.FromHandle(h), target.Pid, rows, 0);
             Mark("walk");
             WindowGuard.Check(h);
             Mark("finish");
-            return new { phases, hwnd = h.ToString(), elements = rows, truncated = visited >= 256 || rows.Count >= 80 };
+            return new { phases, hwnd = h.ToString(), elements = rows, truncated = depthTruncated || visited >= 256 || rows.Count >= 80 };
         }
         if (method == "focus_window")
         {
