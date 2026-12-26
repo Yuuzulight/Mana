@@ -115,6 +115,8 @@ function createServerConfig(context) {
     const read = key => env[names?.get(key) ?? key];
     if (read("MANA_LLAMA_UNIFIED_MEMORY") === "1") env.GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1";
     if (windows && read("MANA_AETHER_KV")) {
+      // Aether PR #29 overlaps decode reads automatically. AETHER_MOE_PARALLEL_PREAD
+      // selects a different reader and must remain an explicit operator override.
       for (const key of ["AETHER_MOE_PREAD", "AETHER_MOE_STAGING_ONLY"]) {
         if (!names.has(key)) env[key] = "1";
       }
