@@ -32,7 +32,7 @@ For a childless top-level canvas the helper requires active keyboard focus on th
 
 Capture again after an action, listing, snapshot or error. A token cannot freeze application content. PrintWindow output depends on the renderer. A changing canvas may be refused. Canvas pixels carry no accessible labels or password flags. Only use dedicated, non-sensitive windows.
 
-`lookup_click` and `lookup_type` accept hwnd and target (exact automation ID or name), plus text for typing. Only a complete, unambiguous miss permits automatic capture. A dry miss returns unresolved without reading pixels. Enable `MANA_WINDOWS_LOCAL_VLM=1` **and** inject a trusted local visionAdapter into createSource with async locate({ target, frame, signal }) returning { x, y }. No model is bundled or started. The demo injects MockVisionGrounder with fixed client points on a custom-painted form that has no child HWNDs and an empty UIA snapshot. Independent fixture counters verify down/up counts and the exact typed string. This tests routing and dispatch, not visual recognition.
+`lookup_click` and `lookup_type` accept hwnd and target (exact automation ID or name), plus text for typing. Only a complete, unambiguous miss permits automatic capture. A dry miss returns unresolved without reading pixels. Set the three variables below or supply a trusted visionAdapter to createSource with the same opt-in flag. No model is bundled or started. The demo injects MockVisionGrounder with fixed client points on a custom-painted form that has no child HWNDs and an empty UIA snapshot. Independent fixture counters verify down/up counts and the exact typed string. This tests routing and dispatch, not visual recognition.
 
 ## Measured results
 
@@ -78,3 +78,34 @@ For HWND-backed Invoke and Value controls the helper now uses IUIAutomation2 wit
 ### Limits
 
 These results cover a small WinForms UI on a private desktop. Fixture focus uses Form.Activate and the root of GetFocus on its UI thread. Production uses SetForegroundWindow and GetForegroundWindow. Real foreground policy, minimized restore, elevated targets, other providers and live model sessions were not exercised. Generic click can still use managed pattern fallbacks. The fixture only exercises one DPI configuration. The harness never switched the input desktop or interacted with other applications.
+
+## Opt-in local HTTP vision
+
+```powershell
+$env:MANA_WINDOWS_LOCAL_VLM = "1"
+$env:MANA_WINDOWS_VLM_ENDPOINT = "http://127.0.0.1:18947/v1/chat/completions"
+$env:MANA_WINDOWS_VLM_MODEL = "qwen35"
+```
+
+Use a trusted offline server. It receives the unredacted client PNG and target and must support OpenAI chat completions with strict JSON schema. Mana pins localhost to 127.0.0.1 and also accepts literal 127.0.0.1 or [::1]. Only plain HTTP at this exact route is supported. Direct connections bypass DNS and proxies. Redirects fail. The deadline is 8 seconds and the response limit is 64 KiB. Warm the server before grounding. No retry occurs on error.
+
+Only one completed unique result is accepted. Integer pixel values are zero-based. Normalized fractions 0 through 1 and grid1000 integers 0 through 1000 map independently to the first through last client pixels. No screen offset or DPI multiplier applies. Valid coordinates can still hit the wrong control. Verify the resulting state before continuing, especially before typing.
+
+### Private canvas trial on RTX 5080
+
+Used local llama-server b10507 CUDA 12.4 with Qwen3.5-9B-Q4_K_M.gguf and mmproj-Qwen3.5-9B-F16.gguf from D:/Mana/tools/llama/gguf-models. Server options included `--offline --host 127.0.0.1 --port 18947 -a qwen35 -ngl 99 -c 4096 -np 1 --reasoning off --image-min-tokens 1024`. After a blank-image warmup, set `MANA_TEST_PRIVATE_VLM=1` only for the real test. Otherwise the test starts a loopback stub. Run after building the helper.
+
+```powershell
+node --test --test-concurrency=1 node-bot/test/local-vision-grounder.test.js
+```
+
+Single samples in ms. Total includes snapshot through click reply, excluding setup and independent state checks.
+
+| Path | Snapshot | Capture | HTTP including decoding | Click | Total | Client point | Count change |
+|---|---:|---:|---:|---:|---:|---|---:|
+| Stub | 55.048 | 23.889 | 2.619 | 10.107 | 91.869 | 40,24 | +1 |
+| Warm grid1000 | 56.102 | 19.564 | 1234.065 | 10.449 | 1320.496 | 75,30 | +1 |
+
+Both verified two messages on an isolated childless canvas. The real fixture PID was 31936 and HWND 11274994. Server logs reported 33/33 layers offloaded, 1024 image tokens, 534.15 ms prompt evaluation and 615.12 ms generation. Sampled host RAM peaked at 73.95% for this run and 74.67% across trials with an 82% stop threshold. GPU memory after inference was 9027 MiB including other workloads. After teardown the GPU returned to P8.
+
+Earlier calibration attempts included a cold timeout (no click) and two warm misses with the prior fraction-oriented prompt at (105,50) and (112,60). Each miss left the counter unchanged. One successful grid sample cannot establish general accuracy or latency.

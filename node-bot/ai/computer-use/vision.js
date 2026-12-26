@@ -9,7 +9,11 @@ class MockVisionGrounder extends VisionGrounder {
 }
 
 function localGrounder(env, adapter) {
-  return env.MANA_WINDOWS_LOCAL_VLM === "1" && typeof adapter?.locate === "function" ? adapter : null;
+  if (env.MANA_WINDOWS_LOCAL_VLM !== "1") return null;
+  if (typeof adapter?.locate === "function") return adapter;
+  const { MANA_WINDOWS_VLM_ENDPOINT: endpoint, MANA_WINDOWS_VLM_MODEL: model } = env;
+  return endpoint && model?.trim()
+    ? require("./local-vision-grounder").createLocalVisionGrounder(endpoint, model) : null;
 }
 
 async function lookup(call, grounder, method, { hwnd, target, dryRun = false, ...rest }, signal) {
