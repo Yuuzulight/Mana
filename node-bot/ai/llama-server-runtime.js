@@ -363,6 +363,7 @@ function createLlamaServerRuntime(options = {}) {
   const detectGpuVramUsage = options.detectGpuVramUsage || detectGpuVramUsageMb;
 
   const serverConfig = createServerConfig({
+    get platform() { return platform; },
     get configuredContext() { return configuredContext; },
     get detectGpuVramUsage() { return detectGpuVramUsage; },
     get env() { return env; },

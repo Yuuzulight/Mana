@@ -50,14 +50,16 @@ test("runtime launches the selected Aether build with AQ4 and skips llama discov
   let starts = 0;
   const env = { MANA_AETHER_KV: "aq4_0", LLAMA_SERVER_BIN: "/aether", LLAMA_SERVER_PORT: "57670",
     MANA_LOCAL_ONLY: "1", MANA_AETHER_VRAM_MB: "10240", MANA_AETHER_RAM_MB: "1" };
-  const config = createServerConfig({ env, threads: 2, configuredContext: () => 4096,
+  const config = createServerConfig({ env, platform: "win32", threads: 2, configuredContext: () => 4096,
     fs: { existsSync: () => true } });
   const runtime = createServerStartup({
     ...config, env, state, path: require("node:path"), configuredContext: () => 4096,
     ownsAetherListener: async (pid, port) => pid === 42 && port === 57670,
     fetchImpl: async () => ({ ok: starts > 0 }), nowMs: Date.now,
     registerExit() {}, refreshLoraAdapters() {},
-    spawn(bin, args) {
+    spawn(bin, args, options) {
+      assert.equal(options.env.AETHER_MOE_PREAD, "1");
+      assert.equal(options.env.AETHER_MOE_STAGING_ONLY, "1");
       ++starts;
       assert.equal(bin, "/aether");
       assert.deepEqual(args, build());
@@ -331,4 +333,18 @@ test("debounced model B completions require a healthy owned Aether listener for 
     assert.equal(checks, ["unhealthy", "llama.cpp"].includes(scenario) ? 0 : 1);
     assert.equal(f.calls.starts.length, 0);
   }
+});
+
+test("Windows Aether defaults preserve independent overrides and the parent environment", () => {
+  const base = { MANA_AETHER_KV: "aq4_0" };
+  const child = (env, platform = "win32") =>
+    createServerConfig({ env: Object.freeze(env), platform }).buildServerEnv();
+  const off = { ...base, AETHER_MOE_PREAD: "0", AETHER_MOE_STAGING_ONLY: "0" };
+  assert.deepEqual(child(off), off);
+  assert.deepEqual(child({ ...base, AETHER_MOE_PREAD: "0" }), { ...off, AETHER_MOE_STAGING_ONLY: "1" });
+  assert.deepEqual(child({ ...base, AETHER_MOE_STAGING_ONLY: "0" }), { ...off, AETHER_MOE_PREAD: "1" });
+  const mixed = { ...base, aether_moe_pread: "0", AETHER_MOE_STAGING_ONLY: "" };
+  assert.deepEqual(child(mixed), mixed);
+  assert.deepEqual(child(base, "linux"), base);
+  assert.deepEqual(child({}), {});
 });
