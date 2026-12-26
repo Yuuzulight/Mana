@@ -17,6 +17,7 @@ static class Fixture
     public static bool CompareFocus;
     static Process child = null!;
     static nint main, alternate;
+    public static nint[] Handles => new[] { main, alternate };
     public static int Pid => child.Id;
     public static bool Owns(nint h, int pid) =>
         pid == Pid && !child.HasExited && (h == main || h == alternate);
@@ -59,6 +60,7 @@ static class Fixture
         nint handle = CreateDesktop(desktop, 0, 0, 0, 0x1ff, 0);
         if (handle == 0 || !SetThreadDesktop(handle))
             throw new Exception("Cannot initialize isolated UI thread");
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.ThreadException += (_, _) => Environment.Exit(2);
         var form = new Form { Text = "Mana fixture", Width = 420 };
         var other = new Form { Text = "Mana alternate", Left = 500, StartPosition = FormStartPosition.Manual };
@@ -72,7 +74,10 @@ static class Fixture
         };
         var button = new Button { Name = "count", Text = "Count", Top = 45 };
         button.Click += (_, _) => clicks++;
-        form.Controls.AddRange(new Control[] { edit, button,
+        var check = new CheckBox { Name = "check", Text = "Enable", Left = 110, Top = 45 };
+        var list = new ListBox { Name = "items", Left = 190, Top = 90, Height = 90 };
+        for (int i = 0; i < 32; i++) list.Items.Add("Row " + i);
+        form.Controls.AddRange(new Control[] { edit, button, check, list,
             new TextBox { Top = 90, UseSystemPasswordChar = true, Text = "hidden-canary" },
             new TextBox { Top = 125, Name = "secret", Text = "private-canary" } });
 
@@ -87,7 +92,11 @@ static class Fixture
             if (command == "main") ActivateForm(form);
             else if (command == "alternate") ActivateForm(other);
             else if (command != "state") throw new Exception();
+            var origin = form.PointToScreen(System.Drawing.Point.Empty);
+            int width = form.ClientSize.Width, height = form.ClientSize.Height;
             return JsonSerializer.Serialize(new {
+                width, height, bounds = new { x = origin.X, y = origin.Y, width, height }, dpi = form.DeviceDpi,
+                enabled = check.Checked, index = list.SelectedIndex, top = list.TopIndex,
                 clicks, enters, escapes, text = edit.Text, selected = edit.SelectedText,
                 active = WindowGuard.GetAncestor(GetFocus(), 2).ToString(), focus = GetFocus().ToString(),
                 focused = edit.Focused
