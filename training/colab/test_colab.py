@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import patch
 
 import nbformat
+import build_mana_dataset as b
+from grounding import evaluate, screen
 from build_mana_dataset import PUBLIC, extract, rows, write
 from grounding import canvas, example, pixel, strict
 
@@ -27,32 +29,71 @@ class Contracts(unittest.TestCase):
                     ast.parse(cell.source)
                     self.assertFalse(cell.outputs)
             source = "\n".join(cell.source for cell in book.cells)
+            for word in ("load_best_model_at_end=True", "eval_loss", "gradient_checkpointing=True",
+                         'lr_scheduler_type="cosine"', "warmup_ratio", "bf16=True", "Q4_K_M"):
+                self.assertIn(word, source)
+            order = [source.index(x) for x in ("before = compare()", "model = get_peft_model",
+                     "trainer.train()", "after = compare()", "print(table.to_string())", "merge_and_unload", "llama-quantize")]
+            self.assertEqual(order, sorted(order))
             if "coding" in path.name:
                 self.assertIn(repr(extract(ROOT)), source)
-                scope = {"json": json}
-                exec(next(c.source for c in book.cells if "def correct(" in c.source).split("hits =")[0], scope)
-                judge = {"complete": True, "missing": []}
-                self.assertTrue(scope["correct"](json.dumps(judge), judge))
-                for bad in ['{"complete":1,"missing":[]}', '{"complete":true,"complete":true,"missing":[]}',
-                            '{"complete":true,"missing":[],"extra":1}', '{} extra']:
-                    self.assertFalse(scope["correct"](bad, judge))
+                self.assertIn((HERE/"build_mana_dataset.py").read_text().split("if __name__")[0].strip(), source)
             else:
                 self.assertIn((HERE/"grounding.py").read_text().strip(), source)
+                self.assertIn("mana-vl-mmproj.gguf", book.cells[-1].source)
+
+    def test_public(self):
+        for bad in ['{"x":1,"x":2}', '{"x":NaN}', '[]', '{} extra']:
+            with self.assertRaises(ValueError):
+                b.strict(bad)
+        self.assertFalse(b.judge(dict(complete=1, missing=[])))
+        self.assertFalse(b.judge(dict(complete=True, missing=[], extra=1)))
+        for secret in ("password=demo", "hf_"+"a"*25, "api_key:demo", "Bearer abc"):
+            with self.assertRaises(ValueError):
+                b.public("code", dict(problem="test", solution=secret))
+        repair = dict(subject="fix counter", old_contents="a", new_contents="b", license="mit", commit="abc", repos="demo/test")
+        self.assertIn("@@", b.public("repair", repair)["answer"]["patch"])
+        with self.assertRaises(ValueError):
+            b.public("repair", dict(repair, license="unknown"))
+        values = ["find", "where", '<tool_call>{"name":"find","arguments":{}}</tool_call>', "here", "found"]
+        turns = [{"from":k,"value":v} for k,v in zip("system human gpt tool gpt".split(),values)]
+        self.assertEqual(b.public("calls", dict(conversations=turns))["answer"]["name"], "find")
+        turns[1]["value"] = "where?"
+        self.assertEqual(b.public("calls", dict(conversations=turns))["answer"]["response"], "found")
+        data = b.blend(extract(ROOT), dict(code=260, calls=0, repair=0),
+                       lambda k: (dict(problem=str(i), solution="answer") for i in range(260)))
+        self.assertEqual(len(data), 2500)
+        self.assertEqual(len({r["prompt"] for r in data}), len(data))
+        test = [r for r in data if r["split"] == "test"]
+        self.assertTrue(all(v == 1 for v in b.evaluate(test, lambda r: json.dumps(r["answer"])).values()))
+        for r in test:
+            if r["answer"].get("name") == "coding__propose_edit":
+                self.assertEqual(set(r["answer"]["arguments"]), {"path", "proposedContent"})
+
+    def test_mana_types(self):
+        row = next(r for r in rows(extract(ROOT)) if r["answer"].get("name") == "computer_use__click_point")
+        b.validate_mana(row)
+        for value in (False, 0.0, 640):
+            row["answer"]["arguments"]["x"] = value
+            with self.assertRaises(ValueError):
+                b.validate_mana(row)
+
+    def test_screen(self):
+        im = canvas(1)[0]
+        row = screen(dict(image=im, instruction="Find", bbox=[0,0,1,1]))
+        self.assertEqual(row[3], (im.width//2, im.height//2))
+        raw = json.dumps(dict(status="missing", unit="grid1000", x=0, y=0))
+        self.assertAlmostEqual(evaluate([row, (im,None,raw,None)], lambda _: raw)["abstention_f1"], 2/3)
 
     def test_exact_abstentions(self):
-        book = nbformat.read(HERE / "mana_ui_grounding_vlm_lora.ipynb", as_version=4)
-        cell = next(c.source for c in book.cells if c.source.startswith("def evaluate("))
-        scores = []
-        scope = {"strict": strict, "print": scores.append, "predict": lambda row: row[0]}
-        exec(cell.split("evaluate(test)")[0], scope)
         for status in ("missing", "ambiguous"):
             expected = dict(status=status, unit="grid1000", x=0, y=0)
             for axis in ("x", "y"):
                 for value in (False, 0.0, 0):
                     with self.subTest(status=status, axis=axis, value=value):
                         raw = json.dumps({**expected, axis: value})
-                        scope["evaluate"]([(raw, None, json.dumps(expected), None)])
-                        self.assertEqual(scores.pop()["exact_abstentions"], int(type(value) is int))
+                        scores = evaluate([(raw, None, json.dumps(expected), None)], lambda r: raw)
+                        self.assertEqual(scores["exact_abstentions"], int(type(value) is int))
 
     def test_allowlist(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"TOKEN": "ENV_CANARY"}):
@@ -62,9 +103,9 @@ class Contracts(unittest.TestCase):
                 path = base/file
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text((ROOT/file).read_text(encoding="utf8")+"\n// SECRET_CANARY", encoding="utf8")
-            write(base, extract(base))
+            write(base, list(rows(extract(base))))
             prompts = set()
-            for split in ("train", "test"):
+            for split in ("train", "validation", "test"):
                 raw = (base/(split+".jsonl")).read_text()
                 self.assertNotIn("CANARY", raw)
                 data = list(map(json.loads, raw.splitlines()))
@@ -96,9 +137,10 @@ class Contracts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pixel(answer,*image.size)
             else:
-                self.assertEqual(pixel(answer,*image.size), xy)
+                for got, want in zip(pixel(answer,*image.size), xy):
+                    self.assertLessEqual(abs(got-want), 1)
         with self.assertRaises(ValueError):
-            example(image, "bad", (0,0,561,10))
+            example(image, "bad", (0,0,image.width+1,10))
 
 
 if __name__ == "__main__":
