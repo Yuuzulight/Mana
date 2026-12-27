@@ -1,48 +1,33 @@
-# Mana Colab recipes
+# Mana Colab QLoRA
 
-These standalone notebooks are experiments. No GPU run, installation, dataset download, training, quality result, conversion, credit charge or Windows model launch was validated here. Upstream packages and model revisions can change. Record exact revisions and package versions before reproducing a run.
+Upload one notebook to [Colab](https://colab.research.google.com/), choose a fresh Python L4 or A100 runtime, review Drive access and select a new RUN. Run cells in order. Existing directories fail closed. Interrupted runs need a new directory and a fresh runtime. No private checkout, desktop capture, credentials or Mana logs are required. Disconnect and delete the runtime when finished.
 
-## Start one notebook
+## Models and evidence
 
-1. Read the model terms first. [Qwen2.5-VL-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct/blob/main/LICENSE) has a **research license**. Check eligibility before use or distribution. [Qwen2.5-Coder-1.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct) is Apache 2.0. Preserve applicable notices.
-2. In [Colab](https://colab.research.google.com/) choose File > Upload notebook and select just the desired ipynb. Review the code before granting Drive access. Use a dedicated account with space for the base, checkpoints and export. No Mana checkout, credentials, screenshots or logs are needed.
-3. Runtime > Change runtime type > Python 3. Select L4 for either small run, A100 for more vision headroom or H100 for coder if offered. Use a fresh runtime for each notebook. Check the current compute unit rate before connecting.
-4. Run the install cell once. Runtime > Restart session. Run from the Drive cell onward in order. Authorize the mount at /content/drive. Outputs live under MyDrive/Mana/<RUN>. Keep external data disabled initially. If memory runs short, reduce vision max_pixels or use a larger runtime with a new RUN.
-5. After disconnect, reinstall in a fresh runtime, restart and repeat with the same data, software and RUN. Trainer resumes the latest checkpoint every ten optimizer steps, retaining two. If a write was interrupted, explicitly set resume to the last complete checkpoint directory. Only load trusted checkpoints. An adapter alone lacks optimizer state.
-6. Review held-out metrics before running the export cell. Download only finished artifacts, then Runtime > Disconnect and delete runtime. Re-evaluate exported weights separately before enabling actions.
+The coder SIZE setting selects [1.5B](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct), [7B default](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) or [14B](https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct). Vision uses [Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct). All four cards list Apache-2.0. The notebooks pin model and dataset revisions. Retain licenses, attribution, modification notices and any applicable NOTICE files. Dataset card licenses do not clear every underlying code fragment, screenshot or third-party right. Review before redistribution.
 
-### Estimate compute units
+The offline contract extractor reads only named literals under node-bot. Compare [coding](../../node-bot/ai/coding-tool-source.js), [memory](../../node-bot/ai/memory-tool-source.js), [Elysia](../../node-bot/elysia-memory.js), [UIA](../../node-bot/ai/computer-use/index.js), [self-work](../../node-bot/self-work.js) and [judge](../../node-bot/ai/llama/goal-review.js). Elysia method examples and refusal/recovery labels are training conventions. Never dispatch generated JSON without runtime validation and approval.
 
-Use the rate R shown for the actual runtime in units/hour. For planning, budget R times connected hours including setup, evaluation, export and idle time. [Colab limits and availability vary](https://research.google.com/colaboratory/faq.html). These scenarios use assumed elapsed times, not benchmarks or quoted rates.
+Run the builder with Python 3.10+, requests and ijson in an empty output folder. It writes train.jsonl, validation.jsonl and test.jsonl and overwrites those names. Adjust --code 420 --calls 180 --repair 300 or notebook QUOTAS. Zero disables a source. Keep 2,500-4,000 total including 2,240 synthetic rows. Short quotas raise. The notebook also filters for 2,048 tokens. Default counts are 2,692 train, 224 validation and 224 test.
 
-| Recipe | One epoch at effective batch 4 | Illustrative elapsed assumptions | Units |
-| --- | --- | --- | --- |
-| Vision L4/A100 | 160 images, 40 steps | 15 min setup + 40 x 30 s + 10 min eval/merge | 0.75 R |
-| Coder L4/A100/H100 | 396 examples, 99 steps | 15 min setup + 99 x 5 s + 20 min eval/export | 0.721 R approximately |
+* [Magicoder OSS Instruct](https://huggingface.co/datasets/ise-uiuc/Magicoder-OSS-Instruct-75K) lists MIT. Use problem and solution only.
+* [Hermes function calling v1](https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1) lists Apache-2.0. Parse a single structured call from a five-turn transcript or teach a follow-up after a tool result.
+* [CommitPackFT](https://huggingface.co/datasets/bigcode/commitpackft) lists MIT. Select Python fixes tagged mit or apache-2.0 individually, preserve repository and commit metadata and derive unified diffs.
+* [ScreenSpot](https://huggingface.co/datasets/bevaya/ScreenSpot) lists Apache-2.0. All 1,272 test rows are evaluation only. Set SCREENSPOT_LIMIT to a positive integer for a shorter first-N smoke run. Normalized xyxy boxes become original-image pixel centers.
 
-For example at a hypothetical 6 units/hour that is 4.5 and about 4.33 units. Substitute measured seconds per optimizer step after logging starts. Add conversion time if still connected. A faster GPU may cost more per hour.
+Public text stays in training. Duplicate normalized prompts are excluded across splits. Mana holds out entire scenario indices. Shared templates limit generalization claims. Pattern checks reject common credentials and control tokens but cannot prove arbitrary public data secret-free. Treat all downloaded content as untrusted. No protection against base pretraining overlap is claimed.
 
-## What is measured
+## Interpretation and export
 
-- Vision uses [PEFT LoRA](https://huggingface.co/docs/peft/en/developer_guides/lora) on language attention only and the [Qwen processor](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct). The system prompt and four-field response follow [LocalVisionGrounder](../../node-bot/ai/computer-use/local-vision-grounder.js). Example {"status":"unique","unit":"grid1000","x":500,"y":500}. Scale independently by (dimension - 1)/1000 and round half up. Normalized fractions use 0 through 1. Client pixel integers must be inside [0,width) and [0,height). Missing and ambiguous targets never authorize clicks. The Python grader intentionally rejects float literals for integer units even when integral. Unique misses count against 10-pixel accuracy. Mean distance excludes invalid responses. Negative examples use exact abstention objects.
-- Synthetic Windows-style grids hold out seeds, with shared templates. [ScreenSpot](https://huggingface.co/datasets/bevaya/ScreenSpot) is Apache 2.0 per mirror card, test only, pixel xyxy in this mirror. SCREENSPOT evaluates the first 16 separately. [WaveUI](https://huggingface.co/datasets/agentsea/wave-ui) uses train only and assumes pixel xyxy per viewer examples. Verify source coordinates, [each original license](https://huggingface.co/datasets/agentsea/wave-ui/blob/main/LICENSE.md), privacy and split overlap before setting WAVE_SOURCES to a tuple of reviewed exact source names. Streaming can fetch mixed-source shards. Only enable if permitted. The loader filters the first 16 records and may yield none. Name filtering cannot prove independence. Never use benchmark-derived sources for training.
-- Coder uses [Unsloth QLoRA and GGUF export](https://unsloth.ai/docs/basics/running-and-saving-models/saving-to-gguf). Exact JSON grading rejects duplicate keys, extra prose, wrong types and extra fields. The 44 held-out prompts vary identifiers within the same templates. This measures formatting, not autonomous coding ability. The JSON name/arguments envelope represents the inner call only. Native tool framing and actual execution require separate tests.
-- The builder reads only fixed public source files, extracting exact allowlisted literals and synthesizing arguments for [self-work](../../node-bot/self-work.js), [judge](../../node-bot/ai/llama/goal-review.js), [memory](../../node-bot/ai/memory-tool-source.js) and [UIA](../../node-bot/ai/computer-use/index.js). [Elysia](../../node-bot/elysia-memory.js) get/put examples describe decimal-string method arguments, separate from public memory tools. Never dispatch generated JSON directly. The embedded notebook snapshot uses the same generator. Regenerate local train.jsonl and test.jsonl in an empty output directory by invoking build_mana_dataset.py by absolute path. Existing output names are overwritten.
+Both use [PEFT quantization](https://huggingface.co/docs/peft/en/developer_guides/quantization), BF16 NF4 compute, language attention adapters, assistant-only labels and [Transformers Trainer](https://huggingface.co/docs/transformers/v4.55.4/en/main_classes/trainer) with cosine warmup and aligned validation/save steps. The untouched quantized model and lowest validation-loss adapter decode the same held-out examples greedily. Inspect comparison.csv before deployment. These scores precede merging and requantization.
 
-## Vision conversion
+Coder measures strict JSON objects, tool names on call rows, coherent judge schema on judgment rows and exact answers overall. Windows-style canvases use disjoint seeds for 2,048 training, 128 validation and 256 test scenes at 100-200% scale. See [grounding](../../node-bot/ai/computer-use/local-vision-grounder.js). Invalid unique responses miss 10-pixel accuracy and are excluded from mean distance. Exact abstention F1 requires the right negative status, grid1000 and two integer zeros. ScreenSpot has no negatives. Center distance differs from official box-hit scoring. Synthetic controls do not establish safe desktop performance.
 
-Copy the complete merged folder to a Linux host with a current [llama.cpp checkout](https://github.com/ggml-org/llama.cpp/discussions/14357). From that checkout with merged beside it, in a fresh virtual environment run
+Final cells reload BF16 weights, merge locally and build [llama.cpp b6500](https://github.com/ggml-org/llama.cpp/tree/b6500) with two CPU jobs. Its [converter](https://github.com/ggml-org/llama.cpp/blob/b6500/convert_hf_to_gguf.py) supports Qwen2.5-VL and experimental --mmproj. An isolated venv installs converter requirements. F16 text becomes Q4_K_M. Keep the F16 projector paired with the same run. Copy mana-coder-Q4_K_M.gguf or both mana-vl-Q4_K_M.gguf and mana-vl-mmproj.gguf from MyDrive/Mana/<RUN>/ to C:/Models/. Verify GGUF loading and behavior separately. Allow roughly 70 GB local scratch for 7B or 120 GB for 14B including caches, plus Drive space for checkpoints and outputs. Use A100 for 14B because BF16 weights alone exceed L4 memory.
 
-```bash
-python -m pip install -r requirements.txt
-python convert_hf_to_gguf.py ../merged --outtype f16 --outfile mana-vl-f16.gguf
-python convert_hf_to_gguf.py ../merged --mmproj --outtype f16 --outfile mana-vl-mmproj.gguf
-cmake -S . -B build -DGGML_CUDA=OFF
-cmake --build build --target llama-quantize -j 1
-build/bin/llama-quantize mana-vl-f16.gguf mana-vl-Q4_K_M.gguf Q4_K_M
-```
+## Planning compute units
 
-Keep this projector with this model. If conversion rejects the architecture or projector, stop and retain the merged directory. Do not substitute another projector.
+Illustrative budgets assume one epoch, batch one, two greedy passes and connected build time. Allow 1-3 hours for 7B coder on L4 (5-15 CU) or 0.75-2 hours on A100 (9-24 CU). Vision has 3,056 generations across both passes. At roughly 3-7 seconds each plus training and export, allow 4-9 hours on L4 (20-45 CU) or 2-5 hours on A100 (24-60 CU). These are planning scenarios using rounded historical rates of 5 and 12 CU/hour respectively, not measurements or current quotes. Check [reported L4 rates](https://www.reddit.com/r/GoogleColab/comments/1c1r8aa), [historical GPU comparisons](https://upcommons.upc.edu/server/api/core/bitstreams/d11a4ffa-d48f-48d4-940e-11c4f4f0cdff/content#page=47) and the live Colab resource panel. Multiply its rate by connected hours. [Limits vary](https://research.google.com/colaboratory/faq.html). Long decoding, throttling, downloads, memory limits or interruptions can exceed these ranges. Colab installation, runtime compatibility, training, conversion, quality and Windows launch remain unverified.
 
 ## Windows PowerShell from the Mana root
 
@@ -84,11 +69,11 @@ npm --prefix node-bot start
 
 Enable Desktop Control for the test chat and approve only the isolated app. A complete UIA miss can send unredacted client pixels to loopback and trigger an actual click. Dry runs skip vision. Check server schema support and warm latency against the 8-second deadline first. Stop processes and close the temporary shells to discard these environment overrides.
 
-## CPU checks
+## Serial CPU checks
 
-With Pillow and nbformat installed, run from repository root
+Install Pillow >=10.1 and nbformat. From the repository root run
 
 ```powershell
 python -B training/colab/test_colab.py
-node --test --test-concurrency=1 --test-name-pattern='^(explicit local Aether|invalid or unbounded|reject nonlocal|invalid endpoint|HTTP errors|explicit units)' node-bot/test/aether-kv.test.js node-bot/test/local-vision-grounder.test.js
+node --test --test-concurrency=1 --test-name-pattern='^(createCodingToolSource|isCodingToolName|listToolSchemas|propose_edit|reject nonlocal|invalid endpoint|HTTP errors|explicit units)' node-bot/test/coding-tool-source.test.js node-bot/test/local-vision-grounder.test.js
 ```
