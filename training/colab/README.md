@@ -90,3 +90,59 @@ Install Pillow >=10.1, nbformat and Node.js 22. From the repository root run
 python -B training/colab/test_colab.py
 node --test --test-concurrency=1 --test-name-pattern='^(createCodingToolSource|isCodingToolName|listToolSchemas|propose_edit|reject nonlocal|invalid endpoint|HTTP errors|explicit units)' node-bot/test/coding-tool-source.test.js node-bot/test/local-vision-grounder.test.js
 ```
+
+## Local GGUF registration and paired evaluation
+
+Use Python 3.11+, Node 22 and Pillow >=10.1 from the Mana root. Keep each trusted 7B run in its own local directory outside the checkout. Copy its SHA256SUMS and the files below. Registration streams 1 MiB blocks, checks GGUF magic, requires exactly the listed manifest entries and creates a new relative mana-profile.json beside the files. It never starts a server, moves weights or edits settings.
+
+| Kind | Files covered by the same SHA256SUMS |
+| --- | --- |
+| coder | mana-coder-Q4_K_M.gguf |
+| distilled | mana-distilled-7b-Q4_K_M.gguf |
+| vision | mana-vl-Q4_K_M.gguf and mana-vl-mmproj.gguf |
+
+For older coder and vision runs, obtain hashes from the trusted export before transfer. Write one ASCII line per file with lowercase SHA256, two spaces and the exact basename. Confirm SIZE was 7B independently because other sizes share the coder filename. Never trust checksums generated solely from an unverified download. Projector pairing relies on one trusted run manifest. Hashes and headers alone cannot prove provenance, parameter count, compatibility or inference quality.
+
+~~~powershell
+$cli = 'training/colab/gguf_local.py'
+python $cli register coder C:/Models/coder
+python $cli register distilled C:/Models/distilled
+python $cli register vision C:/Models/vision --vision-port 18947
+python $cli verify vision C:/Models/vision
+~~~
+
+Use a fresh PowerShell session for each opt-in. The profile command regenerates the override from verified files so downloaded profile contents never supply executable arguments. For text, set the private Aether binary and explicit RAM and VRAM budgets as in the Windows section, clear any higher-priority model selection, then apply the following before starting Mana. Substitute distilled for coder in both places to switch students. Aether serving requires separate GPU headroom.
+
+~~~powershell
+$dir = 'C:/Models/coder'
+$p = python $cli profile coder $dir | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$p) { throw 'Verification failed' }
+$env:LLAMA_MODEL = (Resolve-Path (Join-Path $dir $p.env.LLAMA_MODEL)).Path
+$env:MANA_AETHER_KV = $p.env.MANA_AETHER_KV
+$env:MANA_LOCAL_ONLY = $p.env.MANA_LOCAL_ONLY
+~~~
+
+For LocalVisionGrounder use the verified server_args from the vision directory with a trusted multimodal llama-server. Apply the three values from env in the separate Mana shell as in the Windows example. Keep desktop control isolated. Live grounding can transmit unredacted pixels and cause clicks.
+
+~~~powershell
+$dir = 'C:/Models/vision'
+$p = python $cli profile vision $dir --vision-port 18947 | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$p) { throw 'Verification failed' }
+$serverArgs = $p.server_args
+Push-Location $dir
+try { & C:/Tools/llama/llama-server.exe @serverArgs } finally { Pop-Location }
+~~~
+
+For comparison, independently serve the matching untouched 7B base and tuned model on loopback with the same settings and their own projectors for vision. Use the actual server aliases via --base-model and --tuned-model (defaults base and tuned). Check server identity yourself. Ports and aliases do not attest loaded weights. Use new output directories.
+
+~~~powershell
+python $cli compare coder --base 8101 --tuned 8102 --out coder-results
+python $cli compare distilled --base 8101 --tuned 8103 --out distilled-results
+python $cli compare vision --base 8104 --tuned 18947 --tuned-model mana-vl --out vision-results
+~~~
+
+Use --limit 14 for a prefix smoke test. Full runs send the same prompts serially to base then tuned at temperature zero via /v1/chat/completions. Both text runs use the coder system prompt and 224 test rows. Vision uses 256 synthetic PNG scenes (seeds 2176 through 2431) without schema enforcement. No desktop capture, external dataset or tool execution occurs. Keep Pillow and font versions fixed and compare holdout hashes. Server nondeterminism and warmup can affect results.
+
+report.json includes per-case measurements and report.md summarizes means and denominators. Exact compares parsed objects ignoring key order. Invalid output counts as a miss. Tool name and Node --check syntax rates cover tool and edit subsets respectively. Syntax checking never runs completions. Vision measures hits within 10 pixels on unique targets, valid-only distance, false abstention on unique targets and exact missing or ambiguous responses on negatives. Latency includes HTTP time. server_tok_s uses timings.predicted_per_second and e2e_tok_s divides usage.completion_tokens by elapsed seconds. Missing measurements are unavailable. Transport or envelope errors abort the comparison. Reports omit prompts, replies, paths and model aliases.
+
+Run all offline Python fixtures with python -B -m unittest discover -s training/colab after installing nbformat.
