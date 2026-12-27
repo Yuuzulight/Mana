@@ -2,7 +2,20 @@
 
 Upload one notebook to [Colab](https://colab.research.google.com/), choose a fresh Python L4 or A100 runtime, review Drive access and select a new RUN. Run cells in order. Existing directories fail closed. Interrupted runs need a new directory and a fresh runtime. No private checkout, desktop capture, credentials or Mana logs are required. Disconnect and delete the runtime when finished.
 
-## Models and evidence
+## 32B to 7B distillation
+
+Upload [mana_32b_to_7b_distillation.ipynb](mana_32b_to_7b_distillation.ipynb) alone. This notebook requires **one A100 80GB**, Python 3.11+ and Google Drive. Check the accelerator allocation, credit balance, local disk and Drive space first. Budget space for both full model downloads, the merged student, FP16 and Q4 files locally, plus checkpoints, adapter and final GGUF on Drive. Four-bit loading still downloads the original weights. Review the dependency cell and change RUN before Run all. Grant Drive access only in a trusted runtime. Stop and delete the runtime after copying results. There is no automatic resume.
+
+The pinned [32B teacher](https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct/tree/381fc969f78efac66bc87ff7ddeadb7e73c218a7) and [7B student](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/tree/c03e6d358207e414f1eca0bb1891e29f1db0e242) cards both list Apache-2.0. Preserve the applicable licenses, notices, attribution and a record of modifications for distribution. Review synthetic outputs separately. The workflow uses [Transformers Trainer](https://github.com/huggingface/transformers/blob/v4.55.4/src/transformers/training_args.py), [PEFT preparation](https://github.com/huggingface/peft/blob/v0.17.1/src/peft/utils/other.py) and [LoRA merge](https://github.com/huggingface/peft/blob/v0.17.1/src/peft/tuners/lora/model.py), then [llama.cpp conversion](https://github.com/ggml-org/llama.cpp/blob/b6500/convert_hf_to_gguf.py) and [quantization](https://github.com/ggml-org/llama.cpp/blob/b6500/tools/quantize/quantize.cpp).
+
+1. The NF4 teacher gets 64 synthetic scenarios with 11 next-action prompts each. Prior actions are scripted public fixtures. One separate demonstration per task guides formatting. No private prompts, live tools, desktop data or third-party datasets enter this notebook.
+2. Accept strict single JSON objects only. Check nested fields, exact evidence and scenario values, constrained plan wording, canonical single-file diffs, Python AST and JavaScript syntax via Node --check on stdin. Never run generated code or dispatch calls. Refuse unapproved edits and refresh stale UIA references. Stop if any task or either edit language has no accepted example. Inspect accepted.json for coverage. These are narrow synthetic labels with a known answer, not proof of general code correctness.
+3. Add accepted rows only to the 1,792 public training rows. Keep 224 validation and 224 test rows separate by scenario index. Test the untouched NF4 student before attaching LoRA. Train with BF16 compute, cosine decay and answer-only labels. Restore the lowest validation loss checkpoint. Compare greedy responses on the same held-out prompts in comparison.csv. JSON and exact-match rates use all test rows, tool name and judge schema use their respective subsets. Shared templates limit generalization. Judge schema alone cannot establish truth.
+4. Merge into a fresh BF16 student and export MyDrive/Mana/RUN/mana-distilled-7b-Q4_K_M.gguf plus SHA256SUMS. Verify the Drive copy and file magic. The table measures the adapter on the quantized training base. Separately qualify the merged GGUF in the target runtime before deployment.
+
+Only offline CPU fixtures and notebook structure are tested locally. Teacher yield, Colab dependencies, accelerator fit, training, checkpoint restoration, model quality, conversion, Drive persistence and inference remain unverified. No measured improvement or cost estimate is available.
+
+## Other models and evidence
 
 The coder SIZE setting selects [1.5B](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct), [7B default](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct) or [14B](https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct). Vision uses [Qwen2.5-VL-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct). All four cards list Apache-2.0. The notebooks pin model and dataset revisions. Retain licenses, attribution, modification notices and any applicable NOTICE files. Dataset card licenses do not clear every underlying code fragment, screenshot or third-party right. Review before redistribution.
 
@@ -71,7 +84,7 @@ Enable Desktop Control for the test chat and approve only the isolated app. A co
 
 ## Serial CPU checks
 
-Install Pillow >=10.1 and nbformat. From the repository root run
+Install Pillow >=10.1, nbformat and Node.js 22. From the repository root run
 
 ```powershell
 python -B training/colab/test_colab.py
