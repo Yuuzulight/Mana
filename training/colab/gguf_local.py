@@ -120,7 +120,16 @@ def request(port, alias, messages, vision):
         conn.close()
     require(len(body) <= 262144, "oversized reply")
     result = coding.strict(body.decode())
-    raw = result["choices"][0]["message"]["content"]
+    choices = result.get("choices")
+    if vision:
+        require(isinstance(choices, list) and len(choices) == 1 and isinstance(choices[0], dict),
+                "expected one vision choice")
+        choice = choices[0]
+        message = choice.get("message")
+        require(choice.get("finish_reason") == "stop" and isinstance(message, dict)
+                and message.get("refusal") in (None, "") and message.get("tool_calls") in (None, []),
+                "incomplete or non-answer vision reply")
+    raw = choices[0]["message"]["content"]
     require(type(raw) is str, "missing completion")
     timings = result.get("timings")
     rate = timings.get("predicted_per_second") if isinstance(timings, dict) else None
@@ -219,8 +228,14 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
+class LocalParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse diagnostics can contain raw paths, aliases and invalid values.
+        self.exit(2, "Invalid arguments. Use --help for usage.\n")
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = LocalParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
     for action in ("register", "verify", "profile", "compare"):
         cmd = commands.add_parser(action)

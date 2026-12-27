@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from contextlib import redirect_stdout
 import io
 import hashlib
@@ -96,7 +98,7 @@ class LocalTests(unittest.TestCase):
         self.assertFalse(local.syntax_ok({"arguments": {"proposedContent": "return ("}}))
         self.assertFalse(local.score('{"x":1,"x":1}', {})["json_valid"])
 
-    def server(self, answers, status=200):
+    def server(self, answers, status=200, choices=None):
         seen = []
 
         class Handler(BaseHTTPRequestHandler):
@@ -109,7 +111,8 @@ class LocalTests(unittest.TestCase):
                 self.send_response(status)
                 self.end_headers()
                 raw = answers[len(seen)//2] if body["model"] == "base" else "private-invalid"
-                reply = dict(usage={"completion_tokens": 4}, choices=[dict(message=dict(content=raw))])
+                default = [dict(finish_reason="stop", message=dict(content=raw))]
+                reply = dict(usage={"completion_tokens": 4}, choices=default if choices is None else choices)
                 if body["model"] == "base":
                     reply["timings"] = dict(predicted_per_second=8.5)
                 self.wfile.write(json.dumps(reply).encode())
@@ -144,6 +147,46 @@ class LocalTests(unittest.TestCase):
                            else ["js_syntax", "tool_name"]):
                 self.assertEqual(summary["base"][metric]["mean"], 1)
                 self.assertEqual(summary["tuned"][metric]["mean"], 0)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, "-B", local.__file__, "compare", "vision", *args],
+                              capture_output=True, text=True, timeout=15)
+
+    def test_private_cli_argument(self):
+        sentinel = "PRIVATE_SENTINEL_DO_NOT_ECHO"
+        result = self.cli("--base", sentinel, "--tuned", "8123", "--out", str(self.root))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--help", result.stderr)
+        self.assertNotIn(sentinel, result.stdout + result.stderr)
+
+    def test_vision_envelopes(self):
+        raw = next(local.cases("vision", 1))[3][2]
+        message = dict(content=raw)
+        valid = dict(finish_reason="stop", message=message)
+        choices = []
+        args, seen = self.server([raw], choices=choices)
+        out = self.root / "comparison"
+        params = [*args, "--limit", "1", "--out", str(out)]
+        for bad in ([], [valid, valid], [dict(message=message)],
+                    [dict(valid, finish_reason="length")],
+                    [dict(valid, message=dict(message, refusal="declined"))],
+                    [dict(valid, message=dict(message, tool_calls=[{}]))]):
+            with self.subTest(envelope=bad):
+                choices[:] = bad
+                seen.clear()
+                result = self.cli(*params)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("vision", result.stderr)
+                self.assertEqual(len(seen), 1)
+                self.assertFalse(out.exists())
+        choices[:] = [dict(valid, message=dict(message, refusal=None, tool_calls=[]))]
+        seen.clear()
+        result = self.cli(*params)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(seen), 2)
+        summary = json.loads((out / "report.json").read_text())["summary"]
+        for side in ("base", "tuned"):
+            self.assertEqual(summary[side]["abstention_exact"]["mean"], 1)
 
     def test_http_failure(self):
         args, seen = self.server(["{}"], 302)
