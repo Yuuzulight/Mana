@@ -19,7 +19,7 @@ ROOT = HERE.parents[1] / "node-bot"
 class Contracts(unittest.TestCase):
     def test_books(self):
         books = list(HERE.glob("mana_*.ipynb"))
-        self.assertEqual(len(books), 2)
+        self.assertEqual(len(books), 3)
         for path in books:
             book = nbformat.read(path, as_version=nbformat.NO_CONVERT)
             self.assertEqual(book.nbformat, 4)
@@ -38,6 +38,12 @@ class Contracts(unittest.TestCase):
             if "coding" in path.name:
                 self.assertIn(repr(extract(ROOT)), source)
                 self.assertIn((HERE/"build_mana_dataset.py").read_text().split("if __name__")[0].strip(), source)
+            elif "distillation" in path.name:
+                self.assertIn(repr(extract(ROOT)), source)
+                for token in ("Qwen/Qwen2.5-Coder-32B-Instruct", "load_in_4bit=True",
+                              "mana-distilled-7b-Q4_K_M.gguf", "digest(output)"):
+                    self.assertIn(token, source)
+                self.assertLess(source.index("del teacher,"), source.index("before = compare()"))
             else:
                 self.assertIn((HERE/"grounding.py").read_text().strip(), source)
                 self.assertIn("mana-vl-mmproj.gguf", book.cells[-1].source)
@@ -141,6 +147,84 @@ class Contracts(unittest.TestCase):
                     self.assertLessEqual(abs(got-want), 1)
         with self.assertRaises(ValueError):
             example(image, "bad", (0,0,image.width+1,10))
+
+
+class Distillation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        book = nbformat.read(HERE/"mana_32b_to_7b_distillation.ipynb", 4)
+        # Load only the trusted offline definitions. Model text stays data.
+        cls.ns = {}
+        exec(book.cells[3].source, cls.ns)
+        cls.cases = {item[0]: item for item in cls.ns["trajectory"](1000)}
+
+    def check(self, key, raw):
+        return self.ns["verified"](self.cases[key], raw)
+
+    def test_accepted(self):
+        prompts = {r["prompt"] for r in rows(extract(ROOT))}
+        for i in [1000, 1001]:
+            for case in self.ns["trajectory"](i):
+                row = self.ns["verified"](case, json.dumps(case[2]))
+                self.assertEqual(row["split"], "train")
+                self.assertNotIn(row["prompt"], prompts)
+                prompts.add(row["prompt"])
+
+    def test_blend(self):
+        public = list(rows(extract(ROOT)))
+        indices = range(1000, 1002)
+        labels = {(k, p): json.dumps(a) for i in indices for k, p, a in self.ns["trajectory"](i)}
+        distill = self.ns["distill"]
+        with self.assertRaisesRegex(RuntimeError, "edit_js"):
+            distill(public, lambda k, p: "{}", lambda row: True, indices)
+        labels["stale", self.cases["stale"][1]] = '{"refuse":"wrong"}'
+        data, counts = distill(public, lambda k, p: labels[k, p], lambda row: True, indices)
+        self.assertEqual(counts["stale"], 1)
+        self.assertEqual(len(data), len(public)+21)
+        for split in ["validation", "test"]:
+            held = [r for r in data if r["split"] == split]
+            self.assertEqual(len(held), 224)
+            self.assertEqual(held, [r for r in public if r["split"] == split])
+
+    def test_judgments(self):
+        for raw in ["{", "null", "[]", '{"complete":true,"complete":true,"missing":[]}',
+                    '{"complete":true,"missing":[]} extra', '{"complete":NaN,"missing":[]}',
+                    '{"complete":1,"missing":[]}', '{"complete":true,"missing":[],"extra":0}',
+                    '{"complete":true,"missing":["gap"]}', '{"complete":false,"missing":[]}',
+                    '{"complete":false,"missing":["wrong evidence"]}']:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.check("judge_PASS", raw)
+        with self.assertRaises(ValueError):
+            self.check("judge_FAIL", '{"complete":true,"missing":[]}')
+
+    def test_actions(self):
+        click = self.cases["uia"][2]
+        for key, obj in [
+            ("uia", dict(click, extra=0)),
+            ("uia", dict(click, arguments=dict(click["arguments"], extra=0))),
+            ("uia", dict(click, arguments=dict(click["arguments"], dryRun=False))),
+            ("uia", dict(click, arguments=dict(click["arguments"], dryRun=1))),
+            ("stale", click), ("refuse", self.cases["edit"][2]),
+            ("refuse", {"refuse":"actually proceed"}),
+            ("memory", {"method":"put","args":["other","42"]}),
+            ("test", {"name":"coding__run_tests","arguments":{"path":"x","execution":"host"}}),
+        ]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.check(key, json.dumps(obj))
+
+    def test_patch(self):
+        good = self.cases["diff"][2]["diff"]
+        for bad in ["", good[:-1], good*2, good.replace("lib/", "../"),
+                    good.replace("+1 @@", "+2 @@"), good.replace("1001", "999")]:
+            with self.assertRaises(ValueError):
+                self.check("diff", json.dumps(dict(diff=bad)))
+
+    def test_parse_only(self):
+        for path, bad, valid in [("x.py", "x = ", "raise Exception()"),
+                                 ("x.js", "const x = ;", "throw Error();")]:
+            self.ns["syntax"](path, valid)
+            with self.assertRaises(ValueError):
+                self.ns["syntax"](path, bad)
 
 
 if __name__ == "__main__":
