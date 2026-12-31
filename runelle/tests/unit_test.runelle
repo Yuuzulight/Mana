@@ -1,4 +1,4 @@
-// Mana Runelle 1.2: Comprehensive Unit Tests + 1,000-Iteration Zero-Leak Stress Loop
+// Mana Runelle 1.2: Comprehensive Full-Parity Unit Tests + 1,200-Iter Stress Loop
 program
 
 fn assert_true(cond: Int, label_lit: Int) -> Int {
@@ -36,6 +36,20 @@ fn test_config_safety() -> Int {
   return fails
 }
 
+fn test_crypto_and_b64() -> Int {
+  let mut fails = 0
+  let em = s_empty()
+  let h0 = sha256_hex(em)
+  fails = fails + assert_true(s_eq_lit(h0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"), "sha256 empty FIPS vector")
+  r4_free(h0) r4_free(em)
+  let msg = s_clone("Mana Runelle 1.2")
+  let enc = base64_encode(msg)
+  let dec = base64_decode(enc)
+  fails = fails + assert_true(str_eq(msg, dec) != 0, "base64 round-trip exact")
+  r4_free(msg) r4_free(enc) r4_free(dec)
+  return fails
+}
+
 fn test_approval_gate() -> Int {
   let mut fails = 0
   let m_smart = s_clone("smart")
@@ -50,7 +64,6 @@ fn test_approval_gate() -> Int {
   fails = fails + assert_true(s_find_lit(r_low, "\"status\":\"approved\"") >= 0, "smart auto-approves low risk")
   r4_free(r_low)
 
-  // Destructive MUST be blocked in smart, ask, AND auto!
   let r_d1 = appr_evaluate(st, t_del, empty, args, empty)
   fails = fails + assert_true(s_find_lit(r_d1, "\"status\":\"pending\"") >= 0, "smart blocks destructive")
   r4_free(r_d1)
@@ -81,7 +94,10 @@ fn test_approval_gate() -> Int {
   let dec = s_clone("allow-once")
   let dj = appr_decide(st, id2, dec)
   fails = fails + assert_true(s_find_lit(dj, "\"approved\":true") >= 0, "decide allow-once approves")
-  r4_free(dj) r4_free(id2) r4_free(dec)
+  r4_free(dj) r4_free(dec)
+  fails = fails + assert_true(appr_consume_approved_id(st, id2) == 1, "approved id consumed once")
+  fails = fails + assert_true(appr_consume_approved_id(st, id2) == 0, "approved id not reusable")
+  r4_free(id2)
   fails = fails + assert_true(appr_pending_count(st) == 3, "3 pending after deciding one")
 
   let aud = appr_audit_json(st, 20)
@@ -93,10 +109,12 @@ fn test_approval_gate() -> Int {
   return fails
 }
 
-fn test_memory_search() -> Int {
+fn test_memory_and_bm25_retriever() -> Int {
   let mut fails = 0
   let empty = s_empty()
   let mem = mem_new(empty, empty, 1)
+  let ret = ret_new(empty, empty)
+
   let s1 = s_clone("sess-alpha")
   let s2 = s_clone("sess-beta")
   let r_u = s_clone("user")
@@ -112,8 +130,150 @@ fn test_memory_search() -> Int {
   fails = fails + assert_true(s_find_lit(res, "sess-alpha") >= 0, "search finds matching session")
   fails = fails + assert_true(s_find_lit(res, "sess-beta") < 0, "search excludes non-matching session")
   r4_free(res) r4_free(q_hit)
+
+  // BM25 ranking test: doc-strong has 3x keyword + title match; doc-weak has 1x
+  let kd = s_clone("doc")
+  let id_w = s_clone("doc:weak")
+  let src_w = s_clone("weak")
+  let t_w = s_clone("general notes")
+  let x_w = s_clone("unrelated filler text mentioning photonic once in passing with many other words here")
+  ret_upsert_doc(ret, id_w, kd, src_w, t_w, x_w)
+
+  let id_s = s_clone("doc:strong")
+  let src_s = s_clone("strong")
+  let t_s = s_clone("photonic waveguide")
+  let x_s = s_clone("photonic lattice photonic coupling photonic resonance")
+  ret_upsert_doc(ret, id_s, kd, src_s, t_s, x_s)
+
+  let q_bm = s_clone("photonic lattice")
+  let sr = ret_search_json(ret, q_bm, 10, kd)
+  let p_strong = s_find_lit(sr, "doc:strong")
+  let p_weak = s_find_lit(sr, "doc:weak")
+  fails = fails + assert_true(p_strong >= 0 && p_weak > p_strong, "BM25 ranks strong doc strictly above weak doc")
+  r4_free(sr) r4_free(q_bm)
+  r4_free(kd) r4_free(id_w) r4_free(src_w) r4_free(t_w) r4_free(x_w)
+  r4_free(id_s) r4_free(src_s) r4_free(t_s) r4_free(x_s)
+
   r4_free(k1) r4_free(k2) r4_free(s1) r4_free(s2) r4_free(r_u) r4_free(c1) r4_free(c2) r4_free(th) r4_free(md) r4_free(empty)
+  ret_free(ret)
   mem_free(mem)
+  return fails
+}
+
+fn test_voice_wav_and_lipsync() -> Int {
+  let mut fails = 0
+  let cfg = cfg_new_defaults()
+  let empty = s_empty()
+  let av = av_new_ex(empty, empty, 0)
+  let text = s_clone("Hello Mana voice synthesis test!")
+  let prov = s_clone("synth")
+  let vr = voice_tts_speak(cfg, av, text, prov, 1)
+  fails = fails + assert_true(r4_get32(vr, 0) == 200, "synth TTS returns HTTP 200")
+  let wav = r4_get32(vr, 2)
+  fails = fails + assert_true(r4_len(wav) > 44, "WAV bytes > 44")
+  fails = fails + assert_true(r4_get8(wav, 0) == 82 && r4_get8(wav, 1) == 73 && r4_get8(wav, 2) == 70 && r4_get8(wav, 3) == 70, "WAV starts with RIFF")
+  fails = fails + assert_true(r4_get8(wav, 8) == 87 && r4_get8(wav, 9) == 65 && r4_get8(wav, 10) == 86 && r4_get8(wav, 11) == 69, "WAV contains WAVE")
+  let packed = r4_get32(vr, 3)
+  let open_m = packed & 65535
+  let form_m = shr(packed, 16) & 65535
+  fails = fails + assert_true(open_m > 0, "DSP LipSync open > 0")
+  fails = fails + assert_true(form_m > 0, "DSP LipSync form > 0")
+  voice_res_free(vr)
+
+  // Missing Whisper binary must fail closed with 503 and remoteFallback=false
+  let tr = voice_transcribe_local(cfg, empty, 1, 0, 2)
+  fails = fails + assert_true(r4_get32(tr, 0) == 503, "missing Whisper returns 503")
+  fails = fails + assert_true(s_find_lit(r4_get32(tr, 1), "\"remoteFallback\":false") >= 0, "Whisper never silently calls remote APIs")
+  r4_free(r4_get32(tr, 1)) r4_free(tr)
+  r4_free(text) r4_free(prov) r4_free(empty)
+  av_free(av) cfg_free(cfg)
+  return fails
+}
+
+fn test_webui_security() -> Int {
+  let mut fails = 0
+  let html = webui_build_html()
+  fails = fails + assert_true(r4_len(html) > 2000, "Web UI HTML generated")
+  fails = fails + assert_true(s_find_lit(html, "textContent") >= 0, "Web UI uses XSS-safe textContent")
+  fails = fails + assert_true(s_find_lit(html, "innerHTML") < 0, "Web UI contains zero innerHTML usage")
+  fails = fails + assert_true(s_find_lit(html, "MANA_ADMIN_SECRET") < 0, "Web UI leaks zero secret env names/values")
+  fails = fails + assert_true(s_find_lit(html, "/reply/stream") >= 0, "Web UI wires /reply/stream")
+  fails = fails + assert_true(s_find_lit(html, "/avatar/frame") >= 0, "Web UI wires /avatar/frame")
+  r4_free(html)
+  return fails
+}
+
+fn test_plugins_and_security() -> Int {
+  let mut fails = 0
+  // Path traversal checks
+  let p_bad1 = s_clone("../etc/passwd")
+  let p_bad2 = s_clone("/etc/passwd")
+  let p_bad3 = s_clone("notes\\evil.md")
+  let p_bad4 = s_clone("C:boot.ini")
+  let p_ok = s_clone("notes/daily.md")
+  fails = fails + assert_true(safe_rel_path_ok(p_bad1) == 0, "rejects .. traversal")
+  fails = fails + assert_true(safe_rel_path_ok(p_bad2) == 0, "rejects absolute path")
+  fails = fails + assert_true(safe_rel_path_ok(p_bad3) == 0, "rejects backslash")
+  fails = fails + assert_true(safe_rel_path_ok(p_bad4) == 0, "rejects drive letter")
+  fails = fails + assert_true(safe_rel_path_ok(p_ok) == 1, "accepts clean relative path")
+  r4_free(p_bad1) r4_free(p_bad2) r4_free(p_bad3) r4_free(p_bad4) r4_free(p_ok)
+
+  // Document-reader HTML stripping + CSV header-preserving chunking
+  let f_html = s_clone("html")
+  let raw_html = s_clone("<html><script>alert(1)</script><body><h1>Title</h1><p>Alpha &amp; Beta</p></body></html>")
+  let hch = plg_doc_chunk_text(f_html, raw_html, 256)
+  fails = fails + assert_true(vec_len(hch) >= 1, "HTML doc chunked")
+  if vec_len(hch) >= 1 {
+    fails = fails + assert_true(s_find_lit(vec_get(hch, 0), "alert(1)") < 0, "HTML script stripped")
+    fails = fails + assert_true(s_find_lit(vec_get(hch, 0), "Alpha & Beta") >= 0, "HTML entities decoded")
+  }
+  str_vec_free(hch) r4_free(f_html) r4_free(raw_html)
+
+  let f_csv = s_clone("csv")
+  let raw_csv = s_clone("name,role\nmana,companion\naether,inference\nelysia,memory\narcana,browser\nfolio,renderer\nsylphira,avatar")
+  let cch = plg_doc_chunk_text(f_csv, raw_csv, 64)
+  fails = fails + assert_true(vec_len(cch) >= 2, "CSV splits into multiple chunks")
+  if vec_len(cch) >= 2 {
+    fails = fails + assert_true(s_starts_lit(vec_get(cch, 1), "name,role") != 0, "CSV chunk 2 keeps header prefix")
+  }
+  str_vec_free(cch) r4_free(f_csv) r4_free(raw_csv)
+
+  // Self-work MUST gate on human approval even in auto mode!
+  let cfg = cfg_new_defaults()
+  r4_free(r4_get32(cfg, 6)) r4_set32(cfg, 6, s_empty())
+  let plg = plg_new(cfg)
+  let m_auto = s_clone("auto")
+  let em = s_empty()
+  let appr = appr_new(m_auto, em)
+  r4_free(m_auto)
+  let sw_body = s_clone("{\"goal\":\"optimize retriever\"}")
+  let sw_r = plg_sw_start(plg, appr, sw_body)
+  fails = fails + assert_true(s_find_lit(sw_r, "\"status\":\"pending_approval\"") >= 0, "self-work ALWAYS blocked pending human approval even in auto")
+  fails = fails + assert_true(s_find_lit(sw_r, "\"filesModified\":false") >= 0, "self-work modifies zero files")
+  fails = fails + assert_true(appr_pending_count(appr) == 1, "self-work queued approval request")
+  r4_free(sw_r) r4_free(sw_body)
+
+  // Desktop control allowlist & fail-closed Linux policy
+  let dc_body = s_clone("{\"action\":\"click\",\"app\":\"notepad\",\"target\":\"ok\"}")
+  let dcr = plg_dc_action(plg, dc_body)
+  fails = fails + assert_true(r4_get32(dcr, 0) == 403, "desktop-control rejects disabled/unlisted app")
+  r4_free(r4_get32(dcr, 1)) r4_free(dcr) r4_free(dc_body)
+
+  // Bridges secret redaction & remote webhook refusal
+  let br_rem = s_clone("{\"platform\":\"discord\",\"webhookUrl\":\"https://discord.com/api/webhooks/123/SUPERSECRET\",\"token\":\"TOK_999\",\"enabled\":true}")
+  let brr = plg_bridges_post(plg, cfg, br_rem)
+  fails = fails + assert_true(r4_get32(brr, 0) == 403, "bridges refuses remote webhook when MANA_ALLOW_REMOTE_AI=0")
+  r4_free(r4_get32(brr, 1)) r4_free(brr) r4_free(br_rem)
+
+  let br_loc = s_clone("{\"platform\":\"discord\",\"webhookUrl\":\"http://127.0.0.1:9999/hook/MY_RAW_SECRET_PATH\",\"token\":\"MY_BOT_TOKEN_XYZ\",\"enabled\":true}")
+  let brl = plg_bridges_post(plg, cfg, br_loc)
+  fails = fails + assert_true(r4_get32(brl, 0) == 200, "bridges accepts loopback webhook")
+  fails = fails + assert_true(s_find_lit(r4_get32(brl, 1), "MY_BOT_TOKEN_XYZ") < 0, "bridges redacts bot token")
+  fails = fails + assert_true(s_find_lit(r4_get32(brl, 1), "MY_RAW_SECRET_PATH") < 0, "bridges redacts webhook secret path")
+  fails = fails + assert_true(s_find_lit(r4_get32(brl, 1), "***redacted***") >= 0, "bridges emits redaction marker")
+  r4_free(r4_get32(brl, 1)) r4_free(brl) r4_free(br_loc)
+
+  r4_free(em) appr_free(appr) plg_free(plg) cfg_free(cfg)
   return fails
 }
 
@@ -141,11 +301,12 @@ fn test_mcp_and_doctor() -> Int {
   let empty = s_empty()
   let mem = mem_new(empty, empty, 1)
   let brw = brw_new(empty, empty, empty)
-  let av = av_new(empty, empty)
+  let av = av_new_ex(empty, empty, 0)
 
   let rep = doctor_report_json(cfg)
   fails = fails + assert_true(s_find_lit(rep, "\"local-ai-policy\"") >= 0, "doctor includes local-ai-policy")
   fails = fails + assert_true(s_find_lit(rep, "\"bin-aether\"") >= 0, "doctor includes bin-aether")
+  fails = fails + assert_true(s_find_lit(rep, "\"voice-whisper\"") >= 0, "doctor includes voice-whisper")
   fails = fails + assert_true(s_find_lit(rep, "\"summary\"") >= 0, "doctor includes summary")
   r4_free(rep)
 
@@ -202,7 +363,8 @@ fn test_stress_zero_leak() -> Int {
   let m = s_clone("smart")
   let e = s_empty()
   let tool = s_clone("read_x")
-  let q = s_clone("hi")
+  let q = s_clone("photonic lattice resonance")
+  let rel = s_clone("notes/sub/test.md")
   let mut i = 0
   while i < 1200 {
     let p = inf_parse_output(raw)
@@ -213,23 +375,33 @@ fn test_stress_zero_leak() -> Int {
     appr_free(st)
     let u = url_parse(q)
     url_free(u)
+    let b64 = base64_encode(q)
+    let dec = base64_decode(b64)
+    r4_free(b64) r4_free(dec)
+    let toks = ret_tokenize(q)
+    str_vec_free(toks)
+    safe_rel_path_ok(rel)
     i = i + 1
   }
-  r4_free(raw) r4_free(m) r4_free(e) r4_free(tool) r4_free(q)
+  r4_free(raw) r4_free(m) r4_free(e) r4_free(tool) r4_free(q) r4_free(rel)
   return fails
 }
 
 fn main() -> Int {
   let mut fails = 0
   fails = fails + test_config_safety()
+  fails = fails + test_crypto_and_b64()
   fails = fails + test_approval_gate()
-  fails = fails + test_memory_search()
+  fails = fails + test_memory_and_bm25_retriever()
+  fails = fails + test_voice_wav_and_lipsync()
+  fails = fails + test_webui_security()
+  fails = fails + test_plugins_and_security()
   fails = fails + test_inference_parser()
   fails = fails + test_mcp_and_doctor()
   fails = fails + test_avatar_mapping()
   fails = fails + test_stress_zero_leak()
   if fails == 0 {
-    println_lit("ALL MANA UNIT TESTS PASSED (7 suites, 1200-iter stress loop OK)")
+    println_lit("ALL MANA UNIT TESTS PASSED (11 suites, 1200-iter stress loop OK)")
     return 0
   }
   eprintln_lit("MANA UNIT TESTS FAILED")

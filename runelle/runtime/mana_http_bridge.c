@@ -37,6 +37,7 @@ typedef SOCKET mana_sock_t;
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -795,3 +796,177 @@ int32_t mana_http_close(int32_t sock_h) {
   g_socks[sock_h - 1].fd = MANA_INVALID_SOCK;
   return 0;
 }
+
+int32_t mana_remove_file(int32_t path_h) {
+  int32_t n = 0;
+  char *p = mana_dup_cstr(path_h, &n);
+  if (!p || n == 0) {
+    free(p);
+    return -1;
+  }
+#if defined(_WIN32)
+  int rc = _unlink(p);
+#else
+  int rc = unlink(p);
+#endif
+  free(p);
+  return rc == 0 ? 0 : -1;
+}
+
+int32_t mana_file_size(int32_t path_h) {
+  int32_t n = 0;
+  char *p = mana_dup_cstr(path_h, &n);
+  if (!p || n == 0) {
+    free(p);
+    return -1;
+  }
+  struct stat st;
+  if (stat(p, &st) != 0 || ((st.st_mode & S_IFMT) != S_IFREG)) {
+    free(p);
+    return -1;
+  }
+  free(p);
+  if (st.st_size < 0) return -1;
+  if (st.st_size > 2147483647LL) return 2147483647;
+  return (int32_t)st.st_size;
+}
+
+int32_t mana_realpath(int32_t path_h) {
+  int32_t n = 0;
+  char *p = mana_dup_cstr(path_h, &n);
+  if (!p || n == 0) {
+    free(p);
+    return r4_alloc(0);
+  }
+#if defined(_WIN32)
+  char *resolved = _fullpath(NULL, p, 0);
+#else
+  char *resolved = realpath(p, NULL);
+#endif
+  free(p);
+  if (!resolved) return r4_alloc(0);
+  size_t rlen = strlen(resolved);
+  if (rlen > 65536u) {
+    free(resolved);
+    return r4_alloc(0);
+  }
+  int32_t out = mana_new_bytes((const unsigned char *)resolved, (int32_t)rlen);
+  free(resolved);
+  return out;
+}
+
+static int mana_buf_append_line(unsigned char **buf, size_t *len, size_t *cap, const char *name) {
+  size_t nlen = strlen(name);
+  if (nlen == 0u) return 0;
+  size_t need = *len + nlen + 1u;
+  if (need > 1048576u) return -1;
+  if (need > *cap) {
+    size_t ncap = (*cap == 0u) ? 512u : (*cap * 2u);
+    while (ncap < need) ncap *= 2u;
+    if (ncap > 1048576u) ncap = 1048576u;
+    unsigned char *nb = (unsigned char *)realloc(*buf, ncap);
+    if (!nb) return -1;
+    *buf = nb;
+    *cap = ncap;
+  }
+  memcpy(*buf + *len, name, nlen);
+  (*buf)[*len + nlen] = '\n';
+  *len = need;
+  return 0;
+}
+
+int32_t mana_list_dir(int32_t path_h) {
+  int32_t n = 0;
+  char *p = mana_dup_cstr(path_h, &n);
+  if (!p || n == 0) {
+    free(p);
+    return r4_alloc(0);
+  }
+  unsigned char *acc = NULL;
+  size_t len = 0u, cap = 0u;
+#if defined(_WIN32)
+  size_t plen = strlen(p);
+  char *pat = (char *)malloc(plen + 3u);
+  if (!pat) { free(p); return r4_alloc(0); }
+  memcpy(pat, p, plen);
+  if (plen > 0u && p[plen - 1u] != '\\' && p[plen - 1u] != '/') {
+    pat[plen++] = '\\';
+  }
+  pat[plen++] = '*';
+  pat[plen] = '\0';
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pat, &fd);
+  free(pat);
+  free(p);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      const char *nm = fd.cFileName;
+      if (strcmp(nm, ".") == 0 || strcmp(nm, "..") == 0) continue;
+      if (mana_buf_append_line(&acc, &len, &cap, nm) != 0) break;
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+#else
+  DIR *d = opendir(p);
+  free(p);
+  if (d) {
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+      const char *nm = ent->d_name;
+      if (strcmp(nm, ".") == 0 || strcmp(nm, "..") == 0) continue;
+      if (mana_buf_append_line(&acc, &len, &cap, nm) != 0) break;
+    }
+    closedir(d);
+  }
+#endif
+  int32_t out = (acc && len > 0u) ? mana_new_bytes(acc, (int32_t)len) : r4_alloc(0);
+  free(acc);
+  return out;
+}
+
+int32_t mana_platform_name(void) {
+#if defined(_WIN32)
+  const char *name = "windows";
+#elif defined(__APPLE__)
+  const char *name = "darwin";
+#else
+  const char *name = "linux";
+#endif
+  return mana_new_bytes((const unsigned char *)name, (int32_t)strlen(name));
+}
+
+int32_t mana_desktop_ui_action(int32_t action_h, int32_t app_h, int32_t target_h) {
+  int32_t al = 0, apl = 0, tl = 0;
+  char *action = mana_dup_cstr(action_h, &al);
+  char *app = mana_dup_cstr(app_h, &apl);
+  char *target = mana_dup_cstr(target_h, &tl);
+  (void)target;
+#if defined(_WIN32)
+  /* Native Win32 UI Automation stub: validates window presence safely without blind input injection. */
+  HWND hwnd = (app && apl > 0) ? FindWindowA(NULL, app) : NULL;
+  char out_buf[256];
+  int wrote = snprintf(out_buf, sizeof(out_buf),
+                       "{\"ok\":%s,\"platform\":\"windows\",\"backend\":\"win32-uia-stub\",\"windowFound\":%s,\"action\":\"%s\"}",
+                       hwnd ? "true" : "false",
+                       hwnd ? "true" : "false",
+                       (action && al > 0 && al < 32) ? action : "inspect");
+#else
+  /* Fail-closed policy on non-Windows targets (no unguarded X11/Wayland input injection). */
+  (void)action;
+  (void)app;
+  (void)al;
+  (void)apl;
+  (void)tl;
+  const char *msg = "{\"ok\":false,\"platform\":\"linux\",\"backend\":\"fail-closed\",\"supported\":false,\"error\":\"Desktop UI automation is fail-closed on Linux; native Win32 UIA stub is compiled for Windows targets\"}";
+  int wrote = (int)strlen(msg);
+  char out_buf[256];
+  memcpy(out_buf, msg, (size_t)wrote + 1u);
+#endif
+  free(action);
+  free(app);
+  free(target);
+  if (wrote < 0) return r4_alloc(0);
+  if (wrote > 255) wrote = 255;
+  return mana_new_bytes((const unsigned char *)out_buf, (int32_t)wrote);
+}
+

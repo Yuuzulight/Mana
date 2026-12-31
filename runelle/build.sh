@@ -36,6 +36,8 @@ STDLIB_MODS=(
   "$STDLIB/json_raw.runelle"
   "$STDLIB/shm_ring.runelle"
   "$STDLIB/proc_ipc.runelle"
+  "$STDLIB/gui.runelle"
+  "$STDLIB/audio_dsp.runelle"
 )
 
 APP_LIBS=(
@@ -43,11 +45,16 @@ APP_LIBS=(
   "$ROOT/src/config.runelle"
   "$ROOT/src/approval.runelle"
   "$ROOT/src/memory.runelle"
+  "$ROOT/src/retriever.runelle"
   "$ROOT/src/inference.runelle"
   "$ROOT/src/browser.runelle"
   "$ROOT/src/avatar.runelle"
+  "$ROOT/src/audio_voice.runelle"
+  "$ROOT/src/plugins.runelle"
+  "$ROOT/src/migrate.runelle"
   "$ROOT/src/doctor.runelle"
   "$ROOT/src/mcp.runelle"
+  "$ROOT/src/webui.runelle"
   "$ROOT/src/server.runelle"
 )
 
@@ -103,16 +110,18 @@ build_binary() {
   combine_sources "$entry" "$comb"
   echo "[build] compiling Runelle sources ($(wc -l < "$comb") lines, $(wc -c < "$comb") bytes) with rc4opt_3..."
   "$BIN_DIR/rc4opt_3" < "$comb" > "$TMP_DIR/app.o"
-  echo "[build] compiling portable C11 runtimes + mana_http_bridge.c..."
+  echo "[build] compiling portable C11 runtimes + gui + mana_http_bridge.c..."
   compile_rt "$RT/runtime-stage4-portable.c" "$TMP_DIR/rt_base.o"
   compile_rt "$RT/runtime-stage4-durable.c" "$TMP_DIR/rt_durable.o"
   compile_rt "$RT/runtime-stage4-synergy.c" "$TMP_DIR/rt_synergy.o"
+  compile_rt "$RT/runtime-stage4-gui.c" "$TMP_DIR/rt_gui.o"
   compile_rt "$ROOT/runtime/mana_http_bridge.c" "$TMP_DIR/rt_bridge.o"
   echo "[build] linking $out_bin..."
   "$CC" -O2 \
     "$TMP_DIR/rt_base.o" \
     "$TMP_DIR/rt_durable.o" \
     "$TMP_DIR/rt_synergy.o" \
+    "$TMP_DIR/rt_gui.o" \
     "$TMP_DIR/rt_bridge.o" \
     "$TMP_DIR/app.o" \
     -Wl,-z,noexecstack \

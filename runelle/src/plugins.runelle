@@ -1,0 +1,1541 @@
+// Mana Runelle 1.2: Native Plugin & Capability Suite
+//
+// 1. cron-scheduler   : persistent briefing & scheduled tasks (atomic_write_sync)
+// 2. document-reader  : Markdown/TXT/HTML/JSON/CSV chunker -> Retriever + Elysia
+// 3. obsidian-vault   : traversal-guarded vault notes, writes gated via Approval Gate
+// 4. editor-workspace : traversal-guarded files, proposals, atomic snapshots & restore
+// 5. self-work        : mandatory human-approved workflow (zero unapproved edits)
+// 6. desktop-control  : app allowlist + Win32 UIA stub / fail-closed Linux policy
+// 7. bridges          : Discord/Telegram/Matrix config with loopback guard & secret redaction
+//
+// PluginState layout (16 x i32 = 64 bytes):
+//   [0]  state_dir_h (elysia_dir)
+//   [1]  cron_vec     (each: 5 words [id, name, schedule, prompt, enabled])
+//   [2]  briefing_h   (last briefing text)
+//   [3]  briefing_ms
+//   [4]  obsidian_dir_h
+//   [5]  editor_root_h
+//   [6]  editor_name_h
+//   [7]  proposals_vec (each: 7 words [id, rel_path, summary, before_h, proposed_h, status_h, snapshot_id_h])
+//   [8]  snapshots_vec (each: 6 words [id, rel_path, existed_i32, before_h, before_sha_h, after_sha_h])
+//   [9]  sw_status_h   ("idle"|"pending_approval"|"stopped")
+//   [10] sw_approval_id_h
+//   [11] sw_goal_h
+//   [12] sw_lessons_vec (vec of 2-word [ts_ms, text_h])
+//   [13] dc_state_h    (5 words [enabled, paused, allow_vec, last_action_h, next_seq])
+//   [14] bridges_vec   (3 fixed entries: discord, telegram, matrix; each 5 words [name, enabled, webhook_url, token_h, room_h])
+//   [15] next_seq      (i32 starting at 1)
+module mana_plugins
+
+fn plg_cron_entry_free(e: Int) -> Int {
+  if e <= 0 { return 0 }
+  r4_free(r4_get32(e, 0))
+  r4_free(r4_get32(e, 1))
+  r4_free(r4_get32(e, 2))
+  r4_free(r4_get32(e, 3))
+  return r4_free(e)
+}
+
+fn plg_prop_entry_free(e: Int) -> Int {
+  if e <= 0 { return 0 }
+  r4_free(r4_get32(e, 0))
+  r4_free(r4_get32(e, 1))
+  r4_free(r4_get32(e, 2))
+  r4_free(r4_get32(e, 3))
+  r4_free(r4_get32(e, 4))
+  r4_free(r4_get32(e, 5))
+  r4_free(r4_get32(e, 6))
+  return r4_free(e)
+}
+
+fn plg_snap_entry_free(e: Int) -> Int {
+  if e <= 0 { return 0 }
+  r4_free(r4_get32(e, 0))
+  r4_free(r4_get32(e, 1))
+  r4_free(r4_get32(e, 3))
+  r4_free(r4_get32(e, 4))
+  r4_free(r4_get32(e, 5))
+  return r4_free(e)
+}
+
+fn plg_bridge_new(name_lit: Int) -> Int {
+  let b = r4_alloc(20)
+  r4_set32(b, 0, name_lit)
+  r4_set32(b, 1, 0)
+  r4_set32(b, 2, s_empty())
+  r4_set32(b, 3, s_empty())
+  r4_set32(b, 4, s_empty())
+  return b
+}
+
+fn plg_bridge_free(b: Int) -> Int {
+  if b <= 0 { return 0 }
+  r4_free(r4_get32(b, 0))
+  r4_free(r4_get32(b, 2))
+  r4_free(r4_get32(b, 3))
+  r4_free(r4_get32(b, 4))
+  return r4_free(b)
+}
+
+fn plg_free(plg: Int) -> Int {
+  if plg <= 0 { return 0 }
+  r4_free(r4_get32(plg, 0))
+  let cv = r4_get32(plg, 1)
+  let mut i = 0
+  while i < vec_len(cv) { plg_cron_entry_free(vec_get(cv, i)) i = i + 1 }
+  vec_free(cv)
+  r4_free(r4_get32(plg, 2))
+  r4_free(r4_get32(plg, 4))
+  r4_free(r4_get32(plg, 5))
+  r4_free(r4_get32(plg, 6))
+  let pv = r4_get32(plg, 7)
+  i = 0
+  while i < vec_len(pv) { plg_prop_entry_free(vec_get(pv, i)) i = i + 1 }
+  vec_free(pv)
+  let sv = r4_get32(plg, 8)
+  i = 0
+  while i < vec_len(sv) { plg_snap_entry_free(vec_get(sv, i)) i = i + 1 }
+  vec_free(sv)
+  r4_free(r4_get32(plg, 9))
+  r4_free(r4_get32(plg, 10))
+  r4_free(r4_get32(plg, 11))
+  let lv = r4_get32(plg, 12)
+  i = 0
+  while i < vec_len(lv) {
+    let le = vec_get(lv, i)
+    r4_free(r4_get32(le, 1))
+    r4_free(le)
+    i = i + 1
+  }
+  vec_free(lv)
+  let dc = r4_get32(plg, 13)
+  str_vec_free(r4_get32(dc, 2))
+  r4_free(r4_get32(dc, 3))
+  r4_free(dc)
+  let bv = r4_get32(plg, 14)
+  i = 0
+  while i < vec_len(bv) { plg_bridge_free(vec_get(bv, i)) i = i + 1 }
+  vec_free(bv)
+  return r4_free(plg)
+}
+
+fn plg_next_id(plg: Int, prefix_lit: Int) -> Int {
+  let seq = r4_get32(plg, 15)
+  r4_set32(plg, 15, seq + 1)
+  let b = buf_new()
+  bp_lit(b, prefix_lit)
+  buf_push_i32(b, seq)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_state_file(plg: Int, name_lit: Int) -> Int {
+  let sd = r4_get32(plg, 0)
+  if r4_len(sd) == 0 {
+    r4_free(name_lit)
+    return s_empty()
+  }
+  return path_join_lit(sd, name_lit)
+}
+
+fn plg_atomic_save(plg: Int, name_lit: Int, content_s: Int) -> Int {
+  let sd = r4_get32(plg, 0)
+  if r4_len(sd) == 0 {
+    r4_free(name_lit)
+    return 0
+  }
+  mana_mkdir_p(sd)
+  let lock = dir_lock(sd)
+  let p = path_join_lit(sd, name_lit)
+  let rc = atomic_write_sync(p, content_s)
+  r4_free(p)
+  if lock > 0 { dir_unlock(lock) }
+  return if rc == 0 { 1 } else { 0 }
+}
+
+// ============================================================================
+// 1. cron-scheduler & briefing persistence
+// ============================================================================
+
+fn plg_cron_save(plg: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "briefing", r4_get32(plg, 2))
+  bp_json_kv_i32(b, 1, "briefingMs", r4_get32(plg, 3))
+  bp_json_kv_i32(b, 1, "nextSeq", r4_get32(plg, 15))
+  bp_json_kv_key(b, 1, "jobs")
+  buf_push_byte(b, 91)
+  let cv = r4_get32(plg, 1)
+  let mut i = 0
+  while i < vec_len(cv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let e = vec_get(cv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(e, 0))
+    bp_json_kv_str(b, 1, "name", r4_get32(e, 1))
+    bp_json_kv_str(b, 1, "schedule", r4_get32(e, 2))
+    bp_json_kv_str(b, 1, "prompt", r4_get32(e, 3))
+    bp_json_kv_bool(b, 1, "enabled", r4_get32(e, 4))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let js = buf_to_str(b)
+  buf_free(b)
+  let ok = plg_atomic_save(plg, "mana_cron.json", js)
+  r4_free(js)
+  return ok
+}
+
+fn plg_cron_load(plg: Int) -> Int {
+  let p = plg_state_file(plg, "mana_cron.json")
+  if r4_len(p) == 0 || mana_path_is_file(p) == 0 {
+    r4_free(p)
+    return 0
+  }
+  let raw = io_file_read(p)
+  r4_free(p)
+  if raw <= 0 { return 0 }
+  let root = jr_parse(raw)
+  r4_free(raw)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return 0
+  }
+  r4_free(r4_get32(plg, 2))
+  r4_set32(plg, 2, json_str_or_empty(root, "briefing"))
+  r4_set32(plg, 3, jr_obj_get_i32_ci(root, "briefingMs", 0))
+  let ns = jr_obj_get_i32_ci(root, "nextSeq", 1)
+  if ns > r4_get32(plg, 15) { r4_set32(plg, 15, ns) }
+  let arr = jr_obj_get_lit(root, "jobs")
+  if arr > 0 && jr_kind(arr) == JR_ARR {
+    let cv = r4_get32(plg, 1)
+    let mut i = 0
+    while i < jr_arr_len(arr) {
+      let o = jr_arr_get(arr, i)
+      if jr_kind(o) == JR_OBJ {
+        let e = r4_alloc(20)
+        r4_set32(e, 0, json_str_or_empty(o, "id"))
+        r4_set32(e, 1, json_str_or_empty(o, "name"))
+        r4_set32(e, 2, json_str_or_empty(o, "schedule"))
+        r4_set32(e, 3, json_str_or_empty(o, "prompt"))
+        let en = jr_obj_get_lit(o, "enabled")
+        r4_set32(e, 4, if en > 0 && jr_kind(en) == JR_BOOL && jr_bool_val(en) == 0 { 0 } else { 1 })
+        vec_push(cv, e)
+      }
+      i = i + 1
+    }
+  }
+  jr_free(root)
+  return 1
+}
+
+fn plg_cron_list_json(plg: Int) -> Int {
+  let cv = r4_get32(plg, 1)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_i32(b, 1, "count", vec_len(cv))
+  bp_json_kv_key(b, 1, "jobs")
+  buf_push_byte(b, 91)
+  let mut i = 0
+  while i < vec_len(cv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let e = vec_get(cv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(e, 0))
+    bp_json_kv_str(b, 1, "name", r4_get32(e, 1))
+    bp_json_kv_str(b, 1, "schedule", r4_get32(e, 2))
+    bp_json_kv_str(b, 1, "prompt", r4_get32(e, 3))
+    bp_json_kv_bool(b, 1, "enabled", r4_get32(e, 4))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_cron_post(plg: Int, body_s: Int) -> Int {
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}")
+  }
+  let action = json_str_or_empty(root, "action")
+  let id_in = json_str_or_empty(root, "id")
+  let cv = r4_get32(plg, 1)
+  if s_eq_lit(action, "delete") != 0 && r4_len(id_in) > 0 {
+    let mut i = 0
+    while i < vec_len(cv) {
+      let e = vec_get(cv, i)
+      if str_eq(r4_get32(e, 0), id_in) != 0 {
+        plg_cron_entry_free(e)
+        let mut k = i
+        while k < vec_len(cv) - 1 { vec_set(cv, k, vec_get(cv, k + 1)) k = k + 1 }
+        vec_pop(cv)
+        i = vec_len(cv)
+      } else {
+        i = i + 1
+      }
+    }
+    r4_free(action) r4_free(id_in) jr_free(root)
+    plg_cron_save(plg)
+    return plg_cron_list_json(plg)
+  }
+  if s_eq_lit(action, "toggle") != 0 && r4_len(id_in) > 0 {
+    let mut i = 0
+    while i < vec_len(cv) {
+      let e = vec_get(cv, i)
+      if str_eq(r4_get32(e, 0), id_in) != 0 {
+        r4_set32(e, 4, if r4_get32(e, 4) != 0 { 0 } else { 1 })
+      }
+      i = i + 1
+    }
+    r4_free(action) r4_free(id_in) jr_free(root)
+    plg_cron_save(plg)
+    return plg_cron_list_json(plg)
+  }
+  let name = json_str_or_empty(root, "name")
+  let sched = json_str_or_empty(root, "schedule")
+  let prompt = json_str_or_empty(root, "prompt")
+  let en_n = jr_obj_get_lit(root, "enabled")
+  let enabled = if en_n > 0 && jr_kind(en_n) == JR_BOOL && jr_bool_val(en_n) == 0 { 0 } else { 1 }
+  r4_free(action) r4_free(id_in) jr_free(root)
+  if r4_len(name) == 0 || r4_len(sched) == 0 {
+    r4_free(name) r4_free(sched) r4_free(prompt)
+    return s_clone("{\"ok\":false,\"error\":\"name and schedule are required\"}")
+  }
+  let id = plg_next_id(plg, "cron-")
+  let e = r4_alloc(20)
+  r4_set32(e, 0, s_clone(id))
+  r4_set32(e, 1, name)
+  r4_set32(e, 2, sched)
+  r4_set32(e, 3, prompt)
+  r4_set32(e, 4, enabled)
+  vec_push(cv, e)
+  plg_cron_save(plg)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_owned(b, 1, "id", id)
+  bp_json_kv_i32(b, 1, "count", vec_len(cv))
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_briefing_json(plg: Int, mem: Int, appr: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_str(b, 1, "briefing", r4_get32(plg, 2))
+  bp_json_kv_i32(b, 1, "briefingMs", r4_get32(plg, 3))
+  bp_json_kv_i32(b, 1, "sessions", mem_session_count(mem))
+  bp_json_kv_i32(b, 1, "approvalsPending", appr_pending_count(appr))
+  bp_json_kv_i32(b, 1, "cronJobs", vec_len(r4_get32(plg, 1)))
+  bp_json_kv_bool(b, 1, "gaming", appr_gaming_active(appr))
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_briefing_post(plg: Int, mem: Int, appr: Int, body_s: Int) -> Int {
+  let root = jr_parse(body_s)
+  let custom = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "text") } else { s_empty() }
+  jr_free(root)
+  let txt = if r4_len(custom) > 0 {
+    custom
+  } else {
+    r4_free(custom)
+    let tb = buf_new()
+    bp_lit(tb, "Daily briefing: ")
+    buf_push_i32(tb, mem_session_count(mem))
+    bp_lit(tb, " sessions, ")
+    buf_push_i32(tb, appr_pending_count(appr))
+    bp_lit(tb, " pending approvals, ")
+    buf_push_i32(tb, vec_len(r4_get32(plg, 1)))
+    bp_lit(tb, " scheduled cron jobs.")
+    let s = buf_to_str(tb)
+    buf_free(tb)
+    s
+  }
+  r4_free(r4_get32(plg, 2))
+  r4_set32(plg, 2, txt)
+  r4_set32(plg, 3, mono_ms())
+  plg_cron_save(plg)
+  return plg_briefing_json(plg, mem, appr)
+}
+
+// ============================================================================
+// 2. document-reader (Markdown / TXT / HTML / JSON / CSV chunker)
+// ============================================================================
+
+fn plg_strip_html(raw_s: Int) -> Int {
+  let n = r4_len(raw_s)
+  let b = buf_with_cap(n)
+  let mut i = 0
+  let mut in_tag = 0
+  let mut in_skip = 0
+  while i < n {
+    if in_skip != 0 {
+      if s_starts_ci_lit(str_slice(raw_s, i, if i + 9 < n { i + 9 } else { n }), "</script>") != 0 {
+        in_skip = 0
+        i = i + 9
+      } else if s_starts_ci_lit(str_slice(raw_s, i, if i + 8 < n { i + 8 } else { n }), "</style>") != 0 {
+        in_skip = 0
+        i = i + 8
+      } else {
+        i = i + 1
+      }
+    } else {
+      let c = r4_get8(raw_s, i)
+      if c == 60 {
+        let probe_end = if i + 8 < n { i + 8 } else { n }
+        let probe = str_slice(raw_s, i, probe_end)
+        if s_starts_ci_lit(probe, "<script") != 0 || s_starts_ci_lit(probe, "<style") != 0 {
+          in_skip = 1
+        }
+        r4_free(probe)
+        in_tag = 1
+        buf_push_byte(b, 32)
+        i = i + 1
+      } else if c == 62 && in_tag != 0 {
+        in_tag = 0
+        i = i + 1
+      } else if in_tag == 0 {
+        if c == 38 {
+          let rem_end = if i + 6 < n { i + 6 } else { n }
+          let ent = str_slice(raw_s, i, rem_end)
+          if s_starts_lit(ent, "&amp;") != 0 { buf_push_byte(b, 38) i = i + 5 }
+          else if s_starts_lit(ent, "&lt;") != 0 { buf_push_byte(b, 60) i = i + 4 }
+          else if s_starts_lit(ent, "&gt;") != 0 { buf_push_byte(b, 62) i = i + 4 }
+          else if s_starts_lit(ent, "&quot;") != 0 { buf_push_byte(b, 34) i = i + 6 }
+          else if s_starts_lit(ent, "&#39;") != 0 { buf_push_byte(b, 39) i = i + 5 }
+          else { buf_push_byte(b, c) i = i + 1 }
+          r4_free(ent)
+        } else {
+          buf_push_byte(b, c)
+          i = i + 1
+        }
+      } else {
+        i = i + 1
+      }
+    }
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_chunk_lines(text_s: Int, chunk_size: Int, header_prefix_opt: Int) -> Int {
+  let chunks = vec_new()
+  let lines = str_split_lines(text_s)
+  let cur = buf_new()
+  let has_hdr = if header_prefix_opt > 0 && r4_len(header_prefix_opt) > 0 { 1 } else { 0 }
+  let mut i = if has_hdr != 0 { 1 } else { 0 }
+  while i < vec_len(lines) {
+    let ln_raw = vec_get(lines, i)
+    let ln = s_trim(ln_raw)
+    if r4_len(ln) > 0 {
+      let is_md_hdr = if r4_get8(ln, 0) == 35 && buf_len(cur) > 0 { 1 } else { 0 }
+      if is_md_hdr != 0 || (buf_len(cur) > 0 && buf_len(cur) + r4_len(ln) + 1 > chunk_size) {
+        vec_push(chunks, buf_to_str(cur))
+        buf_clear(cur)
+      }
+      if buf_len(cur) == 0 && has_hdr != 0 {
+        buf_push_str(cur, header_prefix_opt)
+        buf_push_byte(cur, 10)
+      }
+      if buf_len(cur) > 0 { buf_push_byte(cur, 10) }
+      buf_push_str(cur, ln)
+    }
+    r4_free(ln)
+    i = i + 1
+  }
+  if buf_len(cur) > 0 {
+    vec_push(chunks, buf_to_str(cur))
+  }
+  buf_free(cur)
+  str_vec_free(lines)
+  return chunks
+}
+
+fn plg_doc_chunk_text(fmt_low: Int, content_s: Int, chunk_size: Int) -> Int {
+  let eff_sz = if chunk_size < 64 { 64 } else if chunk_size > 4096 { 4096 } else { chunk_size }
+  if s_eq_lit(fmt_low, "html") != 0 || s_eq_lit(fmt_low, "htm") != 0 {
+    let clean = plg_strip_html(content_s)
+    let ch = plg_chunk_lines(clean, eff_sz, 0)
+    r4_free(clean)
+    return ch
+  }
+  if s_eq_lit(fmt_low, "csv") != 0 {
+    let lines = str_split_lines(content_s)
+    let hdr = if vec_len(lines) > 0 { s_clone(vec_get(lines, 0)) } else { s_empty() }
+    str_vec_free(lines)
+    let ch = plg_chunk_lines(content_s, eff_sz, hdr)
+    r4_free(hdr)
+    return ch
+  }
+  if s_eq_lit(fmt_low, "json") != 0 {
+    let root = jr_parse(content_s)
+    if jr_is_err(root) == 0 && jr_kind(root) == JR_ARR {
+      let chunks = vec_new()
+      let cur = buf_new()
+      let mut i = 0
+      while i < jr_arr_len(root) {
+        let item_s = jr_stringify(jr_arr_get(root, i))
+        if buf_len(cur) > 0 && buf_len(cur) + r4_len(item_s) + 1 > eff_sz {
+          vec_push(chunks, buf_to_str(cur))
+          buf_clear(cur)
+        }
+        if buf_len(cur) > 0 { buf_push_byte(cur, 10) }
+        buf_push_str(cur, item_s)
+        r4_free(item_s)
+        i = i + 1
+      }
+      if buf_len(cur) > 0 { vec_push(chunks, buf_to_str(cur)) }
+      buf_free(cur)
+      jr_free(root)
+      return chunks
+    }
+    jr_free(root)
+    let ch = plg_chunk_lines(content_s, eff_sz, 0)
+    return ch
+  }
+  return plg_chunk_lines(content_s, eff_sz, 0)
+}
+
+fn plg_ingest_document(plg: Int, mem: Int, ret: Int, body_s: Int) -> Int {
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}")
+  }
+  let mut doc_id = json_str_or_empty(root, "id")
+  let mut title = json_str_or_empty(root, "title")
+  let fmt_raw = json_str_or_empty(root, "format")
+  let content = json_str_or_empty(root, "content")
+  let chunk_sz = jr_obj_get_i32_ci(root, "chunkSize", 512)
+  jr_free(root)
+  if r4_len(content) == 0 {
+    r4_free(doc_id) r4_free(title) r4_free(fmt_raw) r4_free(content)
+    return s_clone("{\"ok\":false,\"error\":\"content is required\"}")
+  }
+  if r4_len(doc_id) == 0 { r4_free(doc_id) doc_id = plg_next_id(plg, "doc-") }
+  if r4_len(title) == 0 { r4_free(title) title = s_clone(doc_id) }
+  let fmt_low = if r4_len(fmt_raw) > 0 { s_to_lower(fmt_raw) } else { s_clone("txt") }
+  r4_free(fmt_raw)
+  let chunks = plg_doc_chunk_text(fmt_low, content, chunk_sz)
+  r4_free(content)
+  let k_doc = s_clone("doc")
+  let eb = buf_new()
+  buf_push_byte(eb, 91)
+  let mut i = 0
+  while i < vec_len(chunks) {
+    let ch = vec_get(chunks, i)
+    let cid_b = buf_new()
+    bp_lit(cid_b, "doc:")
+    buf_push_str(cid_b, doc_id)
+    bp_lit(cid_b, "#")
+    buf_push_i32(cid_b, i)
+    let cid = buf_to_str(cid_b)
+    buf_free(cid_b)
+    ret_upsert_doc(ret, cid, k_doc, doc_id, title, ch)
+    let seq = r4_get32(plg, 15)
+    r4_set32(plg, 15, seq + 1)
+    let ekey = i32_to_str(3000000 + seq)
+    if mem_enabled(mem) != 0 {
+      let ev = i32_to_str(blake3_u31_nonzero(ch))
+      mem_elysia_put(mem, ekey, ev)
+      r4_free(ev)
+    }
+    if i > 0 { buf_push_byte(eb, 44) }
+    jr_write_escaped_str(eb, ekey)
+    r4_free(ekey)
+    r4_free(cid)
+    i = i + 1
+  }
+  buf_push_byte(eb, 93)
+  let ekeys_j = buf_to_str(eb)
+  buf_free(eb)
+  r4_free(k_doc)
+  let n_chunks = vec_len(chunks)
+  str_vec_free(chunks)
+  ret_save(ret)
+  plg_cron_save(plg)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_owned(b, 1, "docId", doc_id)
+  bp_json_kv_owned(b, 1, "title", title)
+  bp_json_kv_owned(b, 1, "format", fmt_low)
+  bp_json_kv_i32(b, 1, "chunkCount", n_chunks)
+  bp_json_kv_key(b, 1, "elysiaKeys")
+  buf_push_str(b, ekeys_j)
+  r4_free(ekeys_j)
+  bp_json_kv_i32(b, 1, "retrieverDocs", vec_len(r4_get32(ret, 0)))
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// ============================================================================
+// 3. obsidian-vault (traversal-guarded, approval-gated writes)
+// ============================================================================
+
+fn plg_obsidian_get_json(plg: Int, rel_path_opt: Int) -> Int {
+  let root = r4_get32(plg, 4)
+  if r4_len(root) == 0 {
+    return s_clone("{\"ok\":true,\"configured\":false,\"notes\":[]}")
+  }
+  mana_mkdir_p(root)
+  if rel_path_opt > 0 && r4_len(rel_path_opt) > 0 {
+    let target = path_within_root(root, rel_path_opt)
+    if r4_len(target) == 0 {
+      r4_free(target)
+      return s_clone("{\"ok\":false,\"status\":403,\"error\":\"Path traversal refused outside Obsidian vault\"}")
+    }
+    if mana_path_is_file(target) == 0 {
+      r4_free(target)
+      return s_clone("{\"ok\":false,\"status\":404,\"error\":\"Note not found\"}")
+    }
+    let content = io_file_read(target)
+    r4_free(target)
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_bool(b, 0, "ok", 1)
+    bp_json_kv_str(b, 1, "path", rel_path_opt)
+    if content > 0 {
+      bp_json_kv_owned(b, 1, "content", content)
+    } else {
+      bp_json_kv_lit(b, 1, "content", "")
+    }
+    buf_push_byte(b, 125)
+    let out = buf_to_str(b)
+    buf_free(b)
+    return out
+  }
+  let listing = mana_list_dir(root)
+  let lines = str_split_lines(listing)
+  r4_free(listing)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_bool(b, 1, "configured", 1)
+  bp_json_kv_str(b, 1, "vaultDir", root)
+  bp_json_kv_key(b, 1, "notes")
+  buf_push_byte(b, 91)
+  let mut i = 0
+  let mut first = 1
+  while i < vec_len(lines) {
+    let nm = vec_get(lines, i)
+    if s_ends_ci_lit(nm, ".md") != 0 {
+      if first == 0 { buf_push_byte(b, 44) }
+      first = 0
+      jr_write_escaped_str(b, nm)
+    }
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  str_vec_free(lines)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// Returns 2-word handle: [0]=http_status, [1]=json_h.
+fn plg_obsidian_post(plg: Int, appr: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root_dir = r4_get32(plg, 4)
+  if r4_len(root_dir) == 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Obsidian vault directory not configured\"}"))
+    return out
+  }
+  mana_mkdir_p(root_dir)
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}"))
+    return out
+  }
+  let rel = json_str_or_empty(root, "path")
+  let content = json_str_or_empty(root, "content")
+  let appr_id = json_str_or_empty(root, "approveId")
+  jr_free(root)
+  let target = path_within_root(root_dir, rel)
+  if r4_len(target) == 0 {
+    r4_free(target) r4_free(rel) r4_free(content) r4_free(appr_id)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Path traversal refused outside Obsidian vault\"}"))
+    return out
+  }
+  let mut allowed = appr_consume_approved_id(appr, appr_id)
+  r4_free(appr_id)
+  if allowed == 0 {
+    let tool = s_clone("write_obsidian_note")
+    let risk = s_clone("medium")
+    let args_b = buf_new()
+    buf_push_byte(args_b, 123)
+    bp_json_kv_str(args_b, 0, "path", rel)
+    buf_push_byte(args_b, 125)
+    let args_j = buf_to_str(args_b)
+    buf_free(args_b)
+    let rsn = s_clone("Obsidian vault write requires approval")
+    let ev = appr_evaluate(appr, tool, risk, args_j, rsn)
+    r4_free(tool) r4_free(risk) r4_free(args_j) r4_free(rsn)
+    if s_find_lit(ev, "\"status\":\"approved\"") >= 0 {
+      allowed = 1
+      r4_free(ev)
+    } else {
+      r4_free(target) r4_free(rel) r4_free(content)
+      r4_free(r4_get32(out, 1))
+      r4_set32(out, 0, 202)
+      r4_set32(out, 1, ev)
+      return out
+    }
+  }
+  let parent = path_dirname(target)
+  mana_mkdir_p(parent)
+  r4_free(parent)
+  let rc = atomic_write_sync(target, content)
+  r4_free(target)
+  r4_free(content)
+  if rc != 0 {
+    r4_free(rel)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 500)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Failed to write note\"}"))
+    return out
+  }
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_owned(b, 1, "path", rel)
+  buf_push_byte(b, 125)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
+// ============================================================================
+// 4. editor-workspace (matches node-bot/server-routes.js lines 467-633)
+// ============================================================================
+
+fn plg_ed_workspace_json(plg: Int) -> Int {
+  let root = r4_get32(plg, 5)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_key(b, 0, "workspace")
+  if r4_len(root) == 0 {
+    bp_lit(b, "null")
+  } else {
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "path", root)
+    bp_json_kv_str(b, 1, "editor", r4_get32(plg, 6))
+    bp_json_kv_bool(b, 1, "configured", 1)
+    buf_push_byte(b, 125)
+  }
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_set_workspace(plg: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"workspace\":null,\"error\":\"Invalid JSON request body\"}"))
+    return out
+  }
+  let p_in = json_str_or_empty(root, "path")
+  let ed_in = json_str_or_empty(root, "editor")
+  jr_free(root)
+  if r4_len(p_in) == 0 || mana_path_is_dir(p_in) == 0 {
+    r4_free(p_in) r4_free(ed_in)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"workspace\":null,\"error\":\"Workspace directory does not exist\"}"))
+    return out
+  }
+  let canon = mana_realpath(p_in)
+  r4_free(p_in)
+  if r4_len(canon) == 0 {
+    r4_free(canon) r4_free(ed_in)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"workspace\":null,\"error\":\"Failed to resolve workspace directory\"}"))
+    return out
+  }
+  r4_free(r4_get32(plg, 5))
+  r4_set32(plg, 5, canon)
+  if r4_len(ed_in) > 0 {
+    r4_free(r4_get32(plg, 6))
+    r4_set32(plg, 6, ed_in)
+  } else {
+    r4_free(ed_in)
+  }
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, plg_ed_workspace_json(plg))
+  return out
+}
+
+fn plg_ed_list_files_rec(base_root: Int, rel_prefix: Int, out_vec: Int, depth: Int) -> Int {
+  if depth > 4 || vec_len(out_vec) >= 256 { return 0 }
+  let dir_p = if r4_len(rel_prefix) > 0 { path_join(base_root, rel_prefix) } else { s_clone(base_root) }
+  let listing = mana_list_dir(dir_p)
+  r4_free(dir_p)
+  let lines = str_split_lines(listing)
+  r4_free(listing)
+  let mut i = 0
+  while i < vec_len(lines) && vec_len(out_vec) < 256 {
+    let nm = vec_get(lines, i)
+    if s_eq_lit(nm, ".git") == 0 && s_eq_lit(nm, "node_modules") == 0 && s_eq_lit(nm, "target") == 0 {
+      let rel = if r4_len(rel_prefix) > 0 { path_join(rel_prefix, nm) } else { s_clone(nm) }
+      let full = path_join(base_root, rel)
+      if mana_path_is_dir(full) != 0 {
+        plg_ed_list_files_rec(base_root, rel, out_vec, depth + 1)
+        r4_free(rel)
+      } else if mana_path_is_file(full) != 0 {
+        vec_push(out_vec, rel)
+      } else {
+        r4_free(rel)
+      }
+      r4_free(full)
+    }
+    i = i + 1
+  }
+  str_vec_free(lines)
+  return 0
+}
+
+fn plg_ed_files_json(plg: Int) -> Int {
+  let root = r4_get32(plg, 5)
+  if r4_len(root) == 0 {
+    return s_clone("{\"files\":[],\"error\":\"Workspace not configured\"}")
+  }
+  let fv = vec_new()
+  let em = s_empty()
+  plg_ed_list_files_rec(root, em, fv, 0)
+  r4_free(em)
+  let b = buf_new()
+  bp_lit(b, "{\"files\":[")
+  let mut i = 0
+  while i < vec_len(fv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    jr_write_escaped_str(b, vec_get(fv, i))
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  str_vec_free(fv)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_read_file(plg: Int, rel_path: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root = r4_get32(plg, 5)
+  if r4_len(root) == 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"content\":\"\",\"error\":\"Workspace not configured\"}"))
+    return out
+  }
+  let target = path_within_root(root, rel_path)
+  if r4_len(target) == 0 {
+    r4_free(target)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"content\":\"\",\"error\":\"Path traversal refused outside workspace root\"}"))
+    return out
+  }
+  if mana_path_is_file(target) == 0 {
+    r4_free(target)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 404)
+    r4_set32(out, 1, s_clone("{\"content\":\"\",\"error\":\"File not found\"}"))
+    return out
+  }
+  let content = io_file_read(target)
+  r4_free(target)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "path", rel_path)
+  if content > 0 {
+    bp_json_kv_owned(b, 1, "content", content)
+  } else {
+    bp_json_kv_lit(b, 1, "content", "")
+  }
+  buf_push_byte(b, 125)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_prop_to_buf(b: Int, p: Int) -> Int {
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "id", r4_get32(p, 0))
+  bp_json_kv_str(b, 1, "path", r4_get32(p, 1))
+  bp_json_kv_str(b, 1, "summary", r4_get32(p, 2))
+  bp_json_kv_str(b, 1, "before", r4_get32(p, 3))
+  bp_json_kv_str(b, 1, "proposedContent", r4_get32(p, 4))
+  bp_json_kv_str(b, 1, "status", r4_get32(p, 5))
+  bp_json_kv_str(b, 1, "snapshotId", r4_get32(p, 6))
+  buf_push_byte(b, 125)
+  return 0
+}
+
+fn plg_ed_snap_to_buf(b: Int, s: Int) -> Int {
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "id", r4_get32(s, 0))
+  bp_json_kv_str(b, 1, "path", r4_get32(s, 1))
+  bp_json_kv_bool(b, 1, "existed", r4_get32(s, 2))
+  bp_json_kv_str(b, 1, "beforeSha256", r4_get32(s, 4))
+  bp_json_kv_str(b, 1, "afterSha256", r4_get32(s, 5))
+  buf_push_byte(b, 125)
+  return 0
+}
+
+fn plg_ed_save_state(plg: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_key(b, 0, "proposals")
+  buf_push_byte(b, 91)
+  let pv = r4_get32(plg, 7)
+  let mut i = 0
+  while i < vec_len(pv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    plg_ed_prop_to_buf(b, vec_get(pv, i))
+    i = i + 1
+  }
+  buf_push_byte(b, 93)
+  bp_json_kv_key(b, 1, "snapshots")
+  buf_push_byte(b, 91)
+  let sv = r4_get32(plg, 8)
+  i = 0
+  while i < vec_len(sv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let s = vec_get(sv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(s, 0))
+    bp_json_kv_str(b, 1, "path", r4_get32(s, 1))
+    bp_json_kv_bool(b, 1, "existed", r4_get32(s, 2))
+    bp_json_kv_str(b, 1, "before", r4_get32(s, 3))
+    bp_json_kv_str(b, 1, "beforeSha256", r4_get32(s, 4))
+    bp_json_kv_str(b, 1, "afterSha256", r4_get32(s, 5))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let js = buf_to_str(b)
+  buf_free(b)
+  let ok = plg_atomic_save(plg, "editor_workspace_state.json", js)
+  r4_free(js)
+  return ok
+}
+
+fn plg_ed_proposals_json(plg: Int) -> Int {
+  let pv = r4_get32(plg, 7)
+  let b = buf_new()
+  bp_lit(b, "{\"proposals\":[")
+  let mut i = 0
+  while i < vec_len(pv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    plg_ed_prop_to_buf(b, vec_get(pv, i))
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_create_proposal(plg: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root_dir = r4_get32(plg, 5)
+  if r4_len(root_dir) == 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Workspace not configured\"}"))
+    return out
+  }
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Invalid JSON request body\"}"))
+    return out
+  }
+  let rel = json_str_or_empty(root, "path")
+  let proposed = json_str_or_empty(root, "proposedContent")
+  let summary = json_str_or_empty(root, "summary")
+  jr_free(root)
+  let target = path_within_root(root_dir, rel)
+  if r4_len(target) == 0 {
+    r4_free(target) r4_free(rel) r4_free(proposed) r4_free(summary)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Path traversal refused outside workspace root\"}"))
+    return out
+  }
+  let before = if mana_path_is_file(target) != 0 {
+    let rd = io_file_read(target)
+    if rd > 0 { rd } else { s_empty() }
+  } else {
+    s_empty()
+  }
+  r4_free(target)
+  let id = plg_next_id(plg, "prop-")
+  let p = r4_alloc(28)
+  r4_set32(p, 0, id)
+  r4_set32(p, 1, rel)
+  r4_set32(p, 2, summary)
+  r4_set32(p, 3, before)
+  r4_set32(p, 4, proposed)
+  r4_set32(p, 5, s_clone("pending"))
+  r4_set32(p, 6, s_empty())
+  vec_push(r4_get32(plg, 7), p)
+  plg_ed_save_state(plg)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_key(b, 0, "proposal")
+  plg_ed_prop_to_buf(b, p)
+  buf_push_byte(b, 125)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_get_proposal(plg: Int, prop_id: Int) -> Int {
+  let pv = r4_get32(plg, 7)
+  let mut i = 0
+  while i < vec_len(pv) {
+    let p = vec_get(pv, i)
+    if str_eq(r4_get32(p, 0), prop_id) != 0 {
+      let b = buf_new()
+      buf_push_byte(b, 123)
+      bp_json_kv_key(b, 0, "proposal")
+      plg_ed_prop_to_buf(b, p)
+      buf_push_byte(b, 125)
+      let out = buf_to_str(b)
+      buf_free(b)
+      return out
+    }
+    i = i + 1
+  }
+  return s_empty()
+}
+
+fn plg_ed_approve_proposal(plg: Int, prop_id: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 404)
+  r4_set32(out, 1, s_empty())
+  let root_dir = r4_get32(plg, 5)
+  let pv = r4_get32(plg, 7)
+  let mut found = 0
+  let mut i = 0
+  while i < vec_len(pv) && found == 0 {
+    let p = vec_get(pv, i)
+    if str_eq(r4_get32(p, 0), prop_id) != 0 { found = p }
+    i = i + 1
+  }
+  if found == 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Proposal not found\"}"))
+    return out
+  }
+  let target = path_within_root(root_dir, r4_get32(found, 1))
+  if r4_len(target) == 0 {
+    r4_free(target)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Path traversal refused outside workspace root\"}"))
+    return out
+  }
+  let existed = mana_path_is_file(target)
+  let cur_before = if existed != 0 {
+    let rd = io_file_read(target)
+    if rd > 0 { rd } else { s_empty() }
+  } else {
+    s_empty()
+  }
+  let before_sha = sha256_hex(cur_before)
+  let after_s = r4_get32(found, 4)
+  let after_sha = sha256_hex(after_s)
+  let parent = path_dirname(target)
+  mana_mkdir_p(parent)
+  r4_free(parent)
+  let rc = atomic_write_sync(target, after_s)
+  r4_free(target)
+  if rc != 0 {
+    r4_free(cur_before) r4_free(before_sha) r4_free(after_sha)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 500)
+    r4_set32(out, 1, s_clone("{\"proposal\":null,\"error\":\"Atomic write failed\"}"))
+    return out
+  }
+  let snap_id = plg_next_id(plg, "snap-")
+  let sn = r4_alloc(24)
+  r4_set32(sn, 0, s_clone(snap_id))
+  r4_set32(sn, 1, s_clone(r4_get32(found, 1)))
+  r4_set32(sn, 2, existed)
+  r4_set32(sn, 3, cur_before)
+  r4_set32(sn, 4, before_sha)
+  r4_set32(sn, 5, after_sha)
+  vec_push(r4_get32(plg, 8), sn)
+  r4_free(r4_get32(found, 5))
+  r4_set32(found, 5, s_clone("approved"))
+  r4_free(r4_get32(found, 6))
+  r4_set32(found, 6, snap_id)
+  plg_ed_save_state(plg)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_key(b, 0, "proposal")
+  plg_ed_prop_to_buf(b, found)
+  bp_json_kv_key(b, 1, "snapshot")
+  plg_ed_snap_to_buf(b, sn)
+  buf_push_byte(b, 125)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_snapshots_json(plg: Int) -> Int {
+  let sv = r4_get32(plg, 8)
+  let b = buf_new()
+  bp_lit(b, "{\"snapshots\":[")
+  let mut i = 0
+  while i < vec_len(sv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    plg_ed_snap_to_buf(b, vec_get(sv, i))
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_ed_restore_snapshot(plg: Int, snap_id: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 404)
+  r4_set32(out, 1, s_empty())
+  let root = jr_parse(body_s)
+  let cn = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { jr_obj_get_lit(root, "confirmStale") } else { 0 }
+  let confirm_stale = if cn > 0 && jr_kind(cn) == JR_BOOL && jr_bool_val(cn) != 0 { 1 } else { 0 }
+  jr_free(root)
+
+  let sv = r4_get32(plg, 8)
+  let mut sn = 0
+  let mut i = 0
+  while i < vec_len(sv) && sn == 0 {
+    let e = vec_get(sv, i)
+    if str_eq(r4_get32(e, 0), snap_id) != 0 { sn = e }
+    i = i + 1
+  }
+  if sn == 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"restored\":null,\"error\":\"Snapshot not found\"}"))
+    return out
+  }
+  let target = path_within_root(r4_get32(plg, 5), r4_get32(sn, 1))
+  if r4_len(target) == 0 {
+    r4_free(target)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"restored\":null,\"error\":\"Path traversal refused outside workspace root\"}"))
+    return out
+  }
+  let cur = if mana_path_is_file(target) != 0 {
+    let rd = io_file_read(target)
+    if rd > 0 { rd } else { s_empty() }
+  } else {
+    s_empty()
+  }
+  let cur_sha = sha256_hex(cur)
+  r4_free(cur)
+  let stale = if str_eq(cur_sha, r4_get32(sn, 5)) == 0 { 1 } else { 0 }
+  r4_free(cur_sha)
+  if stale != 0 && confirm_stale == 0 {
+    r4_free(target)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 409)
+    r4_set32(out, 1, s_clone("{\"restored\":null,\"stale\":{\"stale\":true},\"error\":\"snapshot is stale: target has been written to again since it was recorded\"}"))
+    return out
+  }
+  let mut rc = 0
+  if r4_get32(sn, 2) != 0 {
+    rc = atomic_write_sync(target, r4_get32(sn, 3))
+  } else {
+    rc = mana_remove_file(target)
+  }
+  r4_free(target)
+  if rc != 0 {
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 500)
+    r4_set32(out, 1, s_clone("{\"restored\":null,\"error\":\"Snapshot restore failed\"}"))
+    return out
+  }
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_key(b, 0, "restored")
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "id", r4_get32(sn, 0))
+  bp_json_kv_str(b, 1, "path", r4_get32(sn, 1))
+  bp_json_kv_bool(b, 1, "existed", r4_get32(sn, 2))
+  bp_json_kv_bool(b, 1, "stale", stale)
+  bp_lit(b, "}}")
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
+// ============================================================================
+// 5. self-work (ALWAYS gated by mandatory human approval, zero unapproved edits)
+// ============================================================================
+
+fn plg_sw_status_json(plg: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_str(b, 1, "status", r4_get32(plg, 9))
+  bp_json_kv_str(b, 1, "approvalId", r4_get32(plg, 10))
+  bp_json_kv_str(b, 1, "goal", r4_get32(plg, 11))
+  bp_json_kv_bool(b, 1, "humanApprovalRequired", 1)
+  bp_json_kv_bool(b, 1, "unapprovedEditsAllowed", 0)
+  bp_json_kv_i32(b, 1, "lessonCount", vec_len(r4_get32(plg, 12)))
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_sw_start(plg: Int, appr: Int, body_s: Int) -> Int {
+  let root = jr_parse(body_s)
+  let goal = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "goal") } else { s_empty() }
+  jr_free(root)
+  let eff_goal = if r4_len(goal) > 0 { goal } else { r4_free(goal) s_clone("unspecified self-work improvement") }
+  let tool = s_clone("self_work_stage")
+  let args_b = buf_new()
+  buf_push_byte(args_b, 123)
+  bp_json_kv_str(args_b, 0, "goal", eff_goal)
+  buf_push_byte(args_b, 125)
+  let args_j = buf_to_str(args_b)
+  buf_free(args_b)
+  let rsn = s_clone("Mandatory human approval required before any self-work test or staging step")
+  let aid = appr_queue_forced(appr, tool, args_j, rsn)
+  r4_free(tool) r4_free(args_j) r4_free(rsn)
+  r4_free(r4_get32(plg, 9))
+  r4_set32(plg, 9, s_clone("pending_approval"))
+  r4_free(r4_get32(plg, 10))
+  r4_set32(plg, 10, s_clone(aid))
+  r4_free(r4_get32(plg, 11))
+  r4_set32(plg, 11, eff_goal)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 0)
+  bp_json_kv_lit(b, 1, "status", "pending_approval")
+  bp_json_kv_owned(b, 1, "approvalId", aid)
+  bp_json_kv_bool(b, 1, "humanApprovalRequired", 1)
+  bp_json_kv_bool(b, 1, "filesModified", 0)
+  bp_json_kv_lit(b, 1, "message", "Self-work blocked pending explicit human approval; zero files were modified.")
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_sw_stop(plg: Int, body_s: Int) -> Int {
+  let root = jr_parse(body_s)
+  let note = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "lesson") } else { s_empty() }
+  jr_free(root)
+  r4_free(r4_get32(plg, 9))
+  r4_set32(plg, 9, s_clone("stopped"))
+  let le = r4_alloc(8)
+  r4_set32(le, 0, mono_ms())
+  r4_set32(le, 1, if r4_len(note) > 0 { note } else { r4_free(note) s_clone("Self-work session stopped cleanly.") })
+  vec_push(r4_get32(plg, 12), le)
+  return plg_sw_status_json(plg)
+}
+
+fn plg_sw_lessons_json(plg: Int) -> Int {
+  let lv = r4_get32(plg, 12)
+  let b = buf_new()
+  bp_lit(b, "{\"ok\":true,\"lessons\":[")
+  let mut i = 0
+  while i < vec_len(lv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let le = vec_get(lv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_i32(b, 0, "timestampMs", r4_get32(le, 0))
+    bp_json_kv_str(b, 1, "text", r4_get32(le, 1))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// ============================================================================
+// 6. desktop-control (allowlist + Win32 UIA stub + fail-closed Linux policy)
+// ============================================================================
+
+fn plg_dc_app_allowed(dc: Int, app_s: Int) -> Int {
+  if app_s <= 0 || r4_len(app_s) == 0 { return 0 }
+  let av = r4_get32(dc, 2)
+  let mut i = 0
+  while i < vec_len(av) {
+    if s_eq_ci(vec_get(av, i), app_s) != 0 { return 1 }
+    i = i + 1
+  }
+  return 0
+}
+
+fn plg_dc_status_json(plg: Int) -> Int {
+  let dc = r4_get32(plg, 13)
+  let plat = mana_platform_name()
+  let backend = if s_eq_lit(plat, "windows") != 0 { s_clone("win32-uia-stub") } else { s_clone("fail-closed") }
+  let av = r4_get32(dc, 2)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_bool(b, 1, "enabled", r4_get32(dc, 0))
+  bp_json_kv_bool(b, 1, "paused", r4_get32(dc, 1))
+  bp_json_kv_owned(b, 1, "platform", plat)
+  bp_json_kv_owned(b, 1, "nativeBackend", backend)
+  bp_json_kv_key(b, 1, "allowlist")
+  buf_push_byte(b, 91)
+  let mut i = 0
+  while i < vec_len(av) {
+    if i > 0 { buf_push_byte(b, 44) }
+    jr_write_escaped_str(b, vec_get(av, i))
+    i = i + 1
+  }
+  buf_push_byte(b, 93)
+  bp_json_kv_str(b, 1, "lastAction", r4_get32(dc, 3))
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_dc_allow_app(plg: Int, body_s: Int) -> Int {
+  let dc = r4_get32(plg, 13)
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}")
+  }
+  let app = json_str_or_empty(root, "app")
+  let rem_n = jr_obj_get_lit(root, "remove")
+  let do_rem = if rem_n > 0 && jr_kind(rem_n) == JR_BOOL && jr_bool_val(rem_n) != 0 { 1 } else { 0 }
+  jr_free(root)
+  if r4_len(app) == 0 {
+    r4_free(app)
+    return s_clone("{\"ok\":false,\"error\":\"app is required\"}")
+  }
+  let av = r4_get32(dc, 2)
+  if do_rem != 0 {
+    let mut i = 0
+    while i < vec_len(av) {
+      if s_eq_ci(vec_get(av, i), app) != 0 {
+        r4_free(vec_get(av, i))
+        let mut k = i
+        while k < vec_len(av) - 1 { vec_set(av, k, vec_get(av, k + 1)) k = k + 1 }
+        vec_pop(av)
+      } else {
+        i = i + 1
+      }
+    }
+    r4_free(app)
+  } else if plg_dc_app_allowed(dc, app) == 0 {
+    vec_push(av, app)
+  } else {
+    r4_free(app)
+  }
+  return plg_dc_status_json(plg)
+}
+
+fn plg_dc_action(plg: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 403)
+  r4_set32(out, 1, s_empty())
+  let dc = r4_get32(plg, 13)
+  let root = jr_parse(body_s)
+  let action = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "action") } else { s_empty() }
+  let app = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "app") } else { s_empty() }
+  let tgt = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "target") } else { s_empty() }
+  jr_free(root)
+  if r4_get32(dc, 0) == 0 || r4_get32(dc, 1) != 0 {
+    r4_free(action) r4_free(app) r4_free(tgt)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Desktop control is disabled or paused\"}"))
+    return out
+  }
+  if plg_dc_app_allowed(dc, app) == 0 {
+    r4_free(action) r4_free(app) r4_free(tgt)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"App is not in desktop-control allowlist\"}"))
+    return out
+  }
+  let res = mana_desktop_ui_action(action, app, tgt)
+  r4_free(r4_get32(dc, 3))
+  r4_set32(dc, 3, s_clone(action))
+  r4_free(action) r4_free(app) r4_free(tgt)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, if s_find_lit(res, "\"ok\":true") >= 0 { 200 } else { 403 })
+  r4_set32(out, 1, res)
+  return out
+}
+
+// ============================================================================
+// 7. bridges (Discord / Telegram / Matrix with loopback guard & secret redaction)
+// ============================================================================
+
+fn plg_bridges_status_json(plg: Int) -> Int {
+  let bv = r4_get32(plg, 14)
+  let b = buf_new()
+  bp_lit(b, "{\"ok\":true,\"bridges\":[")
+  let mut i = 0
+  while i < vec_len(bv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let e = vec_get(bv, i)
+    let wh = r4_get32(e, 2)
+    let tok = r4_get32(e, 3)
+    let wh_red = redact_webhook_url(wh)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "platform", r4_get32(e, 0))
+    bp_json_kv_bool(b, 1, "enabled", r4_get32(e, 1))
+    bp_json_kv_owned(b, 1, "webhookUrl", wh_red)
+    bp_json_kv_bool(b, 1, "hasWebhook", if r4_len(wh) > 0 { 1 } else { 0 })
+    bp_json_kv_bool(b, 1, "hasToken", if r4_len(tok) > 0 { 1 } else { 0 })
+    bp_json_kv_lit(b, 1, "token", if r4_len(tok) > 0 { "***redacted***" } else { "" })
+    bp_json_kv_str(b, 1, "roomId", r4_get32(e, 4))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_bridges_post(plg: Int, cfg: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}"))
+    return out
+  }
+  let plat = json_str_or_empty(root, "platform")
+  let wh = json_str_or_empty(root, "webhookUrl")
+  let tok = json_str_or_empty(root, "token")
+  let room = json_str_or_empty(root, "roomId")
+  let en_n = jr_obj_get_lit(root, "enabled")
+  let has_en = if en_n > 0 && jr_kind(en_n) == JR_BOOL { 1 } else { 0 }
+  let en_val = if has_en != 0 && jr_bool_val(en_n) != 0 { 1 } else { 0 }
+  jr_free(root)
+  if r4_len(wh) > 0 && cfg_url_allowed_for_ai(cfg, wh) == 0 {
+    r4_free(plat) r4_free(wh) r4_free(tok) r4_free(room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Non-loopback bridge webhook refused when MANA_ALLOW_REMOTE_AI=0\"}"))
+    return out
+  }
+  let bv = r4_get32(plg, 14)
+  let mut target = 0
+  let mut i = 0
+  while i < vec_len(bv) && target == 0 {
+    let e = vec_get(bv, i)
+    if s_eq_ci(r4_get32(e, 0), plat) != 0 { target = e }
+    i = i + 1
+  }
+  r4_free(plat)
+  if target == 0 {
+    r4_free(wh) r4_free(tok) r4_free(room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"platform must be discord, telegram, or matrix\"}"))
+    return out
+  }
+  if has_en != 0 { r4_set32(target, 1, en_val) }
+  if r4_len(wh) > 0 { r4_free(r4_get32(target, 2)) r4_set32(target, 2, wh) } else { r4_free(wh) }
+  if r4_len(tok) > 0 { r4_free(r4_get32(target, 3)) r4_set32(target, 3, tok) } else { r4_free(tok) }
+  if r4_len(room) > 0 { r4_free(r4_get32(target, 4)) r4_set32(target, 4, room) } else { r4_free(room) }
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, plg_bridges_status_json(plg))
+  return out
+}
+
+fn plg_new(cfg: Int) -> Int {
+  let plg = r4_alloc(64)
+  let sdir = cfg_elysia_dir(cfg)
+  r4_set32(plg, 0, s_clone(sdir))
+  r4_set32(plg, 1, vec_new())
+  r4_set32(plg, 2, s_empty())
+  r4_set32(plg, 3, 0)
+  let obs_dir = if r4_len(cfg_obsidian_vault_dir(cfg)) > 0 {
+    s_clone(cfg_obsidian_vault_dir(cfg))
+  } else if r4_len(sdir) > 0 {
+    s_concat_free_both(s_clone(sdir), s_clone(".obsidian-vault"))
+  } else {
+    s_empty()
+  }
+  r4_set32(plg, 4, obs_dir)
+  r4_set32(plg, 5, s_clone(cfg_editor_workspace_dir(cfg)))
+  r4_set32(plg, 6, s_clone("native"))
+  r4_set32(plg, 7, vec_new())
+  r4_set32(plg, 8, vec_new())
+  r4_set32(plg, 9, s_clone("idle"))
+  r4_set32(plg, 10, s_empty())
+  r4_set32(plg, 11, s_empty())
+  r4_set32(plg, 12, vec_new())
+  let dc = r4_alloc(20)
+  r4_set32(dc, 0, 0)
+  r4_set32(dc, 1, 0)
+  r4_set32(dc, 2, vec_new())
+  r4_set32(dc, 3, s_empty())
+  r4_set32(dc, 4, 1)
+  r4_set32(plg, 13, dc)
+  let bv = vec_new()
+  vec_push(bv, plg_bridge_new(s_clone("discord")))
+  vec_push(bv, plg_bridge_new(s_clone("telegram")))
+  vec_push(bv, plg_bridge_new(s_clone("matrix")))
+  r4_set32(plg, 14, bv)
+  r4_set32(plg, 15, 1)
+  plg_cron_load(plg)
+  return plg
+}

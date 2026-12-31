@@ -8,10 +8,15 @@ lib src/util.runelle
 lib src/config.runelle
 lib src/approval.runelle
 lib src/memory.runelle
+lib src/retriever.runelle
 lib src/inference.runelle
 lib src/browser.runelle
 lib src/avatar.runelle
+lib src/audio_voice.runelle
+lib src/plugins.runelle
+lib src/migrate.runelle
 lib src/doctor.runelle
 lib src/mcp.runelle
+lib src/webui.runelle
 lib src/server.runelle
 test tests/unit_test.runelle

@@ -1,0 +1,464 @@
+// Mana Runelle 1.2: Legacy Elysia Primary Migration CLI
+//
+// Command: mana migrate-memory <legacy_dir> <elysia_dir> <device_id>
+//
+// Steps (all fail-closed):
+//   1. Validate CLI args, executable Elysia binary, and existing legacy_dir.
+//   2. Read and strictly parse ALL *.json files under legacy_dir (reject corrupt JSON).
+//   3. Sort filenames, compute FIPS 180-4 SHA-256 backup manifest digest via crypto.runelle.
+//   4. Copy consistent backup snapshot to <elysia_dir>/migration_backup_<sha8>/.
+//   5. Preflight key budget (max 10,000 records) and import sessions/facts/summaries
+//      into live Runelle Elysia via proc_ipc (`put`).
+//   6. Re-scan via `elysia <elysia_dir> <device_id> scan` and verify EVERY single
+//      imported key+value pair matches exactly.
+//   7. Atomically write <elysia_dir>/.elysia-primary-v1.json bound to root/device/digest.
+module mana_migrate
+
+const MIG_MAX_RECORDS: Int = 10000
+
+fn mig_sort_strings(v: Int) -> Int {
+  let n = vec_len(v)
+  let mut i = 1
+  while i < n {
+    let cur = vec_get(v, i)
+    let mut j = i - 1
+    let mut moving = 1
+    while j >= 0 && moving != 0 {
+      let prev = vec_get(v, j)
+      let lp = r4_len(prev)
+      let lc = r4_len(cur)
+      let ml = if lp < lc { lp } else { lc }
+      let mut k = 0
+      let mut cmp = 0
+      while k < ml && cmp == 0 {
+        let bp = r4_get8(prev, k)
+        let bc = r4_get8(cur, k)
+        if bp != bc { cmp = bp - bc }
+        k = k + 1
+      }
+      if cmp == 0 { cmp = lp - lc }
+      if cmp > 0 {
+        vec_set(v, j + 1, prev)
+        j = j - 1
+      } else {
+        moving = 0
+      }
+    }
+    vec_set(v, j + 1, cur)
+    i = i + 1
+  }
+  return 0
+}
+
+fn mig_elysia_put(elysia_bin: Int, elysia_dir: Int, dev_s: Int, key_s: Int, val_s: Int) -> Int {
+  let cmd = buf_new()
+  proc_arg_push(cmd, elysia_bin)
+  proc_arg_push(cmd, elysia_dir)
+  proc_arg_push(cmd, dev_s)
+  proc_arg_push_lit(cmd, "put")
+  proc_arg_push(cmd, key_s)
+  proc_arg_push(cmd, val_s)
+  let cs = buf_to_str(cmd)
+  buf_free(cmd)
+  let cap = proc_run_capture(cs, 5000)
+  r4_free(cs)
+  let rc = r4_get32(cap, 0)
+  proc_cap_free(cap)
+  return if rc == 0 { 1 } else { 0 }
+}
+
+fn mig_elysia_scan(elysia_bin: Int, elysia_dir: Int, dev_s: Int) -> Int {
+  let cmd = buf_new()
+  proc_arg_push(cmd, elysia_bin)
+  proc_arg_push(cmd, elysia_dir)
+  proc_arg_push(cmd, dev_s)
+  proc_arg_push_lit(cmd, "scan")
+  let cs = buf_to_str(cmd)
+  buf_free(cmd)
+  let cap = proc_run_capture(cs, 10000)
+  r4_free(cs)
+  let rc = r4_get32(cap, 0)
+  let out = if rc == 0 { s_clone(r4_get32(cap, 1)) } else { s_empty() }
+  proc_cap_free(cap)
+  return out
+}
+
+// Record layout (2 words): [key_s, val_s]
+fn mig_add_record(recs: Int, key_num: Int, payload_s: Int) -> Int {
+  if vec_len(recs) >= MIG_MAX_RECORDS { return 0 }
+  let ks = i32_to_str(key_num)
+  let vs = i32_to_str(blake3_u31_nonzero(payload_s))
+  let ent = r4_alloc(8)
+  r4_set32(ent, 0, ks)
+  r4_set32(ent, 1, vs)
+  vec_push(recs, ent)
+  return 1
+}
+
+fn mig_records_free(recs: Int) -> Int {
+  let mut i = 0
+  while i < vec_len(recs) {
+    let e = vec_get(recs, i)
+    r4_free(r4_get32(e, 0))
+    r4_free(r4_get32(e, 1))
+    r4_free(e)
+    i = i + 1
+  }
+  return vec_free(recs)
+}
+
+fn mig_extract_from_json(root: Int, recs: Int, seq_box: Int, mem: Int, fname: Int) -> Int {
+  let kind = jr_kind(root)
+  if kind == JR_OBJ {
+    // 1. Sessions array (sessions.json or mana_index.json)
+    let sarr = jr_obj_get_lit(root, "sessions")
+    if sarr > 0 && jr_kind(sarr) == JR_ARR {
+      let mut i = 0
+      while i < jr_arr_len(sarr) {
+        let so = jr_arr_get(sarr, i)
+        if jr_kind(so) == JR_OBJ {
+          let sid = json_str_or_empty(so, "sessionId")
+          let eff_sid = if r4_len(sid) > 0 { sid } else { r4_free(sid) s_concat_free_both(s_clone("legacy-"), i32_to_str(i + 1)) }
+          let pay = jr_stringify(so)
+          let seq = r4_get32(seq_box, 0)
+          r4_set32(seq_box, 0, seq + 1)
+          if mig_add_record(recs, 4000000 + seq, pay) == 0 {
+            r4_free(pay) r4_free(eff_sid)
+            return -1
+          }
+          let tarr = jr_obj_get_lit(so, "turns")
+          if tarr > 0 && jr_kind(tarr) == JR_ARR {
+            let mut ti = 0
+            while ti < jr_arr_len(tarr) {
+              let to = jr_arr_get(tarr, ti)
+              if jr_kind(to) == JR_OBJ {
+                let role = json_str_or_empty(to, "role")
+                let content = json_str_or_empty(to, "content")
+                let thought = json_str_or_empty(to, "thought")
+                let mood = json_str_or_empty(to, "mood")
+                let eff_role = if r4_len(role) > 0 { role } else { r4_free(role) s_clone("user") }
+                let tk = mem_append_turn(mem, eff_sid, eff_role, content, thought, mood)
+                r4_free(tk) r4_free(eff_role) r4_free(content) r4_free(thought) r4_free(mood)
+              }
+              ti = ti + 1
+            }
+          }
+          r4_free(pay) r4_free(eff_sid)
+        }
+        i = i + 1
+      }
+    }
+    // 2. Facts / notes array
+    let farr = jr_obj_get_lit(root, "facts")
+    if farr > 0 && jr_kind(farr) == JR_ARR {
+      let mut i = 0
+      while i < jr_arr_len(farr) {
+        let fo = jr_arr_get(farr, i)
+        if jr_kind(fo) == JR_OBJ {
+          let fk = json_str_or_empty(fo, "key")
+          let fv = json_str_or_empty(fo, "value")
+          if r4_len(fk) > 0 {
+            let pay = jr_stringify(fo)
+            let seq = r4_get32(seq_box, 1)
+            r4_set32(seq_box, 1, seq + 1)
+            if mig_add_record(recs, 5000000 + seq, pay) == 0 {
+              r4_free(pay) r4_free(fk) r4_free(fv)
+              return -1
+            }
+            let ek = mem_set_fact(mem, fk, fv)
+            r4_free(ek) r4_free(pay)
+          }
+          r4_free(fk) r4_free(fv)
+        }
+        i = i + 1
+      }
+    }
+    // 3. Summaries array
+    let sumarr = jr_obj_get_lit(root, "summaries")
+    if sumarr > 0 && jr_kind(sumarr) == JR_ARR {
+      let mut i = 0
+      while i < jr_arr_len(sumarr) {
+        let sm = jr_arr_get(sumarr, i)
+        let pay = jr_stringify(sm)
+        let seq = r4_get32(seq_box, 2)
+        r4_set32(seq_box, 2, seq + 1)
+        if mig_add_record(recs, 6000000 + seq, pay) == 0 {
+          r4_free(pay)
+          return -1
+        }
+        r4_free(pay)
+        i = i + 1
+      }
+    }
+    // 4. Single-record JSON object without known container keys (e.g. legacy session/summary file)
+    if sarr <= 0 && farr <= 0 && sumarr <= 0 {
+      let pay = jr_stringify(root)
+      let seq = r4_get32(seq_box, 2)
+      r4_set32(seq_box, 2, seq + 1)
+      let kbase = if s_find_ci_lit(fname, "fact") >= 0 { 5000000 } else if s_find_ci_lit(fname, "sess") >= 0 { 4000000 } else { 6000000 }
+      let ok = mig_add_record(recs, kbase + seq, pay)
+      r4_free(pay)
+      if ok == 0 { return -1 }
+    }
+    return 0
+  }
+  if kind == JR_ARR {
+    let mut i = 0
+    while i < jr_arr_len(root) {
+      let item = jr_arr_get(root, i)
+      let pay = jr_stringify(item)
+      let seq = r4_get32(seq_box, 2)
+      r4_set32(seq_box, 2, seq + 1)
+      let ok = mig_add_record(recs, 6000000 + seq, pay)
+      r4_free(pay)
+      if ok == 0 { return -1 }
+      i = i + 1
+    }
+    return 0
+  }
+  return 0
+}
+
+fn mig_run_cli(cfg: Int, legacy_dir: Int, elysia_dir: Int, device_id: Int) -> Int {
+  let elysia_bin = cfg_elysia_bin(cfg)
+  if r4_len(elysia_bin) == 0 || mana_path_is_exec(elysia_bin) == 0 {
+    eprintln_lit("{\"ok\":false,\"error\":\"Elysia binary missing or not executable (fail-closed)\"}")
+    return 1
+  }
+  if device_id <= 0 {
+    eprintln_lit("{\"ok\":false,\"error\":\"device_id must be a positive integer\"}")
+    return 1
+  }
+  if r4_len(legacy_dir) == 0 || mana_path_is_dir(legacy_dir) == 0 {
+    eprintln_lit("{\"ok\":false,\"error\":\"legacy_dir does not exist\"}")
+    return 1
+  }
+  let listing = mana_list_dir(legacy_dir)
+  let all_names = str_split_lines(listing)
+  r4_free(listing)
+  let json_names = vec_new()
+  let mut i = 0
+  while i < vec_len(all_names) {
+    let nm = vec_get(all_names, i)
+    if s_ends_ci_lit(nm, ".json") != 0 {
+      vec_push(json_names, s_clone(nm))
+    }
+    i = i + 1
+  }
+  str_vec_free(all_names)
+  if vec_len(json_names) == 0 {
+    str_vec_free(json_names)
+    eprintln_lit("{\"ok\":false,\"error\":\"No JSON files found in legacy_dir\"}")
+    return 1
+  }
+  mig_sort_strings(json_names)
+
+  // Read & strictly parse all JSON files, building canonical SHA-256 manifest
+  let manifest_b = buf_new()
+  let files_raw = vec_new()
+  let recs = vec_new()
+  let seq_box = r4_alloc(12)
+  r4_set32(seq_box, 0, 1) // session seq
+  r4_set32(seq_box, 1, 1) // fact seq
+  r4_set32(seq_box, 2, 1) // summary seq
+  let empty_bin = s_empty()
+  let mem = mem_new(empty_bin, empty_bin, device_id)
+  r4_free(empty_bin)
+
+  let mut failed = 0
+  i = 0
+  while i < vec_len(json_names) && failed == 0 {
+    let nm = vec_get(json_names, i)
+    let fp = path_join(legacy_dir, nm)
+    let raw = io_file_read(fp)
+    r4_free(fp)
+    if raw <= 0 {
+      failed = 1
+    } else {
+      let root = jr_parse(raw)
+      if jr_is_err(root) != 0 {
+        jr_free(root)
+        r4_free(raw)
+        failed = 2
+      } else {
+        buf_push_str(manifest_b, nm)
+        buf_push_byte(manifest_b, 0)
+        buf_push_str(manifest_b, raw)
+        buf_push_byte(manifest_b, 10)
+        vec_push(files_raw, raw)
+        if mig_extract_from_json(root, recs, seq_box, mem, nm) != 0 {
+          failed = 3
+        }
+        jr_free(root)
+      }
+    }
+    i = i + 1
+  }
+  r4_free(seq_box)
+  if failed != 0 {
+    buf_free(manifest_b)
+    str_vec_free(files_raw)
+    str_vec_free(json_names)
+    mig_records_free(recs)
+    mem_free(mem)
+    if failed == 2 {
+      eprintln_lit("{\"ok\":false,\"error\":\"Corrupt JSON detected in legacy_dir (fail-closed)\"}")
+    } else if failed == 3 {
+      eprintln_lit("{\"ok\":false,\"error\":\"Migration key budget exceeded (max 10000 records)\"}")
+    } else {
+      eprintln_lit("{\"ok\":false,\"error\":\"Failed reading file in legacy_dir\"}")
+    }
+    return 1
+  }
+
+  let manifest = buf_to_str(manifest_b)
+  buf_free(manifest_b)
+  let sha256 = sha256_hex(manifest)
+  r4_free(manifest)
+  let sha8 = str_slice(sha256, 0, 8)
+
+  mana_mkdir_p(elysia_dir)
+  let mut trim_end = r4_len(elysia_dir)
+  while trim_end > 1 && r4_get8(elysia_dir, trim_end - 1) == 47 { trim_end = trim_end - 1 }
+  let edir_clean = str_slice(elysia_dir, 0, trim_end)
+  let backup_dir = s_concat_free_both(s_concat_free_both(edir_clean, s_clone(".backup_")), s_clone(sha8))
+  r4_free(sha8)
+  mana_mkdir_p(backup_dir)
+
+  // Write consistent backup copies atomically
+  let mut bk_ok = 1
+  i = 0
+  while i < vec_len(json_names) && bk_ok != 0 {
+    let dst = path_join(backup_dir, vec_get(json_names, i))
+    if atomic_write_sync(dst, vec_get(files_raw, i)) != 0 { bk_ok = 0 }
+    r4_free(dst)
+    i = i + 1
+  }
+  str_vec_free(files_raw)
+  str_vec_free(json_names)
+  if bk_ok == 0 {
+    r4_free(backup_dir) r4_free(sha256)
+    mig_records_free(recs) mem_free(mem)
+    eprintln_lit("{\"ok\":false,\"error\":\"Failed writing migration backup directory\"}")
+    return 1
+  }
+
+  // Add schema & count metadata records
+  let dev_s = i32_to_str(device_id)
+  let rec_count_s = i32_to_str(vec_len(recs))
+  let k_schema = s_clone("1")
+  let v_schema = s_clone("1")
+  let k_cnt = s_clone("900001")
+  let mut put_ok = mig_elysia_put(elysia_bin, elysia_dir, dev_s, k_schema, v_schema)
+  if put_ok != 0 { put_ok = mig_elysia_put(elysia_bin, elysia_dir, dev_s, k_cnt, rec_count_s) }
+  i = 0
+  while i < vec_len(recs) && put_ok != 0 {
+    let e = vec_get(recs, i)
+    put_ok = mig_elysia_put(elysia_bin, elysia_dir, dev_s, r4_get32(e, 0), r4_get32(e, 1))
+    i = i + 1
+  }
+  r4_free(k_schema) r4_free(v_schema) r4_free(k_cnt) r4_free(rec_count_s)
+  if put_ok == 0 {
+    r4_free(dev_s) r4_free(backup_dir) r4_free(sha256)
+    mig_records_free(recs) mem_free(mem)
+    eprintln_lit("{\"ok\":false,\"error\":\"Elysia put failed during migration (fail-closed)\"}")
+    return 1
+  }
+
+  // Re-scan and verify EVERY single imported record via `elysia scan`!
+  let scan_out = mig_elysia_scan(elysia_bin, elysia_dir, dev_s)
+  r4_free(dev_s)
+  let scan_lines = str_split_lines(scan_out)
+  r4_free(scan_out)
+  let found_map = smap_new()
+  i = 0
+  while i < vec_len(scan_lines) {
+    let ln = s_trim(vec_get(scan_lines, i))
+    let sp = s_find_byte(ln, 32, 0)
+    if sp > 0 {
+      let kk = str_slice(ln, 0, sp)
+      let vr = str_slice(ln, sp + 1, r4_len(ln))
+      let vv = s_trim(vr)
+      r4_free(vr)
+      let pair = s_concat_free_both(s_concat_free_both(kk, s_clone("=")), vv)
+      smap_put(found_map, pair, 1)
+      r4_free(pair)
+    }
+    r4_free(ln)
+    i = i + 1
+  }
+  str_vec_free(scan_lines)
+
+  let mut verified = 0
+  let mut verify_fail = 0
+  i = 0
+  while i < vec_len(recs) {
+    let e = vec_get(recs, i)
+    let expect = s_concat_free_both(s_concat_free_both(s_clone(r4_get32(e, 0)), s_clone("=")), s_clone(r4_get32(e, 1)))
+    if smap_has(found_map, expect) != 0 {
+      verified = verified + 1
+    } else {
+      verify_fail = verify_fail + 1
+    }
+    r4_free(expect)
+    i = i + 1
+  }
+  smap_free(found_map)
+
+  if verify_fail != 0 || verified != vec_len(recs) {
+    r4_free(backup_dir) r4_free(sha256)
+    mig_records_free(recs) mem_free(mem)
+    eprintln_lit("{\"ok\":false,\"error\":\"Elysia scan verification mismatch (fail-closed)\"}")
+    return 1
+  }
+
+  // Persist migrated index JSON atomically inside elysia_dir
+  r4_free(r4_get32(mem, 1))
+  r4_set32(mem, 1, s_clone(elysia_dir))
+  mem_sync_index(mem)
+  mem_free(mem)
+
+  // Atomically write .elysia-primary-v1.json bound to root/device/digest
+  let canon_root = mana_realpath(elysia_dir)
+  let canon_leg = mana_realpath(legacy_dir)
+  let mb = buf_new()
+  buf_push_byte(mb, 123)
+  bp_json_kv_i32(mb, 0, "schema", 1)
+  bp_json_kv_bool(mb, 1, "ok", 1)
+  bp_json_kv_str(mb, 1, "elysiaRoot", if r4_len(canon_root) > 0 { canon_root } else { elysia_dir })
+  bp_json_kv_str(mb, 1, "legacyDir", if r4_len(canon_leg) > 0 { canon_leg } else { legacy_dir })
+  bp_json_kv_i32(mb, 1, "deviceId", device_id)
+  bp_json_kv_str(mb, 1, "backupDir", backup_dir)
+  bp_json_kv_str(mb, 1, "backupSha256", sha256)
+  bp_json_kv_i32(mb, 1, "recordCount", vec_len(recs))
+  bp_json_kv_i32(mb, 1, "verifiedCount", verified)
+  bp_json_kv_key(mb, 1, "keys")
+  buf_push_byte(mb, 91)
+  i = 0
+  while i < vec_len(recs) {
+    if i > 0 { buf_push_byte(mb, 44) }
+    jr_write_escaped_str(mb, r4_get32(vec_get(recs, i), 0))
+    i = i + 1
+  }
+  bp_lit(mb, "]}")
+  let marker_json = buf_to_str(mb)
+  buf_free(mb)
+  r4_free(canon_root)
+  r4_free(canon_leg)
+  r4_free(backup_dir)
+  r4_free(sha256)
+  mig_records_free(recs)
+
+  let lock = dir_lock(elysia_dir)
+  let marker_path = path_join_lit(elysia_dir, ".elysia-primary-v1.json")
+  let wrc = atomic_write_sync(marker_path, marker_json)
+  r4_free(marker_path)
+  if lock > 0 { dir_unlock(lock) }
+  if wrc != 0 {
+    r4_free(marker_json)
+    eprintln_lit("{\"ok\":false,\"error\":\"Failed writing .elysia-primary-v1.json marker\"}")
+    return 1
+  }
+  println_owned(marker_json)
+  return 0
+}

@@ -5,6 +5,8 @@ fn cli_print_help() -> Int {
   println_lit("Mana 1.2.0 (Runelle 1.2 native)")
   println_lit("Usage:")
   println_lit("  mana serve [--host 127.0.0.1] [--port 5005]")
+  println_lit("  mana ui [--host 127.0.0.1] [--port 5005]")
+  println_lit("  mana migrate-memory <legacy_dir> <elysia_dir> <device_id>")
   println_lit("  mana doctor [--json]")
   println_lit("  mana mcp")
   println_lit("  mana version [--json]")
@@ -95,7 +97,23 @@ fn main() -> Int {
     rc = mcp_run_stdio(cfg)
   } else if s_eq_lit(cmd, "serve") != 0 {
     cli_apply_serve_flags(cfg, argc)
-    rc = srv_run(cfg)
+    rc = srv_run_ex(cfg, 0)
+  } else if s_eq_lit(cmd, "ui") != 0 {
+    cli_apply_serve_flags(cfg, argc)
+    rc = srv_run_ex(cfg, 1)
+  } else if s_eq_lit(cmd, "migrate-memory") != 0 {
+    if argc < 5 {
+      eprintln_lit("Usage: mana migrate-memory <legacy_dir> <elysia_dir> <device_id>")
+      rc = 2
+    } else {
+      let ldir = io_argv(2)
+      let edir = io_argv(3)
+      let devs = io_argv(4)
+      let dev_id = str_to_i32(devs)
+      r4_free(devs)
+      rc = mig_run_cli(cfg, ldir, edir, dev_id)
+      r4_free(ldir) r4_free(edir)
+    }
   } else {
     eprintln_lit("Mana: unknown command. Run `mana help` for usage.")
     rc = 2

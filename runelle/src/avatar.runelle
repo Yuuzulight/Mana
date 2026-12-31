@@ -1,10 +1,11 @@
-// Mana Runelle 1.2: Sylphira Live Avatar Orchestrator (Embed Protocol v1 + optional shm_ring)
+// Mana Runelle 1.2: Sylphira Live Avatar Orchestrator (Embed Protocol v1 + shm_ring)
 //
 // Speaks binary Embed Protocol v1 over proc_ipc stdio pipes:
 //   [4-byte LE uint32 json_len][UTF-8 JSON] -> [4-byte LE uint32 json_len][UTF-8 JSON][premul BGRA bytes]
-// Optionally probes hello response for "shm":true to use zero-copy shm_ring automatically.
+// Negotiates zero-copy shm_ring via "shmName" on open (when MANA_SYLPHIRA_SHM!=0),
+// falling back automatically to stdio frames if shm creation or open fails.
 //
-// State layout (20 x i32 = 80 bytes):
+// State layout (23 x i32 = 92 bytes):
 //   [0]  sylphira_bin_h
 //   [1]  model_path_h
 //   [2]  proc_h (0 if stopped)
@@ -22,24 +23,13 @@
 //   [14] tts_override_h
 //   [15] shm_h
 //   [16] shm_name_h
-//   [17] shm_supported
+//   [17] shm_active (0|1)
 //   [18] speaking
 //   [19] rms_milli
+//   [20] shm_enabled (0|1)
+//   [21] shm_counter
+//   [22] last_frame_bgra_h (bounded up to 262144 bytes for live Web UI viewer)
 module mana_avatar
-
-fn bp_milli_float(b: Int, milli: Int) -> Int {
-  let mut m = milli
-  if m < 0 { m = 0 }
-  if m > 1000 { m = 1000 }
-  let whole = m / 1000
-  let frac = m % 1000
-  buf_push_i32(b, whole)
-  buf_push_byte(b, 46)
-  buf_push_byte(b, 48 + (frac / 100))
-  buf_push_byte(b, 48 + ((frac / 10) % 10))
-  buf_push_byte(b, 48 + (frac % 10))
-  return 0
-}
 
 fn av_map_mood_to_state(mood_s: Int) -> Int {
   if mood_s <= 0 || r4_len(mood_s) == 0 { return s_clone("idle") }
@@ -87,8 +77,8 @@ fn av_infer_format(model_path: Int) -> Int {
   return fmt
 }
 
-fn av_new(bin_s: Int, model_s: Int) -> Int {
-  let st = r4_alloc(80)
+fn av_new_ex(bin_s: Int, model_s: Int, shm_enabled: Int) -> Int {
+  let st = r4_alloc(92)
   r4_set32(st, 0, s_clone(bin_s))
   r4_set32(st, 1, s_clone(model_s))
   r4_set32(st, 2, 0)
@@ -109,7 +99,14 @@ fn av_new(bin_s: Int, model_s: Int) -> Int {
   r4_set32(st, 17, 0)
   r4_set32(st, 18, 0)
   r4_set32(st, 19, 0)
+  r4_set32(st, 20, if shm_enabled != 0 { 1 } else { 0 })
+  r4_set32(st, 21, 0)
+  r4_set32(st, 22, s_empty())
   return st
+}
+
+fn av_new(bin_s: Int, model_s: Int) -> Int {
+  return av_new_ex(bin_s, model_s, 1)
 }
 
 // Low-level Embed Protocol v1 exchange: sends json_h, reads response header JSON + pixel bytes.
@@ -170,6 +167,22 @@ fn av_ex_free(ex: Int) -> Int {
   return r4_free(ex)
 }
 
+fn av_shm_release(st: Int) -> Int {
+  let sh = r4_get32(st, 15)
+  if sh > 0 {
+    shm_close(sh)
+    r4_set32(st, 15, 0)
+  }
+  let sn = r4_get32(st, 16)
+  if r4_len(sn) > 0 {
+    shm_unlink(sn)
+    r4_free(sn)
+    r4_set32(st, 16, s_empty())
+  }
+  r4_set32(st, 17, 0)
+  return 0
+}
+
 fn av_close(st: Int) -> Int {
   if st <= 0 { return 0 }
   let p = r4_get32(st, 2)
@@ -189,18 +202,7 @@ fn av_close(st: Int) -> Int {
     proc_close(p)
     r4_set32(st, 2, 0)
   }
-  let sh = r4_get32(st, 15)
-  if sh > 0 {
-    shm_close(sh)
-    r4_set32(st, 15, 0)
-  }
-  let sn = r4_get32(st, 16)
-  if r4_len(sn) > 0 {
-    shm_unlink(sn)
-    r4_free(sn)
-    r4_set32(st, 16, s_empty())
-  }
-  r4_set32(st, 17, 0)
+  av_shm_release(st)
   return 0
 }
 
@@ -215,6 +217,7 @@ fn av_free(st: Int) -> Int {
   r4_free(r4_get32(st, 13))
   r4_free(r4_get32(st, 14))
   r4_free(r4_get32(st, 16))
+  r4_free(r4_get32(st, 22))
   return r4_free(st)
 }
 
@@ -227,8 +230,33 @@ fn av_record_frame(st: Int, pix_h: Int) -> Int {
     r4_free(r4_get32(st, 11))
     r4_set32(st, 11, hash)
     r4_set32(st, 12, mono_ms())
+    if plen <= 262144 {
+      r4_free(r4_get32(st, 22))
+      r4_set32(st, 22, s_clone(pix_h))
+    }
   }
   return plen
+}
+
+fn av_send_open_cmd(st: Int, p: Int, model: Int, w: Int, h: Int, use_shm: Int) -> Int {
+  let fmt = av_infer_format(model)
+  let ob = buf_new()
+  buf_push_byte(ob, 123)
+  bp_json_kv_lit(ob, 0, "type", "open")
+  bp_json_kv_i32(ob, 1, "version", 1)
+  bp_json_kv_owned(ob, 1, "format", fmt)
+  bp_json_kv_str(ob, 1, "modelPath", model)
+  bp_json_kv_i32(ob, 1, "width", w)
+  bp_json_kv_i32(ob, 1, "height", h)
+  if use_shm != 0 && r4_get32(st, 17) != 0 {
+    bp_json_kv_str(ob, 1, "shmName", r4_get32(st, 16))
+  }
+  buf_push_byte(ob, 125)
+  let omsg = buf_to_str(ob)
+  buf_free(ob)
+  let oex = av_exchange(p, omsg, 5000)
+  r4_free(omsg)
+  return oex
 }
 
 fn av_ensure_open(st: Int, model_override: Int, w_opt: Int, h_opt: Int) -> Int {
@@ -257,20 +285,22 @@ fn av_ensure_open(st: Int, model_override: Int, w_opt: Int, h_opt: Int) -> Int {
   let hex = av_exchange(p, hmsg, 3000)
   r4_free(hmsg)
   let hok = r4_get32(hex, 0)
-  let hhdr = r4_get32(hex, 1)
-  let has_shm = if s_find_lit(hhdr, "\"shm\":true") >= 0 { 1 } else { 0 }
   av_ex_free(hex)
   if hok == 0 {
     av_close(st)
     return 0
   }
-  // Optional zero-copy shm_ring negotiation (only if Sylphira advertises it)
+  // 2. Zero-copy shm_ring negotiation (Sylphira opens "shmName" directly on open).
   let w = r4_get32(st, 7)
   let h = r4_get32(st, 8)
-  if has_shm != 0 {
+  if r4_get32(st, 20) != 0 {
+    let cnt = r4_get32(st, 21) + 1
+    r4_set32(st, 21, cnt)
     let snb = buf_new()
     bp_lit(snb, "/mana_syl_")
     buf_push_i32(snb, mana_getpid())
+    buf_push_byte(snb, 95)
+    buf_push_i32(snb, cnt)
     let sname = buf_to_str(snb)
     buf_free(snb)
     let sh = shm_create(sname, w * h * 4 + 64)
@@ -283,24 +313,17 @@ fn av_ensure_open(st: Int, model_override: Int, w_opt: Int, h_opt: Int) -> Int {
       r4_free(sname)
     }
   }
-  // 2. Open model
-  let fmt = av_infer_format(model)
-  let ob = buf_new()
-  buf_push_byte(ob, 123)
-  bp_json_kv_lit(ob, 0, "type", "open")
-  bp_json_kv_i32(ob, 1, "version", 1)
-  bp_json_kv_owned(ob, 1, "format", fmt)
-  bp_json_kv_str(ob, 1, "modelPath", model)
-  bp_json_kv_i32(ob, 1, "width", w)
-  bp_json_kv_i32(ob, 1, "height", h)
-  if r4_get32(st, 17) != 0 {
-    bp_json_kv_str(ob, 1, "shmName", r4_get32(st, 16))
+  // 3. Open model (fall back to stdio cleanly if remote Sylphira rejects shmName)
+  let mut oex = av_send_open_cmd(st, p, model, w, h, r4_get32(st, 17))
+  if r4_get32(oex, 0) == 0 && r4_get32(st, 17) != 0 {
+    let ohdr = r4_get32(oex, 1)
+    let is_shm_err = if s_find_lit(ohdr, "shm") >= 0 || s_find_lit(ohdr, "invalid_request") >= 0 { 1 } else { 0 }
+    if is_shm_err != 0 {
+      av_ex_free(oex)
+      av_shm_release(st)
+      oex = av_send_open_cmd(st, p, model, w, h, 0)
+    }
   }
-  buf_push_byte(ob, 125)
-  let omsg = buf_to_str(ob)
-  buf_free(ob)
-  let oex = av_exchange(p, omsg, 5000)
-  r4_free(omsg)
   if r4_get32(oex, 0) == 0 {
     av_ex_free(oex)
     av_close(st)
@@ -311,9 +334,13 @@ fn av_ensure_open(st: Int, model_override: Int, w_opt: Int, h_opt: Int) -> Int {
     av_record_frame(st, opix)
   } else if r4_get32(st, 15) > 0 {
     let meta = shm_meta_new()
-    let spix = r4_alloc(16)
+    let spix = r4_alloc(w * h * 4)
     let rbn = shm_read_frame(r4_get32(st, 15), meta, spix)
-    if rbn > 0 { av_record_frame(st, spix) }
+    if rbn > 0 {
+      let exact = if r4_len(spix) == rbn { s_clone(spix) } else { str_slice(spix, 0, rbn) }
+      av_record_frame(st, exact)
+      r4_free(exact)
+    }
     r4_free(meta)
     r4_free(spix)
   }
@@ -368,10 +395,16 @@ fn av_update(st: Int, mood_or_state: Int, open_milli: Int, form_milli: Int, wait
     if r4_len(pix) > 0 {
       av_record_frame(st, pix)
     } else if r4_get32(st, 15) > 0 {
+      let w = r4_get32(st, 7)
+      let h = r4_get32(st, 8)
       let meta = shm_meta_new()
-      let spix = r4_alloc(16)
+      let spix = r4_alloc(w * h * 4)
       let rbn = shm_read_frame(r4_get32(st, 15), meta, spix)
-      if rbn > 0 { av_record_frame(st, spix) }
+      if rbn > 0 {
+        let exact = if r4_len(spix) == rbn { s_clone(spix) } else { str_slice(spix, 0, rbn) }
+        av_record_frame(st, exact)
+        r4_free(exact)
+      }
       r4_free(meta)
       r4_free(spix)
     }
@@ -404,13 +437,15 @@ fn av_status_json(st: Int) -> Int {
   bp_json_kv_i32(b, 1, "lastFrameBytes", r4_get32(st, 10))
   bp_json_kv_str(b, 1, "lastFrameHash", r4_get32(st, 11))
   bp_json_kv_bool(b, 1, "shmActive", r4_get32(st, 17))
+  bp_json_kv_bool(b, 1, "shmEnabled", r4_get32(st, 20))
+  bp_json_kv_str(b, 1, "shmName", r4_get32(st, 16))
   buf_push_byte(b, 125)
   let out = buf_to_str(b)
   buf_free(b)
   return out
 }
 
-fn av_frame_json(st: Int) -> Int {
+fn av_frame_json_ex(st: Int, include_pixels: Int) -> Int {
   let bytes = r4_get32(st, 10)
   let b = buf_new()
   buf_push_byte(b, 123)
@@ -421,15 +456,31 @@ fn av_frame_json(st: Int) -> Int {
   bp_json_kv_i32(b, 1, "bytes", bytes)
   bp_json_kv_str(b, 1, "hash", r4_get32(st, 11))
   bp_json_kv_str(b, 1, "state", r4_get32(st, 3))
+  bp_json_kv_key(b, 1, "open")
+  bp_milli_float(b, r4_get32(st, 5))
+  bp_json_kv_key(b, 1, "form")
+  bp_milli_float(b, r4_get32(st, 6))
   bp_json_kv_i32(b, 1, "frameCount", r4_get32(st, 9))
   bp_json_kv_bool(b, 1, "shmActive", r4_get32(st, 17))
+  if include_pixels != 0 && r4_len(r4_get32(st, 22)) > 0 {
+    let b64 = base64_encode(r4_get32(st, 22))
+    bp_json_kv_owned(b, 1, "bgraBase64", b64)
+  }
   buf_push_byte(b, 125)
   let out = buf_to_str(b)
   buf_free(b)
   return out
 }
 
-fn av_set_speech(st: Int, text_s: Int, speaking: Int, rms_milli: Int) -> Int {
+fn av_frame_json(st: Int) -> Int {
+  return av_frame_json_ex(st, 0)
+}
+
+fn av_last_frame_bgra(st: Int) -> Int {
+  return r4_get32(st, 22)
+}
+
+fn av_set_speech_viseme(st: Int, text_s: Int, speaking: Int, open_milli: Int, form_milli: Int, rms_milli: Int, wait_frame: Int) -> Int {
   r4_free(r4_get32(st, 13))
   r4_set32(st, 13, s_clone(text_s))
   r4_set32(st, 18, if speaking != 0 { 1 } else { 0 })
@@ -437,12 +488,19 @@ fn av_set_speech(st: Int, text_s: Int, speaking: Int, rms_milli: Int) -> Int {
   if rm < 0 { rm = 0 }
   if rm > 1000 { rm = 1000 }
   r4_set32(st, 19, rm)
+  let target_state = if speaking != 0 { s_clone("talking") } else { s_clone(r4_get32(st, 4)) }
+  let ok = av_update(st, target_state, open_milli, form_milli, wait_frame)
+  r4_free(target_state)
+  return ok
+}
+
+fn av_set_speech(st: Int, text_s: Int, speaking: Int, rms_milli: Int) -> Int {
+  let mut rm = rms_milli
+  if rm < 0 { rm = 0 }
+  if rm > 1000 { rm = 1000 }
   let open_m = if speaking != 0 && rm == 0 { 650 } else { rm }
   let form_m = if speaking != 0 { 350 } else { 0 }
-  let target_state = if speaking != 0 { s_clone("talking") } else { s_clone(r4_get32(st, 4)) }
-  av_update(st, target_state, open_m, form_m, 0)
-  r4_free(target_state)
-  return 0
+  return av_set_speech_viseme(st, text_s, speaking, open_m, form_m, rm, 0)
 }
 
 fn av_speech_json(st: Int) -> Int {
@@ -452,6 +510,10 @@ fn av_speech_json(st: Int) -> Int {
   bp_json_kv_str(b, 1, "text", r4_get32(st, 13))
   bp_json_kv_key(b, 1, "rms")
   bp_milli_float(b, r4_get32(st, 19))
+  bp_json_kv_key(b, 1, "open")
+  bp_milli_float(b, r4_get32(st, 5))
+  bp_json_kv_key(b, 1, "form")
+  bp_milli_float(b, r4_get32(st, 6))
   bp_json_kv_str(b, 1, "ttsOverride", r4_get32(st, 14))
   buf_push_byte(b, 125)
   let out = buf_to_str(b)

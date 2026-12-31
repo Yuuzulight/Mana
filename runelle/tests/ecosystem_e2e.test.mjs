@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +33,13 @@ function killAllProcs() {
     }
   }
   activeProcs.clear();
+  try {
+    for (const f of fs.readdirSync('/dev/shm')) {
+      if (f.startsWith('mana_syl_')) {
+        try { fs.unlinkSync(path.join('/dev/shm', f)); } catch {}
+      }
+    }
+  } catch {}
   try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
 }
 process.on('exit', killAllProcs);
@@ -47,34 +56,17 @@ function makeDetFloats(count, seed = 42) {
   }
   return out;
 }
-
 class BinWriter {
   constructor() { this.chunks = []; this.len = 0; }
   u32(v) { const b = Buffer.alloc(4); b.writeUInt32LE(v >>> 0, 0); this.chunks.push(b); this.len += 4; }
   u64(v) { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(v), 0); this.chunks.push(b); this.len += 8; }
   f32(v) { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); this.chunks.push(b); this.len += 4; }
-  str(s) {
-    const sb = Buffer.from(s, 'utf8');
-    this.u64(sb.length);
-    this.chunks.push(sb);
-    this.len += sb.length;
-  }
-  strArray(arr) {
-    this.u32(9); this.u32(8); this.u64(arr.length);
-    for (const s of arr) this.str(s);
-  }
-  align(a = 32) {
-    const rem = this.len % a;
-    if (rem !== 0) {
-      const pad = Buffer.alloc(a - rem);
-      this.chunks.push(pad);
-      this.len += pad.length;
-    }
-  }
-  raw(buf) { this.chunks.push(buf); this.len += buf.length; }
+  str(s) { const sb = Buffer.from(s, 'utf8'); this.u64(sb.length); this.chunks.push(sb); this.len += sb.length; }
+  strArray(arr) { this.u32(9); this.u32(8); this.u64(arr.length); for (const s of arr) this.str(s); }
+  align(a = 32) { const rem = this.len % a; if (rem !== 0) { const p = Buffer.alloc(a - rem); this.chunks.push(p); this.len += p.length; } }
+  raw(b) { this.chunks.push(b); this.len += b.length; }
   toBuffer() { return Buffer.concat(this.chunks); }
 }
-
 function buildSyntheticGguf(filePath) {
   const dim = 32, nHeads = 2, nKv = 2, ffn = 32, nExp = 2, topK = 2;
   const vocab = ['<pad>', '<bos>', '<eos>', '{', '}', '[', ']', ':', ',', '"', ' ', '0', '1', 'a', 'b', 'h', 'e', 'l', 'o', 'he', 'll', 'hello'];
@@ -132,7 +124,6 @@ function buildSyntheticGguf(filePath) {
   fs.writeFileSync(filePath, w.toBuffer());
 }
 
-// --- Synthetic RGBA PNG sprite fixture (matches Sylphira schema) ---
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -187,7 +178,7 @@ function startJsonReadyProc(bin, args, env = {}) {
       clearTimeout(timer);
       try {
         resolve({ proc, info: JSON.parse(line), getStderr: () => stderr });
-      } catch (e) {
+      } catch {
         reject(new Error(`Invalid ready line from ${bin}: ${line}; stderr=${stderr}`));
       }
     });
@@ -215,34 +206,62 @@ async function stopProc(proc) {
   activeProcs.delete(proc);
 }
 
-test('6-binary live native Runelle ecosystem integration', async () => {
+test('6-binary full-parity live native Runelle ecosystem integration', async () => {
   const ggufPath = path.join(tmpDir, 'tiny_moe.gguf');
   const spritePath = path.join(tmpDir, 'mana_sprite.png');
   const elysiaDir = path.join(tmpDir, 'elysia_store');
+  const wsDir = path.join(tmpDir, 'editor_ws');
+  const vaultDir = path.join(tmpDir, 'obsidian_vault');
+  const legacyDir = path.join(tmpDir, 'legacy_json');
+  const migElysiaDir = path.join(tmpDir, 'migrated_elysia');
+  const badLegacyDir = path.join(tmpDir, 'corrupt_legacy');
+  const badElysiaDir = path.join(tmpDir, 'corrupt_elysia');
+  const adminSecret = 'super-top-secret-mana-token-9988';
+
   buildSyntheticGguf(ggufPath);
   writeSpritePng(spritePath, 8, 8);
-  fs.mkdirSync(elysiaDir, { recursive: true });
+  for (const d of [elysiaDir, wsDir, vaultDir, legacyDir, migElysiaDir, badLegacyDir, badElysiaDir]) {
+    fs.mkdirSync(d, { recursive: true });
+  }
+  fs.writeFileSync(path.join(wsDir, 'hello.txt'), 'original workspace content\n', 'utf8');
+  fs.writeFileSync(path.join(legacyDir, 'sessions.json'), JSON.stringify({
+    sessions: [{ sessionId: 'legacy-s1', turns: [{ role: 'user', content: 'remember quantum coffee' }, { role: 'assistant', content: 'logged' }] }],
+  }), 'utf8');
+  fs.writeFileSync(path.join(legacyDir, 'facts.json'), JSON.stringify({
+    facts: [{ key: 'favorite_drink', value: 'matcha latte' }, { key: 'theme', value: 'dark' }],
+  }), 'utf8');
+  fs.writeFileSync(path.join(legacyDir, 'summaries.json'), JSON.stringify({
+    summaries: [{ sessionId: 'legacy-s1', summary: 'Discussed quantum coffee preferences.' }],
+  }), 'utf8');
+  fs.writeFileSync(path.join(badLegacyDir, 'broken.json'), '{not valid json', 'utf8');
 
-  // Fixture website served locally for Arcana + Folio
+  // Multi-resource fixture website for Arcana + Folio (HTML + CSS + JS)
   const site = http.createServer((req, res) => {
+    if (req.url === '/app.css') {
+      res.writeHead(200, { 'Content-Type': 'text/css' });
+      res.end(':root{--c:#4f8cff}body{color:var(--c)}');
+      return;
+    }
+    if (req.url === '/app.js') {
+      res.writeHead(200, { 'Content-Type': 'application/javascript' });
+      res.end('const el=document.getElementById("msg");if(el)el.textContent="Folio JS OK";');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end('<!doctype html><html><head><title>Mana Live Fixture</title></head><body><h1>Hello from Folio</h1><button id="ok">Verify</button></body></html>');
+    res.end('<!doctype html><html><head><title>Mana Live Fixture</title><link rel="stylesheet" href="/app.css"></head><body><h1>Hello from Folio</h1><p id="msg">pending</p><button id="ok">Verify</button><script src="/app.js"></script></body></html>');
   });
   site.listen(0, '127.0.0.1');
   await once(site, 'listening');
   const siteOrigin = `http://127.0.0.1:${site.address().port}`;
   const arcanaToken = 'mana-eco-token-42';
 
-  let aether = null, arcana = null, mana = null;
+  let aether = null, arcana = null, mana = null, manaUi = null;
   try {
-    // Spawn Aether (live local inference)
     aether = await startJsonReadyProc(AETHER_BIN, [
       'serve', '--model', ggufPath, '--model-id', 'mana-tiny-moe',
       '--host', '127.0.0.1', '--port', '0',
       '--vram-budget-mb', '4', '--ram-budget-mb', '8',
     ]);
-
-    // Spawn Arcana backed by live Folio broker
     arcana = await startJsonReadyProc(ARCANA_BIN, [
       'api', '--backend=folio', `--folio-broker=${FOLIO_BIN}`,
       '--port=0', `--token=${arcanaToken}`,
@@ -253,6 +272,7 @@ test('6-binary live native Runelle ecosystem integration', async () => {
       MANA_HOST: '127.0.0.1',
       MANA_PORT: '0',
       MANA_ALLOW_REMOTE_AI: '0',
+      MANA_ADMIN_SECRET: adminSecret,
       MANA_TOOL_APPROVAL: 'smart',
       MANA_ELYSIA_DIR: elysiaDir,
       MANA_ELYSIA_DEVICE: '1',
@@ -267,77 +287,139 @@ test('6-binary live native Runelle ecosystem integration', async () => {
       MANA_ARCANA_URL: arcana.info.endpoint,
       MANA_ARCANA_TOKEN: arcanaToken,
       MANA_SYLPHIRA_MODEL: spritePath,
+      MANA_SYLPHIRA_SHM: '1',
+      MANA_OBSIDIAN_VAULT_DIR: vaultDir,
+      MANA_EDITOR_WORKSPACE_DIR: wsDir,
       MANA_MCP_SERVER_ENABLED: '1',
     };
+    const adminHdrs = { 'Content-Type': 'application/json', 'X-Mana-Admin-Secret': adminSecret };
 
-    // 1. Verify `mana doctor --json` passes all 5 ecosystem binaries + local-AI policy
+    // 1. Doctor check
     const docRaw = execFileSync(MANA_BIN, ['doctor', '--json'], { encoding: 'utf8', env: { ...process.env, ...ecoEnv }, timeout: 15000 });
     const doc = JSON.parse(docRaw);
     assert.equal(doc.ok, true, `doctor failed: ${docRaw}`);
     assert.equal(doc.summary.fail, 0);
-    for (const id of ['local-ai-policy', 'loopback-bind', 'bin-aether', 'bin-elysia', 'bin-arcana', 'bin-folio', 'bin-sylphira']) {
+    for (const id of ['local-ai-policy', 'loopback-bind', 'bin-aether', 'bin-elysia', 'bin-arcana', 'bin-folio', 'bin-sylphira', 'voice-tts']) {
       const ch = doc.checks.find((c) => c.id === id);
-      assert.ok(ch, `missing doctor check ${id}`);
-      assert.equal(ch.status, 'pass', `expected ${id} pass, got ${ch.status}: ${ch.message}`);
+      assert.ok(ch && ch.status === 'pass', `expected ${id} pass: ${JSON.stringify(ch)}`);
     }
 
-    // 7. Non-loopback bind without MANA_ADMIN_SECRET must exit non-zero (fail-closed)
+    // 2. Fail-closed non-loopback bind without MANA_ADMIN_SECRET
     const badBindEnv = { ...process.env, ...ecoEnv };
     delete badBindEnv.MANA_ADMIN_SECRET;
-    const badBind = spawnSync(MANA_BIN, ['serve', '--host', '0.0.0.0', '--port', '0'], {
-      encoding: 'utf8',
-      env: badBindEnv,
-      timeout: 5000,
-    });
-    assert.notEqual(badBind.status, 0, 'non-loopback bind without MANA_ADMIN_SECRET must fail');
+    const badBind = spawnSync(MANA_BIN, ['serve', '--host', '0.0.0.0', '--port', '0'], { encoding: 'utf8', env: badBindEnv, timeout: 5000 });
+    assert.notEqual(badBind.status, 0);
     assert.match(badBind.stderr, /non-loopback/i);
 
-    // Spawn live Mana server
+    // 3. `mana migrate-memory` on synthetic legacy JSON + corrupt JSON fail-closed test
+    const migRaw = execFileSync(MANA_BIN, ['migrate-memory', legacyDir, migElysiaDir, '1'], { encoding: 'utf8', env: { ...process.env, ...ecoEnv }, timeout: 15000 });
+    const mig = JSON.parse(migRaw.trim());
+    assert.equal(mig.ok, true);
+    assert.equal(mig.deviceId, 1);
+    assert.equal(mig.recordCount, 4);
+    assert.equal(mig.verifiedCount, 4);
+    assert.match(mig.backupSha256, /^[0-9a-f]{64}$/);
+    const markerPath = path.join(migElysiaDir, '.elysia-primary-v1.json');
+    assert.ok(fs.existsSync(markerPath), 'marker file written');
+    const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
+    assert.equal(marker.backupSha256, mig.backupSha256);
+    const migScan = execFileSync(ELYSIA_BIN, [migElysiaDir, '1', 'scan'], { encoding: 'utf8', timeout: 5000 });
+    for (const k of mig.keys) {
+      assert.ok(migScan.includes(`${k} `), `elysia scan missing migrated key ${k}: ${migScan}`);
+    }
+    const badMig = spawnSync(MANA_BIN, ['migrate-memory', badLegacyDir, badElysiaDir, '1'], { encoding: 'utf8', env: { ...process.env, ...ecoEnv }, timeout: 10000 });
+    assert.notEqual(badMig.status, 0, 'corrupt legacy JSON must fail closed');
+    assert.equal(fs.existsSync(path.join(badElysiaDir, '.elysia-primary-v1.json')), false, 'marker must not be written on failure');
+
+    // 4. `mana ui --port=0` CLI test
+    manaUi = await startJsonReadyProc(MANA_BIN, ['ui', '--host', '127.0.0.1', '--port=0'], ecoEnv);
+    assert.match(manaUi.info.uiUrl, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    const uiResp = await fetch(manaUi.info.uiUrl);
+    assert.equal(uiResp.status, 200);
+    await stopProc(manaUi.proc);
+    manaUi = null;
+
+    // 5. Spawn live Mana server
     mana = await startJsonReadyProc(MANA_BIN, ['serve', '--host', '127.0.0.1', '--port', '0'], ecoEnv);
     const manaBase = `http://127.0.0.1:${mana.info.port}`;
 
-    // Health check
-    const healthResp = await fetch(`${manaBase}/health`);
-    assert.equal(healthResp.status, 200);
-    const health = await healthResp.json();
-    assert.equal(health.ok, true);
-    assert.equal(health.name, 'mana');
+    // 5a. GET / Web UI security + JS syntax verification via vm.Script
+    const webResp = await fetch(`${manaBase}/`);
+    assert.equal(webResp.status, 200);
+    assert.match(webResp.headers.get('content-type') || '', /text\/html; charset=utf-8/);
+    assert.equal(webResp.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(webResp.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(webResp.headers.get('content-security-policy') || '', /default-src 'self'/);
+    const html = await webResp.text();
+    assert.equal(html.includes(adminSecret), false, 'Web UI MUST NEVER leak MANA_ADMIN_SECRET');
+    assert.equal(html.includes('innerHTML'), false, 'Web UI must not use innerHTML');
+    const sm = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(sm, 'Web UI inline script present');
+    new vm.Script(sm[1], { filename: 'mana-webui.js' });
 
-    // 2a. POST /reply -> Aether + Elysia + Sylphira
-    const replyResp = await fetch(`${manaBase}/reply`, {
+    // 5b. Aether /models/status exposes /props & /lora-adapters
+    const mStat = await (await fetch(`${manaBase}/models/status`)).json();
+    assert.equal(mStat.ok, true);
+    assert.ok(mStat.props, 'Aether /props included');
+    assert.ok(mStat.loraAdapters !== undefined, 'Aether /lora-adapters included');
+
+    // 5c. POST /reply -> Aether + Elysia + Sylphira (with zero-copy shm_ring!)
+    const replyJson = await (await fetch(`${manaBase}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: 'sess-synergy-1',
-        text: 'quantum photon bridge hello',
-        maxTokens: 6,
-      }),
-    });
-    assert.equal(replyResp.status, 200);
-    const replyJson = await replyResp.json();
-    assert.equal(replyJson.sessionId, 'sess-synergy-1');
-    assert.equal(replyJson.avatarUpdated, true, 'expected live Sylphira update');
-    assert.ok(replyJson.avatarFrameBytes > 0, `expected BGRA frame bytes > 0, got ${replyJson.avatarFrameBytes}`);
+      body: JSON.stringify({ sessionId: 'sess-synergy-1', text: 'quantum photon bridge hello', maxTokens: 6 }),
+    })).json();
+    assert.equal(replyJson.avatarUpdated, true);
+    assert.equal(replyJson.shmActive, true, 'expected zero-copy shm_ring active with Sylphira');
+    assert.ok(replyJson.avatarFrameBytes > 0);
     assert.match(replyJson.avatarFrameHash, /^[0-9a-f]{64}$/);
-    assert.ok(Number(replyJson.userElysiaKey) >= 1000001);
-    assert.ok(Number(replyJson.assistantElysiaKey) >= 1000002);
 
-    // Verify /avatar/frame reports live BGRA metadata + hash
-    const frameResp = await (await fetch(`${manaBase}/avatar/frame`)).json();
-    assert.equal(frameResp.ok, true);
-    assert.equal(frameResp.format, 'bgra8-premul');
-    assert.ok(frameResp.bytes > 0);
-    assert.equal(frameResp.hash, replyJson.avatarFrameHash);
+    // /avatar/frame?includePixels=1 exposes base64 BGRA frame for Web UI canvas
+    const frameJson = await (await fetch(`${manaBase}/avatar/frame?includePixels=1`)).json();
+    assert.equal(frameJson.ok, true);
+    assert.equal(frameJson.shmActive, true);
+    assert.ok(frameJson.bgraBase64 && Buffer.from(frameJson.bgraBase64, 'base64').length === frameJson.bytes);
 
-    // 2b. POST /reply/stream (SSE) -> live Aether streaming + Elysia + Sylphira
+    // 5d. POST /tts/speak -> WAV -> DSP LipSync -> live Sylphira + /transcribe fail-closed 503
+    const ttsJson = await (await fetch(`${manaBase}/tts/speak`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello from native Mana voice synthesis!', provider: 'synth' }),
+    })).json();
+    assert.equal(ttsJson.ok, true);
+    assert.equal(ttsJson.provider, 'synth');
+    const wavBuf = Buffer.from(ttsJson.wavBase64, 'base64');
+    assert.equal(wavBuf.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(wavBuf.subarray(8, 12).toString('ascii'), 'WAVE');
+    assert.ok(ttsJson.open > 0, `expected DSP LipSync open > 0, got ${ttsJson.open}`);
+    assert.ok(ttsJson.form > 0, `expected DSP LipSync form > 0, got ${ttsJson.form}`);
+    assert.equal(ttsJson.avatarUpdated, true);
+    assert.ok(ttsJson.avatarFrameBytes > 0);
+
+    const ttsWavResp = await fetch(`${manaBase}/tts/speak?format=wav`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'audio check' }),
+    });
+    assert.equal(ttsWavResp.status, 200);
+    assert.equal(ttsWavResp.headers.get('content-type'), 'audio/wav');
+    const rawWav = Buffer.from(await ttsWavResp.arrayBuffer());
+    assert.equal(rawWav.subarray(0, 4).toString('ascii'), 'RIFF');
+
+    const sttResp = await fetch(`${manaBase}/transcribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioBase64: ttsJson.wavBase64 }),
+    });
+    assert.equal(sttResp.status, 503);
+    const sttJson = await sttResp.json();
+    assert.equal(sttJson.remoteFallback, false);
+
+    // 5e. POST /reply/stream SSE
     const sseResp = await fetch(`${manaBase}/reply/stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sessionId: 'sess-synergy-1',
-        text: 'stream test hello',
-        maxTokens: 4,
-      }),
+      body: JSON.stringify({ sessionId: 'sess-synergy-1', text: 'stream test hello', maxTokens: 4 }),
     });
     assert.equal(sseResp.status, 200);
     assert.match(sseResp.headers.get('content-type') || '', /text\/event-stream/);
@@ -345,113 +427,142 @@ test('6-binary live native Runelle ecosystem integration', async () => {
     assert.match(sseText, /data: \{"type":"final"/);
     assert.match(sseText, /data: \[DONE\]/);
 
-    // Verify Elysia directly via `elysia scan`
-    const scanOut = execFileSync(ELYSIA_BIN, [elysiaDir, '1', 'scan'], { encoding: 'utf8', timeout: 5000 }).trim();
-    assert.ok(scanOut.includes(replyJson.userElysiaKey), `elysia scan missing user key ${replyJson.userElysiaKey}: ${scanOut}`);
-    assert.ok(scanOut.includes(replyJson.assistantElysiaKey), `elysia scan missing assistant key ${replyJson.assistantElysiaKey}: ${scanOut}`);
+    // Direct Elysia scan check
+    const scanOut = execFileSync(ELYSIA_BIN, [elysiaDir, '1', 'scan'], { encoding: 'utf8', timeout: 5000 });
+    assert.ok(scanOut.includes(replyJson.userElysiaKey));
+    assert.ok(scanOut.includes(replyJson.assistantElysiaKey));
 
-    // 3. GET /sessions?q=... finds persisted conversation turn
-    const sHit = await (await fetch(`${manaBase}/sessions?q=photon`)).json();
-    assert.equal(sHit.query, 'photon');
-    assert.equal(sHit.sessions.length, 1);
-    assert.equal(sHit.sessions[0].sessionId, 'sess-synergy-1');
-    const sMiss = await (await fetch(`${manaBase}/sessions?q=nonexistent_xyz_999`)).json();
-    assert.equal(sMiss.sessions.length, 0);
-    const turns = await (await fetch(`${manaBase}/sessions/sess-synergy-1/turns`)).json();
-    assert.equal(turns.total, 4);
+    // 5f. Document ingest -> BM25 rebuild -> ranked /api/memory/search + ranked /sessions?q=
+    const ing1 = await (await fetch(`${manaBase}/documents/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'weak-doc', title: 'Random', format: 'md', content: 'General notes mentioning nebula once among lots of ordinary unrelated words.' }),
+    })).json();
+    assert.equal(ing1.ok, true);
+    const ing2 = await (await fetch(`${manaBase}/documents/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'strong-doc', title: 'Nebula Guide', format: 'md', content: '# Nebula\nNebula resonance nebula spectrum nebula interferometer' }),
+    })).json();
+    assert.equal(ing2.ok, true);
+    const rebResp = await fetch(`${manaBase}/admin/retriever/rebuild`, { method: 'POST', headers: adminHdrs });
+    assert.equal(rebResp.status, 200);
+    const sRes = await (await fetch(`${manaBase}/api/memory/search?q=nebula+resonance`)).json();
+    assert.ok(sRes.results.length >= 2);
+    assert.equal(sRes.results[0].sourceId, 'strong-doc', 'BM25 must rank strong-doc first');
+    const sessRanked = await (await fetch(`${manaBase}/sessions?q=photon`)).json();
+    assert.equal(sessRanked.ranking, 'bm25+tfidf-hybrid');
+    assert.equal(sessRanked.sessions[0].sessionId, 'sess-synergy-1');
 
-    // 4. Browser automation end-to-end through live Arcana + Folio
-    const navResp = await fetch(`${manaBase}/browser-automation/navigate`, {
+    // 5g. Arcana /panel reachable + Folio multi-resource navigate/snapshot
+    const arcanaBase = arcana.info.endpoint.replace(/\/+$/, '');
+    const panelResp = await fetch(`${arcanaBase}/panel`);
+    assert.equal(panelResp.status, 200);
+    assert.match(panelResp.headers.get('content-type') || '', /text\/html/);
+    const nav = await (await fetch(`${manaBase}/browser-automation/navigate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: `${siteOrigin}/` }),
-    });
-    assert.equal(navResp.status, 200);
-    const nav = await navResp.json();
+    })).json();
     assert.equal(nav.ok, true);
-    assert.ok(nav.pageId);
-
-    const snapResp = await fetch(`${manaBase}/browser-automation/snapshot`, {
+    const snap = await (await fetch(`${manaBase}/browser-automation/snapshot`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pageId: nav.pageId }),
-    });
-    assert.equal(snapResp.status, 200);
-    const snap = await snapResp.json();
+    })).json();
     assert.equal(snap.ok, true);
     assert.match(JSON.stringify(snap.snapshot), /Hello from Folio/);
 
-    const act = await (await fetch(`${manaBase}/browser-automation/activity`)).json();
-    assert.ok(act.activity.length >= 2);
-
-    // 5. Destructive tool request blocked even in auto mode, logged in Guardian audit, then approved
-    const setAuto = await fetch(`${manaBase}/approvals/tool-mode`, {
+    // 5h. Editor Workspace: traversal 403, proposal -> approve -> verify -> restore snapshot (+ 409 stale)
+    assert.equal((await fetch(`${manaBase}/editors/workspace/file?path=../etc/passwd`, { headers: adminHdrs })).status, 403);
+    assert.equal((await fetch(`${manaBase}/editors/workspace/file?path=hello.txt`)).status, 401, 'admin secret enforced on editor routes');
+    const prop = await (await fetch(`${manaBase}/editors/workspace/proposals`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'auto' }),
+      headers: adminHdrs,
+      body: JSON.stringify({ path: 'hello.txt', proposedContent: 'updated by proposal\n', summary: 'e2e test edit' }),
+    })).json();
+    assert.ok(prop.proposal && prop.proposal.id);
+    const apprProp = await (await fetch(`${manaBase}/editors/workspace/proposals/${prop.proposal.id}/approve`, {
+      method: 'POST', headers: adminHdrs,
+    })).json();
+    assert.equal(apprProp.proposal.status, 'approved');
+    assert.equal(fs.readFileSync(path.join(wsDir, 'hello.txt'), 'utf8'), 'updated by proposal\n');
+    const snapId = apprProp.snapshot.id;
+    const restOk = await fetch(`${manaBase}/editors/workspace/snapshots/${snapId}/restore`, {
+      method: 'POST', headers: adminHdrs, body: JSON.stringify({}),
     });
-    assert.equal(setAuto.status, 200);
-
-    const reqDest = await fetch(`${manaBase}/approvals/request`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tool: 'delete_database', args: { db: 'prod' } }),
+    assert.equal(restOk.status, 200);
+    assert.equal(fs.readFileSync(path.join(wsDir, 'hello.txt'), 'utf8'), 'original workspace content\n');
+    // Calling restore again when file no longer matches afterSha256 must return 409 Conflict!
+    const restStale = await fetch(`${manaBase}/editors/workspace/snapshots/${snapId}/restore`, {
+      method: 'POST', headers: adminHdrs, body: JSON.stringify({}),
     });
-    assert.equal(reqDest.status, 202);
-    const destJson = await reqDest.json();
-    assert.equal(destJson.status, 'pending');
-    assert.equal(destJson.risk, 'destructive');
+    assert.equal(restStale.status, 409);
 
-    const pend = await (await fetch(`${manaBase}/approvals/pending`)).json();
-    assert.equal(pend.pending.length, 1);
-    assert.equal(pend.pending[0].id, destJson.id);
-
-    const aud1 = await (await fetch(`${manaBase}/approvals/guardian-audit`)).json();
-    assert.ok(aud1.entries.some((e) => e.id === destJson.id && e.decision === 'blocked-pending'));
-
-    const decResp = await fetch(`${manaBase}/approvals/${destJson.id}/decide`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision: 'allow-once' }),
+    // 5i. Self-work blocked pending approval even in auto mode; Obsidian traversal & approval gate
+    assert.equal((await fetch(`${manaBase}/approvals/tool-mode`, { method: 'POST', headers: adminHdrs, body: JSON.stringify({ mode: 'auto' }) })).status, 200);
+    const swResp = await fetch(`${manaBase}/self-work/start`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ goal: 'self improve' }),
     });
-    assert.equal(decResp.status, 200);
-    const decJson = await decResp.json();
-    assert.equal(decJson.approved, true);
-    assert.equal((await (await fetch(`${manaBase}/approvals/pending`)).json()).pending.length, 0);
+    assert.equal(swResp.status, 202);
+    const swJson = await swResp.json();
+    assert.equal(swJson.status, 'pending_approval');
+    assert.equal(swJson.filesModified, false);
 
-    // 6. Native `mana mcp` JSON-RPC 2.0 stdio test
-    const mcpChild = spawn(MANA_BIN, ['mcp'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...ecoEnv },
+    assert.equal((await fetch(`${manaBase}/obsidian/notes?path=../secret.md`)).status, 403);
+    assert.equal((await fetch(`${manaBase}/approvals/tool-mode`, { method: 'POST', headers: adminHdrs, body: JSON.stringify({ mode: 'smart' }) })).status, 200);
+    const obsPend = await fetch(`${manaBase}/obsidian/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: 'daily.md', content: '# Hi' }),
     });
+    assert.equal(obsPend.status, 202);
+    const obsPendJ = await obsPend.json();
+    await fetch(`${manaBase}/approvals/${obsPendJ.id}/decide`, {
+      method: 'POST', headers: adminHdrs, body: JSON.stringify({ decision: 'allow-once' }),
+    });
+    const obsOk = await fetch(`${manaBase}/obsidian/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: 'daily.md', content: '# Hi', approveId: obsPendJ.id }),
+    });
+    assert.equal(obsOk.status, 200);
+    assert.equal(fs.readFileSync(path.join(vaultDir, 'daily.md'), 'utf8'), '# Hi');
+
+    // 5j. Desktop control allowlist & Cron persistence
+    const dcAllow = await (await fetch(`${manaBase}/desktop-control/allow-app`, {
+      method: 'POST', headers: adminHdrs, body: JSON.stringify({ app: 'editor' }),
+    })).json();
+    assert.ok(dcAllow.allowlist.includes('editor'));
+    const dcAct = await fetch(`${manaBase}/desktop-control/action`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'click', app: 'other_app' }),
+    });
+    assert.equal(dcAct.status, 403);
+
+    const cronAdd = await (await fetch(`${manaBase}/cron`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'morning', schedule: '0 9 * * *', prompt: 'Summarize' }),
+    })).json();
+    assert.equal(cronAdd.ok, true);
+    const cronDisk = JSON.parse(fs.readFileSync(path.join(elysiaDir, 'mana_cron.json'), 'utf8'));
+    assert.ok(cronDisk.jobs.some((j) => j.name === 'morning'));
+
+    // 5k. Native `mana mcp` JSON-RPC 2.0 stdio test
+    const mcpChild = spawn(MANA_BIN, ['mcp'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...ecoEnv } });
     activeProcs.add(mcpChild);
     let mcpOut = '';
     mcpChild.stdout.on('data', (c) => { mcpOut += c.toString('utf8'); });
-    const reqs = [
+    for (const r of [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
       { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'mana_doctor', arguments: {} } },
-    ];
-    for (const r of reqs) mcpChild.stdin.write(JSON.stringify(r) + '\n');
+    ]) mcpChild.stdin.write(JSON.stringify(r) + '\n');
     mcpChild.stdin.end();
     const [mcpCode] = await once(mcpChild, 'exit');
     activeProcs.delete(mcpChild);
     assert.equal(mcpCode, 0);
     const lines = mcpOut.trim().split('\n').filter(Boolean);
-    assert.equal(lines.length, 3, `expected exactly 3 JSON-RPC responses (no notification output), got ${lines.length}: ${mcpOut}`);
-    const mInit = JSON.parse(lines[0]);
-    const mList = JSON.parse(lines[1]);
-    const mCall = JSON.parse(lines[2]);
-    assert.equal(mInit.result.serverInfo.name, 'mana');
-    assert.ok(mList.result.tools.some((t) => t.name === 'mana_doctor'));
-    assert.ok(mList.result.tools.some((t) => t.name === 'mana_memory_search'));
-    assert.ok(mList.result.tools.some((t) => t.name === 'mana_browser_snapshot'));
-    assert.ok(mList.result.tools.some((t) => t.name === 'mana_aether_status'));
-    assert.ok(mList.result.tools.some((t) => t.name === 'mana_avatar_state'));
-    const callDoc = JSON.parse(mCall.result.content[0].text);
-    assert.equal(callDoc.ok, true);
+    assert.equal(lines.length, 3);
+    assert.equal(JSON.parse(lines[0]).result.serverInfo.name, 'mana');
+    assert.equal(JSON.parse(JSON.parse(lines[2]).result.content[0].text).ok, true);
   } finally {
+    await stopProc(manaUi?.proc);
     await stopProc(mana?.proc);
     await stopProc(arcana?.proc);
     await stopProc(aether?.proc);

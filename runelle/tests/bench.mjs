@@ -278,10 +278,32 @@ try {
     const r = await (await fetch(`${base}/reply`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: 'bench-s', text: `hello ${i}`, maxTokens: 4 }),
+      body: JSON.stringify({ sessionId: 'bench-s', text: `hello photonic resonance ${i}`, maxTokens: 4 }),
     })).json();
     replyMs.push(performance.now() - t0);
     if (!r.avatarUpdated) throw new Error(`avatar did not update on trial ${i}`);
+  }
+
+  // /tts/speak WAV + DSP LipSync + live Sylphira (7 trials)
+  const ttsMs = [];
+  for (let i = 0; i < TRIALS; i++) {
+    const t0 = performance.now();
+    const r = await (await fetch(`${base}/tts/speak`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: `Hello Mana benchmark ${i}`, provider: 'synth' }),
+    })).json();
+    ttsMs.push(performance.now() - t0);
+    if (!r.ok || !r.avatarUpdated) throw new Error(`tts/speak failed on trial ${i}`);
+  }
+
+  // BM25 /api/memory/search (7 trials)
+  const bm25Ms = [];
+  for (let i = 0; i < TRIALS; i++) {
+    const t0 = performance.now();
+    const r = await (await fetch(`${base}/api/memory/search?q=photonic+resonance`)).json();
+    bm25Ms.push(performance.now() - t0);
+    if (!Array.isArray(r.results)) throw new Error(`bm25 search failed on trial ${i}`);
   }
 
   // Simultaneous RSS of ALL 6 native Runelle binaries
@@ -305,6 +327,8 @@ try {
     cold_doctor_json_ms: stats(doctorMs),
     health_ms: stats(healthMs),
     full_reply_pipeline_ms: stats(replyMs),
+    tts_speak_lipsync_ms: stats(ttsMs),
+    bm25_search_ms: stats(bm25Ms),
     rss,
     pids: {
       mana: mana.proc.pid,

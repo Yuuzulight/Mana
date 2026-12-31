@@ -21,6 +21,12 @@ extern fn mana_http_send_all(sock_h: Int, data_h: Int) -> Int
 extern fn mana_tcp_recv_some(sock_h: Int, max_bytes: Int, timeout_ms: Int) -> Int
 extern fn mana_http_read_req(cli_h: Int, max_bytes: Int, timeout_ms: Int) -> Int
 extern fn mana_http_close(sock_h: Int) -> Int
+extern fn mana_remove_file(path_h: Int) -> Int
+extern fn mana_file_size(path_h: Int) -> Int
+extern fn mana_realpath(path_h: Int) -> Int
+extern fn mana_list_dir(path_h: Int) -> Int
+extern fn mana_platform_name() -> Int
+extern fn mana_desktop_ui_action(action_h: Int, app_h: Int, target_h: Int) -> Int
 
 fn s_clone(s: Int) -> Int {
   if s <= 0 { return r4_alloc(0) }
@@ -872,3 +878,269 @@ fn json_str_or_empty(obj: Int, key_lit: Int) -> Int {
   if v > 0 { return s_clone(v) }
   return s_empty()
 }
+
+fn s_ends_ci_lit(s: Int, lit: Int) -> Int {
+  if s <= 0 || lit <= 0 {
+    if lit > 0 { r4_free(lit) }
+    return 0
+  }
+  let ls = r4_len(s)
+  let lp = r4_len(lit)
+  let mut ok = 1
+  if lp > ls {
+    ok = 0
+  } else {
+    let off = ls - lp
+    let mut i = 0
+    while i < lp && ok != 0 {
+      if s_ascii_lower(r4_get8(s, off + i)) != s_ascii_lower(r4_get8(lit, i)) { ok = 0 }
+      i = i + 1
+    }
+  }
+  r4_free(lit)
+  return ok
+}
+
+fn bp_milli_float(b: Int, milli: Int) -> Int {
+  let mut m = milli
+  if m < 0 { m = 0 }
+  if m > 1000 { m = 1000 }
+  let whole = m / 1000
+  let frac = m % 1000
+  buf_push_i32(b, whole)
+  buf_push_byte(b, 46)
+  buf_push_byte(b, 48 + (frac / 100))
+  buf_push_byte(b, 48 + ((frac / 10) % 10))
+  buf_push_byte(b, 48 + (frac % 10))
+  return 0
+}
+
+fn bp_json_kv_milli(b: Int, comma: Int, key_lit: Int, milli: Int) -> Int {
+  bp_json_kv_key(b, comma, key_lit)
+  return bp_milli_float(b, milli)
+}
+
+fn bp_score_milli(b: Int, milli: Int) -> Int {
+  let mut m = milli
+  if m < 0 { m = 0 }
+  let whole = m / 1000
+  let frac = m % 1000
+  buf_push_i32(b, whole)
+  buf_push_byte(b, 46)
+  buf_push_byte(b, 48 + (frac / 100))
+  buf_push_byte(b, 48 + ((frac / 10) % 10))
+  buf_push_byte(b, 48 + (frac % 10))
+  return 0
+}
+
+// Computes FIPS 180-4 SHA-256 lowercase hex digest using stdlib crypto.runelle.
+fn sha256_hex(data_h: Int) -> Int {
+  let raw = cr_i_sha256_bytes(data_h)
+  let hex = crypto_hex_encode(raw)
+  r4_free(raw)
+  return hex
+}
+
+fn b64_enc_char(v: Int) -> Int {
+  if v < 26 { return 65 + v }
+  if v < 52 { return 97 + (v - 26) }
+  if v < 62 { return 48 + (v - 52) }
+  if v == 62 { return 43 }
+  return 47
+}
+
+fn b64_dec_val(c: Int) -> Int {
+  if c >= 65 && c <= 90 { return c - 65 }
+  if c >= 97 && c <= 122 { return c - 97 + 26 }
+  if c >= 48 && c <= 57 { return c - 48 + 52 }
+  if c == 43 || c == 45 { return 62 }
+  if c == 47 || c == 95 { return 63 }
+  return -1
+}
+
+fn base64_encode(data_h: Int) -> Int {
+  if data_h <= 0 { return s_empty() }
+  let n = r4_len(data_h)
+  if n == 0 { return s_empty() }
+  let out_cap = ((n + 2) / 3) * 4
+  let b = buf_with_cap(out_cap)
+  let mut i = 0
+  while i < n {
+    let b0 = r4_get8(data_h, i) & 255
+    let has1 = if i + 1 < n { 1 } else { 0 }
+    let has2 = if i + 2 < n { 1 } else { 0 }
+    let b1 = if has1 != 0 { r4_get8(data_h, i + 1) & 255 } else { 0 }
+    let b2 = if has2 != 0 { r4_get8(data_h, i + 2) & 255 } else { 0 }
+    let trip = shl(b0, 16) | shl(b1, 8) | b2
+    buf_push_byte(b, b64_enc_char(shr(trip, 18) & 63))
+    buf_push_byte(b, b64_enc_char(shr(trip, 12) & 63))
+    if has1 != 0 { buf_push_byte(b, b64_enc_char(shr(trip, 6) & 63)) } else { buf_push_byte(b, 61) }
+    if has2 != 0 { buf_push_byte(b, b64_enc_char(trip & 63)) } else { buf_push_byte(b, 61) }
+    i = i + 3
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn base64_decode(s_h: Int) -> Int {
+  if s_h <= 0 { return s_empty() }
+  let n = r4_len(s_h)
+  let b = buf_with_cap((n * 3) / 4 + 4)
+  let mut acc = 0
+  let mut bits = 0
+  let mut i = 0
+  while i < n {
+    let c = r4_get8(s_h, i)
+    if c == 61 { i = n }
+    else {
+      let v = b64_dec_val(c)
+      if v >= 0 {
+        acc = shl(acc, 6) | v
+        bits = bits + 6
+        if bits >= 8 {
+          bits = bits - 8
+          buf_push_byte(b, shr(acc, bits) & 255)
+        }
+      }
+      i = i + 1
+    }
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// Strict relative path validator: rejects absolute paths, drive letters, backslashes, NUL, and any ".." segment.
+fn safe_rel_path_ok(rel_s: Int) -> Int {
+  if rel_s <= 0 { return 0 }
+  let n = r4_len(rel_s)
+  if n == 0 || n > 512 { return 0 }
+  let c0 = r4_get8(rel_s, 0)
+  if c0 == 47 || c0 == 92 { return 0 }
+  if r4_get8(rel_s, n - 1) == 47 { return 0 }
+  let mut i = 0
+  let mut seg_start = 0
+  while i <= n {
+    let c = if i < n { r4_get8(rel_s, i) } else { 47 }
+    if c == 0 || c == 92 || c == 58 { return 0 }
+    if c == 47 {
+      let slen = i - seg_start
+      if slen == 0 { return 0 }
+      if slen == 1 && r4_get8(rel_s, seg_start) == 46 { return 0 }
+      if slen == 2 && r4_get8(rel_s, seg_start) == 46 && r4_get8(rel_s, seg_start + 1) == 46 { return 0 }
+      seg_start = i + 1
+    }
+    i = i + 1
+  }
+  return 1
+}
+
+fn path_has_root_prefix(canon_path: Int, canon_root: Int) -> Int {
+  let lp = r4_len(canon_path)
+  let lr = r4_len(canon_root)
+  if lr == 0 || lp < lr { return 0 }
+  if s_starts_with(canon_path, canon_root) == 0 { return 0 }
+  if lp == lr { return 1 }
+  let sep = r4_get8(canon_path, lr)
+  if sep == 47 || sep == 92 { return 1 }
+  if r4_get8(canon_root, lr - 1) == 47 { return 1 }
+  return 0
+}
+
+// Resolves root_dir/rel_s safely. Returns owned canonical path if strictly inside root_dir, else empty string.
+// Checks canonical realpath of target (when it exists) or its nearest existing parent directory (for new files).
+fn path_within_root(root_dir: Int, rel_s: Int) -> Int {
+  if root_dir <= 0 || r4_len(root_dir) == 0 { return s_empty() }
+  if safe_rel_path_ok(rel_s) == 0 { return s_empty() }
+  let canon_root = mana_realpath(root_dir)
+  if r4_len(canon_root) == 0 {
+    r4_free(canon_root)
+    return s_empty()
+  }
+  let joined = path_join(canon_root, rel_s)
+  let canon_tgt = mana_realpath(joined)
+  if r4_len(canon_tgt) > 0 {
+    let ok = path_has_root_prefix(canon_tgt, canon_root)
+    r4_free(joined)
+    r4_free(canon_root)
+    if ok != 0 { return canon_tgt }
+    r4_free(canon_tgt)
+    return s_empty()
+  }
+  r4_free(canon_tgt)
+  // File does not exist yet: verify nearest existing ancestor directory is inside canon_root
+  let mut cur = path_dirname(joined)
+  let mut found_dir = s_empty()
+  let mut steps = 0
+  while steps < 32 && r4_len(cur) > 0 && r4_len(found_dir) == 0 {
+    let rp = mana_realpath(cur)
+    if r4_len(rp) > 0 {
+      r4_free(found_dir)
+      found_dir = rp
+    } else {
+      r4_free(rp)
+      let nxt = path_dirname(cur)
+      if str_eq(nxt, cur) != 0 {
+        r4_free(nxt)
+        steps = 32
+      } else {
+        r4_free(cur)
+        cur = nxt
+      }
+    }
+    steps = steps + 1
+  }
+  r4_free(cur)
+  let ok = if r4_len(found_dir) > 0 { path_has_root_prefix(found_dir, canon_root) } else { 0 }
+  r4_free(found_dir)
+  r4_free(canon_root)
+  if ok != 0 { return joined }
+  r4_free(joined)
+  return s_empty()
+}
+
+fn str_split_lines(s: Int) -> Int {
+  let out = vec_new()
+  if s <= 0 { return out }
+  let n = r4_len(s)
+  let mut pos = 0
+  while pos < n {
+    let mut eol = pos
+    while eol < n && r4_get8(s, eol) != 10 && r4_get8(s, eol) != 13 { eol = eol + 1 }
+    if eol > pos {
+      vec_push(out, str_slice(s, pos, eol))
+    }
+    pos = eol
+    if pos < n && r4_get8(s, pos) == 13 { pos = pos + 1 }
+    if pos < n && r4_get8(s, pos) == 10 { pos = pos + 1 }
+  }
+  return out
+}
+
+fn str_vec_free(v: Int) -> Int {
+  if v <= 0 { return 0 }
+  let mut i = 0
+  while i < vec_len(v) {
+    r4_free(vec_get(v, i))
+    i = i + 1
+  }
+  return vec_free(v)
+}
+
+fn redact_webhook_url(u: Int) -> Int {
+  if u <= 0 || r4_len(u) == 0 { return s_empty() }
+  let p = url_parse(u)
+  let origin = s_clone(r4_get32(p, 4))
+  url_free(p)
+  if r4_len(origin) == 0 { return s_clone("***redacted***") }
+  return s_concat_free_both(origin, s_clone("/***redacted***"))
+}
+
+// Performs HTTP/1.1 POST returning raw 3-word handle [0]=status, [1]=body, [2]=content_type.
+fn http_client_do_ct(method_lit: Int, url_s: Int, auth_bearer: Int, body_s: Int, ct_lit: Int, timeout_ms: Int) -> Int {
+  let r = http_client_do(method_lit, url_s, auth_bearer, body_s, timeout_ms)
+  r4_free(ct_lit)
+  return r
+}
+

@@ -1,0 +1,761 @@
+// Mana Runelle 1.2: BM25 + TF-IDF Hybrid Inverted Index Retriever
+//
+// Indexes sessions, durable memory notes, and ingested document chunks.
+// Uses overflow-safe scaled integer arithmetic (k1 = 1.2, b = 0.75) and persists
+// atomically via dir_lock() + atomic_write_sync().
+//
+// Retriever layout (8 x i32 = 32 bytes):
+//   [0] docs_vec   (each doc: 7 words [doc_id, kind, source_id, title, text, doc_len, tf_vec])
+//                  tf_vec entries: 2 words [term_h, count_i32]
+//   [1] df_vec     (each: 2 words [term_h, df_i32])
+//   [2] df_map     (smap term -> index into df_vec + 1)
+//   [3] total_tokens (i32)
+//   [4] avgdl_q10    (average doc length * 10, min 10)
+//   [5] persist_dir_h
+//   [6] embedder_url_h
+//   [7] last_rebuild_ms
+module mana_retriever
+
+fn ret_tf_vec_free(tfv: Int) -> Int {
+  if tfv <= 0 { return 0 }
+  let mut i = 0
+  while i < vec_len(tfv) {
+    let e = vec_get(tfv, i)
+    r4_free(r4_get32(e, 0))
+    r4_free(e)
+    i = i + 1
+  }
+  return vec_free(tfv)
+}
+
+fn ret_doc_free(d: Int) -> Int {
+  if d <= 0 { return 0 }
+  r4_free(r4_get32(d, 0))
+  r4_free(r4_get32(d, 1))
+  r4_free(r4_get32(d, 2))
+  r4_free(r4_get32(d, 3))
+  r4_free(r4_get32(d, 4))
+  ret_tf_vec_free(r4_get32(d, 6))
+  return r4_free(d)
+}
+
+fn ret_clear_index_only(ret: Int) -> Int {
+  let dv = r4_get32(ret, 0)
+  let mut i = 0
+  while i < vec_len(dv) {
+    ret_doc_free(vec_get(dv, i))
+    i = i + 1
+  }
+  vec_clear(dv)
+  let dfv = r4_get32(ret, 1)
+  i = 0
+  while i < vec_len(dfv) {
+    let e = vec_get(dfv, i)
+    r4_free(r4_get32(e, 0))
+    r4_free(e)
+    i = i + 1
+  }
+  vec_clear(dfv)
+  smap_free(r4_get32(ret, 2))
+  r4_set32(ret, 2, smap_new())
+  r4_set32(ret, 3, 0)
+  r4_set32(ret, 4, 10)
+  return 0
+}
+
+fn ret_free(ret: Int) -> Int {
+  if ret <= 0 { return 0 }
+  ret_clear_index_only(ret)
+  vec_free(r4_get32(ret, 0))
+  vec_free(r4_get32(ret, 1))
+  smap_free(r4_get32(ret, 2))
+  r4_free(r4_get32(ret, 5))
+  r4_free(r4_get32(ret, 6))
+  return r4_free(ret)
+}
+
+fn ret_is_alnum(c: Int) -> Int {
+  if c >= 48 && c <= 57 { return 1 }
+  if c >= 65 && c <= 90 { return 1 }
+  if c >= 97 && c <= 122 { return 1 }
+  return 0
+}
+
+// Tokenizes text into lowercase ASCII alnum tokens (len 2..48) returned as owned vec of strings.
+fn ret_tokenize(text_s: Int) -> Int {
+  let toks = vec_new()
+  if text_s <= 0 { return toks }
+  let n = r4_len(text_s)
+  let mut i = 0
+  while i < n {
+    while i < n && ret_is_alnum(r4_get8(text_s, i)) == 0 { i = i + 1 }
+    let start = i
+    while i < n && ret_is_alnum(r4_get8(text_s, i)) != 0 { i = i + 1 }
+    let tlen = i - start
+    if tlen >= 2 {
+      let use_len = if tlen > 48 { 48 } else { tlen }
+      let tok = r4_alloc(use_len)
+      let mut k = 0
+      while k < use_len {
+        r4_set8(tok, k, s_ascii_lower(r4_get8(text_s, start + k)))
+        k = k + 1
+      }
+      vec_push(toks, tok)
+    }
+  }
+  return toks
+}
+
+fn ret_recompute_avgdl(ret: Int) -> Int {
+  let dc = vec_len(r4_get32(ret, 0))
+  let tot = r4_get32(ret, 3)
+  let avg = if dc > 0 { (tot * 10) / dc } else { 10 }
+  r4_set32(ret, 4, if avg < 10 { 10 } else { avg })
+  return 0
+}
+
+fn ret_df_inc(ret: Int, term_s: Int) -> Int {
+  let dm = r4_get32(ret, 2)
+  let dfv = r4_get32(ret, 1)
+  if smap_has(dm, term_s) != 0 {
+    let idx = smap_get(dm, term_s) - 1
+    let e = vec_get(dfv, idx)
+    r4_set32(e, 1, r4_get32(e, 1) + 1)
+  } else {
+    let e = r4_alloc(8)
+    r4_set32(e, 0, s_clone(term_s))
+    r4_set32(e, 1, 1)
+    vec_push(dfv, e)
+    smap_put(dm, term_s, vec_len(dfv))
+  }
+  return 0
+}
+
+fn ret_df_dec(ret: Int, term_s: Int) -> Int {
+  let dm = r4_get32(ret, 2)
+  if smap_has(dm, term_s) == 0 { return 0 }
+  let idx = smap_get(dm, term_s) - 1
+  let e = vec_get(r4_get32(ret, 1), idx)
+  let c = r4_get32(e, 1)
+  if c > 0 { r4_set32(e, 1, c - 1) }
+  return 0
+}
+
+fn ret_df_get(ret: Int, term_s: Int) -> Int {
+  let dm = r4_get32(ret, 2)
+  if smap_has(dm, term_s) == 0 { return 0 }
+  let idx = smap_get(dm, term_s) - 1
+  return r4_get32(vec_get(r4_get32(ret, 1), idx), 1)
+}
+
+// Upserts a document into the inverted index (replaces existing doc with matching doc_id).
+fn ret_upsert_doc(ret: Int, doc_id: Int, kind_s: Int, source_id: Int, title_s: Int, text_s: Int) -> Int {
+  let dv = r4_get32(ret, 0)
+  // Remove previous entry with same doc_id if present
+  let mut i = 0
+  let mut found = -1
+  while i < vec_len(dv) && found < 0 {
+    let existing = vec_get(dv, i)
+    if str_eq(r4_get32(existing, 0), doc_id) != 0 { found = i }
+    i = i + 1
+  }
+  if found >= 0 {
+    let old = vec_get(dv, found)
+    let old_dl = r4_get32(old, 5)
+    let old_tf = r4_get32(old, 6)
+    let mut k = 0
+    while k < vec_len(old_tf) {
+      let te = vec_get(old_tf, k)
+      ret_df_dec(ret, r4_get32(te, 0))
+      k = k + 1
+    }
+    let nt = r4_get32(ret, 3) - old_dl
+    r4_set32(ret, 3, if nt < 0 { 0 } else { nt })
+    ret_doc_free(old)
+    let last = vec_len(dv) - 1
+    if found < last { vec_set(dv, found, vec_get(dv, last)) }
+    vec_pop(dv)
+  }
+
+  let comb = buf_new()
+  if title_s > 0 && r4_len(title_s) > 0 {
+    buf_push_str(comb, title_s)
+    buf_push_byte(comb, 32)
+  }
+  if text_s > 0 { buf_push_str(comb, text_s) }
+  let full_text = buf_to_str(comb)
+  buf_free(comb)
+  let toks = ret_tokenize(full_text)
+  r4_free(full_text)
+  let dl = vec_len(toks)
+  let tf_vec = vec_new()
+  let tf_map = smap_new()
+  let mut ti = 0
+  while ti < dl {
+    let tok = vec_get(toks, ti)
+    if smap_has(tf_map, tok) != 0 {
+      let tidx = smap_get(tf_map, tok) - 1
+      let te = vec_get(tf_vec, tidx)
+      r4_set32(te, 1, r4_get32(te, 1) + 1)
+    } else {
+      let te = r4_alloc(8)
+      r4_set32(te, 0, s_clone(tok))
+      r4_set32(te, 1, 1)
+      vec_push(tf_vec, te)
+      smap_put(tf_map, tok, vec_len(tf_vec))
+      ret_df_inc(ret, tok)
+    }
+    ti = ti + 1
+  }
+  smap_free(tf_map)
+  str_vec_free(toks)
+
+  let doc = r4_alloc(28)
+  r4_set32(doc, 0, s_clone(doc_id))
+  r4_set32(doc, 1, s_clone(kind_s))
+  r4_set32(doc, 2, s_clone(source_id))
+  r4_set32(doc, 3, s_clone(title_s))
+  r4_set32(doc, 4, s_clone(text_s))
+  r4_set32(doc, 5, dl)
+  r4_set32(doc, 6, tf_vec)
+  vec_push(dv, doc)
+  r4_set32(ret, 3, r4_get32(ret, 3) + dl)
+  ret_recompute_avgdl(ret)
+  return 1
+}
+
+fn ret_doc_tf(doc: Int, term_s: Int) -> Int {
+  let tfv = r4_get32(doc, 6)
+  let mut i = 0
+  while i < vec_len(tfv) {
+    let te = vec_get(tfv, i)
+    if str_eq(r4_get32(te, 0), term_s) != 0 { return r4_get32(te, 1) }
+    i = i + 1
+  }
+  return 0
+}
+
+// Integer sqrt (overflow-safe for non-negative x <= 10^9).
+fn ret_isqrt(x: Int) -> Int {
+  if x <= 0 { return 0 }
+  let mut r = 0
+  let mut bit = 1073741824
+  let mut n = x
+  while bit > n { bit = shr(bit, 2) }
+  while bit != 0 {
+    if n >= r + bit {
+      n = n - (r + bit)
+      r = shr(r, 1) + bit
+    } else {
+      r = shr(r, 1)
+    }
+    bit = shr(bit, 2)
+  }
+  return r
+}
+
+// Overflow-safe natural log ln(num / den) scaled by 1000 for num >= den > 0.
+fn ret_ln_ratio_milli(num: Int, den: Int) -> Int {
+  if den <= 0 || num <= den { return 1 }
+  // Reduce ratio by powers of 2 until ratio <= 2.0 (ln(2) ~= 693 milli)
+  let mut q_milli = 0
+  let mut r_num = num
+  let mut r_den = den
+  let mut k = 0
+  while k < 20 && r_num > r_den * 2 {
+    if r_den > 500000000 { r_num = r_num / 2 } else { r_den = r_den * 2 }
+    q_milli = q_milli + 693
+    k = k + 1
+  }
+  // Now 1.0 <= r_num / r_den <= 2.0; u = (r_num - r_den) / (r_num + r_den) in [0, 1/3]
+  let diff = r_num - r_den
+  let sum = r_num + r_den
+  if sum <= 0 { return if q_milli > 0 { q_milli } else { 1 } }
+  let u_milli = (diff * 1000) / sum
+  let u2 = (u_milli * u_milli) / 1000
+  let u3 = (u2 * u_milli) / 1000
+  let series = 2 * (u_milli + u3 / 3)
+  let out = q_milli + series
+  return if out < 1 { 1 } else { out }
+}
+
+// Computes BM25 (k1=1.2, b=0.75) and TF-IDF scores in milli-units.
+// Returns 2-word handle: [0]=bm25_milli, [1]=tfidf_milli.
+fn ret_score_doc_parts(ret: Int, doc: Int, q_toks: Int, q_low: Int) -> Int {
+  let n_docs = vec_len(r4_get32(ret, 0))
+  let dl = r4_get32(doc, 5)
+  let avgdl_q10 = r4_get32(ret, 4)
+  let mut bm25 = 0
+  let mut tfidf = 0
+  let mut hits = 0
+  let mut norm_q100 = 25 + ((75 * dl * 10) / avgdl_q10)
+  if norm_q100 < 25 { norm_q100 = 25 }
+  if norm_q100 > 10000 { norm_q100 = 10000 }
+  let k_norm_q100 = (120 * norm_q100) / 100
+
+  let seen = smap_new()
+  let mut i = 0
+  while i < vec_len(q_toks) {
+    let qt = vec_get(q_toks, i)
+    if smap_has(seen, qt) == 0 {
+      smap_put(seen, qt, 1)
+      let tf_raw = ret_doc_tf(doc, qt)
+      if tf_raw > 0 {
+        hits = hits + 1
+        let tf = if tf_raw > 1000 { 1000 } else { tf_raw }
+        let df = ret_df_get(ret, qt)
+        let idf_num = (n_docs - df) * 2 + 1
+        let idf_den = df * 2 + 1
+        let idf_milli = if idf_num > 0 { ret_ln_ratio_milli(idf_num + idf_den, idf_den) } else { 100 }
+        let denom_q100 = tf * 100 + k_norm_q100
+        let tf_bm25_milli = if denom_q100 > 0 { ((tf * 220 * 100) / denom_q100) * 10 } else { 0 }
+        bm25 = bm25 + (idf_milli * tf_bm25_milli) / 1000
+        let sqrt_tf_q10 = ret_isqrt(tf * 100)
+        tfidf = tfidf + (idf_milli * sqrt_tf_q10) / 10
+      }
+    }
+    i = i + 1
+  }
+  smap_free(seen)
+  // Small exact-phrase / title boost only when at least one token matched
+  if hits > 0 && q_low > 0 && r4_len(q_low) > 0 {
+    if s_find_ci(r4_get32(doc, 3), q_low) >= 0 { bm25 = bm25 + 250 }
+    if s_find_ci(r4_get32(doc, 4), q_low) >= 0 { bm25 = bm25 + 80 }
+  }
+  let out = r4_alloc(8)
+  r4_set32(out, 0, bm25)
+  r4_set32(out, 1, tfidf)
+  return out
+}
+
+fn ret_index_path(ret: Int) -> Int {
+  let d = r4_get32(ret, 5)
+  if r4_len(d) == 0 { return s_empty() }
+  return path_join_lit(d, "mana_retriever_index.json")
+}
+
+fn ret_save(ret: Int) -> Int {
+  let d = r4_get32(ret, 5)
+  if r4_len(d) == 0 { return 0 }
+  mana_mkdir_p(d)
+  let lock = dir_lock(d)
+  let b = buf_with_cap(512)
+  buf_push_byte(b, 123)
+  bp_json_kv_i32(b, 0, "schema", 1)
+  bp_json_kv_i32(b, 1, "lastRebuildMs", r4_get32(ret, 7))
+  bp_json_kv_key(b, 1, "docs")
+  buf_push_byte(b, 91)
+  let dv = r4_get32(ret, 0)
+  let mut i = 0
+  while i < vec_len(dv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let doc = vec_get(dv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(doc, 0))
+    bp_json_kv_str(b, 1, "kind", r4_get32(doc, 1))
+    bp_json_kv_str(b, 1, "sourceId", r4_get32(doc, 2))
+    bp_json_kv_str(b, 1, "title", r4_get32(doc, 3))
+    bp_json_kv_str(b, 1, "text", r4_get32(doc, 4))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let js = buf_to_str(b)
+  buf_free(b)
+  let p = ret_index_path(ret)
+  let rc = atomic_write_sync(p, js)
+  r4_free(p)
+  r4_free(js)
+  if lock > 0 { dir_unlock(lock) }
+  return if rc == 0 { 1 } else { 0 }
+}
+
+fn ret_load(ret: Int) -> Int {
+  let p = ret_index_path(ret)
+  if r4_len(p) == 0 || mana_path_is_file(p) == 0 {
+    r4_free(p)
+    return 0
+  }
+  let raw = io_file_read(p)
+  r4_free(p)
+  if raw <= 0 { return 0 }
+  let root = jr_parse(raw)
+  r4_free(raw)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return 0
+  }
+  r4_set32(ret, 7, jr_obj_get_i32_ci(root, "lastRebuildMs", 0))
+  let arr = jr_obj_get_lit(root, "docs")
+  if arr > 0 && jr_kind(arr) == JR_ARR {
+    let mut i = 0
+    while i < jr_arr_len(arr) {
+      let o = jr_arr_get(arr, i)
+      if jr_kind(o) == JR_OBJ {
+        let id = json_str_or_empty(o, "id")
+        let kind = json_str_or_empty(o, "kind")
+        let sid = json_str_or_empty(o, "sourceId")
+        let title = json_str_or_empty(o, "title")
+        let text = json_str_or_empty(o, "text")
+        if r4_len(id) > 0 {
+          ret_upsert_doc(ret, id, kind, sid, title, text)
+        }
+        r4_free(id) r4_free(kind) r4_free(sid) r4_free(title) r4_free(text)
+      }
+      i = i + 1
+    }
+  }
+  jr_free(root)
+  return 1
+}
+
+fn ret_new(persist_dir_s: Int, embedder_url_s: Int) -> Int {
+  let ret = r4_alloc(32)
+  r4_set32(ret, 0, vec_new())
+  r4_set32(ret, 1, vec_new())
+  r4_set32(ret, 2, smap_new())
+  r4_set32(ret, 3, 0)
+  r4_set32(ret, 4, 10)
+  r4_set32(ret, 5, s_clone(persist_dir_s))
+  r4_set32(ret, 6, s_clone(embedder_url_s))
+  r4_set32(ret, 7, 0)
+  ret_load(ret)
+  return ret
+}
+
+// Rebuilds sessions & notes entries from memory while preserving ingested document chunks.
+fn ret_rebuild_from_memory(ret: Int, mem: Int) -> Int {
+  // Snapshot existing ingested docs ("doc")
+  let saved_docs = vec_new()
+  let dv = r4_get32(ret, 0)
+  let mut i = 0
+  while i < vec_len(dv) {
+    let d = vec_get(dv, i)
+    if s_eq_lit(r4_get32(d, 1), "doc") != 0 {
+      let cp = r4_alloc(16)
+      r4_set32(cp, 0, s_clone(r4_get32(d, 0)))
+      r4_set32(cp, 1, s_clone(r4_get32(d, 2)))
+      r4_set32(cp, 2, s_clone(r4_get32(d, 3)))
+      r4_set32(cp, 3, s_clone(r4_get32(d, 4)))
+      vec_push(saved_docs, cp)
+    }
+    i = i + 1
+  }
+  ret_clear_index_only(ret)
+  let k_doc = s_clone("doc")
+  i = 0
+  while i < vec_len(saved_docs) {
+    let cp = vec_get(saved_docs, i)
+    ret_upsert_doc(ret, r4_get32(cp, 0), k_doc, r4_get32(cp, 1), r4_get32(cp, 2), r4_get32(cp, 3))
+    r4_free(r4_get32(cp, 0))
+    r4_free(r4_get32(cp, 1))
+    r4_free(r4_get32(cp, 2))
+    r4_free(r4_get32(cp, 3))
+    r4_free(cp)
+    i = i + 1
+  }
+  vec_free(saved_docs)
+  r4_free(k_doc)
+
+  // Index all sessions & turns from memory
+  let k_sess = s_clone("session")
+  let sv = r4_get32(mem, 3)
+  let mut si = 0
+  while si < vec_len(sv) {
+    let s = vec_get(sv, si)
+    let sid = r4_get32(s, 0)
+    let tb = buf_new()
+    buf_push_str(tb, r4_get32(s, 1))
+    buf_push_byte(tb, 32)
+    buf_push_str(tb, r4_get32(s, 2))
+    let tv = r4_get32(s, 5)
+    let mut ti = 0
+    while ti < vec_len(tv) {
+      let t = vec_get(tv, ti)
+      buf_push_byte(tb, 10)
+      buf_push_str(tb, r4_get32(t, 2))
+      if r4_len(r4_get32(t, 3)) > 0 {
+        buf_push_byte(tb, 32)
+        buf_push_str(tb, r4_get32(t, 3))
+      }
+      ti = ti + 1
+    }
+    let stxt = buf_to_str(tb)
+    buf_free(tb)
+    let did = s_concat_free_both(s_clone("session:"), s_clone(sid))
+    ret_upsert_doc(ret, did, k_sess, sid, r4_get32(s, 1), stxt)
+    r4_free(did)
+    r4_free(stxt)
+    si = si + 1
+  }
+  r4_free(k_sess)
+
+  // Index all durable notes/facts
+  let k_note = s_clone("note")
+  let fv = r4_get32(mem, 4)
+  let mut fi = 0
+  while fi < vec_len(fv) {
+    let f = vec_get(fv, fi)
+    let fk = r4_get32(f, 0)
+    let fv_s = r4_get32(f, 1)
+    let did = s_concat_free_both(s_clone("note:"), s_clone(fk))
+    ret_upsert_doc(ret, did, k_note, fk, fk, fv_s)
+    r4_free(did)
+    fi = fi + 1
+  }
+  r4_free(k_note)
+
+  r4_set32(ret, 7, mono_ms())
+  ret_save(ret)
+  return vec_len(r4_get32(ret, 0))
+}
+
+fn ret_index_session_live(ret: Int, mem: Int, session_id: Int) -> Int {
+  let s = mem_find_session(mem, session_id)
+  if s <= 0 { return 0 }
+  let tb = buf_new()
+  buf_push_str(tb, r4_get32(s, 1))
+  buf_push_byte(tb, 32)
+  buf_push_str(tb, r4_get32(s, 2))
+  let tv = r4_get32(s, 5)
+  let mut ti = 0
+  while ti < vec_len(tv) {
+    let t = vec_get(tv, ti)
+    buf_push_byte(tb, 10)
+    buf_push_str(tb, r4_get32(t, 2))
+    ti = ti + 1
+  }
+  let stxt = buf_to_str(tb)
+  buf_free(tb)
+  let did = s_concat_free_both(s_clone("session:"), s_clone(session_id))
+  let ks = s_clone("session")
+  ret_upsert_doc(ret, did, ks, session_id, r4_get32(s, 1), stxt)
+  r4_free(ks) r4_free(did) r4_free(stxt)
+  return 1
+}
+
+fn ret_index_note_live(ret: Int, key_s: Int, val_s: Int) -> Int {
+  let did = s_concat_free_both(s_clone("note:"), s_clone(key_s))
+  let kn = s_clone("note")
+  ret_upsert_doc(ret, did, kn, key_s, key_s, val_s)
+  r4_free(kn) r4_free(did)
+  return 1
+}
+
+fn ret_embedder_policy_json(ret: Int, cfg: Int) -> Int {
+  let u = r4_get32(ret, 6)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  if r4_len(u) == 0 {
+    bp_json_kv_bool(b, 0, "configured", 0)
+    bp_json_kv_bool(b, 1, "allowed", 0)
+  } else {
+    let ok = cfg_url_allowed_for_ai(cfg, u)
+    bp_json_kv_bool(b, 0, "configured", 1)
+    bp_json_kv_bool(b, 1, "allowed", ok)
+    bp_json_kv_str(b, 1, "url", u)
+  }
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn ret_status_json(ret: Int, cfg: Int) -> Int {
+  let emb = ret_embedder_policy_json(ret, cfg)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 1)
+  bp_json_kv_lit(b, 1, "algorithm", "bm25+tfidf-hybrid")
+  bp_json_kv_i32(b, 1, "docCount", vec_len(r4_get32(ret, 0)))
+  bp_json_kv_i32(b, 1, "vocabSize", vec_len(r4_get32(ret, 1)))
+  bp_json_kv_i32(b, 1, "totalTokens", r4_get32(ret, 3))
+  bp_json_kv_key(b, 1, "avgDocLen")
+  bp_score_milli(b, r4_get32(ret, 4) * 100)
+  bp_json_kv_i32(b, 1, "lastRebuildMs", r4_get32(ret, 7))
+  bp_json_kv_key(b, 1, "k1")
+  bp_lit(b, "1.2")
+  bp_json_kv_key(b, 1, "b")
+  bp_lit(b, "0.75")
+  bp_json_kv_key(b, 1, "embedder")
+  buf_push_str(b, emb)
+  buf_push_byte(b, 125)
+  r4_free(emb)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// Insertion-sorts scored result vec [doc_ptr, hybrid_score, bm25, tfidf] descending by hybrid_score.
+fn ret_sort_results(res: Int) -> Int {
+  let n = vec_len(res)
+  let mut i = 1
+  while i < n {
+    let cur = vec_get(res, i)
+    let cs = r4_get32(cur, 1)
+    let mut j = i - 1
+    while j >= 0 && r4_get32(vec_get(res, j), 1) < cs {
+      vec_set(res, j + 1, vec_get(res, j))
+      j = j - 1
+    }
+    vec_set(res, j + 1, cur)
+    i = i + 1
+  }
+  return 0
+}
+
+fn ret_search_json(ret: Int, q_s: Int, limit: Int, kind_filter_opt: Int) -> Int {
+  let qt = s_trim(q_s)
+  let ql = s_to_lower(qt)
+  let qtoks = ret_tokenize(ql)
+  let dv = r4_get32(ret, 0)
+  let hits = vec_new()
+  let mut i = 0
+  while i < vec_len(dv) {
+    let doc = vec_get(dv, i)
+    let kind_ok = if kind_filter_opt > 0 && r4_len(kind_filter_opt) > 0 {
+      str_eq(r4_get32(doc, 1), kind_filter_opt)
+    } else {
+      1
+    }
+    if kind_ok != 0 && vec_len(qtoks) > 0 {
+      let sc = ret_score_doc_parts(ret, doc, qtoks, ql)
+      let bm25 = r4_get32(sc, 0)
+      let tfidf = r4_get32(sc, 1)
+      r4_free(sc)
+      if bm25 > 0 || tfidf > 0 {
+        let hyb = (bm25 * 75) / 100 + (tfidf * 25) / 100
+        let he = r4_alloc(16)
+        r4_set32(he, 0, doc)
+        r4_set32(he, 1, hyb)
+        r4_set32(he, 2, bm25)
+        r4_set32(he, 3, tfidf)
+        vec_push(hits, he)
+      }
+    }
+    i = i + 1
+  }
+  ret_sort_results(hits)
+  let eff_lim = if limit > 0 && limit < vec_len(hits) { limit } else { vec_len(hits) }
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "query", qt)
+  bp_json_kv_i32(b, 1, "total", vec_len(hits))
+  bp_json_kv_lit(b, 1, "algorithm", "bm25+tfidf-hybrid")
+  bp_json_kv_key(b, 1, "results")
+  buf_push_byte(b, 91)
+  i = 0
+  while i < eff_lim {
+    if i > 0 { buf_push_byte(b, 44) }
+    let he = vec_get(hits, i)
+    let doc = r4_get32(he, 0)
+    let txt = r4_get32(doc, 4)
+    let snip_len = if r4_len(txt) > 220 { 220 } else { r4_len(txt) }
+    let snip = str_slice(txt, 0, snip_len)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(doc, 0))
+    bp_json_kv_str(b, 1, "kind", r4_get32(doc, 1))
+    bp_json_kv_str(b, 1, "sourceId", r4_get32(doc, 2))
+    bp_json_kv_str(b, 1, "title", r4_get32(doc, 3))
+    bp_json_kv_owned(b, 1, "snippet", snip)
+    bp_json_kv_key(b, 1, "score")
+    bp_score_milli(b, r4_get32(he, 1))
+    bp_json_kv_key(b, 1, "bm25")
+    bp_score_milli(b, r4_get32(he, 2))
+    bp_json_kv_key(b, 1, "tfidf")
+    bp_score_milli(b, r4_get32(he, 3))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  i = 0
+  while i < vec_len(hits) {
+    r4_free(vec_get(hits, i))
+    i = i + 1
+  }
+  vec_free(hits)
+  str_vec_free(qtoks)
+  r4_free(qt)
+  r4_free(ql)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// Ranked GET /sessions?q=... powered by the BM25+TF-IDF retriever.
+fn ret_search_sessions_json(ret: Int, mem: Int, q_s: Int) -> Int {
+  let qt = s_trim(q_s)
+  if r4_len(qt) == 0 {
+    r4_free(qt)
+    return mem_sessions_list_json(mem, q_s)
+  }
+  let ql = s_to_lower(qt)
+  let qtoks = ret_tokenize(ql)
+  let dv = r4_get32(ret, 0)
+  let hits = vec_new()
+  let mut i = 0
+  while i < vec_len(dv) {
+    let doc = vec_get(dv, i)
+    if s_eq_lit(r4_get32(doc, 1), "session") != 0 {
+      let sc = ret_score_doc_parts(ret, doc, qtoks, ql)
+      let bm25 = r4_get32(sc, 0)
+      let tfidf = r4_get32(sc, 1)
+      r4_free(sc)
+      if bm25 > 0 || tfidf > 0 {
+        let hyb = (bm25 * 75) / 100 + (tfidf * 25) / 100
+        let he = r4_alloc(16)
+        r4_set32(he, 0, doc)
+        r4_set32(he, 1, hyb)
+        r4_set32(he, 2, bm25)
+        r4_set32(he, 3, tfidf)
+        vec_push(hits, he)
+      }
+    }
+    i = i + 1
+  }
+  ret_sort_results(hits)
+  let b = buf_new()
+  bp_lit(b, "{\"sessions\":[")
+  let mut first = 1
+  i = 0
+  while i < vec_len(hits) {
+    let he = vec_get(hits, i)
+    let doc = r4_get32(he, 0)
+    let sid = r4_get32(doc, 2)
+    let s = mem_find_session(mem, sid)
+    if s > 0 {
+      if first == 0 { buf_push_byte(b, 44) }
+      first = 0
+      let tv = r4_get32(s, 5)
+      let prev = if vec_len(tv) > 0 { r4_get32(vec_get(tv, vec_len(tv) - 1), 2) } else { r4_get32(s, 2) }
+      buf_push_byte(b, 123)
+      bp_json_kv_str(b, 0, "sessionId", r4_get32(s, 0))
+      bp_json_kv_str(b, 1, "name", r4_get32(s, 1))
+      bp_json_kv_str(b, 1, "goal", r4_get32(s, 2))
+      bp_json_kv_i32(b, 1, "turnCount", vec_len(tv))
+      bp_json_kv_str(b, 1, "preview", prev)
+      bp_json_kv_key(b, 1, "score")
+      bp_score_milli(b, r4_get32(he, 1))
+      bp_json_kv_i32(b, 1, "createdAtMs", r4_get32(s, 3))
+      bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(s, 4))
+      buf_push_byte(b, 125)
+    }
+    i = i + 1
+  }
+  buf_push_byte(b, 93)
+  bp_json_kv_str(b, 1, "query", qt)
+  bp_json_kv_lit(b, 1, "ranking", "bm25+tfidf-hybrid")
+  buf_push_byte(b, 125)
+  i = 0
+  while i < vec_len(hits) {
+    r4_free(vec_get(hits, i))
+    i = i + 1
+  }
+  vec_free(hits)
+  str_vec_free(qtoks)
+  r4_free(qt)
+  r4_free(ql)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}

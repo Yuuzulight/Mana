@@ -1,6 +1,6 @@
 // Mana Runelle 1.2: .env & Environment Config Loader (Local-First Fail-Closed)
 //
-// Config layout (22 x i32 words = 88 bytes):
+// Config layout (32 x i32 words = 128 bytes):
 //   [0]  host
 //   [1]  port (i32)
 //   [2]  allow_remote_ai (0|1)
@@ -23,6 +23,16 @@
 //   [19] mcp_enabled (0|1)
 //   [20] aether_model_id
 //   [21] start_ms (mono_ms)
+//   [22] whisper_bin
+//   [23] whisper_model
+//   [24] tts_provider ("synth"|"local"|"piper"|"qwen3-tts")
+//   [25] piper_bin
+//   [26] piper_model
+//   [27] qwen_tts_url
+//   [28] retriever_embedder_url
+//   [29] obsidian_vault_dir
+//   [30] editor_workspace_dir
+//   [31] sylphira_shm (0|1, default 1)
 module mana_config
 
 fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
@@ -65,6 +75,26 @@ fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
     r4_set32(cfg, 19, if s_eq_lit(v, "1") != 0 { 1 } else { 0 })
   }
   else if s_eq_lit(k, "MANA_AETHER_MODEL_ID") != 0 { r4_free(r4_get32(cfg, 20)) r4_set32(cfg, 20, s_clone(v)) }
+  else if s_eq_lit(k, "WHISPER_BIN") != 0 { r4_free(r4_get32(cfg, 22)) r4_set32(cfg, 22, s_clone(v)) }
+  else if s_eq_lit(k, "WHISPER_MODEL") != 0 { r4_free(r4_get32(cfg, 23)) r4_set32(cfg, 23, s_clone(v)) }
+  else if s_eq_lit(k, "TTS_PROVIDER") != 0 {
+    let lv = s_to_lower(v)
+    if s_eq_lit(lv, "local") != 0 || s_eq_lit(lv, "piper") != 0 || s_eq_lit(lv, "qwen3-tts") != 0 || s_eq_lit(lv, "synth") != 0 {
+      r4_free(r4_get32(cfg, 24))
+      r4_set32(cfg, 24, lv)
+    } else {
+      r4_free(lv)
+    }
+  }
+  else if s_eq_lit(k, "PIPER_BIN") != 0 { r4_free(r4_get32(cfg, 25)) r4_set32(cfg, 25, s_clone(v)) }
+  else if s_eq_lit(k, "PIPER_MODEL") != 0 { r4_free(r4_get32(cfg, 26)) r4_set32(cfg, 26, s_clone(v)) }
+  else if s_eq_lit(k, "QWEN_TTS_URL") != 0 { r4_free(r4_get32(cfg, 27)) r4_set32(cfg, 27, s_clone(v)) }
+  else if s_eq_lit(k, "RETRIEVER_EMBEDDER_URL") != 0 { r4_free(r4_get32(cfg, 28)) r4_set32(cfg, 28, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_OBSIDIAN_VAULT_DIR") != 0 { r4_free(r4_get32(cfg, 29)) r4_set32(cfg, 29, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_EDITOR_WORKSPACE_DIR") != 0 { r4_free(r4_get32(cfg, 30)) r4_set32(cfg, 30, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_SYLPHIRA_SHM") != 0 {
+    r4_set32(cfg, 31, if s_eq_lit(v, "0") != 0 { 0 } else { 1 })
+  }
   return 0
 }
 
@@ -134,7 +164,7 @@ fn cfg_default_bin(name_lit: Int, rel_lit: Int) -> Int {
 }
 
 fn cfg_new_defaults() -> Int {
-  let cfg = r4_alloc(88)
+  let cfg = r4_alloc(128)
   r4_set32(cfg, 0, s_clone("127.0.0.1"))
   r4_set32(cfg, 1, 5005)
   r4_set32(cfg, 2, 0)
@@ -157,6 +187,16 @@ fn cfg_new_defaults() -> Int {
   r4_set32(cfg, 19, 0)
   r4_set32(cfg, 20, s_clone("local"))
   r4_set32(cfg, 21, mono_ms())
+  r4_set32(cfg, 22, s_empty())
+  r4_set32(cfg, 23, s_empty())
+  r4_set32(cfg, 24, s_clone("synth"))
+  r4_set32(cfg, 25, s_empty())
+  r4_set32(cfg, 26, s_empty())
+  r4_set32(cfg, 27, s_empty())
+  r4_set32(cfg, 28, s_empty())
+  r4_set32(cfg, 29, s_empty())
+  r4_set32(cfg, 30, s_empty())
+  r4_set32(cfg, 31, 1)
   return cfg
 }
 
@@ -187,6 +227,16 @@ fn cfg_load() -> Int {
   cfg_apply_env_var(cfg, "MANA_SYLPHIRA_MODEL")
   cfg_apply_env_var(cfg, "MANA_MCP_SERVER_ENABLED")
   cfg_apply_env_var(cfg, "MANA_AETHER_MODEL_ID")
+  cfg_apply_env_var(cfg, "WHISPER_BIN")
+  cfg_apply_env_var(cfg, "WHISPER_MODEL")
+  cfg_apply_env_var(cfg, "TTS_PROVIDER")
+  cfg_apply_env_var(cfg, "PIPER_BIN")
+  cfg_apply_env_var(cfg, "PIPER_MODEL")
+  cfg_apply_env_var(cfg, "QWEN_TTS_URL")
+  cfg_apply_env_var(cfg, "RETRIEVER_EMBEDDER_URL")
+  cfg_apply_env_var(cfg, "MANA_OBSIDIAN_VAULT_DIR")
+  cfg_apply_env_var(cfg, "MANA_EDITOR_WORKSPACE_DIR")
+  cfg_apply_env_var(cfg, "MANA_SYLPHIRA_SHM")
   return cfg
 }
 
@@ -209,6 +259,15 @@ fn cfg_free(cfg: Int) -> Int {
   r4_free(r4_get32(cfg, 17))
   r4_free(r4_get32(cfg, 18))
   r4_free(r4_get32(cfg, 20))
+  r4_free(r4_get32(cfg, 22))
+  r4_free(r4_get32(cfg, 23))
+  r4_free(r4_get32(cfg, 24))
+  r4_free(r4_get32(cfg, 25))
+  r4_free(r4_get32(cfg, 26))
+  r4_free(r4_get32(cfg, 27))
+  r4_free(r4_get32(cfg, 28))
+  r4_free(r4_get32(cfg, 29))
+  r4_free(r4_get32(cfg, 30))
   return r4_free(cfg)
 }
 
@@ -234,6 +293,16 @@ fn cfg_sylphira_model(cfg: Int) -> Int { return r4_get32(cfg, 18) }
 fn cfg_mcp_enabled(cfg: Int) -> Int { return r4_get32(cfg, 19) }
 fn cfg_aether_model_id(cfg: Int) -> Int { return r4_get32(cfg, 20) }
 fn cfg_start_ms(cfg: Int) -> Int { return r4_get32(cfg, 21) }
+fn cfg_whisper_bin(cfg: Int) -> Int { return r4_get32(cfg, 22) }
+fn cfg_whisper_model(cfg: Int) -> Int { return r4_get32(cfg, 23) }
+fn cfg_tts_provider(cfg: Int) -> Int { return r4_get32(cfg, 24) }
+fn cfg_piper_bin(cfg: Int) -> Int { return r4_get32(cfg, 25) }
+fn cfg_piper_model(cfg: Int) -> Int { return r4_get32(cfg, 26) }
+fn cfg_qwen_tts_url(cfg: Int) -> Int { return r4_get32(cfg, 27) }
+fn cfg_retriever_embedder_url(cfg: Int) -> Int { return r4_get32(cfg, 28) }
+fn cfg_obsidian_vault_dir(cfg: Int) -> Int { return r4_get32(cfg, 29) }
+fn cfg_editor_workspace_dir(cfg: Int) -> Int { return r4_get32(cfg, 30) }
+fn cfg_sylphira_shm(cfg: Int) -> Int { return r4_get32(cfg, 31) }
 
 fn cfg_set_host(cfg: Int, host_s: Int) -> Int {
   r4_free(r4_get32(cfg, 0))

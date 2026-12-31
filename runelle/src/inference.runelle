@@ -188,7 +188,7 @@ fn inf_aether_url_join(cfg: Int, suffix_lit: Int) -> Int {
   return s_concat_free_both(trimmed, suffix_lit)
 }
 
-// Queries Aether /health and /aether/telemetry. Returns owned JSON string.
+// Queries Aether /health, /props, and /lora-adapters. Returns owned JSON string.
 fn inf_aether_status_json(cfg: Int) -> Int {
   let url = cfg_aether_url(cfg)
   if cfg_url_allowed_for_ai(cfg, url) == 0 {
@@ -202,8 +202,9 @@ fn inf_aether_status_json(cfg: Int) -> Int {
     buf_free(b)
     return out
   }
+  let ak = cfg_aether_api_key(cfg)
   let hu = inf_aether_url_join(cfg, "/health")
-  let resp = http_client_do(s_clone("GET"), hu, cfg_aether_api_key(cfg), 0, 2000)
+  let resp = http_client_do(s_clone("GET"), hu, ak, 0, 2000)
   r4_free(hu)
   let st = r4_get32(resp, 0)
   let body = r4_get32(resp, 1)
@@ -220,8 +221,26 @@ fn inf_aether_status_json(cfg: Int) -> Int {
     bp_json_kv_key(b, 1, "health")
     buf_push_str(b, body)
   }
-  buf_push_byte(b, 125)
   http_resp_free(resp)
+  if ok != 0 {
+    let pu = inf_aether_url_join(cfg, "/props")
+    let presp = http_client_do(s_clone("GET"), pu, ak, 0, 1500)
+    r4_free(pu)
+    if r4_get32(presp, 0) == 200 && r4_len(r4_get32(presp, 1)) > 0 {
+      bp_json_kv_key(b, 1, "props")
+      buf_push_str(b, r4_get32(presp, 1))
+    }
+    http_resp_free(presp)
+    let lu = inf_aether_url_join(cfg, "/lora-adapters")
+    let lresp = http_client_do(s_clone("GET"), lu, ak, 0, 1500)
+    r4_free(lu)
+    if r4_get32(lresp, 0) == 200 && r4_len(r4_get32(lresp, 1)) > 0 {
+      bp_json_kv_key(b, 1, "loraAdapters")
+      buf_push_str(b, r4_get32(lresp, 1))
+    }
+    http_resp_free(lresp)
+  }
+  buf_push_byte(b, 125)
   let out = buf_to_str(b)
   buf_free(b)
   return out

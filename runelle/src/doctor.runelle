@@ -130,6 +130,21 @@ fn doctor_report_json(cfg: Int) -> Int {
     doc_push_check(b, counts, "elysia-dir", "Elysia data directory", "warn", m, 0)
     r4_free(m)
   }
+  // 10. Voice / TTS / Whisper local status
+  let wb = cfg_whisper_bin(cfg)
+  let wm = cfg_whisper_model(cfg)
+  if r4_len(wb) > 0 && mana_path_is_exec(wb) != 0 && r4_len(wm) > 0 && mana_path_is_file(wm) != 0 {
+    let m = s_clone("Local Whisper CLI STT ready.")
+    doc_push_check(b, counts, "voice-whisper", "Local Whisper STT", "pass", m, wb)
+    r4_free(m)
+  } else {
+    let m = s_clone("Local Whisper CLI not configured (fail-closed; no remote fallback).")
+    doc_push_check(b, counts, "voice-whisper", "Local Whisper STT", "warn", m, 0)
+    r4_free(m)
+  }
+  let tm = s_concat_free_both(s_clone("Active TTS provider: "), s_clone(cfg_tts_provider(cfg)))
+  doc_push_check(b, counts, "voice-tts", "Local TTS provider", "pass", tm, 0)
+  r4_free(tm)
   let pass_n = r4_get32(counts, 0)
   let warn_n = r4_get32(counts, 1)
   let fail_n = r4_get32(counts, 2)

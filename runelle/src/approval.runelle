@@ -4,7 +4,7 @@
 // Modes: "smart" (auto-allow low), "ask" (ask all), "auto" (auto-allow low/med/high)
 // INVARIANT: "destructive" ALWAYS requires explicit approval in ALL modes!
 //
-// State layout (7 x i32 = 28 bytes):
+// State layout (8 x i32 = 32 bytes):
 //   [0] mode_h ("smart"|"ask"|"auto")
 //   [1] pending_vec (each entry: 6 words [id, tool, risk_i32, args_json, reason, created_ms])
 //   [2] audit_vec   (each entry: 6 words [id, tool, risk_i32, decision, source, ts_ms])
@@ -12,6 +12,7 @@
 //   [4] gaming_active (0|1)
 //   [5] gaming_name_h
 //   [6] audit_file_path_h
+//   [7] approved_ids_vec (bounded ring of 64 approved request IDs for gated plugin retries)
 module mana_approval
 
 const RISK_LOW: Int = 0
@@ -63,7 +64,7 @@ fn risk_classify_tool(tool_s: Int) -> Int {
 }
 
 fn appr_new(mode_s: Int, audit_path_s: Int) -> Int {
-  let st = r4_alloc(28)
+  let st = r4_alloc(32)
   let lv = s_to_lower(mode_s)
   let mode = if s_eq_lit(lv, "ask") != 0 || s_eq_lit(lv, "auto") != 0 { lv } else { r4_free(lv) s_clone("smart") }
   r4_set32(st, 0, mode)
@@ -73,6 +74,7 @@ fn appr_new(mode_s: Int, audit_path_s: Int) -> Int {
   r4_set32(st, 4, 0)
   r4_set32(st, 5, s_empty())
   r4_set32(st, 6, s_clone(audit_path_s))
+  r4_set32(st, 7, vec_new())
   return st
 }
 
@@ -104,6 +106,7 @@ fn appr_free(st: Int) -> Int {
   vec_free(av)
   r4_free(r4_get32(st, 5))
   r4_free(r4_get32(st, 6))
+  str_vec_free(r4_get32(st, 7))
   return r4_free(st)
 }
 
@@ -283,6 +286,19 @@ fn appr_decide(st: Int, id_s: Int, decision_s: Int) -> Int {
   let approved = if s_eq_lit(norm_dec, "allow-once") != 0 ||
                     s_eq_lit(norm_dec, "allow-session") != 0 ||
                     s_eq_lit(norm_dec, "always-allow") != 0 { 1 } else { 0 }
+  if approved != 0 {
+    let idv = r4_get32(st, 7)
+    vec_push(idv, s_clone(r4_get32(e, 0)))
+    while vec_len(idv) > 64 {
+      r4_free(vec_get(idv, 0))
+      let mut j = 0
+      while j < vec_len(idv) - 1 {
+        vec_set(idv, j, vec_get(idv, j + 1))
+        j = j + 1
+      }
+      vec_pop(idv)
+    }
+  }
   let src = s_clone("user")
   appr_record_audit(st, r4_get32(e, 0), r4_get32(e, 1), r4_get32(e, 2), norm_dec, src)
   r4_free(src)
@@ -300,6 +316,53 @@ fn appr_decide(st: Int, id_s: Int, decision_s: Int) -> Int {
   buf_free(out)
   appr_entry_free(e)
   return js
+}
+
+fn appr_consume_approved_id(st: Int, id_s: Int) -> Int {
+  if id_s <= 0 || r4_len(id_s) == 0 { return 0 }
+  let idv = r4_get32(st, 7)
+  let n = vec_len(idv)
+  let mut i = 0
+  while i < n {
+    let cur = vec_get(idv, i)
+    if str_eq(cur, id_s) != 0 {
+      r4_free(cur)
+      let mut k = i
+      while k < n - 1 {
+        vec_set(idv, k, vec_get(idv, k + 1))
+        k = k + 1
+      }
+      vec_pop(idv)
+      return 1
+    }
+    i = i + 1
+  }
+  return 0
+}
+
+// Always queues a mandatory human approval request regardless of active mode (used by self-work).
+fn appr_queue_forced(st: Int, tool_s: Int, args_json_s: Int, reason_s: Int) -> Int {
+  let num = r4_get32(st, 3)
+  r4_set32(st, 3, num + 1)
+  let id_b = buf_new()
+  bp_lit(id_b, "apr-")
+  buf_push_i32(id_b, num)
+  let id_s = buf_to_str(id_b)
+  buf_free(id_b)
+  let e = r4_alloc(24)
+  r4_set32(e, 0, s_clone(id_s))
+  r4_set32(e, 1, s_clone(tool_s))
+  r4_set32(e, 2, RISK_DESTRUCTIVE)
+  r4_set32(e, 3, s_clone(args_json_s))
+  r4_set32(e, 4, s_clone(reason_s))
+  r4_set32(e, 5, mono_ms())
+  vec_push(r4_get32(st, 1), e)
+  let dec_p = s_clone("blocked-pending")
+  let src_p = s_clone("guardian")
+  appr_record_audit(st, id_s, tool_s, RISK_DESTRUCTIVE, dec_p, src_p)
+  r4_free(dec_p)
+  r4_free(src_p)
+  return id_s
 }
 
 fn appr_pending_count(st: Int) -> Int {
