@@ -1,0 +1,17 @@
+# Mana Native Orchestrator (Runelle 1.2.0)
+name = mana
+version = 1.2.0
+edition = 2026
+min_runelle = 1.1.0
+entry = src/main.runelle
+lib src/util.runelle
+lib src/config.runelle
+lib src/approval.runelle
+lib src/memory.runelle
+lib src/inference.runelle
+lib src/browser.runelle
+lib src/avatar.runelle
+lib src/doctor.runelle
+lib src/mcp.runelle
+lib src/server.runelle
+test tests/unit_test.runelle

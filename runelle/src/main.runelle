@@ -1,0 +1,106 @@
+// Mana Runelle 1.2: Native CLI Entry Point
+program
+
+fn cli_print_help() -> Int {
+  println_lit("Mana 1.2.0 (Runelle 1.2 native)")
+  println_lit("Usage:")
+  println_lit("  mana serve [--host 127.0.0.1] [--port 5005]")
+  println_lit("  mana doctor [--json]")
+  println_lit("  mana mcp")
+  println_lit("  mana version [--json]")
+  println_lit("  mana help | --help | -h")
+  return 0
+}
+
+fn cli_has_flag(argc: Int, start: Int, flag_lit: Int) -> Int {
+  let mut i = start
+  let mut found = 0
+  while i < argc && found == 0 {
+    let a = io_argv(i)
+    if str_eq(a, flag_lit) != 0 { found = 1 }
+    r4_free(a)
+    i = i + 1
+  }
+  r4_free(flag_lit)
+  return found
+}
+
+fn cli_apply_serve_flags(cfg: Int, argc: Int) -> Int {
+  let mut i = 2
+  while i < argc {
+    let a = io_argv(i)
+    if s_eq_lit(a, "--host") != 0 && i + 1 < argc {
+      let v = io_argv(i + 1)
+      cfg_set_host(cfg, v)
+      r4_free(v)
+      i = i + 2
+    } else if s_starts_lit(a, "--host=") != 0 {
+      let v = str_slice(a, 7, r4_len(a))
+      cfg_set_host(cfg, v)
+      r4_free(v)
+      i = i + 1
+    } else if s_eq_lit(a, "--port") != 0 && i + 1 < argc {
+      let v = io_argv(i + 1)
+      cfg_set_port(cfg, str_to_i32(v))
+      r4_free(v)
+      i = i + 2
+    } else if s_starts_lit(a, "--port=") != 0 {
+      let v = str_slice(a, 7, r4_len(a))
+      cfg_set_port(cfg, str_to_i32(v))
+      r4_free(v)
+      i = i + 1
+    } else {
+      i = i + 1
+    }
+    r4_free(a)
+  }
+  return 0
+}
+
+fn main() -> Int {
+  let argc = io_argc()
+  if argc <= 1 {
+    return cli_print_help()
+  }
+  let cmd = io_argv(1)
+  if s_eq_lit(cmd, "help") != 0 || s_eq_lit(cmd, "--help") != 0 || s_eq_lit(cmd, "-h") != 0 {
+    r4_free(cmd)
+    return cli_print_help()
+  }
+  if s_eq_lit(cmd, "version") != 0 || s_eq_lit(cmd, "--version") != 0 {
+    r4_free(cmd)
+    if cli_has_flag(argc, 2, "--json") != 0 {
+      let nm = s_clone("mana")
+      let ver = s_clone("1.2.0")
+      let proto = s_clone("runelle-1.2-native")
+      println_owned(eco_version_json(nm, ver, proto))
+      r4_free(nm) r4_free(ver) r4_free(proto)
+    } else {
+      println_lit("mana 1.2.0 (runelle native)")
+    }
+    return 0
+  }
+  let cfg = cfg_load()
+  let mut rc = 0
+  if s_eq_lit(cmd, "doctor") != 0 {
+    let rep = doctor_report_json(cfg)
+    if cli_has_flag(argc, 2, "--json") != 0 {
+      println_s(rep)
+    } else {
+      println_owned(doctor_format_text(rep))
+    }
+    rc = if s_find_lit(rep, "\"ok\":true") >= 0 { 0 } else { 1 }
+    r4_free(rep)
+  } else if s_eq_lit(cmd, "mcp") != 0 {
+    rc = mcp_run_stdio(cfg)
+  } else if s_eq_lit(cmd, "serve") != 0 {
+    cli_apply_serve_flags(cfg, argc)
+    rc = srv_run(cfg)
+  } else {
+    eprintln_lit("Mana: unknown command. Run `mana help` for usage.")
+    rc = 2
+  }
+  r4_free(cmd)
+  cfg_free(cfg)
+  return rc
+}

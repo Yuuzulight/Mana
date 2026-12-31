@@ -1,0 +1,362 @@
+// Mana Runelle 1.2: Risk-Tiered Approval Gate, Guardian Audit Log & Gaming/Resource State
+//
+// Risk tiers: 0=low, 1=medium, 2=high, 3=destructive
+// Modes: "smart" (auto-allow low), "ask" (ask all), "auto" (auto-allow low/med/high)
+// INVARIANT: "destructive" ALWAYS requires explicit approval in ALL modes!
+//
+// State layout (7 x i32 = 28 bytes):
+//   [0] mode_h ("smart"|"ask"|"auto")
+//   [1] pending_vec (each entry: 6 words [id, tool, risk_i32, args_json, reason, created_ms])
+//   [2] audit_vec   (each entry: 6 words [id, tool, risk_i32, decision, source, ts_ms])
+//   [3] next_id (i32 starting at 1)
+//   [4] gaming_active (0|1)
+//   [5] gaming_name_h
+//   [6] audit_file_path_h
+module mana_approval
+
+const RISK_LOW: Int = 0
+const RISK_MEDIUM: Int = 1
+const RISK_HIGH: Int = 2
+const RISK_DESTRUCTIVE: Int = 3
+
+fn risk_name(r: Int) -> Int {
+  if r == RISK_DESTRUCTIVE { return s_clone("destructive") }
+  if r == RISK_HIGH { return s_clone("high") }
+  if r == RISK_MEDIUM { return s_clone("medium") }
+  return s_clone("low")
+}
+
+fn risk_parse(s: Int) -> Int {
+  if s <= 0 || r4_len(s) == 0 { return -1 }
+  let lv = s_to_lower(s)
+  let mut r = -1
+  if s_eq_lit(lv, "destructive") != 0 { r = RISK_DESTRUCTIVE }
+  else if s_eq_lit(lv, "high") != 0 { r = RISK_HIGH }
+  else if s_eq_lit(lv, "medium") != 0 { r = RISK_MEDIUM }
+  else if s_eq_lit(lv, "low") != 0 { r = RISK_LOW }
+  r4_free(lv)
+  return r
+}
+
+fn risk_classify_tool(tool_s: Int) -> Int {
+  let lv = s_to_lower(tool_s)
+  let mut r = RISK_MEDIUM
+  if s_find_lit(lv, "delete") >= 0 || s_find_lit(lv, "rm_") >= 0 ||
+     s_find_lit(lv, "rmdir") >= 0 || s_find_lit(lv, "drop") >= 0 ||
+     s_find_lit(lv, "wipe") >= 0 || s_find_lit(lv, "format") >= 0 ||
+     s_find_lit(lv, "destroy") >= 0 || s_find_lit(lv, "purge") >= 0 ||
+     s_find_lit(lv, "force_push") >= 0 || s_find_lit(lv, "shutdown") >= 0 ||
+     s_find_lit(lv, "destructive") >= 0 {
+    r = RISK_DESTRUCTIVE
+  } else if s_starts_lit(lv, "shell") != 0 || s_starts_lit(lv, "exec") != 0 ||
+            s_starts_lit(lv, "write") != 0 || s_starts_lit(lv, "run_") != 0 ||
+            s_find_lit(lv, "git_push") >= 0 {
+    r = RISK_HIGH
+  } else if s_starts_lit(lv, "read") != 0 || s_starts_lit(lv, "get") != 0 ||
+            s_starts_lit(lv, "list") != 0 || s_starts_lit(lv, "search") != 0 ||
+            s_starts_lit(lv, "snapshot") != 0 || s_eq_lit(lv, "mana_doctor") != 0 ||
+            s_find_lit(lv, "status") >= 0 {
+    r = RISK_LOW
+  }
+  r4_free(lv)
+  return r
+}
+
+fn appr_new(mode_s: Int, audit_path_s: Int) -> Int {
+  let st = r4_alloc(28)
+  let lv = s_to_lower(mode_s)
+  let mode = if s_eq_lit(lv, "ask") != 0 || s_eq_lit(lv, "auto") != 0 { lv } else { r4_free(lv) s_clone("smart") }
+  r4_set32(st, 0, mode)
+  r4_set32(st, 1, vec_new())
+  r4_set32(st, 2, vec_new())
+  r4_set32(st, 3, 1)
+  r4_set32(st, 4, 0)
+  r4_set32(st, 5, s_empty())
+  r4_set32(st, 6, s_clone(audit_path_s))
+  return st
+}
+
+fn appr_entry_free(e: Int) -> Int {
+  if e <= 0 { return 0 }
+  r4_free(r4_get32(e, 0))
+  r4_free(r4_get32(e, 1))
+  r4_free(r4_get32(e, 3))
+  r4_free(r4_get32(e, 4))
+  return r4_free(e)
+}
+
+fn appr_free(st: Int) -> Int {
+  if st <= 0 { return 0 }
+  r4_free(r4_get32(st, 0))
+  let pv = r4_get32(st, 1)
+  let mut i = 0
+  while i < vec_len(pv) {
+    appr_entry_free(vec_get(pv, i))
+    i = i + 1
+  }
+  vec_free(pv)
+  let av = r4_get32(st, 2)
+  i = 0
+  while i < vec_len(av) {
+    appr_entry_free(vec_get(av, i))
+    i = i + 1
+  }
+  vec_free(av)
+  r4_free(r4_get32(st, 5))
+  r4_free(r4_get32(st, 6))
+  return r4_free(st)
+}
+
+fn appr_mode(st: Int) -> Int {
+  return r4_get32(st, 0)
+}
+
+fn appr_set_mode(st: Int, mode_s: Int) -> Int {
+  let lv = s_to_lower(mode_s)
+  if s_eq_lit(lv, "smart") != 0 || s_eq_lit(lv, "ask") != 0 || s_eq_lit(lv, "auto") != 0 {
+    r4_free(r4_get32(st, 0))
+    r4_set32(st, 0, lv)
+    return 1
+  }
+  r4_free(lv)
+  return 0
+}
+
+fn appr_gaming_active(st: Int) -> Int { return r4_get32(st, 4) }
+fn appr_gaming_name(st: Int) -> Int { return r4_get32(st, 5) }
+
+fn appr_set_gaming(st: Int, active: Int, game_s: Int) -> Int {
+  r4_set32(st, 4, if active != 0 { 1 } else { 0 })
+  r4_free(r4_get32(st, 5))
+  r4_set32(st, 5, s_clone(game_s))
+  return 0
+}
+
+fn appr_requires_prompt(mode_s: Int, risk: Int) -> Int {
+  // Destructive operations ALWAYS require explicit user approval in ALL modes.
+  if risk >= RISK_DESTRUCTIVE { return 1 }
+  if s_eq_lit(mode_s, "ask") != 0 { return 1 }
+  if s_eq_lit(mode_s, "auto") != 0 { return 0 }
+  // smart mode: auto-allow low, prompt medium+
+  if risk <= RISK_LOW { return 0 }
+  return 1
+}
+
+fn appr_record_audit(st: Int, id_s: Int, tool_s: Int, risk: Int, decision_s: Int, source_s: Int) -> Int {
+  let av = r4_get32(st, 2)
+  let e = r4_alloc(24)
+  let ts = mono_ms()
+  r4_set32(e, 0, s_clone(id_s))
+  r4_set32(e, 1, s_clone(tool_s))
+  r4_set32(e, 2, risk)
+  r4_set32(e, 3, s_clone(decision_s))
+  r4_set32(e, 4, s_clone(source_s))
+  r4_set32(e, 5, ts)
+  vec_push(av, e)
+  // Keep bounded at 256 in memory
+  while vec_len(av) > 256 {
+    let old = vec_get(av, 0)
+    appr_entry_free(old)
+    let mut k = 0
+    while k < vec_len(av) - 1 {
+      vec_set(av, k, vec_get(av, k + 1))
+      k = k + 1
+    }
+    vec_pop(av)
+  }
+  let af = r4_get32(st, 6)
+  if r4_len(af) > 0 {
+    let rn = risk_name(risk)
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", id_s)
+    bp_json_kv_str(b, 1, "tool", tool_s)
+    bp_json_kv_owned(b, 1, "risk", rn)
+    bp_json_kv_str(b, 1, "decision", decision_s)
+    bp_json_kv_str(b, 1, "source", source_s)
+    bp_json_kv_i32(b, 1, "timestampMs", ts)
+    bp_lit(b, "}\n")
+    let line = buf_to_str(b)
+    buf_free(b)
+    mana_file_append(af, line)
+    r4_free(line)
+  }
+  return 0
+}
+
+// Evaluates a tool request.
+// Returns owned JSON string representing { status: "approved"|"pending", id, tool, risk, mode, reason }.
+fn appr_evaluate(st: Int, tool_s: Int, explicit_risk_s: Int, args_json_s: Int, reason_s: Int) -> Int {
+  let pr = risk_parse(explicit_risk_s)
+  let risk = if pr >= 0 { pr } else { risk_classify_tool(tool_s) }
+  let mode = appr_mode(st)
+  let num = r4_get32(st, 3)
+  r4_set32(st, 3, num + 1)
+  let id_b = buf_new()
+  bp_lit(id_b, "apr-")
+  buf_push_i32(id_b, num)
+  let id_s = buf_to_str(id_b)
+  buf_free(id_b)
+  let rn = risk_name(risk)
+  let need = appr_requires_prompt(mode, risk)
+  let out = buf_new()
+  buf_push_byte(out, 123)
+  if need == 0 {
+    let dec = s_clone("auto-approved")
+    let src = s_clone("policy")
+    appr_record_audit(st, id_s, tool_s, risk, dec, src)
+    r4_free(dec)
+    r4_free(src)
+    bp_json_kv_lit(out, 0, "status", "approved")
+    bp_json_kv_owned(out, 1, "id", id_s)
+    bp_json_kv_str(out, 1, "tool", tool_s)
+    bp_json_kv_owned(out, 1, "risk", rn)
+    bp_json_kv_str(out, 1, "mode", mode)
+    bp_json_kv_bool(out, 1, "approvalRequired", 0)
+    buf_push_byte(out, 125)
+    let js = buf_to_str(out)
+    buf_free(out)
+    return js
+  }
+  let eff_reason = if r4_len(reason_s) > 0 { s_clone(reason_s) }
+    else if risk >= RISK_DESTRUCTIVE { s_clone("Destructive action always requires explicit approval") }
+    else { s_clone("Tool approval required by active policy mode") }
+  let e = r4_alloc(24)
+  r4_set32(e, 0, s_clone(id_s))
+  r4_set32(e, 1, s_clone(tool_s))
+  r4_set32(e, 2, risk)
+  r4_set32(e, 3, s_clone(args_json_s))
+  r4_set32(e, 4, s_clone(eff_reason))
+  r4_set32(e, 5, mono_ms())
+  vec_push(r4_get32(st, 1), e)
+  let dec_p = s_clone("blocked-pending")
+  let src_p = s_clone("guardian")
+  appr_record_audit(st, id_s, tool_s, risk, dec_p, src_p)
+  r4_free(dec_p)
+  r4_free(src_p)
+  bp_json_kv_lit(out, 0, "status", "pending")
+  bp_json_kv_owned(out, 1, "id", id_s)
+  bp_json_kv_str(out, 1, "tool", tool_s)
+  bp_json_kv_owned(out, 1, "risk", rn)
+  bp_json_kv_str(out, 1, "mode", mode)
+  bp_json_kv_owned(out, 1, "reason", eff_reason)
+  bp_json_kv_bool(out, 1, "approvalRequired", 1)
+  buf_push_byte(out, 125)
+  let js = buf_to_str(out)
+  buf_free(out)
+  return js
+}
+
+fn appr_decision_valid(d: Int) -> Int {
+  if s_eq_lit(d, "allow-once") != 0 { return 1 }
+  if s_eq_lit(d, "allow-session") != 0 { return 1 }
+  if s_eq_lit(d, "always-allow") != 0 { return 1 }
+  if s_eq_lit(d, "approve") != 0 { return 1 }
+  if s_eq_lit(d, "deny") != 0 { return 1 }
+  if s_eq_lit(d, "reject") != 0 { return 1 }
+  if s_eq_lit(d, "never") != 0 { return 1 }
+  return 0
+}
+
+// Decides a pending approval by id. Returns owned JSON or empty string if not found.
+fn appr_decide(st: Int, id_s: Int, decision_s: Int) -> Int {
+  let pv = r4_get32(st, 1)
+  let n = vec_len(pv)
+  let mut idx = -1
+  let mut i = 0
+  while i < n && idx < 0 {
+    let e = vec_get(pv, i)
+    if str_eq(r4_get32(e, 0), id_s) != 0 { idx = i }
+    i = i + 1
+  }
+  if idx < 0 { return s_empty() }
+  let e = vec_get(pv, idx)
+  let mut k = idx
+  while k < n - 1 {
+    vec_set(pv, k, vec_get(pv, k + 1))
+    k = k + 1
+  }
+  vec_pop(pv)
+  let norm_dec = if s_eq_lit(decision_s, "approve") != 0 { s_clone("allow-once") }
+    else if s_eq_lit(decision_s, "reject") != 0 { s_clone("deny") }
+    else { s_clone(decision_s) }
+  let approved = if s_eq_lit(norm_dec, "allow-once") != 0 ||
+                    s_eq_lit(norm_dec, "allow-session") != 0 ||
+                    s_eq_lit(norm_dec, "always-allow") != 0 { 1 } else { 0 }
+  let src = s_clone("user")
+  appr_record_audit(st, r4_get32(e, 0), r4_get32(e, 1), r4_get32(e, 2), norm_dec, src)
+  r4_free(src)
+  let rn = risk_name(r4_get32(e, 2))
+  let out = buf_new()
+  buf_push_byte(out, 123)
+  bp_json_kv_str(out, 0, "id", r4_get32(e, 0))
+  bp_json_kv_str(out, 1, "tool", r4_get32(e, 1))
+  bp_json_kv_owned(out, 1, "risk", rn)
+  bp_json_kv_owned(out, 1, "decision", norm_dec)
+  bp_json_kv_lit(out, 1, "status", if approved != 0 { "approved" } else { "denied" })
+  bp_json_kv_bool(out, 1, "approved", approved)
+  buf_push_byte(out, 125)
+  let js = buf_to_str(out)
+  buf_free(out)
+  appr_entry_free(e)
+  return js
+}
+
+fn appr_pending_count(st: Int) -> Int {
+  return vec_len(r4_get32(st, 1))
+}
+
+fn appr_pending_json(st: Int) -> Int {
+  let pv = r4_get32(st, 1)
+  let b = buf_new()
+  bp_lit(b, "{\"pending\":[")
+  let mut i = 0
+  while i < vec_len(pv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let e = vec_get(pv, i)
+    let rn = risk_name(r4_get32(e, 2))
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(e, 0))
+    bp_json_kv_str(b, 1, "tool", r4_get32(e, 1))
+    bp_json_kv_owned(b, 1, "risk", rn)
+    bp_json_kv_str(b, 1, "args", r4_get32(e, 3))
+    bp_json_kv_str(b, 1, "reason", r4_get32(e, 4))
+    bp_json_kv_i32(b, 1, "createdAtMs", r4_get32(e, 5))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn appr_audit_json(st: Int, limit: Int) -> Int {
+  let av = r4_get32(st, 2)
+  let n = vec_len(av)
+  let eff_lim = if limit > 0 && limit < n { limit } else { n }
+  let start = n - eff_lim
+  let b = buf_new()
+  bp_lit(b, "{\"entries\":[")
+  let mut i = start
+  let mut first = 1
+  while i < n {
+    if first == 0 { buf_push_byte(b, 44) }
+    first = 0
+    let e = vec_get(av, i)
+    let rn = risk_name(r4_get32(e, 2))
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "id", r4_get32(e, 0))
+    bp_json_kv_str(b, 1, "tool", r4_get32(e, 1))
+    bp_json_kv_owned(b, 1, "risk", rn)
+    bp_json_kv_str(b, 1, "decision", r4_get32(e, 3))
+    bp_json_kv_str(b, 1, "source", r4_get32(e, 4))
+    bp_json_kv_i32(b, 1, "timestampMs", r4_get32(e, 5))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}

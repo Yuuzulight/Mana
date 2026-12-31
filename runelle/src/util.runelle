@@ -1,0 +1,874 @@
+// Mana Runelle 1.2: Shared Zero-Leak Helpers, URL/HTTP Client, & Process Utilities
+module mana_util
+
+extern fn mana_install_signals() -> Int
+extern fn mana_signal_should_stop() -> Int
+extern fn mana_getpid() -> Int
+extern fn mana_rss_kb() -> Int
+extern fn mana_mkdir_p(path_h: Int) -> Int
+extern fn mana_file_append(path_h: Int, data_h: Int) -> Int
+extern fn mana_path_is_file(path_h: Int) -> Int
+extern fn mana_path_is_dir(path_h: Int) -> Int
+extern fn mana_path_is_exec(path_h: Int) -> Int
+extern fn mana_stdin_read_line(max_bytes: Int) -> Int
+extern fn mana_stdout_write_all(data_h: Int) -> Int
+extern fn mana_stderr_write_all(data_h: Int) -> Int
+extern fn mana_http_listen(host_h: Int, port: Int) -> Int
+extern fn mana_http_local_port(srv_h: Int) -> Int
+extern fn mana_http_accept(srv_h: Int, timeout_ms: Int) -> Int
+extern fn mana_tcp_connect(host_h: Int, port: Int, timeout_ms: Int) -> Int
+extern fn mana_http_send_all(sock_h: Int, data_h: Int) -> Int
+extern fn mana_tcp_recv_some(sock_h: Int, max_bytes: Int, timeout_ms: Int) -> Int
+extern fn mana_http_read_req(cli_h: Int, max_bytes: Int, timeout_ms: Int) -> Int
+extern fn mana_http_close(sock_h: Int) -> Int
+
+fn s_clone(s: Int) -> Int {
+  if s <= 0 { return r4_alloc(0) }
+  let n = r4_len(s)
+  let out = r4_alloc(n)
+  if n > 0 { r4_copy(out, 0, s, 0, n) }
+  return out
+}
+
+fn s_empty() -> Int {
+  return r4_alloc(0)
+}
+
+fn s_ascii_lower(c: Int) -> Int {
+  if c >= 65 && c <= 90 { return c + 32 }
+  return c
+}
+
+fn s_to_lower(s: Int) -> Int {
+  if s <= 0 { return r4_alloc(0) }
+  let n = r4_len(s)
+  let out = r4_alloc(n)
+  let mut i = 0
+  while i < n {
+    r4_set8(out, i, s_ascii_lower(r4_get8(s, i)))
+    i = i + 1
+  }
+  return out
+}
+
+fn s_eq_lit(s: Int, lit: Int) -> Int {
+  let eq = if s > 0 { str_eq(s, lit) } else { 0 }
+  r4_free(lit)
+  return eq
+}
+
+fn s_eq_ci(a: Int, b: Int) -> Int {
+  if a <= 0 || b <= 0 { return 0 }
+  let la = r4_len(a)
+  let lb = r4_len(b)
+  if la != lb { return 0 }
+  let mut i = 0
+  while i < la {
+    if s_ascii_lower(r4_get8(a, i)) != s_ascii_lower(r4_get8(b, i)) { return 0 }
+    i = i + 1
+  }
+  return 1
+}
+
+fn s_eq_ci_lit(a: Int, lit: Int) -> Int {
+  let eq = s_eq_ci(a, lit)
+  r4_free(lit)
+  return eq
+}
+
+fn s_starts_with(s: Int, prefix: Int) -> Int {
+  if s <= 0 || prefix <= 0 { return 0 }
+  let ls = r4_len(s)
+  let lp = r4_len(prefix)
+  if lp > ls { return 0 }
+  let mut i = 0
+  while i < lp {
+    if r4_get8(s, i) != r4_get8(prefix, i) { return 0 }
+    i = i + 1
+  }
+  return 1
+}
+
+fn s_starts_lit(s: Int, lit: Int) -> Int {
+  let ok = s_starts_with(s, lit)
+  r4_free(lit)
+  return ok
+}
+
+fn s_starts_ci_lit(s: Int, lit: Int) -> Int {
+  if s <= 0 || lit <= 0 {
+    if lit > 0 { r4_free(lit) }
+    return 0
+  }
+  let ls = r4_len(s)
+  let lp = r4_len(lit)
+  let mut ok = 1
+  if lp > ls {
+    ok = 0
+  } else {
+    let mut i = 0
+    while i < lp && ok != 0 {
+      if s_ascii_lower(r4_get8(s, i)) != s_ascii_lower(r4_get8(lit, i)) { ok = 0 }
+      i = i + 1
+    }
+  }
+  r4_free(lit)
+  return ok
+}
+
+fn s_ends_lit(s: Int, lit: Int) -> Int {
+  if s <= 0 || lit <= 0 {
+    if lit > 0 { r4_free(lit) }
+    return 0
+  }
+  let ls = r4_len(s)
+  let lp = r4_len(lit)
+  let mut ok = 1
+  if lp > ls {
+    ok = 0
+  } else {
+    let off = ls - lp
+    let mut i = 0
+    while i < lp && ok != 0 {
+      if r4_get8(s, off + i) != r4_get8(lit, i) { ok = 0 }
+      i = i + 1
+    }
+  }
+  r4_free(lit)
+  return ok
+}
+
+fn s_find_from(hay: Int, needle: Int, start: Int) -> Int {
+  if hay <= 0 || needle <= 0 { return -1 }
+  let lh = r4_len(hay)
+  let ln = r4_len(needle)
+  if ln == 0 { return start }
+  if start < 0 || start + ln > lh { return -1 }
+  let mut i = start
+  while i + ln <= lh {
+    let mut j = 0
+    let mut matched = 1
+    while j < ln && matched != 0 {
+      if r4_get8(hay, i + j) != r4_get8(needle, j) { matched = 0 }
+      j = j + 1
+    }
+    if matched != 0 { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+fn s_find_lit(hay: Int, lit: Int) -> Int {
+  let pos = s_find_from(hay, lit, 0)
+  r4_free(lit)
+  return pos
+}
+
+fn s_find_ci_from(hay: Int, needle: Int, start: Int) -> Int {
+  if hay <= 0 || needle <= 0 { return -1 }
+  let lh = r4_len(hay)
+  let ln = r4_len(needle)
+  if ln == 0 { return start }
+  if start < 0 || start + ln > lh { return -1 }
+  let mut i = start
+  while i + ln <= lh {
+    let mut j = 0
+    let mut matched = 1
+    while j < ln && matched != 0 {
+      if s_ascii_lower(r4_get8(hay, i + j)) != s_ascii_lower(r4_get8(needle, j)) { matched = 0 }
+      j = j + 1
+    }
+    if matched != 0 { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+fn s_find_ci(hay: Int, needle: Int) -> Int {
+  return s_find_ci_from(hay, needle, 0)
+}
+
+fn s_find_ci_lit(hay: Int, lit: Int) -> Int {
+  let pos = s_find_ci_from(hay, lit, 0)
+  r4_free(lit)
+  return pos
+}
+
+fn s_find_byte(s: Int, b: Int, start: Int) -> Int {
+  if s <= 0 { return -1 }
+  let n = r4_len(s)
+  let mut i = if start < 0 { 0 } else { start }
+  while i < n {
+    if r4_get8(s, i) == b { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+fn s_is_ws(c: Int) -> Int {
+  if c == 32 || c == 9 || c == 10 || c == 13 { return 1 }
+  return 0
+}
+
+fn s_trim(s: Int) -> Int {
+  if s <= 0 { return r4_alloc(0) }
+  let n = r4_len(s)
+  let mut a = 0
+  while a < n && s_is_ws(r4_get8(s, a)) != 0 { a = a + 1 }
+  let mut b = n
+  while b > a && s_is_ws(r4_get8(s, b - 1)) != 0 { b = b - 1 }
+  return str_slice(s, a, b)
+}
+
+fn bp_lit(b: Int, lit: Int) -> Int {
+  buf_push_str(b, lit)
+  r4_free(lit)
+  return 0
+}
+
+fn bp_owned(b: Int, s: Int) -> Int {
+  if s > 0 {
+    buf_push_str(b, s)
+    r4_free(s)
+  }
+  return 0
+}
+
+fn bp_i32_str(b: Int, v: Int) -> Int {
+  return buf_push_i32(b, v)
+}
+
+fn bp_json_kv_str(b: Int, comma: Int, key_lit: Int, val_s: Int) -> Int {
+  if comma != 0 { buf_push_byte(b, 44) }
+  jr_write_escaped_lit(b, key_lit)
+  buf_push_byte(b, 58)
+  if val_s > 0 {
+    jr_write_escaped_str(b, val_s)
+  } else {
+    bp_lit(b, "\"\"")
+  }
+  return 0
+}
+
+fn bp_json_kv_owned(b: Int, comma: Int, key_lit: Int, val_s: Int) -> Int {
+  bp_json_kv_str(b, comma, key_lit, val_s)
+  if val_s > 0 { r4_free(val_s) }
+  return 0
+}
+
+fn bp_json_kv_lit(b: Int, comma: Int, key_lit: Int, val_lit: Int) -> Int {
+  bp_json_kv_str(b, comma, key_lit, val_lit)
+  r4_free(val_lit)
+  return 0
+}
+
+fn bp_json_kv_i32(b: Int, comma: Int, key_lit: Int, val: Int) -> Int {
+  if comma != 0 { buf_push_byte(b, 44) }
+  jr_write_escaped_lit(b, key_lit)
+  buf_push_byte(b, 58)
+  buf_push_i32(b, val)
+  return 0
+}
+
+fn bp_json_kv_bool(b: Int, comma: Int, key_lit: Int, val: Int) -> Int {
+  if comma != 0 { buf_push_byte(b, 44) }
+  jr_write_escaped_lit(b, key_lit)
+  buf_push_byte(b, 58)
+  if val != 0 { bp_lit(b, "true") } else { bp_lit(b, "false") }
+  return 0
+}
+
+fn bp_json_kv_key(b: Int, comma: Int, key_lit: Int) -> Int {
+  if comma != 0 { buf_push_byte(b, 44) }
+  jr_write_escaped_lit(b, key_lit)
+  buf_push_byte(b, 58)
+  return 0
+}
+
+fn eprintln_s(s: Int) -> Int {
+  if s > 0 { mana_stderr_write_all(s) }
+  let nl = "\n"
+  mana_stderr_write_all(nl)
+  r4_free(nl)
+  return 0
+}
+
+fn eprintln_lit(lit: Int) -> Int {
+  eprintln_s(lit)
+  r4_free(lit)
+  return 0
+}
+
+fn println_s(s: Int) -> Int {
+  if s > 0 { mana_stdout_write_all(s) }
+  let nl = "\n"
+  mana_stdout_write_all(nl)
+  r4_free(nl)
+  return 0
+}
+
+fn println_owned(s: Int) -> Int {
+  println_s(s)
+  if s > 0 { r4_free(s) }
+  return 0
+}
+
+fn println_lit(lit: Int) -> Int {
+  println_s(lit)
+  r4_free(lit)
+  return 0
+}
+
+fn env_get_lit(key_lit: Int) -> Int {
+  let v = io_env(key_lit)
+  r4_free(key_lit)
+  if v <= 0 { return s_empty() }
+  return v
+}
+
+fn env_get_or_lit(key_lit: Int, def_lit: Int) -> Int {
+  let v = env_get_lit(key_lit)
+  if r4_len(v) > 0 {
+    r4_free(def_lit)
+    return v
+  }
+  r4_free(v)
+  return def_lit
+}
+
+fn s_concat_free_both(a: Int, b: Int) -> Int {
+  let c = str_concat(a, b)
+  r4_free(a)
+  r4_free(b)
+  return c
+}
+
+fn path_join_lit(base_s: Int, name_lit: Int) -> Int {
+  let out = path_join(base_s, name_lit)
+  r4_free(name_lit)
+  return out
+}
+
+fn s_hex_val(c: Int) -> Int {
+  if c >= 48 && c <= 57 { return c - 48 }
+  if c >= 65 && c <= 70 { return c - 55 }
+  if c >= 97 && c <= 102 { return c - 87 }
+  return -1
+}
+
+fn url_decode(s: Int) -> Int {
+  if s <= 0 { return s_empty() }
+  let n = r4_len(s)
+  let b = buf_with_cap(n)
+  let mut i = 0
+  while i < n {
+    let c = r4_get8(s, i)
+    if c == 43 {
+      buf_push_byte(b, 32)
+      i = i + 1
+    } else if c == 37 && i + 2 < n {
+      let hi = s_hex_val(r4_get8(s, i + 1))
+      let lo = s_hex_val(r4_get8(s, i + 2))
+      if hi >= 0 && lo >= 0 {
+        buf_push_byte(b, (hi * 16) + lo)
+        i = i + 3
+      } else {
+        buf_push_byte(b, c)
+        i = i + 1
+      }
+    } else {
+      buf_push_byte(b, c)
+      i = i + 1
+    }
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn query_get_lit(qs: Int, key_lit: Int) -> Int {
+  if qs <= 0 || r4_len(qs) == 0 {
+    r4_free(key_lit)
+    return s_empty()
+  }
+  let n = r4_len(qs)
+  let mut pos = 0
+  let mut found = s_empty()
+  let mut done = 0
+  while pos < n && done == 0 {
+    let mut amp = s_find_byte(qs, 38, pos)
+    if amp < 0 { amp = n }
+    let eq = s_find_byte(qs, 61, pos)
+    if eq >= pos && eq < amp {
+      let k = str_slice(qs, pos, eq)
+      let match_k = str_eq(k, key_lit)
+      r4_free(k)
+      if match_k != 0 {
+        let raw_v = str_slice(qs, eq + 1, amp)
+        r4_free(found)
+        found = url_decode(raw_v)
+        r4_free(raw_v)
+        done = 1
+      }
+    }
+    pos = amp + 1
+  }
+  r4_free(key_lit)
+  return found
+}
+
+fn is_loopback_host(host_s: Int) -> Int {
+  if host_s <= 0 || r4_len(host_s) == 0 { return 1 }
+  let h = s_trim(host_s)
+  let mut ok = 0
+  if s_eq_ci_lit(h, "127.0.0.1") != 0 { ok = 1 }
+  else if s_eq_ci_lit(h, "localhost") != 0 { ok = 1 }
+  else if s_eq_ci_lit(h, "::1") != 0 { ok = 1 }
+  else if s_eq_ci_lit(h, "[::1]") != 0 { ok = 1 }
+  else if s_starts_lit(h, "127.") != 0 { ok = 1 }
+  r4_free(h)
+  return ok
+}
+
+// Parse URL -> 4-word handle: [0]=scheme, [1]=host (without brackets for IPv6), [2]=port, [3]=path_and_query, [4]=origin
+fn url_parse(url_s: Int) -> Int {
+  let out = r4_alloc(20)
+  let empty = s_empty()
+  r4_set32(out, 0, empty)
+  r4_set32(out, 1, s_empty())
+  r4_set32(out, 2, 0)
+  r4_set32(out, 3, s_empty())
+  r4_set32(out, 4, s_empty())
+  if url_s <= 0 { return out }
+  let sep = s_find_lit(url_s, "://")
+  if sep <= 0 { return out }
+  let scheme_raw = str_slice(url_s, 0, sep)
+  let scheme = s_to_lower(scheme_raw)
+  r4_free(scheme_raw)
+  let rest_start = sep + 3
+  let n = r4_len(url_s)
+  let mut slash = s_find_byte(url_s, 47, rest_start)
+  let mut qpos = s_find_byte(url_s, 63, rest_start)
+  let mut auth_end = n
+  if slash >= 0 && slash < auth_end { auth_end = slash }
+  if qpos >= 0 && qpos < auth_end { auth_end = qpos }
+  let auth = str_slice(url_s, rest_start, auth_end)
+  let mut path_q = if auth_end < n { str_slice(url_s, auth_end, n) } else { s_clone("/") }
+  if r4_len(path_q) > 0 && r4_get8(path_q, 0) == 63 {
+    let fixed = s_concat_free_both(s_clone("/"), path_q)
+    path_q = fixed
+  }
+  let mut host = s_empty()
+  let mut port = if s_eq_lit(scheme, "https") != 0 { 443 } else { 80 }
+  let alen = r4_len(auth)
+  if alen > 0 && r4_get8(auth, 0) == 91 {
+    let rb = s_find_byte(auth, 93, 1)
+    if rb > 0 {
+      r4_free(host)
+      host = str_slice(auth, 1, rb)
+      if rb + 1 < alen && r4_get8(auth, rb + 1) == 58 {
+        let ps = str_slice(auth, rb + 2, alen)
+        port = str_to_i32(ps)
+        r4_free(ps)
+      }
+    }
+  } else {
+    let col = s_find_byte(auth, 58, 0)
+    if col >= 0 {
+      r4_free(host)
+      host = str_slice(auth, 0, col)
+      let ps = str_slice(auth, col + 1, alen)
+      port = str_to_i32(ps)
+      r4_free(ps)
+    } else {
+      r4_free(host)
+      host = s_clone(auth)
+    }
+  }
+  let ob = buf_new()
+  buf_push_str(ob, scheme)
+  bp_lit(ob, "://")
+  buf_push_str(ob, auth)
+  let origin = buf_to_str(ob)
+  buf_free(ob)
+  r4_free(auth)
+  r4_free(r4_get32(out, 0))
+  r4_free(r4_get32(out, 1))
+  r4_free(r4_get32(out, 3))
+  r4_free(r4_get32(out, 4))
+  r4_set32(out, 0, scheme)
+  r4_set32(out, 1, host)
+  r4_set32(out, 2, port)
+  r4_set32(out, 3, path_q)
+  r4_set32(out, 4, origin)
+  return out
+}
+
+fn url_free(u: Int) -> Int {
+  if u <= 0 { return 0 }
+  r4_free(r4_get32(u, 0))
+  r4_free(r4_get32(u, 1))
+  r4_free(r4_get32(u, 3))
+  r4_free(r4_get32(u, 4))
+  return r4_free(u)
+}
+
+fn blake3_u31_nonzero(s: Int) -> Int {
+  let d = blake3_hash(s)
+  let b0 = r4_get8(d, 0)
+  let b1 = r4_get8(d, 1)
+  let b2 = r4_get8(d, 2)
+  let b3 = r4_get8(d, 3) & 127
+  r4_free(d)
+  let v = b0 | shl(b1, 8) | shl(b2, 16) | shl(b3, 24)
+  if v <= 0 { return 1 }
+  return v
+}
+
+fn str_first_line(s: Int) -> Int {
+  if s <= 0 { return s_empty() }
+  let n = r4_len(s)
+  let mut i = 0
+  while i < n && r4_get8(s, i) != 10 && r4_get8(s, i) != 13 { i = i + 1 }
+  let sub = str_slice(s, 0, i)
+  let trimmed = s_trim(sub)
+  r4_free(sub)
+  return trimmed
+}
+
+fn proc_arg_push(b: Int, s: Int) -> Int {
+  if buf_len(b) > 0 { buf_push_byte(b, PROC_ARG_SEP) }
+  buf_push_str(b, s)
+  return 0
+}
+
+fn proc_arg_push_lit(b: Int, lit: Int) -> Int {
+  proc_arg_push(b, lit)
+  r4_free(lit)
+  return 0
+}
+
+// Runs a short-lived subprocess and captures stdout + stderr.
+// Returns 3-word handle: [0]=exit_code, [1]=stdout_h, [2]=stderr_h.
+fn proc_run_capture(cmd_sep_h: Int, timeout_ms: Int) -> Int {
+  let res = r4_alloc(12)
+  r4_set32(res, 0, -1)
+  r4_set32(res, 1, s_empty())
+  r4_set32(res, 2, s_empty())
+  let empty_env = s_empty()
+  let p = proc_spawn(cmd_sep_h, empty_env, PROC_FLAG_NEW_GROUP)
+  r4_free(empty_env)
+  if p <= 0 { return res }
+  proc_close_stdin(p)
+  let ob = buf_new()
+  let eb = buf_new()
+  let start = mono_ms()
+  let mut out_eof = 0
+  let mut err_eof = 0
+  while (out_eof == 0 || err_eof == 0) && mono_diff_ms(start, mono_ms()) < timeout_ms {
+    if out_eof == 0 {
+      let c = proc_read_stdout(p, 16384, 5)
+      if c < 0 { out_eof = 1 }
+      else if r4_len(c) > 0 { buf_push_str(ob, c) r4_free(c) }
+      else { r4_free(c) }
+    }
+    if err_eof == 0 {
+      let c = proc_read_stderr(p, 16384, 5)
+      if c < 0 { err_eof = 1 }
+      else if r4_len(c) > 0 { buf_push_str(eb, c) r4_free(c) }
+      else { r4_free(c) }
+    }
+  }
+  let mut code = proc_wait(p, 500)
+  if code < 0 && proc_alive(p) != 0 {
+    proc_kill(p)
+    code = proc_wait(p, 500)
+  }
+  proc_close(p)
+  r4_free(r4_get32(res, 1))
+  r4_free(r4_get32(res, 2))
+  r4_set32(res, 0, code)
+  r4_set32(res, 1, buf_to_str(ob))
+  r4_set32(res, 2, buf_to_str(eb))
+  buf_free(ob)
+  buf_free(eb)
+  return res
+}
+
+fn proc_cap_free(cap: Int) -> Int {
+  if cap <= 0 { return 0 }
+  r4_free(r4_get32(cap, 1))
+  r4_free(r4_get32(cap, 2))
+  return r4_free(cap)
+}
+
+fn proc_write_all_bytes(proc_h: Int, data_h: Int) -> Int {
+  let n = r4_len(data_h)
+  if n == 0 { return 0 }
+  let mut off = 0
+  while off < n {
+    let w = if off == 0 {
+      proc_write(proc_h, data_h)
+    } else {
+      let sub = str_slice(data_h, off, n)
+      let nw = proc_write(proc_h, sub)
+      r4_free(sub)
+      nw
+    }
+    if w <= 0 { return -1 }
+    off = off + w
+  }
+  return 0
+}
+
+fn proc_read_exact(proc_h: Int, need: Int, timeout_ms: Int) -> Int {
+  if need <= 0 { return s_empty() }
+  let b = buf_with_cap(need)
+  let start = mono_ms()
+  let mut failed = 0
+  while buf_len(b) < need && failed == 0 {
+    let elapsed = mono_diff_ms(start, mono_ms())
+    if elapsed >= timeout_ms {
+      failed = 1
+    } else {
+      let rem_t = timeout_ms - elapsed
+      let wait_t = if rem_t > 100 { 100 } else { rem_t }
+      let chunk = proc_read_stdout(proc_h, need - buf_len(b), wait_t)
+      if chunk < 0 {
+        failed = 1
+      } else {
+        if r4_len(chunk) > 0 { buf_push_str(b, chunk) }
+        r4_free(chunk)
+      }
+    }
+  }
+  if failed != 0 {
+    buf_free(b)
+    return -1
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn u32_le_pack(v: Int) -> Int {
+  let b = r4_alloc(4)
+  r4_set8(b, 0, v & 255)
+  r4_set8(b, 1, shr(v, 8) & 255)
+  r4_set8(b, 2, shr(v, 16) & 255)
+  r4_set8(b, 3, shr(v, 24) & 255)
+  return b
+}
+
+fn u32_le_unpack(b: Int) -> Int {
+  return r4_get8(b, 0) | shl(r4_get8(b, 1), 8) | shl(r4_get8(b, 2), 16) | shl(r4_get8(b, 3), 24)
+}
+
+// Parse HTTP/1.1 header block end offset (after \r\n\r\n). Returns 0 if incomplete.
+fn http_find_hdr_end(s: Int) -> Int {
+  let n = r4_len(s)
+  let mut i = 0
+  while i + 3 < n {
+    if r4_get8(s, i) == 13 && r4_get8(s, i + 1) == 10 && r4_get8(s, i + 2) == 13 && r4_get8(s, i + 3) == 10 {
+      return i + 4
+    }
+    i = i + 1
+  }
+  return 0
+}
+
+fn http_status_from_raw(raw: Int) -> Int {
+  if raw <= 0 || r4_len(raw) < 12 { return 0 }
+  let sp1 = s_find_byte(raw, 32, 0)
+  if sp1 < 0 || sp1 + 4 > r4_len(raw) { return 0 }
+  let d0 = r4_get8(raw, sp1 + 1)
+  let d1 = r4_get8(raw, sp1 + 2)
+  let d2 = r4_get8(raw, sp1 + 3)
+  if d0 >= 48 && d0 <= 57 && d1 >= 48 && d1 <= 57 && d2 >= 48 && d2 <= 57 {
+    return (d0 - 48) * 100 + (d1 - 48) * 10 + (d2 - 48)
+  }
+  return 0
+}
+
+fn http_hdr_val_ci(raw_hdrs: Int, name_lit: Int) -> Int {
+  let n = r4_len(raw_hdrs)
+  let mut pos = 0
+  let mut found = s_empty()
+  let mut done = 0
+  while pos < n && done == 0 {
+    let mut eol = pos
+    while eol < n && r4_get8(raw_hdrs, eol) != 13 && r4_get8(raw_hdrs, eol) != 10 { eol = eol + 1 }
+    let col = s_find_byte(raw_hdrs, 58, pos)
+    if col >= pos && col < eol {
+      let k = str_slice(raw_hdrs, pos, col)
+      let eq = s_eq_ci(k, name_lit)
+      r4_free(k)
+      if eq != 0 {
+        let v_raw = str_slice(raw_hdrs, col + 1, eol)
+        r4_free(found)
+        found = s_trim(v_raw)
+        r4_free(v_raw)
+        done = 1
+      }
+    }
+    pos = eol
+    if pos < n && r4_get8(raw_hdrs, pos) == 13 { pos = pos + 1 }
+    if pos < n && r4_get8(raw_hdrs, pos) == 10 { pos = pos + 1 }
+  }
+  r4_free(name_lit)
+  return found
+}
+
+fn http_dechunk_body(in_s: Int) -> Int {
+  let n = r4_len(in_s)
+  let out = buf_with_cap(n)
+  let mut pos = 0
+  let mut done = 0
+  while pos < n && done == 0 {
+    let mut eol = pos
+    while eol + 1 < n && !(r4_get8(in_s, eol) == 13 && r4_get8(in_s, eol + 1) == 10) { eol = eol + 1 }
+    if eol + 1 >= n {
+      done = 1
+    } else {
+      let mut sz = 0
+      let mut i = pos
+      while i < eol && r4_get8(in_s, i) != 59 {
+        let hv = s_hex_val(r4_get8(in_s, i))
+        if hv >= 0 { sz = (sz * 16) + hv }
+        i = i + 1
+      }
+      pos = eol + 2
+      if sz == 0 || pos + sz > n {
+        done = 1
+      } else {
+        buf_push_slice(out, in_s, pos, pos + sz)
+        pos = pos + sz + 2
+      }
+    }
+  }
+  let res = buf_to_str(out)
+  buf_free(out)
+  return res
+}
+
+// Performs an HTTP/1.1 request and returns 2-word handle: [0]=status, [1]=body_h (or 0 on transport fail).
+fn http_client_do(method_lit: Int, url_s: Int, auth_bearer: Int, body_s: Int, timeout_ms: Int) -> Int {
+  let res = r4_alloc(8)
+  r4_set32(res, 0, 0)
+  r4_set32(res, 1, s_empty())
+  let u = url_parse(url_s)
+  let scheme = r4_get32(u, 0)
+  let host = r4_get32(u, 1)
+  let port = r4_get32(u, 2)
+  let path_q = r4_get32(u, 3)
+  if s_eq_lit(scheme, "http") == 0 || r4_len(host) == 0 || port <= 0 {
+    url_free(u)
+    r4_free(method_lit)
+    return res
+  }
+  let sock = mana_tcp_connect(host, port, timeout_ms)
+  if sock <= 0 {
+    url_free(u)
+    r4_free(method_lit)
+    return res
+  }
+  let rb = buf_with_cap(512)
+  bp_owned(rb, method_lit)
+  buf_push_byte(rb, 32)
+  buf_push_str(rb, path_q)
+  bp_lit(rb, " HTTP/1.1\r\nHost: ")
+  buf_push_str(rb, host)
+  buf_push_byte(rb, 58)
+  buf_push_i32(rb, port)
+  bp_lit(rb, "\r\nConnection: close\r\n")
+  if auth_bearer > 0 && r4_len(auth_bearer) > 0 {
+    bp_lit(rb, "Authorization: Bearer ")
+    buf_push_str(rb, auth_bearer)
+    bp_lit(rb, "\r\n")
+  }
+  if body_s > 0 && r4_len(body_s) > 0 {
+    bp_lit(rb, "Content-Type: application/json\r\nContent-Length: ")
+    buf_push_i32(rb, r4_len(body_s))
+    bp_lit(rb, "\r\n\r\n")
+    buf_push_str(rb, body_s)
+  } else {
+    bp_lit(rb, "Content-Length: 0\r\n\r\n")
+  }
+  let req = buf_to_str(rb)
+  buf_free(rb)
+  let sent = mana_http_send_all(sock, req)
+  r4_free(req)
+  if sent < 0 {
+    mana_http_close(sock)
+    url_free(u)
+    return res
+  }
+  let acc = buf_with_cap(4096)
+  let start = mono_ms()
+  let mut eof = 0
+  while eof == 0 && mono_diff_ms(start, mono_ms()) < timeout_ms {
+    let chunk = mana_tcp_recv_some(sock, 32768, 250)
+    if chunk < 0 { eof = 1 }
+    else if r4_len(chunk) > 0 { buf_push_str(acc, chunk) r4_free(chunk) }
+    else { r4_free(chunk) }
+  }
+  mana_http_close(sock)
+  url_free(u)
+  let raw = buf_to_str(acc)
+  buf_free(acc)
+  let hend = http_find_hdr_end(raw)
+  if hend == 0 {
+    r4_free(raw)
+    return res
+  }
+  let hdrs = str_slice(raw, 0, hend)
+  let raw_body = str_slice(raw, hend, r4_len(raw))
+  let status = http_status_from_raw(hdrs)
+  let te = http_hdr_val_ci(hdrs, "transfer-encoding")
+  let final_body = if s_find_ci_lit(te, "chunked") >= 0 {
+    let dec = http_dechunk_body(raw_body)
+    r4_free(raw_body)
+    dec
+  } else {
+    raw_body
+  }
+  r4_free(te)
+  r4_free(hdrs)
+  r4_free(raw)
+  r4_free(r4_get32(res, 1))
+  r4_set32(res, 0, status)
+  r4_set32(res, 1, final_body)
+  return res
+}
+
+fn http_resp_free(r: Int) -> Int {
+  if r <= 0 { return 0 }
+  r4_free(r4_get32(r, 1))
+  return r4_free(r)
+}
+
+fn now_unix_ms_str() -> Int {
+  // Format rough seconds from lo/hi or monotonic for local IDs/timestamps
+  let lo = durable_time_unix_ms_lo()
+  let b = buf_new()
+  // Safe positive 31-bit representation of unix ms mod 2^31 or seconds via safe shift
+  let v = lo & 2147483647
+  buf_push_i32(b, v)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn i32_to_str(v: Int) -> Int {
+  let b = buf_new()
+  buf_push_i32(b, v)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn json_str_or_empty(obj: Int, key_lit: Int) -> Int {
+  let v = jr_obj_get_str_ci(obj, key_lit)
+  if v > 0 { return s_clone(v) }
+  return s_empty()
+}

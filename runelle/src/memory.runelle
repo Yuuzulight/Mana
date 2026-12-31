@@ -1,0 +1,678 @@
+// Mana Runelle 1.2: Elysia-Backed Durable Memory (Sessions, Turns, Facts, Persona, Search)
+//
+// Backed directly by Runelle Elysia CLI via proc_ipc with deterministic numeric
+// u64 keys + atomic JSON index synced via dir_lock() and atomic_write_sync().
+//
+// Key space in Elysia:
+//   1                 : schema version (1)
+//   2                 : total turn count
+//   3                 : total session count
+//   4                 : persona override blake3 digest
+//   1000000 + turnSeq : turn blake3 u31 digest
+//   2000000 + factSeq : fact blake3 u31 digest
+//
+// Memory state layout (9 x i32 = 36 bytes):
+//   [0] elysia_bin_h
+//   [1] elysia_dir_h
+//   [2] elysia_device (i32)
+//   [3] sessions_vec (each: 6 words [id, name, goal, created_ms, updated_ms, turns_vec])
+//       turn layout: 8 words [index, role, content, thought, mood, ts_ms, elysia_key_s, blake3_s]
+//   [4] facts_vec (each: 4 words [key, value, elysia_key_s, updated_ms])
+//   [5] persona_override_h
+//   [6] mood_override_h
+//   [7] next_seq (starts at 1)
+//   [8] total_turns (i32)
+module mana_memory
+
+fn mem_turn_free(t: Int) -> Int {
+  if t <= 0 { return 0 }
+  r4_free(r4_get32(t, 1))
+  r4_free(r4_get32(t, 2))
+  r4_free(r4_get32(t, 3))
+  r4_free(r4_get32(t, 4))
+  r4_free(r4_get32(t, 6))
+  r4_free(r4_get32(t, 7))
+  return r4_free(t)
+}
+
+fn mem_session_free(s: Int) -> Int {
+  if s <= 0 { return 0 }
+  r4_free(r4_get32(s, 0))
+  r4_free(r4_get32(s, 1))
+  r4_free(r4_get32(s, 2))
+  let tv = r4_get32(s, 5)
+  let mut i = 0
+  while i < vec_len(tv) {
+    mem_turn_free(vec_get(tv, i))
+    i = i + 1
+  }
+  vec_free(tv)
+  return r4_free(s)
+}
+
+fn mem_fact_free(f: Int) -> Int {
+  if f <= 0 { return 0 }
+  r4_free(r4_get32(f, 0))
+  r4_free(r4_get32(f, 1))
+  r4_free(r4_get32(f, 2))
+  return r4_free(f)
+}
+
+fn mem_free(mem: Int) -> Int {
+  if mem <= 0 { return 0 }
+  r4_free(r4_get32(mem, 0))
+  r4_free(r4_get32(mem, 1))
+  let sv = r4_get32(mem, 3)
+  let mut i = 0
+  while i < vec_len(sv) {
+    mem_session_free(vec_get(sv, i))
+    i = i + 1
+  }
+  vec_free(sv)
+  let fv = r4_get32(mem, 4)
+  i = 0
+  while i < vec_len(fv) {
+    mem_fact_free(vec_get(fv, i))
+    i = i + 1
+  }
+  vec_free(fv)
+  r4_free(r4_get32(mem, 5))
+  r4_free(r4_get32(mem, 6))
+  return r4_free(mem)
+}
+
+fn mem_enabled(mem: Int) -> Int {
+  let bin = r4_get32(mem, 0)
+  let dir = r4_get32(mem, 1)
+  if r4_len(bin) > 0 && r4_len(dir) > 0 && mana_path_is_exec(bin) != 0 { return 1 }
+  return 0
+}
+
+fn mem_elysia_put(mem: Int, key_s: Int, val_s: Int) -> Int {
+  if mem_enabled(mem) == 0 { return 0 }
+  let dir = r4_get32(mem, 1)
+  mana_mkdir_p(dir)
+  let dev_s = i32_to_str(r4_get32(mem, 2))
+  let cmd = buf_new()
+  proc_arg_push(cmd, r4_get32(mem, 0))
+  proc_arg_push(cmd, dir)
+  proc_arg_push(cmd, dev_s)
+  proc_arg_push_lit(cmd, "put")
+  proc_arg_push(cmd, key_s)
+  proc_arg_push(cmd, val_s)
+  let cs = buf_to_str(cmd)
+  buf_free(cmd)
+  r4_free(dev_s)
+  let cap = proc_run_capture(cs, 5000)
+  r4_free(cs)
+  let rc = r4_get32(cap, 0)
+  proc_cap_free(cap)
+  return if rc == 0 { 1 } else { 0 }
+}
+
+fn mem_elysia_get(mem: Int, key_s: Int) -> Int {
+  if mem_enabled(mem) == 0 { return s_empty() }
+  let dev_s = i32_to_str(r4_get32(mem, 2))
+  let cmd = buf_new()
+  proc_arg_push(cmd, r4_get32(mem, 0))
+  proc_arg_push(cmd, r4_get32(mem, 1))
+  proc_arg_push(cmd, dev_s)
+  proc_arg_push_lit(cmd, "get")
+  proc_arg_push(cmd, key_s)
+  let cs = buf_to_str(cmd)
+  buf_free(cmd)
+  r4_free(dev_s)
+  let cap = proc_run_capture(cs, 5000)
+  r4_free(cs)
+  let rc = r4_get32(cap, 0)
+  let out = if rc == 0 { s_trim(r4_get32(cap, 1)) } else { s_empty() }
+  proc_cap_free(cap)
+  return out
+}
+
+fn mem_elysia_status(mem: Int) -> Int {
+  if mem_enabled(mem) == 0 { return s_empty() }
+  let dev_s = i32_to_str(r4_get32(mem, 2))
+  let cmd = buf_new()
+  proc_arg_push(cmd, r4_get32(mem, 0))
+  proc_arg_push(cmd, r4_get32(mem, 1))
+  proc_arg_push(cmd, dev_s)
+  proc_arg_push_lit(cmd, "status")
+  let cs = buf_to_str(cmd)
+  buf_free(cmd)
+  r4_free(dev_s)
+  let cap = proc_run_capture(cs, 5000)
+  r4_free(cs)
+  let rc = r4_get32(cap, 0)
+  let out = if rc == 0 { str_first_line(r4_get32(cap, 1)) } else { s_empty() }
+  proc_cap_free(cap)
+  return out
+}
+
+fn mem_find_session(mem: Int, session_id: Int) -> Int {
+  let sv = r4_get32(mem, 3)
+  let mut i = 0
+  while i < vec_len(sv) {
+    let s = vec_get(sv, i)
+    if str_eq(r4_get32(s, 0), session_id) != 0 { return s }
+    i = i + 1
+  }
+  return 0
+}
+
+fn mem_ensure_session(mem: Int, session_id: Int) -> Int {
+  let existing = mem_find_session(mem, session_id)
+  if existing > 0 { return existing }
+  let s = r4_alloc(24)
+  let now = mono_ms()
+  r4_set32(s, 0, s_clone(session_id))
+  r4_set32(s, 1, s_clone(session_id))
+  r4_set32(s, 2, s_empty())
+  r4_set32(s, 3, now)
+  r4_set32(s, 4, now)
+  r4_set32(s, 5, vec_new())
+  vec_push(r4_get32(mem, 3), s)
+  return s
+}
+
+fn mem_index_path(mem: Int) -> Int {
+  return path_join_lit(r4_get32(mem, 1), "mana_index.json")
+}
+
+fn mem_serialize_index(mem: Int) -> Int {
+  let b = buf_with_cap(512)
+  buf_push_byte(b, 123)
+  bp_json_kv_i32(b, 0, "schema", 1)
+  bp_json_kv_i32(b, 1, "nextSeq", r4_get32(mem, 7))
+  bp_json_kv_i32(b, 1, "totalTurns", r4_get32(mem, 8))
+  bp_json_kv_str(b, 1, "personaOverride", r4_get32(mem, 5))
+  bp_json_kv_str(b, 1, "moodOverride", r4_get32(mem, 6))
+  bp_json_kv_key(b, 1, "sessions")
+  buf_push_byte(b, 91)
+  let sv = r4_get32(mem, 3)
+  let mut si = 0
+  while si < vec_len(sv) {
+    if si > 0 { buf_push_byte(b, 44) }
+    let s = vec_get(sv, si)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "sessionId", r4_get32(s, 0))
+    bp_json_kv_str(b, 1, "name", r4_get32(s, 1))
+    bp_json_kv_str(b, 1, "goal", r4_get32(s, 2))
+    bp_json_kv_i32(b, 1, "createdAtMs", r4_get32(s, 3))
+    bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(s, 4))
+    bp_json_kv_key(b, 1, "turns")
+    buf_push_byte(b, 91)
+    let tv = r4_get32(s, 5)
+    let mut ti = 0
+    while ti < vec_len(tv) {
+      if ti > 0 { buf_push_byte(b, 44) }
+      let t = vec_get(tv, ti)
+      buf_push_byte(b, 123)
+      bp_json_kv_i32(b, 0, "index", r4_get32(t, 0))
+      bp_json_kv_str(b, 1, "role", r4_get32(t, 1))
+      bp_json_kv_str(b, 1, "content", r4_get32(t, 2))
+      bp_json_kv_str(b, 1, "thought", r4_get32(t, 3))
+      bp_json_kv_str(b, 1, "mood", r4_get32(t, 4))
+      bp_json_kv_i32(b, 1, "timestampMs", r4_get32(t, 5))
+      bp_json_kv_str(b, 1, "elysiaKey", r4_get32(t, 6))
+      bp_json_kv_str(b, 1, "blake3", r4_get32(t, 7))
+      buf_push_byte(b, 125)
+      ti = ti + 1
+    }
+    bp_lit(b, "]}")
+    si = si + 1
+  }
+  buf_push_byte(b, 93)
+  bp_json_kv_key(b, 1, "facts")
+  buf_push_byte(b, 91)
+  let fv = r4_get32(mem, 4)
+  let mut fi = 0
+  while fi < vec_len(fv) {
+    if fi > 0 { buf_push_byte(b, 44) }
+    let f = vec_get(fv, fi)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "key", r4_get32(f, 0))
+    bp_json_kv_str(b, 1, "value", r4_get32(f, 1))
+    bp_json_kv_str(b, 1, "elysiaKey", r4_get32(f, 2))
+    bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(f, 3))
+    buf_push_byte(b, 125)
+    fi = fi + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mem_sync_index(mem: Int) -> Int {
+  let dir = r4_get32(mem, 1)
+  if r4_len(dir) == 0 { return 0 }
+  mana_mkdir_p(dir)
+  let lock = dir_lock(dir)
+  let js = mem_serialize_index(mem)
+  let idx_p = mem_index_path(mem)
+  let rc = atomic_write_sync(idx_p, js)
+  r4_free(idx_p)
+  r4_free(js)
+  if lock > 0 { dir_unlock(lock) }
+  return if rc == 0 { 1 } else { 0 }
+}
+
+fn mem_load_index(mem: Int) -> Int {
+  let dir = r4_get32(mem, 1)
+  if r4_len(dir) == 0 { return 0 }
+  let idx_p = mem_index_path(mem)
+  if mana_path_is_file(idx_p) == 0 {
+    r4_free(idx_p)
+    return 0
+  }
+  let raw = io_file_read(idx_p)
+  r4_free(idx_p)
+  if raw <= 0 { return 0 }
+  let root = jr_parse(raw)
+  r4_free(raw)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return 0
+  }
+  let next_seq = jr_obj_get_i32_ci(root, "nextSeq", 1)
+  let tot_turns = jr_obj_get_i32_ci(root, "totalTurns", 0)
+  if next_seq > 0 { r4_set32(mem, 7, next_seq) }
+  if tot_turns >= 0 { r4_set32(mem, 8, tot_turns) }
+  let po = json_str_or_empty(root, "personaOverride")
+  r4_free(r4_get32(mem, 5))
+  r4_set32(mem, 5, po)
+  let mo = json_str_or_empty(root, "moodOverride")
+  r4_free(r4_get32(mem, 6))
+  r4_set32(mem, 6, mo)
+  let sarr = jr_obj_get_lit(root, "sessions")
+  if sarr > 0 && jr_kind(sarr) == JR_ARR {
+    let mut si = 0
+    while si < jr_arr_len(sarr) {
+      let so = jr_arr_get(sarr, si)
+      if jr_kind(so) == JR_OBJ {
+        let sid = json_str_or_empty(so, "sessionId")
+        if r4_len(sid) > 0 {
+          let s = mem_ensure_session(mem, sid)
+          let nm = json_str_or_empty(so, "name")
+          if r4_len(nm) > 0 { r4_free(r4_get32(s, 1)) r4_set32(s, 1, nm) } else { r4_free(nm) }
+          let gl = json_str_or_empty(so, "goal")
+          r4_free(r4_get32(s, 2))
+          r4_set32(s, 2, gl)
+          r4_set32(s, 3, jr_obj_get_i32_ci(so, "createdAtMs", 0))
+          r4_set32(s, 4, jr_obj_get_i32_ci(so, "updatedAtMs", 0))
+          let tarr = jr_obj_get_lit(so, "turns")
+          if tarr > 0 && jr_kind(tarr) == JR_ARR {
+            let tv = r4_get32(s, 5)
+            let mut ti = 0
+            while ti < jr_arr_len(tarr) {
+              let to = jr_arr_get(tarr, ti)
+              if jr_kind(to) == JR_OBJ {
+                let t = r4_alloc(32)
+                r4_set32(t, 0, jr_obj_get_i32_ci(to, "index", ti))
+                r4_set32(t, 1, json_str_or_empty(to, "role"))
+                r4_set32(t, 2, json_str_or_empty(to, "content"))
+                r4_set32(t, 3, json_str_or_empty(to, "thought"))
+                r4_set32(t, 4, json_str_or_empty(to, "mood"))
+                r4_set32(t, 5, jr_obj_get_i32_ci(to, "timestampMs", 0))
+                r4_set32(t, 6, json_str_or_empty(to, "elysiaKey"))
+                r4_set32(t, 7, json_str_or_empty(to, "blake3"))
+                vec_push(tv, t)
+              }
+              ti = ti + 1
+            }
+          }
+        }
+        r4_free(sid)
+      }
+      si = si + 1
+    }
+  }
+  let farr = jr_obj_get_lit(root, "facts")
+  if farr > 0 && jr_kind(farr) == JR_ARR {
+    let fv = r4_get32(mem, 4)
+    let mut fi = 0
+    while fi < jr_arr_len(farr) {
+      let fo = jr_arr_get(farr, fi)
+      if jr_kind(fo) == JR_OBJ {
+        let f = r4_alloc(16)
+        r4_set32(f, 0, json_str_or_empty(fo, "key"))
+        r4_set32(f, 1, json_str_or_empty(fo, "value"))
+        r4_set32(f, 2, json_str_or_empty(fo, "elysiaKey"))
+        r4_set32(f, 3, jr_obj_get_i32_ci(fo, "updatedAtMs", 0))
+        vec_push(fv, f)
+      }
+      fi = fi + 1
+    }
+  }
+  jr_free(root)
+  return 1
+}
+
+fn mem_new(elysia_bin: Int, elysia_dir: Int, device: Int) -> Int {
+  let mem = r4_alloc(36)
+  r4_set32(mem, 0, s_clone(elysia_bin))
+  r4_set32(mem, 1, s_clone(elysia_dir))
+  r4_set32(mem, 2, if device > 0 { device } else { 1 })
+  r4_set32(mem, 3, vec_new())
+  r4_set32(mem, 4, vec_new())
+  r4_set32(mem, 5, s_empty())
+  r4_set32(mem, 6, s_empty())
+  r4_set32(mem, 7, 1)
+  r4_set32(mem, 8, 0)
+  mem_load_index(mem)
+  return mem
+}
+
+fn mem_append_turn(mem: Int, session_id: Int, role_s: Int, content_s: Int, thought_s: Int, mood_s: Int) -> Int {
+  let eff_sid = if session_id > 0 && r4_len(session_id) > 0 { s_clone(session_id) } else { s_clone("default") }
+  let is_new_sess = if mem_find_session(mem, eff_sid) <= 0 { 1 } else { 0 }
+  let s = mem_ensure_session(mem, eff_sid)
+  let tv = r4_get32(s, 5)
+  let idx = vec_len(tv)
+  let seq = r4_get32(mem, 7)
+  r4_set32(mem, 7, seq + 1)
+  let tot = r4_get32(mem, 8) + 1
+  r4_set32(mem, 8, tot)
+  let key_s = i32_to_str(1000000 + seq)
+  let digest_in_b = buf_new()
+  buf_push_str(digest_in_b, eff_sid)
+  buf_push_byte(digest_in_b, 124)
+  buf_push_str(digest_in_b, role_s)
+  buf_push_byte(digest_in_b, 124)
+  buf_push_str(digest_in_b, content_s)
+  let digest_in = buf_to_str(digest_in_b)
+  buf_free(digest_in_b)
+  let b3_hex = blake3_hex(digest_in)
+  let val_i32 = blake3_u31_nonzero(digest_in)
+  r4_free(digest_in)
+  let val_s = i32_to_str(val_i32)
+  let now = mono_ms()
+  let t = r4_alloc(32)
+  r4_set32(t, 0, idx)
+  r4_set32(t, 1, s_clone(role_s))
+  r4_set32(t, 2, s_clone(content_s))
+  r4_set32(t, 3, s_clone(thought_s))
+  r4_set32(t, 4, s_clone(mood_s))
+  r4_set32(t, 5, now)
+  r4_set32(t, 6, s_clone(key_s))
+  r4_set32(t, 7, b3_hex)
+  vec_push(tv, t)
+  r4_set32(s, 4, now)
+  // Persist deterministically in live Elysia + atomic index
+  if mem_enabled(mem) != 0 {
+    if seq == 1 {
+      let k1 = s_clone("1")
+      let v1 = s_clone("1")
+      mem_elysia_put(mem, k1, v1)
+      r4_free(k1)
+      r4_free(v1)
+    }
+    mem_elysia_put(mem, key_s, val_s)
+    if seq == 1 || s_eq_lit(role_s, "assistant") != 0 {
+      let k2 = s_clone("2")
+      let v2 = i32_to_str(tot)
+      mem_elysia_put(mem, k2, v2)
+      r4_free(k2)
+      r4_free(v2)
+    }
+    if is_new_sess != 0 {
+      let k3 = s_clone("3")
+      let v3 = i32_to_str(vec_len(r4_get32(mem, 3)))
+      mem_elysia_put(mem, k3, v3)
+      r4_free(k3)
+      r4_free(v3)
+    }
+  }
+  mem_sync_index(mem)
+  r4_free(val_s)
+  r4_free(eff_sid)
+  return key_s
+}
+
+fn mem_set_fact(mem: Int, key_s: Int, val_s: Int) -> Int {
+  let seq = r4_get32(mem, 7)
+  r4_set32(mem, 7, seq + 1)
+  let ekey = i32_to_str(2000000 + seq)
+  let fv = r4_get32(mem, 4)
+  let now = mono_ms()
+  let mut updated = 0
+  let mut i = 0
+  while i < vec_len(fv) && updated == 0 {
+    let f = vec_get(fv, i)
+    if str_eq(r4_get32(f, 0), key_s) != 0 {
+      r4_free(r4_get32(f, 1))
+      r4_free(r4_get32(f, 2))
+      r4_set32(f, 1, s_clone(val_s))
+      r4_set32(f, 2, s_clone(ekey))
+      r4_set32(f, 3, now)
+      updated = 1
+    }
+    i = i + 1
+  }
+  if updated == 0 {
+    let f = r4_alloc(16)
+    r4_set32(f, 0, s_clone(key_s))
+    r4_set32(f, 1, s_clone(val_s))
+    r4_set32(f, 2, s_clone(ekey))
+    r4_set32(f, 3, now)
+    vec_push(fv, f)
+  }
+  if mem_enabled(mem) != 0 {
+    let dig = s_concat_free_both(s_clone(key_s), s_clone(val_s))
+    let vs = i32_to_str(blake3_u31_nonzero(dig))
+    r4_free(dig)
+    mem_elysia_put(mem, ekey, vs)
+    r4_free(vs)
+  }
+  mem_sync_index(mem)
+  return ekey
+}
+
+fn mem_set_persona_override(mem: Int, persona_s: Int, mood_s: Int) -> Int {
+  r4_free(r4_get32(mem, 5))
+  r4_free(r4_get32(mem, 6))
+  r4_set32(mem, 5, s_clone(persona_s))
+  r4_set32(mem, 6, s_clone(mood_s))
+  if mem_enabled(mem) != 0 {
+    let k4 = s_clone("4")
+    let combined = s_concat_free_both(s_clone(persona_s), s_clone(mood_s))
+    let v4 = i32_to_str(if r4_len(combined) > 0 { blake3_u31_nonzero(combined) } else { 0 })
+    r4_free(combined)
+    mem_elysia_put(mem, k4, v4)
+    r4_free(k4)
+    r4_free(v4)
+  }
+  mem_sync_index(mem)
+  return 0
+}
+
+fn mem_persona_override(mem: Int) -> Int { return r4_get32(mem, 5) }
+fn mem_mood_override(mem: Int) -> Int { return r4_get32(mem, 6) }
+fn mem_session_count(mem: Int) -> Int { return vec_len(r4_get32(mem, 3)) }
+fn mem_total_turns(mem: Int) -> Int { return r4_get32(mem, 8) }
+
+fn mem_session_matches_q(s: Int, q_low: Int) -> Int {
+  if r4_len(q_low) == 0 { return 1 }
+  if s_find_ci(r4_get32(s, 0), q_low) >= 0 { return 1 }
+  if s_find_ci(r4_get32(s, 1), q_low) >= 0 { return 1 }
+  if s_find_ci(r4_get32(s, 2), q_low) >= 0 { return 1 }
+  let tv = r4_get32(s, 5)
+  let mut i = 0
+  while i < vec_len(tv) {
+    let t = vec_get(tv, i)
+    if s_find_ci(r4_get32(t, 2), q_low) >= 0 { return 1 }
+    if s_find_ci(r4_get32(t, 3), q_low) >= 0 { return 1 }
+    i = i + 1
+  }
+  return 0
+}
+
+fn mem_sessions_list_json(mem: Int, q_s: Int) -> Int {
+  let qt = s_trim(q_s)
+  let q_low = s_to_lower(qt)
+  let sv = r4_get32(mem, 3)
+  let b = buf_new()
+  bp_lit(b, "{\"sessions\":[")
+  let mut i = 0
+  let mut first = 1
+  while i < vec_len(sv) {
+    let s = vec_get(sv, i)
+    if mem_session_matches_q(s, q_low) != 0 {
+      if first == 0 { buf_push_byte(b, 44) }
+      first = 0
+      let tv = r4_get32(s, 5)
+      let last_preview = if vec_len(tv) > 0 {
+        let lt = vec_get(tv, vec_len(tv) - 1)
+        r4_get32(lt, 2)
+      } else {
+        r4_get32(s, 2)
+      }
+      buf_push_byte(b, 123)
+      bp_json_kv_str(b, 0, "sessionId", r4_get32(s, 0))
+      bp_json_kv_str(b, 1, "name", r4_get32(s, 1))
+      bp_json_kv_str(b, 1, "goal", r4_get32(s, 2))
+      bp_json_kv_i32(b, 1, "turnCount", vec_len(tv))
+      bp_json_kv_str(b, 1, "preview", last_preview)
+      bp_json_kv_i32(b, 1, "createdAtMs", r4_get32(s, 3))
+      bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(s, 4))
+      buf_push_byte(b, 125)
+    }
+    i = i + 1
+  }
+  buf_push_byte(b, 93)
+  if r4_len(qt) > 0 {
+    bp_json_kv_str(b, 1, "query", qt)
+  }
+  buf_push_byte(b, 125)
+  r4_free(qt)
+  r4_free(q_low)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mem_session_detail_json(mem: Int, session_id: Int) -> Int {
+  let s = mem_find_session(mem, session_id)
+  if s <= 0 { return s_empty() }
+  let tv = r4_get32(s, 5)
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "sessionId", r4_get32(s, 0))
+  bp_json_kv_str(b, 1, "name", r4_get32(s, 1))
+  bp_json_kv_str(b, 1, "goal", r4_get32(s, 2))
+  bp_json_kv_i32(b, 1, "createdAtMs", r4_get32(s, 3))
+  bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(s, 4))
+  bp_json_kv_key(b, 1, "turns")
+  buf_push_byte(b, 91)
+  let mut i = 0
+  while i < vec_len(tv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let t = vec_get(tv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_i32(b, 0, "index", r4_get32(t, 0))
+    bp_json_kv_str(b, 1, "role", r4_get32(t, 1))
+    bp_json_kv_str(b, 1, "content", r4_get32(t, 2))
+    bp_json_kv_str(b, 1, "thought", r4_get32(t, 3))
+    bp_json_kv_str(b, 1, "mood", r4_get32(t, 4))
+    bp_json_kv_i32(b, 1, "timestampMs", r4_get32(t, 5))
+    bp_json_kv_str(b, 1, "elysiaKey", r4_get32(t, 6))
+    bp_json_kv_str(b, 1, "blake3", r4_get32(t, 7))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mem_session_turns_json(mem: Int, session_id: Int, before_idx: Int, limit: Int) -> Int {
+  let s = mem_find_session(mem, session_id)
+  if s <= 0 { return s_empty() }
+  let tv = r4_get32(s, 5)
+  let total = vec_len(tv)
+  let end_i = if before_idx >= 0 && before_idx < total { before_idx } else { total }
+  let lim = if limit > 0 { limit } else { 50 }
+  let start_i = if end_i > lim { end_i - lim } else { 0 }
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "sessionId", r4_get32(s, 0))
+  bp_json_kv_i32(b, 1, "total", total)
+  bp_json_kv_key(b, 1, "nextBefore")
+  if start_i > 0 { buf_push_i32(b, start_i) } else { bp_lit(b, "null") }
+  bp_json_kv_key(b, 1, "turns")
+  buf_push_byte(b, 91)
+  let mut i = start_i
+  while i < end_i {
+    if i > start_i { buf_push_byte(b, 44) }
+    let t = vec_get(tv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_i32(b, 0, "index", r4_get32(t, 0))
+    bp_json_kv_str(b, 1, "role", r4_get32(t, 1))
+    bp_json_kv_str(b, 1, "content", r4_get32(t, 2))
+    bp_json_kv_str(b, 1, "thought", r4_get32(t, 3))
+    bp_json_kv_str(b, 1, "mood", r4_get32(t, 4))
+    bp_json_kv_i32(b, 1, "timestampMs", r4_get32(t, 5))
+    bp_json_kv_str(b, 1, "elysiaKey", r4_get32(t, 6))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mem_summary_json(mem: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "elysiaEnabled", mem_enabled(mem))
+  bp_json_kv_str(b, 1, "elysiaDir", r4_get32(mem, 1))
+  bp_json_kv_i32(b, 1, "elysiaDevice", r4_get32(mem, 2))
+  bp_json_kv_i32(b, 1, "sessions", mem_session_count(mem))
+  bp_json_kv_i32(b, 1, "totalTurns", mem_total_turns(mem))
+  bp_json_kv_i32(b, 1, "factCount", vec_len(r4_get32(mem, 4)))
+  bp_json_kv_str(b, 1, "personaOverride", r4_get32(mem, 5))
+  bp_json_kv_str(b, 1, "moodOverride", r4_get32(mem, 6))
+  bp_json_kv_key(b, 1, "facts")
+  buf_push_byte(b, 91)
+  let fv = r4_get32(mem, 4)
+  let mut i = 0
+  while i < vec_len(fv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let f = vec_get(fv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "key", r4_get32(f, 0))
+    bp_json_kv_str(b, 1, "value", r4_get32(f, 1))
+    bp_json_kv_str(b, 1, "elysiaKey", r4_get32(f, 2))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mem_notes_json(mem: Int) -> Int {
+  let b = buf_new()
+  bp_lit(b, "{\"notes\":[")
+  let fv = r4_get32(mem, 4)
+  let mut i = 0
+  while i < vec_len(fv) {
+    if i > 0 { buf_push_byte(b, 44) }
+    let f = vec_get(fv, i)
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "key", r4_get32(f, 0))
+    bp_json_kv_str(b, 1, "value", r4_get32(f, 1))
+    bp_json_kv_str(b, 1, "elysiaKey", r4_get32(f, 2))
+    bp_json_kv_i32(b, 1, "updatedAtMs", r4_get32(f, 3))
+    buf_push_byte(b, 125)
+    i = i + 1
+  }
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}

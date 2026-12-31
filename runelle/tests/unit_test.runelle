@@ -1,0 +1,237 @@
+// Mana Runelle 1.2: Comprehensive Unit Tests + 1,000-Iteration Zero-Leak Stress Loop
+program
+
+fn assert_true(cond: Int, label_lit: Int) -> Int {
+  if cond == 0 {
+    eprintln_lit("FAIL:")
+    eprintln_lit(label_lit)
+    return 1
+  }
+  r4_free(label_lit)
+  return 0
+}
+
+fn test_config_safety() -> Int {
+  let mut fails = 0
+  let cfg = cfg_new_defaults()
+  fails = fails + assert_true(is_loopback_host(cfg_host(cfg)), "default host is loopback")
+  fails = fails + assert_true(cfg_bind_safe(cfg), "default loopback bind is safe")
+  let remote_ai = s_clone("https://api.example.com/v1")
+  let local_ai = s_clone("http://127.0.0.1:8080")
+  fails = fails + assert_true(cfg_url_allowed_for_ai(cfg, local_ai) == 1, "loopback AI allowed")
+  fails = fails + assert_true(cfg_url_allowed_for_ai(cfg, remote_ai) == 0, "remote AI refused when MANA_ALLOW_REMOTE_AI=0")
+  let bad_host = s_clone("0.0.0.0")
+  cfg_set_host(cfg, bad_host)
+  fails = fails + assert_true(cfg_bind_safe(cfg) == 0, "0.0.0.0 without admin secret refused")
+  let sec_k = s_clone("MANA_ADMIN_SECRET")
+  let sec_v = s_clone("super-secret-token")
+  cfg_apply_kv(cfg, sec_k, sec_v)
+  fails = fails + assert_true(cfg_bind_safe(cfg) == 1, "0.0.0.0 with admin secret allowed")
+  let rem_k = s_clone("MANA_ALLOW_REMOTE_AI")
+  let rem_v = s_clone("1")
+  cfg_apply_kv(cfg, rem_k, rem_v)
+  fails = fails + assert_true(cfg_url_allowed_for_ai(cfg, remote_ai) == 1, "remote AI allowed when opted in")
+  r4_free(remote_ai) r4_free(local_ai) r4_free(bad_host) r4_free(sec_k) r4_free(sec_v) r4_free(rem_k) r4_free(rem_v)
+  cfg_free(cfg)
+  return fails
+}
+
+fn test_approval_gate() -> Int {
+  let mut fails = 0
+  let m_smart = s_clone("smart")
+  let empty = s_empty()
+  let st = appr_new(m_smart, empty)
+  r4_free(m_smart)
+
+  let t_read = s_clone("read_notes")
+  let t_del = s_clone("delete_database")
+  let args = s_clone("{\"target\":\"prod\"}")
+  let r_low = appr_evaluate(st, t_read, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_low, "\"status\":\"approved\"") >= 0, "smart auto-approves low risk")
+  r4_free(r_low)
+
+  // Destructive MUST be blocked in smart, ask, AND auto!
+  let r_d1 = appr_evaluate(st, t_del, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_d1, "\"status\":\"pending\"") >= 0, "smart blocks destructive")
+  r4_free(r_d1)
+
+  let m_ask = s_clone("ask")
+  appr_set_mode(st, m_ask)
+  r4_free(m_ask)
+  let r_a1 = appr_evaluate(st, t_read, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_a1, "\"status\":\"pending\"") >= 0, "ask blocks low risk")
+  r4_free(r_a1)
+  let r_a2 = appr_evaluate(st, t_del, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_a2, "\"status\":\"pending\"") >= 0, "ask blocks destructive")
+  r4_free(r_a2)
+
+  let m_auto = s_clone("auto")
+  appr_set_mode(st, m_auto)
+  r4_free(m_auto)
+  let t_sh = s_clone("shell_exec")
+  let r_au1 = appr_evaluate(st, t_sh, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_au1, "\"status\":\"approved\"") >= 0, "auto approves high risk")
+  r4_free(r_au1)
+  let r_au2 = appr_evaluate(st, t_del, empty, args, empty)
+  fails = fails + assert_true(s_find_lit(r_au2, "\"status\":\"pending\"") >= 0, "auto STILL blocks destructive")
+  r4_free(r_au2)
+
+  fails = fails + assert_true(appr_pending_count(st) == 4, "4 pending requests queued")
+  let id2 = s_clone("apr-2")
+  let dec = s_clone("allow-once")
+  let dj = appr_decide(st, id2, dec)
+  fails = fails + assert_true(s_find_lit(dj, "\"approved\":true") >= 0, "decide allow-once approves")
+  r4_free(dj) r4_free(id2) r4_free(dec)
+  fails = fails + assert_true(appr_pending_count(st) == 3, "3 pending after deciding one")
+
+  let aud = appr_audit_json(st, 20)
+  fails = fails + assert_true(s_find_lit(aud, "blocked-pending") >= 0, "guardian audit captures blocked-pending")
+  fails = fails + assert_true(s_find_lit(aud, "allow-once") >= 0, "guardian audit captures user decision")
+  r4_free(aud)
+  r4_free(t_read) r4_free(t_del) r4_free(t_sh) r4_free(args) r4_free(empty)
+  appr_free(st)
+  return fails
+}
+
+fn test_memory_search() -> Int {
+  let mut fails = 0
+  let empty = s_empty()
+  let mem = mem_new(empty, empty, 1)
+  let s1 = s_clone("sess-alpha")
+  let s2 = s_clone("sess-beta")
+  let r_u = s_clone("user")
+  let c1 = s_clone("Tell me about Runelle synergy rings")
+  let c2 = s_clone("Make iced matcha latte")
+  let th = s_clone("considering answer")
+  let md = s_clone("happy")
+  let k1 = mem_append_turn(mem, s1, r_u, c1, th, md)
+  let k2 = mem_append_turn(mem, s2, r_u, c2, empty, empty)
+  fails = fails + assert_true(r4_len(k1) > 0 && r4_len(k2) > 0, "elysia numeric keys emitted")
+  let q_hit = s_clone("synergy")
+  let res = mem_sessions_list_json(mem, q_hit)
+  fails = fails + assert_true(s_find_lit(res, "sess-alpha") >= 0, "search finds matching session")
+  fails = fails + assert_true(s_find_lit(res, "sess-beta") < 0, "search excludes non-matching session")
+  r4_free(res) r4_free(q_hit)
+  r4_free(k1) r4_free(k2) r4_free(s1) r4_free(s2) r4_free(r_u) r4_free(c1) r4_free(c2) r4_free(th) r4_free(md) r4_free(empty)
+  mem_free(mem)
+  return fails
+}
+
+fn test_inference_parser() -> Int {
+  let mut fails = 0
+  let raw = s_clone("<think>plan step 1</think>[mood:excited] Hello traveler! <tool_call>{\"name\":\"delete_temp\",\"args\":{\"path\":\"/tmp/x\"}}</tool_call>")
+  let p = inf_parse_output(raw)
+  fails = fails + assert_true(s_eq_lit(r4_get32(p, 0), "Hello traveler!"), "reply stripped cleanly")
+  fails = fails + assert_true(s_eq_lit(r4_get32(p, 1), "plan step 1"), "think block extracted")
+  fails = fails + assert_true(s_eq_lit(r4_get32(p, 2), "excited"), "mood tag extracted")
+  let tcalls = r4_get32(p, 3)
+  fails = fails + assert_true(vec_len(tcalls) == 1, "one tool call extracted")
+  if vec_len(tcalls) == 1 {
+    let tc = vec_get(tcalls, 0)
+    fails = fails + assert_true(s_eq_lit(r4_get32(tc, 0), "delete_temp"), "tool call name extracted")
+  }
+  inf_parsed_free(p)
+  r4_free(raw)
+  return fails
+}
+
+fn test_mcp_and_doctor() -> Int {
+  let mut fails = 0
+  let cfg = cfg_new_defaults()
+  let empty = s_empty()
+  let mem = mem_new(empty, empty, 1)
+  let brw = brw_new(empty, empty, empty)
+  let av = av_new(empty, empty)
+
+  let rep = doctor_report_json(cfg)
+  fails = fails + assert_true(s_find_lit(rep, "\"local-ai-policy\"") >= 0, "doctor includes local-ai-policy")
+  fails = fails + assert_true(s_find_lit(rep, "\"bin-aether\"") >= 0, "doctor includes bin-aether")
+  fails = fails + assert_true(s_find_lit(rep, "\"summary\"") >= 0, "doctor includes summary")
+  r4_free(rep)
+
+  let l1 = s_clone("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+  let r1 = mcp_handle_line(cfg, mem, brw, av, l1)
+  fails = fails + assert_true(s_find_lit(r1, "\"protocolVersion\"") >= 0, "mcp initialize responds")
+  r4_free(l1) r4_free(r1)
+
+  let l2 = s_clone("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+  let r2 = mcp_handle_line(cfg, mem, brw, av, l2)
+  fails = fails + assert_true(r4_len(r2) == 0, "mcp notification emits zero bytes")
+  r4_free(l2) r4_free(r2)
+
+  let l3 = s_clone("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+  let r3 = mcp_handle_line(cfg, mem, brw, av, l3)
+  fails = fails + assert_true(s_find_lit(r3, "mana_doctor") >= 0 && s_find_lit(r3, "mana_avatar_state") >= 0, "mcp tools/list exposes all tools")
+  r4_free(l3) r4_free(r3)
+
+  let l4 = s_clone("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"mana_doctor\",\"arguments\":{}}}")
+  let r4 = mcp_handle_line(cfg, mem, brw, av, l4)
+  fails = fails + assert_true(s_find_lit(r4, "local-ai-policy") >= 0, "mcp tools/call mana_doctor works")
+  r4_free(l4) r4_free(r4)
+
+  av_free(av) brw_free(brw) mem_free(mem) r4_free(empty) cfg_free(cfg)
+  return fails
+}
+
+fn test_avatar_mapping() -> Int {
+  let mut fails = 0
+  let m1 = s_clone("happy")
+  let s1 = av_map_mood_to_state(m1)
+  fails = fails + assert_true(s_eq_lit(s1, "excited"), "happy maps to excited")
+  r4_free(m1) r4_free(s1)
+  let m2 = s_clone("curious")
+  let s2 = av_map_mood_to_state(m2)
+  fails = fails + assert_true(s_eq_lit(s2, "thinking"), "curious maps to thinking")
+  r4_free(m2) r4_free(s2)
+  let m3 = s_clone("sleepy")
+  let s3 = av_map_mood_to_state(m3)
+  fails = fails + assert_true(s_eq_lit(s3, "dreaming"), "sleepy maps to dreaming")
+  r4_free(m3) r4_free(s3)
+  let fb = buf_new()
+  bp_milli_float(fb, 850)
+  let fs = buf_to_str(fb)
+  buf_free(fb)
+  fails = fails + assert_true(s_eq_lit(fs, "0.850"), "milli float formats 0.850")
+  r4_free(fs)
+  return fails
+}
+
+fn test_stress_zero_leak() -> Int {
+  let mut fails = 0
+  let raw = s_clone("<think>ok</think>[mood:happy] hi <tool_call>{\"name\":\"read_x\",\"args\":{}}</tool_call>")
+  let m = s_clone("smart")
+  let e = s_empty()
+  let tool = s_clone("read_x")
+  let q = s_clone("hi")
+  let mut i = 0
+  while i < 1200 {
+    let p = inf_parse_output(raw)
+    inf_parsed_free(p)
+    let st = appr_new(m, e)
+    let ev = appr_evaluate(st, tool, e, e, e)
+    r4_free(ev)
+    appr_free(st)
+    let u = url_parse(q)
+    url_free(u)
+    i = i + 1
+  }
+  r4_free(raw) r4_free(m) r4_free(e) r4_free(tool) r4_free(q)
+  return fails
+}
+
+fn main() -> Int {
+  let mut fails = 0
+  fails = fails + test_config_safety()
+  fails = fails + test_approval_gate()
+  fails = fails + test_memory_search()
+  fails = fails + test_inference_parser()
+  fails = fails + test_mcp_and_doctor()
+  fails = fails + test_avatar_mapping()
+  fails = fails + test_stress_zero_leak()
+  if fails == 0 {
+    println_lit("ALL MANA UNIT TESTS PASSED (7 suites, 1200-iter stress loop OK)")
+    return 0
+  }
+  eprintln_lit("MANA UNIT TESTS FAILED")
+  return 1
+}

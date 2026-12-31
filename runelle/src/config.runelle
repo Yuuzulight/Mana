@@ -1,0 +1,293 @@
+// Mana Runelle 1.2: .env & Environment Config Loader (Local-First Fail-Closed)
+//
+// Config layout (22 x i32 words = 88 bytes):
+//   [0]  host
+//   [1]  port (i32)
+//   [2]  allow_remote_ai (0|1)
+//   [3]  admin_secret
+//   [4]  tool_approval_mode ("smart"|"ask"|"auto")
+//   [5]  inference_engine ("aether")
+//   [6]  elysia_dir
+//   [7]  elysia_device (i32, default 1)
+//   [8]  arcana_allowed_origins (comma-separated)
+//   [9]  aether_bin
+//   [10] elysia_bin
+//   [11] arcana_bin
+//   [12] folio_bin
+//   [13] sylphira_bin
+//   [14] aether_url
+//   [15] aether_api_key
+//   [16] arcana_url
+//   [17] arcana_token
+//   [18] sylphira_model
+//   [19] mcp_enabled (0|1)
+//   [20] aether_model_id
+//   [21] start_ms (mono_ms)
+module mana_config
+
+fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
+  if s_eq_lit(k, "MANA_HOST") != 0 { r4_free(r4_get32(cfg, 0)) r4_set32(cfg, 0, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_PORT") != 0 {
+    let p = str_to_i32(v)
+    if p >= 0 && p <= 65535 { r4_set32(cfg, 1, p) }
+  }
+  else if s_eq_lit(k, "MANA_ALLOW_REMOTE_AI") != 0 {
+    r4_set32(cfg, 2, if s_eq_lit(v, "1") != 0 { 1 } else { 0 })
+  }
+  else if s_eq_lit(k, "MANA_ADMIN_SECRET") != 0 { r4_free(r4_get32(cfg, 3)) r4_set32(cfg, 3, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_TOOL_APPROVAL") != 0 {
+    let lv = s_to_lower(v)
+    if s_eq_lit(lv, "smart") != 0 || s_eq_lit(lv, "ask") != 0 || s_eq_lit(lv, "auto") != 0 {
+      r4_free(r4_get32(cfg, 4))
+      r4_set32(cfg, 4, lv)
+    } else {
+      r4_free(lv)
+    }
+  }
+  else if s_eq_lit(k, "MANA_INFERENCE_ENGINE") != 0 { r4_free(r4_get32(cfg, 5)) r4_set32(cfg, 5, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ELYSIA_DIR") != 0 { r4_free(r4_get32(cfg, 6)) r4_set32(cfg, 6, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ELYSIA_DEVICE") != 0 {
+    let d = str_to_i32(v)
+    if d > 0 { r4_set32(cfg, 7, d) }
+  }
+  else if s_eq_lit(k, "MANA_ARCANA_ALLOWED_ORIGINS") != 0 { r4_free(r4_get32(cfg, 8)) r4_set32(cfg, 8, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_AETHER_BIN") != 0 { r4_free(r4_get32(cfg, 9)) r4_set32(cfg, 9, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ELYSIA_BIN") != 0 { r4_free(r4_get32(cfg, 10)) r4_set32(cfg, 10, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ARCANA_BIN") != 0 { r4_free(r4_get32(cfg, 11)) r4_set32(cfg, 11, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_FOLIO_BIN") != 0 { r4_free(r4_get32(cfg, 12)) r4_set32(cfg, 12, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_SYLPHIRA_BIN") != 0 { r4_free(r4_get32(cfg, 13)) r4_set32(cfg, 13, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_AETHER_URL") != 0 { r4_free(r4_get32(cfg, 14)) r4_set32(cfg, 14, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_AETHER_API_KEY") != 0 { r4_free(r4_get32(cfg, 15)) r4_set32(cfg, 15, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ARCANA_URL") != 0 { r4_free(r4_get32(cfg, 16)) r4_set32(cfg, 16, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ARCANA_TOKEN") != 0 { r4_free(r4_get32(cfg, 17)) r4_set32(cfg, 17, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_SYLPHIRA_MODEL") != 0 { r4_free(r4_get32(cfg, 18)) r4_set32(cfg, 18, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_MCP_SERVER_ENABLED") != 0 {
+    r4_set32(cfg, 19, if s_eq_lit(v, "1") != 0 { 1 } else { 0 })
+  }
+  else if s_eq_lit(k, "MANA_AETHER_MODEL_ID") != 0 { r4_free(r4_get32(cfg, 20)) r4_set32(cfg, 20, s_clone(v)) }
+  return 0
+}
+
+fn cfg_apply_env_var(cfg: Int, key_lit: Int) -> Int {
+  let v = io_env(key_lit)
+  if v > 0 && r4_len(v) > 0 {
+    cfg_apply_kv(cfg, key_lit, v)
+  }
+  if v > 0 { r4_free(v) }
+  r4_free(key_lit)
+  return 0
+}
+
+fn cfg_load_dotenv_file(cfg: Int, path_h: Int) -> Int {
+  if mana_path_is_file(path_h) == 0 { return 0 }
+  let raw = io_file_read(path_h)
+  if raw <= 0 { return 0 }
+  let n = r4_len(raw)
+  let mut pos = 0
+  while pos < n {
+    let mut eol = pos
+    while eol < n && r4_get8(raw, eol) != 10 && r4_get8(raw, eol) != 13 { eol = eol + 1 }
+    let line_raw = str_slice(raw, pos, eol)
+    let line = s_trim(line_raw)
+    r4_free(line_raw)
+    if r4_len(line) > 0 && r4_get8(line, 0) != 35 {
+      let eq = s_find_byte(line, 61, 0)
+      if eq > 0 {
+        let k_raw = str_slice(line, 0, eq)
+        let v_raw = str_slice(line, eq + 1, r4_len(line))
+        let k = s_trim(k_raw)
+        let mut v = s_trim(v_raw)
+        r4_free(k_raw)
+        r4_free(v_raw)
+        let vl = r4_len(v)
+        if vl >= 2 {
+          let c0 = r4_get8(v, 0)
+          let c1 = r4_get8(v, vl - 1)
+          if (c0 == 34 && c1 == 34) || (c0 == 39 && c1 == 39) {
+            let unq = str_slice(v, 1, vl - 1)
+            r4_free(v)
+            v = unq
+          }
+        }
+        cfg_apply_kv(cfg, k, v)
+        r4_free(k)
+        r4_free(v)
+      }
+    }
+    r4_free(line)
+    pos = eol
+    if pos < n && r4_get8(raw, pos) == 13 { pos = pos + 1 }
+    if pos < n && r4_get8(raw, pos) == 10 { pos = pos + 1 }
+  }
+  r4_free(raw)
+  return 0
+}
+
+fn cfg_default_bin(name_lit: Int, rel_lit: Int) -> Int {
+  let found = env_get_lit(name_lit)
+  if r4_len(found) > 0 {
+    r4_free(rel_lit)
+    return found
+  }
+  r4_free(found)
+  return rel_lit
+}
+
+fn cfg_new_defaults() -> Int {
+  let cfg = r4_alloc(88)
+  r4_set32(cfg, 0, s_clone("127.0.0.1"))
+  r4_set32(cfg, 1, 5005)
+  r4_set32(cfg, 2, 0)
+  r4_set32(cfg, 3, s_empty())
+  r4_set32(cfg, 4, s_clone("smart"))
+  r4_set32(cfg, 5, s_clone("aether"))
+  r4_set32(cfg, 6, s_clone("./mana-elysia-data"))
+  r4_set32(cfg, 7, 1)
+  r4_set32(cfg, 8, s_empty())
+  r4_set32(cfg, 9, s_clone("/home/antigravity/Yuuzulight/Aether/runelle/target/aether"))
+  r4_set32(cfg, 10, s_clone("/home/antigravity/Yuuzulight/Elysia/runelle/target/elysia"))
+  r4_set32(cfg, 11, s_clone("/home/antigravity/Yuuzulight/Arcana/runelle/target/arcana"))
+  r4_set32(cfg, 12, s_clone("/home/antigravity/Yuuzulight/Folio/runelle/target/folio"))
+  r4_set32(cfg, 13, s_clone("/home/antigravity/Yuuzulight/Sylphira/runelle/target/sylphira"))
+  r4_set32(cfg, 14, s_clone("http://127.0.0.1:8080"))
+  r4_set32(cfg, 15, s_empty())
+  r4_set32(cfg, 16, s_empty())
+  r4_set32(cfg, 17, s_empty())
+  r4_set32(cfg, 18, s_empty())
+  r4_set32(cfg, 19, 0)
+  r4_set32(cfg, 20, s_clone("local"))
+  r4_set32(cfg, 21, mono_ms())
+  return cfg
+}
+
+fn cfg_load() -> Int {
+  let cfg = cfg_new_defaults()
+  let env_p = ".env"
+  cfg_load_dotenv_file(cfg, env_p)
+  r4_free(env_p)
+  // Real environment always overrides .env
+  cfg_apply_env_var(cfg, "MANA_HOST")
+  cfg_apply_env_var(cfg, "MANA_PORT")
+  cfg_apply_env_var(cfg, "MANA_ALLOW_REMOTE_AI")
+  cfg_apply_env_var(cfg, "MANA_ADMIN_SECRET")
+  cfg_apply_env_var(cfg, "MANA_TOOL_APPROVAL")
+  cfg_apply_env_var(cfg, "MANA_INFERENCE_ENGINE")
+  cfg_apply_env_var(cfg, "MANA_ELYSIA_DIR")
+  cfg_apply_env_var(cfg, "MANA_ELYSIA_DEVICE")
+  cfg_apply_env_var(cfg, "MANA_ARCANA_ALLOWED_ORIGINS")
+  cfg_apply_env_var(cfg, "MANA_AETHER_BIN")
+  cfg_apply_env_var(cfg, "MANA_ELYSIA_BIN")
+  cfg_apply_env_var(cfg, "MANA_ARCANA_BIN")
+  cfg_apply_env_var(cfg, "MANA_FOLIO_BIN")
+  cfg_apply_env_var(cfg, "MANA_SYLPHIRA_BIN")
+  cfg_apply_env_var(cfg, "MANA_AETHER_URL")
+  cfg_apply_env_var(cfg, "MANA_AETHER_API_KEY")
+  cfg_apply_env_var(cfg, "MANA_ARCANA_URL")
+  cfg_apply_env_var(cfg, "MANA_ARCANA_TOKEN")
+  cfg_apply_env_var(cfg, "MANA_SYLPHIRA_MODEL")
+  cfg_apply_env_var(cfg, "MANA_MCP_SERVER_ENABLED")
+  cfg_apply_env_var(cfg, "MANA_AETHER_MODEL_ID")
+  return cfg
+}
+
+fn cfg_free(cfg: Int) -> Int {
+  if cfg <= 0 { return 0 }
+  r4_free(r4_get32(cfg, 0))
+  r4_free(r4_get32(cfg, 3))
+  r4_free(r4_get32(cfg, 4))
+  r4_free(r4_get32(cfg, 5))
+  r4_free(r4_get32(cfg, 6))
+  r4_free(r4_get32(cfg, 8))
+  r4_free(r4_get32(cfg, 9))
+  r4_free(r4_get32(cfg, 10))
+  r4_free(r4_get32(cfg, 11))
+  r4_free(r4_get32(cfg, 12))
+  r4_free(r4_get32(cfg, 13))
+  r4_free(r4_get32(cfg, 14))
+  r4_free(r4_get32(cfg, 15))
+  r4_free(r4_get32(cfg, 16))
+  r4_free(r4_get32(cfg, 17))
+  r4_free(r4_get32(cfg, 18))
+  r4_free(r4_get32(cfg, 20))
+  return r4_free(cfg)
+}
+
+fn cfg_host(cfg: Int) -> Int { return r4_get32(cfg, 0) }
+fn cfg_port(cfg: Int) -> Int { return r4_get32(cfg, 1) }
+fn cfg_allow_remote_ai(cfg: Int) -> Int { return r4_get32(cfg, 2) }
+fn cfg_admin_secret(cfg: Int) -> Int { return r4_get32(cfg, 3) }
+fn cfg_tool_approval(cfg: Int) -> Int { return r4_get32(cfg, 4) }
+fn cfg_inference_engine(cfg: Int) -> Int { return r4_get32(cfg, 5) }
+fn cfg_elysia_dir(cfg: Int) -> Int { return r4_get32(cfg, 6) }
+fn cfg_elysia_device(cfg: Int) -> Int { return r4_get32(cfg, 7) }
+fn cfg_arcana_allowed_origins(cfg: Int) -> Int { return r4_get32(cfg, 8) }
+fn cfg_aether_bin(cfg: Int) -> Int { return r4_get32(cfg, 9) }
+fn cfg_elysia_bin(cfg: Int) -> Int { return r4_get32(cfg, 10) }
+fn cfg_arcana_bin(cfg: Int) -> Int { return r4_get32(cfg, 11) }
+fn cfg_folio_bin(cfg: Int) -> Int { return r4_get32(cfg, 12) }
+fn cfg_sylphira_bin(cfg: Int) -> Int { return r4_get32(cfg, 13) }
+fn cfg_aether_url(cfg: Int) -> Int { return r4_get32(cfg, 14) }
+fn cfg_aether_api_key(cfg: Int) -> Int { return r4_get32(cfg, 15) }
+fn cfg_arcana_url(cfg: Int) -> Int { return r4_get32(cfg, 16) }
+fn cfg_arcana_token(cfg: Int) -> Int { return r4_get32(cfg, 17) }
+fn cfg_sylphira_model(cfg: Int) -> Int { return r4_get32(cfg, 18) }
+fn cfg_mcp_enabled(cfg: Int) -> Int { return r4_get32(cfg, 19) }
+fn cfg_aether_model_id(cfg: Int) -> Int { return r4_get32(cfg, 20) }
+fn cfg_start_ms(cfg: Int) -> Int { return r4_get32(cfg, 21) }
+
+fn cfg_set_host(cfg: Int, host_s: Int) -> Int {
+  r4_free(r4_get32(cfg, 0))
+  r4_set32(cfg, 0, s_clone(host_s))
+  return 0
+}
+
+fn cfg_set_port(cfg: Int, port: Int) -> Int {
+  r4_set32(cfg, 1, port)
+  return 0
+}
+
+fn cfg_set_tool_approval(cfg: Int, mode_s: Int) -> Int {
+  let lv = s_to_lower(mode_s)
+  if s_eq_lit(lv, "smart") != 0 || s_eq_lit(lv, "ask") != 0 || s_eq_lit(lv, "auto") != 0 {
+    r4_free(r4_get32(cfg, 4))
+    r4_set32(cfg, 4, lv)
+    return 1
+  }
+  r4_free(lv)
+  return 0
+}
+
+// Fail-closed: non-loopback bind requires a non-empty MANA_ADMIN_SECRET.
+fn cfg_bind_safe(cfg: Int) -> Int {
+  if is_loopback_host(cfg_host(cfg)) != 0 { return 1 }
+  if r4_len(cfg_admin_secret(cfg)) > 0 { return 1 }
+  return 0
+}
+
+// Fail-closed: remote AI endpoint refused unless MANA_ALLOW_REMOTE_AI=1.
+fn cfg_url_allowed_for_ai(cfg: Int, url_s: Int) -> Int {
+  if cfg_allow_remote_ai(cfg) != 0 { return 1 }
+  let u = url_parse(url_s)
+  let scheme = r4_get32(u, 0)
+  let host = r4_get32(u, 1)
+  let ok = if (s_eq_lit(scheme, "http") != 0 || s_eq_lit(scheme, "https") != 0) && is_loopback_host(host) != 0 {
+    1
+  } else {
+    0
+  }
+  url_free(u)
+  return ok
+}
+
+fn cfg_check_admin_auth(cfg: Int, auth_hdr: Int, secret_hdr: Int) -> Int {
+  let sec = cfg_admin_secret(cfg)
+  if r4_len(sec) == 0 { return 1 }
+  if secret_hdr > 0 && ct_eq(secret_hdr, sec) != 0 { return 1 }
+  if auth_hdr > 0 && s_starts_ci_lit(auth_hdr, "Bearer ") != 0 {
+    let tok = str_slice(auth_hdr, 7, r4_len(auth_hdr))
+    let ok = ct_eq(tok, sec)
+    r4_free(tok)
+    if ok != 0 { return 1 }
+  }
+  return 0
+}
