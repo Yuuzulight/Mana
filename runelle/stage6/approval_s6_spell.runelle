@@ -1,0 +1,400 @@
+// Mana Runelle 2.0 Stage-6c: Risk-Tiered Approval Gate & Lexical Provider Dispatch (Spell Notation)
+//
+// Exact 1:1 Spell mirror of approval_s6.runelle — compiles to bit-identical .o and .rmi!
+// Pure Stage-6 runtime only; zero heap allocations in classification/policy/dispatch paths.
+domain mana_approval_s6
+
+rune RISK_LOW: i64 = 0
+rune RISK_MEDIUM: i64 = 1
+rune RISK_HIGH: i64 = 2
+rune RISK_DESTRUCTIVE: i64 = 3
+
+rune MODE_SMART: i64 = 0
+rune MODE_ASK: i64 = 1
+rune MODE_AUTO: i64 = 2
+
+rune STATE_APPROVED: i64 = 0
+rune STATE_PENDING: i64 = 1
+rune STATE_DENIED: i64 = 2
+
+rune AUDIT_AUTO_APPROVED: i64 = 100
+rune AUDIT_BLOCKED_PENDING: i64 = 200
+rune AUDIT_USER_APPROVED: i64 = 201
+rune AUDIT_FORCED_SELFWORK: i64 = 202
+rune AUDIT_USER_DENIED: i64 = 300
+
+grant element RiskTier {
+  Low,
+  Medium,
+  High,
+  Destructive,
+}
+
+grant element PolicyMode {
+  Smart,
+  Ask,
+  Auto,
+}
+
+// Variant 0 (Approved) is the happy path unwrapped by postfix '?'.
+grant element ApprovalState {
+  Approved(i64),
+  Pending(i64),
+  Denied(i64),
+}
+
+// 4-field sret ABI decision record exported across .rmi boundaries.
+grant form ToolDecision {
+  state_code: i64,
+  req_id: i64,
+  risk_level: i64,
+  audit_code: i64,
+}
+
+// Lexical handler contracts (Standard: service/provide, Spell: foundation/channel).
+grant foundation ToolProvider {
+  art execute(req_id: i64, risk: i64) -> i64
+}
+
+grant foundation AuditSink {
+  art record(req_id: i64, risk: i64, decision_code: i64) -> i64
+}
+
+art appr_ascii_lower(c: i64) -> i64 {
+  if c >= 65i64 && c <= 90i64 { return c + 32i64 }
+  return c
+}
+
+art appr_at_ci3(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64) -> i64 {
+  if off + 3u64 > n { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off, n)) != c0 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 1u64, n)) != c1 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 2u64, n)) != c2 { return 0i64 }
+  return 1i64
+}
+
+art appr_at_ci4(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64, c3: i64) -> i64 {
+  if off + 4u64 > n { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off, n)) != c0 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 1u64, n)) != c1 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 2u64, n)) != c2 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 3u64, n)) != c3 { return 0i64 }
+  return 1i64
+}
+
+art appr_at_ci5(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64, c3: i64, c4: i64) -> i64 {
+  if off + 5u64 > n { return 0i64 }
+  if appr_at_ci4(p, n, off, c0, c1, c2, c3) == 0i64 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 4u64, n)) != c4 { return 0i64 }
+  return 1i64
+}
+
+art appr_at_ci6(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64, c3: i64, c4: i64, c5: i64) -> i64 {
+  if off + 6u64 > n { return 0i64 }
+  if appr_at_ci4(p, n, off, c0, c1, c2, c3) == 0i64 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 4u64, n)) != c4 { return 0i64 }
+  if appr_ascii_lower(ptr_get8(p, off + 5u64, n)) != c5 { return 0i64 }
+  return 1i64
+}
+
+art appr_find_ci3(p: u64, n: u64, c0: i64, c1: i64, c2: i64) -> i64 {
+  bind mut i: u64 = 0u64
+  while i + 3u64 <= n {
+    if appr_at_ci3(p, n, i, c0, c1, c2) != 0i64 { return 1i64 }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_find_ci4(p: u64, n: u64, c0: i64, c1: i64, c2: i64, c3: i64) -> i64 {
+  bind mut i: u64 = 0u64
+  while i + 4u64 <= n {
+    if appr_at_ci4(p, n, i, c0, c1, c2, c3) != 0i64 { return 1i64 }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_find_ci5(p: u64, n: u64, c0: i64, c1: i64, c2: i64, c3: i64, c4: i64) -> i64 {
+  bind mut i: u64 = 0u64
+  while i + 5u64 <= n {
+    if appr_at_ci5(p, n, i, c0, c1, c2, c3, c4) != 0i64 { return 1i64 }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_find_ci6(p: u64, n: u64, c0: i64, c1: i64, c2: i64, c3: i64, c4: i64, c5: i64) -> i64 {
+  bind mut i: u64 = 0u64
+  while i + 6u64 <= n {
+    if appr_at_ci6(p, n, i, c0, c1, c2, c3, c4, c5) != 0i64 { return 1i64 }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_find_destructive_long(p: u64, n: u64) -> i64 {
+  // "destroy" (7), "shutdown" (8), "force_push" (10), "destructive" (11)
+  bind mut i: u64 = 0u64
+  while i < n {
+    if i + 7u64 <= n &&
+       appr_at_ci4(p, n, i, 100i64, 101i64, 115i64, 116i64) != 0i64 &&
+       appr_at_ci3(p, n, i + 4u64, 114i64, 111i64, 121i64) != 0i64 {
+      return 1i64
+    }
+    if i + 8u64 <= n &&
+       appr_at_ci4(p, n, i, 115i64, 104i64, 117i64, 116i64) != 0i64 &&
+       appr_at_ci4(p, n, i + 4u64, 100i64, 111i64, 119i64, 110i64) != 0i64 {
+      return 1i64
+    }
+    if i + 10u64 <= n &&
+       appr_at_ci5(p, n, i, 102i64, 111i64, 114i64, 99i64, 101i64) != 0i64 &&
+       appr_at_ci5(p, n, i + 5u64, 95i64, 112i64, 117i64, 115i64, 104i64) != 0i64 {
+      return 1i64
+    }
+    if i + 11u64 <= n &&
+       appr_at_ci6(p, n, i, 100i64, 101i64, 115i64, 116i64, 114i64, 117i64) != 0i64 &&
+       appr_at_ci5(p, n, i + 6u64, 99i64, 116i64, 105i64, 118i64, 101i64) != 0i64 {
+      return 1i64
+    }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_find_git_push(p: u64, n: u64) -> i64 {
+  bind mut i: u64 = 0u64
+  while i + 8u64 <= n {
+    if appr_at_ci4(p, n, i, 103i64, 105i64, 116i64, 95i64) != 0i64 &&
+       appr_at_ci4(p, n, i + 4u64, 112i64, 117i64, 115i64, 104i64) != 0i64 {
+      return 1i64
+    }
+    i = i + 1u64
+  }
+  return 0i64
+}
+
+art appr_risk_to_i64(r: RiskTier) -> i64 {
+  return match r {
+    RiskTier::Low => RISK_LOW,
+    RiskTier::Medium => RISK_MEDIUM,
+    RiskTier::High => RISK_HIGH,
+    RiskTier::Destructive => RISK_DESTRUCTIVE,
+  }
+}
+
+art appr_i64_to_risk(code: i64) -> RiskTier {
+  if code >= RISK_DESTRUCTIVE { return RiskTier::Destructive }
+  if code == RISK_HIGH { return RiskTier::High }
+  if code == RISK_LOW { return RiskTier::Low }
+  return RiskTier::Medium
+}
+
+art appr_i64_to_mode(code: i64) -> PolicyMode {
+  if code == MODE_ASK { return PolicyMode::Ask }
+  if code == MODE_AUTO { return PolicyMode::Auto }
+  return PolicyMode::Smart
+}
+
+// Exhaustive RiskTier x PolicyMode evaluation.
+// INVARIANT: Destructive ALWAYS returns Pending in ALL modes (smart, ask, auto).
+art appr_eval_policy(mode: PolicyMode, risk: RiskTier, req_id: i64) -> ApprovalState {
+  ward req_id >= 0i64
+  return match risk {
+    RiskTier::Destructive => ApprovalState::Pending(req_id),
+    RiskTier::High => match mode {
+      PolicyMode::Auto => ApprovalState::Approved(req_id),
+      PolicyMode::Smart => ApprovalState::Pending(req_id),
+      PolicyMode::Ask => ApprovalState::Pending(req_id),
+    },
+    RiskTier::Medium => match mode {
+      PolicyMode::Auto => ApprovalState::Approved(req_id),
+      PolicyMode::Smart => ApprovalState::Pending(req_id),
+      PolicyMode::Ask => ApprovalState::Pending(req_id),
+    },
+    RiskTier::Low => match mode {
+      PolicyMode::Ask => ApprovalState::Pending(req_id),
+      PolicyMode::Smart => ApprovalState::Approved(req_id),
+      PolicyMode::Auto => ApprovalState::Approved(req_id),
+    },
+  }
+}
+
+// Zero-copy anchored classification matching Mana runelle/src/approval.runelle rules.
+grant art appr_s6_classify_tool(tool: str) -> RiskTier {
+  anchor tool as p, n {
+    // Destructive: delete, rm_, rmdir, drop, wipe, format, purge, destroy, shutdown, force_push, destructive
+    if appr_find_ci6(p, n, 100i64, 101i64, 108i64, 101i64, 116i64, 101i64) != 0i64 ||
+       appr_find_ci3(p, n, 114i64, 109i64, 95i64) != 0i64 ||
+       appr_find_ci5(p, n, 114i64, 109i64, 100i64, 105i64, 114i64) != 0i64 ||
+       appr_find_ci4(p, n, 100i64, 114i64, 111i64, 112i64) != 0i64 ||
+       appr_find_ci4(p, n, 119i64, 105i64, 112i64, 101i64) != 0i64 ||
+       appr_find_ci6(p, n, 102i64, 111i64, 114i64, 109i64, 97i64, 116i64) != 0i64 ||
+       appr_find_ci5(p, n, 112i64, 117i64, 114i64, 103i64, 101i64) != 0i64 ||
+       appr_find_destructive_long(p, n) != 0i64 {
+      return RiskTier::Destructive
+    }
+    // High: shell*, exec*, write*, run_*, *git_push*
+    if appr_at_ci5(p, n, 0u64, 115i64, 104i64, 101i64, 108i64, 108i64) != 0i64 ||
+       appr_at_ci4(p, n, 0u64, 101i64, 120i64, 101i64, 99i64) != 0i64 ||
+       appr_at_ci5(p, n, 0u64, 119i64, 114i64, 105i64, 116i64, 101i64) != 0i64 ||
+       appr_at_ci4(p, n, 0u64, 114i64, 117i64, 110i64, 95i64) != 0i64 ||
+       appr_find_git_push(p, n) != 0i64 {
+      return RiskTier::High
+    }
+    // Low: read*, get*, list*, search*, snapshot*, mana_doctor, *status*
+    if appr_at_ci4(p, n, 0u64, 114i64, 101i64, 97i64, 100i64) != 0i64 ||
+       appr_at_ci3(p, n, 0u64, 103i64, 101i64, 116i64) != 0i64 ||
+       appr_at_ci4(p, n, 0u64, 108i64, 105i64, 115i64, 116i64) != 0i64 ||
+       appr_at_ci6(p, n, 0u64, 115i64, 101i64, 97i64, 114i64, 99i64, 104i64) != 0i64 ||
+       (n >= 8u64 && appr_at_ci4(p, n, 0u64, 115i64, 110i64, 97i64, 112i64) != 0i64 &&
+        appr_at_ci4(p, n, 4u64, 115i64, 104i64, 111i64, 116i64) != 0i64) ||
+       (n == 11u64 && appr_at_ci5(p, n, 0u64, 109i64, 97i64, 110i64, 97i64, 95i64) != 0i64 &&
+        appr_at_ci6(p, n, 5u64, 100i64, 111i64, 99i64, 116i64, 111i64, 114i64) != 0i64) ||
+       appr_find_ci6(p, n, 115i64, 116i64, 97i64, 116i64, 117i64, 115i64) != 0i64 {
+      return RiskTier::Low
+    }
+  }
+  return RiskTier::Medium
+}
+
+grant art appr_s6_parse_mode(mode_s: str) -> PolicyMode {
+  anchor mode_s as p, n {
+    if n == 3u64 && appr_at_ci3(p, n, 0u64, 97i64, 115i64, 107i64) != 0i64 {
+      return PolicyMode::Ask
+    }
+    if n == 4u64 && appr_at_ci4(p, n, 0u64, 97i64, 117i64, 116i64, 111i64) != 0i64 {
+      return PolicyMode::Auto
+    }
+  }
+  return PolicyMode::Smart
+}
+
+grant art appr_s6_parse_risk(risk_s: str) -> i64 {
+  anchor risk_s as p, n {
+    if n == 3u64 && appr_at_ci3(p, n, 0u64, 108i64, 111i64, 119i64) != 0i64 {
+      return RISK_LOW
+    }
+    if n == 6u64 && appr_at_ci6(p, n, 0u64, 109i64, 101i64, 100i64, 105i64, 117i64, 109i64) != 0i64 {
+      return RISK_MEDIUM
+    }
+    if n == 4u64 && appr_at_ci4(p, n, 0u64, 104i64, 105i64, 103i64, 104i64) != 0i64 {
+      return RISK_HIGH
+    }
+    if n == 11u64 &&
+       appr_at_ci6(p, n, 0u64, 100i64, 101i64, 115i64, 116i64, 114i64, 117i64) != 0i64 &&
+       appr_at_ci5(p, n, 6u64, 99i64, 116i64, 105i64, 118i64, 101i64) != 0i64 {
+      return RISK_DESTRUCTIVE
+    }
+  }
+  return -1i64
+}
+
+grant art appr_s6_evaluate_code(mode_code: i64, risk_code: i64, req_id: i64) -> ApprovalState {
+  bind m: PolicyMode = appr_i64_to_mode(mode_code)
+  bind r: RiskTier = appr_i64_to_risk(risk_code)
+  return appr_eval_policy(m, r, req_id)
+}
+
+grant art appr_s6_evaluate_tool(mode_s: str, tool: str, req_id: i64) -> ApprovalState {
+  bind m: PolicyMode = appr_s6_parse_mode(mode_s)
+  bind r: RiskTier = appr_s6_classify_tool(tool)
+  return appr_eval_policy(m, r, req_id)
+}
+
+// Mandatory human approval gate for self-work regardless of active policy mode.
+grant art appr_s6_force_self_work(req_id: i64) -> ApprovalState {
+  ward req_id >= 0i64
+  return ApprovalState::Pending(req_id)
+}
+
+// Zero-copy anchored user decision parser (fail-closed to Pending on unknown input).
+grant art appr_s6_decide_pending(req_id: i64, decision: str) -> ApprovalState {
+  ward req_id >= 0i64
+  anchor decision as p, n {
+    // allow-once (10), allow-session (13), always-allow (12), approve (7)
+    if n == 7u64 &&
+       appr_at_ci4(p, n, 0u64, 97i64, 112i64, 112i64, 114i64) != 0i64 &&
+       appr_at_ci3(p, n, 4u64, 111i64, 118i64, 101i64) != 0i64 {
+      return ApprovalState::Approved(req_id)
+    }
+    if n == 10u64 &&
+       appr_at_ci6(p, n, 0u64, 97i64, 108i64, 108i64, 111i64, 119i64, 45i64) != 0i64 &&
+       appr_at_ci4(p, n, 6u64, 111i64, 110i64, 99i64, 101i64) != 0i64 {
+      return ApprovalState::Approved(req_id)
+    }
+    if n == 13u64 &&
+       appr_at_ci6(p, n, 0u64, 97i64, 108i64, 108i64, 111i64, 119i64, 45i64) != 0i64 &&
+       appr_at_ci4(p, n, 6u64, 115i64, 101i64, 115i64, 115i64) != 0i64 &&
+       appr_at_ci3(p, n, 10u64, 105i64, 111i64, 110i64) != 0i64 {
+      return ApprovalState::Approved(req_id)
+    }
+    if n == 12u64 &&
+       appr_at_ci6(p, n, 0u64, 97i64, 108i64, 119i64, 97i64, 121i64, 115i64) != 0i64 &&
+       appr_at_ci6(p, n, 6u64, 45i64, 97i64, 108i64, 108i64, 111i64, 119i64) != 0i64 {
+      return ApprovalState::Approved(req_id)
+    }
+    // deny (4), reject (6), never (5)
+    if (n == 4u64 && appr_at_ci4(p, n, 0u64, 100i64, 101i64, 110i64, 121i64) != 0i64) ||
+       (n == 6u64 && appr_at_ci6(p, n, 0u64, 114i64, 101i64, 106i64, 101i64, 99i64, 116i64) != 0i64) ||
+       (n == 5u64 && appr_at_ci5(p, n, 0u64, 110i64, 101i64, 118i64, 101i64, 114i64) != 0i64) {
+      return ApprovalState::Denied(req_id)
+    }
+  }
+  return ApprovalState::Pending(req_id)
+}
+
+// 4-field sret ABI evaluation summary across .rmi.
+grant art appr_s6_evaluate_record(mode_s: str, tool: str, req_id: i64) -> ToolDecision {
+  bind m: PolicyMode = appr_s6_parse_mode(mode_s)
+  bind r: RiskTier = appr_s6_classify_tool(tool)
+  bind rl: i64 = appr_risk_to_i64(r)
+  bind st: ApprovalState = appr_eval_policy(m, r, req_id)
+  return match st {
+    ApprovalState::Approved(id) => ToolDecision { state_code: STATE_APPROVED, req_id: id, risk_level: rl, audit_code: AUDIT_AUTO_APPROVED },
+    ApprovalState::Pending(id) => ToolDecision { state_code: STATE_PENDING, req_id: id, risk_level: rl, audit_code: AUDIT_BLOCKED_PENDING },
+    ApprovalState::Denied(id) => ToolDecision { state_code: STATE_DENIED, req_id: id, risk_level: rl, audit_code: AUDIT_USER_DENIED },
+  }
+}
+
+grant art appr_s6_default_provider_exec(req_id: i64, risk: i64) -> i64 {
+  ward req_id >= 0i64
+  return 1000i64 + req_id * 10i64 + risk
+}
+
+grant art appr_s6_sandbox_provider_exec(req_id: i64, risk: i64) -> i64 {
+  ward req_id >= 0i64
+  return 2000i64 + req_id * 10i64 + risk
+}
+
+grant art appr_s6_audit_noop(req_id: i64, risk: i64, decision_code: i64) -> i64 {
+  return req_id + risk + decision_code
+}
+
+grant art appr_s6_audit_strict(req_id: i64, risk: i64, decision_code: i64) -> i64 {
+  ward decision_code >= 100i64
+  return req_id * 1000i64 + risk * 100i64 + decision_code
+}
+
+// Guarded tool dispatch combining anchor + nested channel + '?' early-return LIFO unwinding.
+// audit_buf must be >= 24 bytes (3 x i64: [0]=req_id, [1]=risk, [2]=audit_code).
+grant art appr_s6_dispatch_guarded(mode_s: str, tool: str, req_id: i64, audit_buf: Handle) -> ApprovalState {
+  bind m: PolicyMode = appr_s6_parse_mode(mode_s)
+  bind r: RiskTier = appr_s6_classify_tool(tool)
+  bind rl: i64 = appr_risk_to_i64(r)
+  channel AuditSink { record: appr_s6_audit_strict } {
+    anchor audit_buf as ap, an {
+      bind qwords: u64 = an / 8u64
+      ward qwords >= 3u64
+      // '?' unwraps Approved(id), or unwinds both anchor and channel LIFO on Pending/Denied!
+      bind ok_id: i64 = appr_eval_policy(m, r, req_id)?
+      bind sink_v: i64 = AuditSink::record(ok_id, rl, AUDIT_AUTO_APPROVED)
+      ptr_set64(ap, 0u64, qwords, ok_id)
+      ptr_set64(ap, 1u64, qwords, rl)
+      ptr_set64(ap, 2u64, qwords, sink_v)
+      bind exec_out: i64 = ToolProvider::execute(ok_id, rl)
+      return ApprovalState::Approved(exec_out)
+    }
+  }
+  return ApprovalState::Pending(req_id)
+}

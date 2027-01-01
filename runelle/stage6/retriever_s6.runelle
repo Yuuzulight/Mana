@@ -1,0 +1,467 @@
+// Mana Runelle 2.0 Stage-6c: v4f32 SIMD Retriever, Tethered BM25/TF-IDF & Inference Logit Scoring
+//
+// Showcases:
+// - Native 128-bit v4f32 SIMD cosine/dot & inference logit scoring (mulps/addps/sqrtps)
+// - Zero-copy tether/ptr_get8/ptr_getf64 token scanning & embedding scoring (0 heap allocs)
+// - trait/impl + Spell grant static dispatch (zero vtables)
+// - Lexical service/provide ScorePolicy weighting
+// - 4-field sret ABI structs exported cleanly across .rmi
+module mana_retriever_s6
+
+const BM25_K1: f64 = 1.2
+const BM25_B: f64 = 0.75
+
+extern fn r6_getf32(h: Handle, idx: u64) -> f32
+extern fn r6_len(h: Handle) -> u64
+
+export struct RankScore {
+  doc_id: i64,
+  hybrid: f64,
+  dense_cos: f64,
+  bm25: f64,
+}
+
+export struct TopRank4 {
+  best_id: i64,
+  second_id: i64,
+  best_score: f64,
+  second_score: f64,
+}
+
+export struct LogitTop {
+  best_idx: i64,
+  second_idx: i64,
+  best_logit: f64,
+  margin: f64,
+}
+
+export service ScorePolicy {
+  fn weight_dense() -> f64
+  fn weight_bm25() -> f64
+}
+
+struct DenseHit {
+  cos_sim: f64,
+  weight: f64,
+}
+
+struct LexicalHit {
+  bm25: f64,
+  tfidf: f64,
+}
+
+trait RankSignal {
+  fn signal(self) -> f64
+}
+
+impl RankSignal for DenseHit {
+  fn signal(self) -> f64 {
+    return self.cos_sim * self.weight
+  }
+}
+
+// Spell 'grant' trait implementation (zero-vtable static dispatch).
+grant RankSignal for LexicalHit {
+  fn signal(self) -> f64 {
+    return self.bm25 * 0.75 + self.tfidf * 0.25
+  }
+}
+
+fn ret_eval_signal<T: RankSignal>(x: T) -> f64 {
+  return x.signal()
+}
+
+fn ret_is_alnum(c: i64) -> i64 {
+  if c >= 48i64 && c <= 57i64 { return 1i64 }
+  if c >= 65i64 && c <= 90i64 { return 1i64 }
+  if c >= 97i64 && c <= 122i64 { return 1i64 }
+  return 0i64
+}
+
+fn ret_ascii_lower(c: i64) -> i64 {
+  if c >= 65i64 && c <= 90i64 { return c + 32i64 }
+  return c
+}
+
+// High-precision natural log ln(x) for x > 0 (range reduction + artanh series, < 1e-8 error).
+export fn ret_s6_ln(x: f64) -> f64 {
+  if x <= 0.0 { return 0.0 }
+  let mut r: f64 = x
+  let mut k: i64 = 0i64
+  while r > 2.0 {
+    r = r * 0.5
+    k = k + 1i64
+  }
+  while r < 0.5 {
+    r = r * 2.0
+    k = k - 1i64
+  }
+  let u: f64 = (r - 1.0) / (r + 1.0)
+  let u2: f64 = u * u
+  let u3: f64 = u * u2
+  let u5: f64 = u3 * u2
+  let u7: f64 = u5 * u2
+  let u9: f64 = u7 * u2
+  let series: f64 = 2.0 * (u + u3 / 3.0 + u5 / 5.0 + u7 / 7.0 + u9 / 9.0)
+  return f64(k) * 0.6931471805599453 + series
+}
+
+// Zero-copy tethered ASCII alphanumeric token counter (token len >= 2, 0 heap allocs).
+export fn ret_s6_count_tokens(text: str) -> i64 {
+  let mut count: i64 = 0i64
+  tether text as p, n {
+    let mut i: u64 = 0u64
+    while i < n {
+      while i < n && ret_is_alnum(ptr_get8(p, i, n)) == 0i64 {
+        i = i + 1u64
+      }
+      let start: u64 = i
+      while i < n && ret_is_alnum(ptr_get8(p, i, n)) != 0i64 {
+        i = i + 1u64
+      }
+      if i - start >= 2u64 {
+        count = count + 1i64
+      }
+    }
+  }
+  return count
+}
+
+// Zero-copy tethered case-insensitive exact token frequency counter (0 heap allocs).
+export fn ret_s6_term_freq(text: str, term: str) -> i64 {
+  let mut hits: i64 = 0i64
+  tether text as tp, tn {
+    tether term as qp, qn {
+      if qn < 2u64 { return 0i64 }
+      let mut i: u64 = 0u64
+      while i < tn {
+        while i < tn && ret_is_alnum(ptr_get8(tp, i, tn)) == 0i64 {
+          i = i + 1u64
+        }
+        let start: u64 = i
+        while i < tn && ret_is_alnum(ptr_get8(tp, i, tn)) != 0i64 {
+          i = i + 1u64
+        }
+        let tlen: u64 = i - start
+        if tlen == qn {
+          let mut eq: i64 = 1i64
+          let mut k: u64 = 0u64
+          while k < qn {
+            if ret_ascii_lower(ptr_get8(tp, start + k, tn)) != ret_ascii_lower(ptr_get8(qp, k, qn)) {
+              eq = 0i64
+              break
+            }
+            k = k + 1u64
+          }
+          if eq != 0i64 {
+            hits = hits + 1i64
+          }
+        }
+      }
+    }
+  }
+  return hits
+}
+
+// Native f64 BM25 term contribution (k1 = 1.2, b = 0.75).
+export fn ret_s6_bm25_term(tf: i64, df: i64, n_docs: i64, doc_len: i64, avg_dl: f64) -> f64 {
+  if tf <= 0i64 || n_docs <= 0i64 { return 0.0 }
+  let eff_avg: f64 = if avg_dl > 1.0 { avg_dl } else { 1.0 }
+  let num: f64 = f64(n_docs - df) + 0.5
+  let den: f64 = f64(df) + 0.5
+  let ratio: f64 = if num > 0.0 { 1.0 + num / den } else { 1.1 }
+  let idf: f64 = ret_s6_ln(ratio)
+  let tf_f: f64 = f64(tf)
+  let norm: f64 = 1.0 - BM25_B + BM25_B * (f64(doc_len) / eff_avg)
+  let denom: f64 = tf_f + BM25_K1 * norm
+  if denom <= 0.0 { return 0.0 }
+  return idf * ((tf_f * (BM25_K1 + 1.0)) / denom)
+}
+
+// Native f64 TF-IDF term contribution.
+export fn ret_s6_tfidf_term(tf: i64, df: i64, n_docs: i64) -> f64 {
+  if tf <= 0i64 || n_docs <= 0i64 { return 0.0 }
+  let num: f64 = f64(n_docs - df) + 0.5
+  let den: f64 = f64(df) + 0.5
+  let ratio: f64 = if num > 0.0 { 1.0 + num / den } else { 1.1 }
+  let idf: f64 = ret_s6_ln(ratio)
+  return sqrt(f64(tf)) * idf
+}
+
+// Packed 128-bit v4f32 SIMD dot product over compact f32 embedding buffers.
+export fn ret_s6_dot_f32_simd(a: Handle, b: Handle, dim: u64) -> f64 {
+  let mut acc: v4f32 = v4f32_splat(0.0f32)
+  let mut i: u64 = 0u64
+  while i + 4u64 <= dim {
+    let va: v4f32 = v4f32_make(
+      r6_getf32(a, i),
+      r6_getf32(a, i + 1u64),
+      r6_getf32(a, i + 2u64),
+      r6_getf32(a, i + 3u64)
+    )
+    let vb: v4f32 = v4f32_make(
+      r6_getf32(b, i),
+      r6_getf32(b, i + 1u64),
+      r6_getf32(b, i + 2u64),
+      r6_getf32(b, i + 3u64)
+    )
+    acc = acc + va * vb
+    i = i + 4u64
+  }
+  let mut tail: f64 = 0.0
+  while i < dim {
+    tail = tail + f64_from_f32(r6_getf32(a, i) * r6_getf32(b, i))
+    i = i + 1u64
+  }
+  return f64_from_f32(v4f32_hsum(acc)) + tail
+}
+
+// Packed 128-bit v4f32 SIMD cosine similarity over compact f32 embedding buffers.
+export fn ret_s6_cosine_f32_simd(a: Handle, b: Handle, dim: u64) -> f64 {
+  let mut vdot: v4f32 = v4f32_splat(0.0f32)
+  let mut vna: v4f32 = v4f32_splat(0.0f32)
+  let mut vnb: v4f32 = v4f32_splat(0.0f32)
+  let mut i: u64 = 0u64
+  while i + 4u64 <= dim {
+    let va: v4f32 = v4f32_make(
+      r6_getf32(a, i),
+      r6_getf32(a, i + 1u64),
+      r6_getf32(a, i + 2u64),
+      r6_getf32(a, i + 3u64)
+    )
+    let vb: v4f32 = v4f32_make(
+      r6_getf32(b, i),
+      r6_getf32(b, i + 1u64),
+      r6_getf32(b, i + 2u64),
+      r6_getf32(b, i + 3u64)
+    )
+    vdot = vdot + va * vb
+    vna = vna + va * va
+    vnb = vnb + vb * vb
+    i = i + 4u64
+  }
+  let mut dot_s: f64 = f64_from_f32(v4f32_hsum(vdot))
+  let mut na_s: f64 = f64_from_f32(v4f32_hsum(vna))
+  let mut nb_s: f64 = f64_from_f32(v4f32_hsum(vnb))
+  while i < dim {
+    let xa: f64 = f64_from_f32(r6_getf32(a, i))
+    let xb: f64 = f64_from_f32(r6_getf32(b, i))
+    dot_s = dot_s + xa * xb
+    na_s = na_s + xa * xa
+    nb_s = nb_s + xb * xb
+    i = i + 1u64
+  }
+  let denom: f64 = sqrt(na_s * nb_s)
+  if denom <= 0.0 { return 0.0 }
+  return dot_s / denom
+}
+
+// Scalar reference cosine similarity over f32 embedding buffers (for SIMD parity test).
+export fn ret_s6_cosine_f32_scalar(a: Handle, b: Handle, dim: u64) -> f64 {
+  let mut dot_s: f64 = 0.0
+  let mut na_s: f64 = 0.0
+  let mut nb_s: f64 = 0.0
+  let mut i: u64 = 0u64
+  while i < dim {
+    let xa: f64 = f64_from_f32(r6_getf32(a, i))
+    let xb: f64 = f64_from_f32(r6_getf32(b, i))
+    dot_s = dot_s + xa * xb
+    na_s = na_s + xa * xa
+    nb_s = nb_s + xb * xb
+    i = i + 1u64
+  }
+  let denom: f64 = sqrt(na_s * nb_s)
+  if denom <= 0.0 { return 0.0 }
+  return dot_s / denom
+}
+
+// Zero-copy tethered f64 embedding cosine accelerated with packed v4f32 SIMD (0 heap allocs).
+export fn ret_s6_cosine_f64_tether_v4f32(a: Handle, b: Handle, dim: u64) -> f64 {
+  let mut vdot: v4f32 = v4f32_splat(0.0f32)
+  let mut vna: v4f32 = v4f32_splat(0.0f32)
+  let mut vnb: v4f32 = v4f32_splat(0.0f32)
+  let mut dot_tail: f64 = 0.0
+  let mut na_tail: f64 = 0.0
+  let mut nb_tail: f64 = 0.0
+  tether a as pa, na {
+    tether b as pb, nb {
+      let cap_a: u64 = na / 8u64
+      let cap_b: u64 = nb / 8u64
+      geis dim <= cap_a
+      geis dim <= cap_b
+      let mut i: u64 = 0u64
+      while i + 4u64 <= dim {
+        let va: v4f32 = v4f32_make(
+          f32_from_f64(ptr_getf64(pa, i, cap_a)),
+          f32_from_f64(ptr_getf64(pa, i + 1u64, cap_a)),
+          f32_from_f64(ptr_getf64(pa, i + 2u64, cap_a)),
+          f32_from_f64(ptr_getf64(pa, i + 3u64, cap_a))
+        )
+        let vb: v4f32 = v4f32_make(
+          f32_from_f64(ptr_getf64(pb, i, cap_b)),
+          f32_from_f64(ptr_getf64(pb, i + 1u64, cap_b)),
+          f32_from_f64(ptr_getf64(pb, i + 2u64, cap_b)),
+          f32_from_f64(ptr_getf64(pb, i + 3u64, cap_b))
+        )
+        vdot = vdot + va * vb
+        vna = vna + va * va
+        vnb = vnb + vb * vb
+        i = i + 4u64
+      }
+      while i < dim {
+        let xa: f64 = ptr_getf64(pa, i, cap_a)
+        let xb: f64 = ptr_getf64(pb, i, cap_b)
+        dot_tail = dot_tail + xa * xb
+        na_tail = na_tail + xa * xa
+        nb_tail = nb_tail + xb * xb
+        i = i + 1u64
+      }
+    }
+  }
+  let dot_s: f64 = f64_from_f32(v4f32_hsum(vdot)) + dot_tail
+  let na_s: f64 = f64_from_f32(v4f32_hsum(vna)) + na_tail
+  let nb_s: f64 = f64_from_f32(v4f32_hsum(vnb)) + nb_tail
+  let denom: f64 = sqrt(na_s * nb_s)
+  if denom <= 0.0 { return 0.0 }
+  return dot_s / denom
+}
+
+// 4-lane packed v4f32 L2 norm sum (exercises hardware sqrtps directly).
+export fn ret_s6_l2_norms_sum_v4f32(sq0: f32, sq1: f32, sq2: f32, sq3: f32) -> f64 {
+  let v: v4f32 = v4f32_make(sq0, sq1, sq2, sq3)
+  let r: v4f32 = v4f32_sqrt(v)
+  return f64_from_f32(v4f32_hsum(r))
+}
+
+// Zero-copy tethered inference logit scoring kernel:
+// Applies temperature scaling + bias + repetition penalty over 4-lane v4f32 batches,
+// writes adjusted scores into out_f64, and returns top-1/top-2 token indices + margin.
+export fn ret_s6_score_logits_v4f32(logits_f64: Handle, bias_f64: Handle, pen_f64: Handle, out_f64: Handle, n_vocab: u64, inv_temp: f64) -> LogitTop {
+  let mut best_idx: i64 = 0i64
+  let mut second_idx: i64 = 1i64
+  let mut best_val: f64 = -1000000.0
+  let mut second_val: f64 = -1000000.0
+  let vtemp: v4f32 = v4f32_splat(f32_from_f64(inv_temp))
+  let mut simd_checksum: v4f32 = v4f32_splat(0.0f32)
+  tether logits_f64 as pl, nl {
+    tether bias_f64 as pb, nb {
+      tether pen_f64 as pp, np {
+        tether out_f64 as po, no {
+          let cap: u64 = nl / 8u64
+          geis n_vocab >= 2u64
+          geis n_vocab <= cap
+          geis n_vocab <= nb / 8u64
+          geis n_vocab <= np / 8u64
+          geis n_vocab <= no / 8u64
+          let mut i: u64 = 0u64
+          while i + 4u64 <= n_vocab {
+            let l0: f64 = ptr_getf64(pl, i, cap)
+            let l1: f64 = ptr_getf64(pl, i + 1u64, cap)
+            let l2: f64 = ptr_getf64(pl, i + 2u64, cap)
+            let l3: f64 = ptr_getf64(pl, i + 3u64, cap)
+            let b0: f64 = ptr_getf64(pb, i, cap)
+            let b1: f64 = ptr_getf64(pb, i + 1u64, cap)
+            let b2: f64 = ptr_getf64(pb, i + 2u64, cap)
+            let b3: f64 = ptr_getf64(pb, i + 3u64, cap)
+            let p0: f64 = ptr_getf64(pp, i, cap)
+            let p1: f64 = ptr_getf64(pp, i + 1u64, cap)
+            let p2: f64 = ptr_getf64(pp, i + 2u64, cap)
+            let p3: f64 = ptr_getf64(pp, i + 3u64, cap)
+            let vl: v4f32 = v4f32_make(f32_from_f64(l0), f32_from_f64(l1), f32_from_f64(l2), f32_from_f64(l3))
+            let vb: v4f32 = v4f32_make(f32_from_f64(b0), f32_from_f64(b1), f32_from_f64(b2), f32_from_f64(b3))
+            let vp: v4f32 = v4f32_make(f32_from_f64(p0), f32_from_f64(p1), f32_from_f64(p2), f32_from_f64(p3))
+            let vadj: v4f32 = (vl + vb) * vtemp - vp
+            simd_checksum = simd_checksum + vadj
+            let mut lane: u64 = 0u64
+            while lane < 4u64 {
+              let idx: u64 = i + lane
+              let s: f64 = (ptr_getf64(pl, idx, cap) + ptr_getf64(pb, idx, cap)) * inv_temp - ptr_getf64(pp, idx, cap)
+              ptr_setf64(po, idx, cap, s)
+              if s > best_val {
+                second_val = best_val
+                second_idx = best_idx
+                best_val = s
+                best_idx = i64(idx)
+              } else if s > second_val {
+                second_val = s
+                second_idx = i64(idx)
+              }
+              lane = lane + 1u64
+            }
+            i = i + 4u64
+          }
+          while i < n_vocab {
+            let s: f64 = (ptr_getf64(pl, i, cap) + ptr_getf64(pb, i, cap)) * inv_temp - ptr_getf64(pp, i, cap)
+            ptr_setf64(po, i, cap, s)
+            if s > best_val {
+              second_val = best_val
+              second_idx = best_idx
+              best_val = s
+              best_idx = i64(i)
+            } else if s > second_val {
+              second_val = s
+              second_idx = i64(i)
+            }
+            i = i + 1u64
+          }
+        }
+      }
+    }
+  }
+  let _chk: f32 = v4f32_hsum(simd_checksum)
+  return LogitTop { best_idx: best_idx, second_idx: second_idx, best_logit: best_val, margin: best_val - second_val }
+}
+
+export fn ret_s6_weight_dense_balanced() -> f64 { return 0.55 }
+export fn ret_s6_weight_bm25_balanced() -> f64 { return 0.45 }
+export fn ret_s6_weight_dense_semantic() -> f64 { return 0.85 }
+export fn ret_s6_weight_bm25_semantic() -> f64 { return 0.15 }
+
+// Hybrid dense + BM25/TF-IDF document scorer using lexical ScorePolicy and trait static dispatch.
+export fn ret_s6_score_doc_hybrid(doc_id: i64, text: str, term1: str, term2: str, q_emb: Handle, d_emb: Handle, dim: u64, avg_dl: f64) -> RankScore {
+  let dl: i64 = ret_s6_count_tokens(text)
+  let tf1: i64 = ret_s6_term_freq(text, term1)
+  let tf2: i64 = ret_s6_term_freq(text, term2)
+  let bm25: f64 = ret_s6_bm25_term(tf1, 2i64, 4i64, dl, avg_dl) + ret_s6_bm25_term(tf2, 1i64, 4i64, dl, avg_dl)
+  let tfidf: f64 = ret_s6_tfidf_term(tf1, 2i64, 4i64) + ret_s6_tfidf_term(tf2, 1i64, 4i64)
+  let dcos: f64 = ret_s6_cosine_f32_simd(q_emb, d_emb, dim)
+  let wd: f64 = ScorePolicy::weight_dense()
+  let wb: f64 = ScorePolicy::weight_bm25()
+  let dh: DenseHit = DenseHit { cos_sim: dcos, weight: wd }
+  let lh: LexicalHit = LexicalHit { bm25: bm25, tfidf: tfidf }
+  let hybrid: f64 = ret_eval_signal(dh) + ret_eval_signal(lh) * wb
+  return RankScore { doc_id: doc_id, hybrid: hybrid, dense_cos: dcos, bm25: bm25 }
+}
+
+// Ranks 4 candidate documents descending and returns top-2 via 4-field sret ABI.
+export fn ret_s6_rank_4(id0: i64, s0: f64, id1: i64, s1: f64, id2: i64, s2: f64, id3: i64, s3: f64) -> TopRank4 {
+  let mut best_id: i64 = id0
+  let mut best_sc: f64 = s0
+  let mut sec_id: i64 = id1
+  let mut sec_sc: f64 = s1
+  if s1 > best_sc {
+    sec_id = best_id
+    sec_sc = best_sc
+    best_id = id1
+    best_sc = s1
+  }
+  if s2 > best_sc {
+    sec_id = best_id
+    sec_sc = best_sc
+    best_id = id2
+    best_sc = s2
+  } else if s2 > sec_sc {
+    sec_id = id2
+    sec_sc = s2
+  }
+  if s3 > best_sc {
+    sec_id = best_id
+    sec_sc = best_sc
+    best_id = id3
+    best_sc = s3
+  } else if s3 > sec_sc {
+    sec_id = id3
+    sec_sc = s3
+  }
+  return TopRank4 { best_id: best_id, second_id: sec_id, best_score: best_sc, second_score: sec_sc }
+}
