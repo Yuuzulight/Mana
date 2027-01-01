@@ -1,0 +1,511 @@
+// Mana Runelle 2.0 Stage-6c: Native End-to-End Verification Suite
+//
+// Consumes ONLY .rmi interfaces (approval_s6.rmi, retriever_s6.rmi, config_s6.rmi) via separate compilation.
+// Pure Stage-6 runtime only; enforces strict geis/ward assertions and zero vheap leaks (r6_vheap_live_handles() == 0).
+program
+
+import mana_approval_s6
+import mana_retriever_s6
+import mana_config_s6
+
+extern fn r6_alloc(bytes: u64) -> Handle
+extern fn r6_free(h: Handle) -> i64
+extern fn r6_setf32(h: Handle, idx: u64, v: f32) -> i64
+extern fn r6_print_i64(v: i64) -> i64
+extern fn r6_print_u64(v: u64) -> i64
+extern fn r6_print_str(s: str) -> i64
+extern fn r6_vheap_live_handles() -> u64
+extern fn r6_vheap_alloc_count() -> u64
+
+fn abs_f64(x: f64) -> f64 {
+  return if x < 0.0 { -x } else { x }
+}
+
+fn risk_code(r: RiskTier) -> i64 {
+  return match r {
+    RiskTier::Low => 0i64,
+    RiskTier::Medium => 1i64,
+    RiskTier::High => 2i64,
+    RiskTier::Destructive => 3i64,
+  }
+}
+
+fn mode_code(m: PolicyMode) -> i64 {
+  return match m {
+    PolicyMode::Smart => 0i64,
+    PolicyMode::Ask => 1i64,
+    PolicyMode::Auto => 2i64,
+  }
+}
+
+fn appr_tag(s: ApprovalState) -> i64 {
+  return match s {
+    ApprovalState::Approved(_id) => 0i64,
+    ApprovalState::Pending(_id) => 1i64,
+    ApprovalState::Denied(_id) => 2i64,
+  }
+}
+
+fn appr_val(s: ApprovalState) -> i64 {
+  return match s {
+    ApprovalState::Approved(v) => v,
+    ApprovalState::Pending(v) => v,
+    ApprovalState::Denied(v) => v,
+  }
+}
+
+fn bind_tag(b: BindPolicy) -> i64 {
+  return match b {
+    BindPolicy::Allowed(_c) => 0i64,
+    BindPolicy::RefusedNoSecret(_c) => 1i64,
+    BindPolicy::RefusedInvalidHost(_c) => 2i64,
+  }
+}
+
+fn bind_code(b: BindPolicy) -> i64 {
+  return match b {
+    BindPolicy::Allowed(c) => c,
+    BindPolicy::RefusedNoSecret(c) => c,
+    BindPolicy::RefusedInvalidHost(c) => c,
+  }
+}
+
+fn url_tag(u: UrlPolicy) -> i64 {
+  return match u {
+    UrlPolicy::AllowedLocal(_c) => 0i64,
+    UrlPolicy::AllowedOptIn(_c) => 1i64,
+    UrlPolicy::RefusedRemote(_c) => 2i64,
+    UrlPolicy::RefusedInvalid(_c) => 3i64,
+  }
+}
+
+fn test_approval_and_lexical_dispatch() -> i64 {
+  let t_read: str = "read_notes"
+  let t_doc: str = "mana_doctor"
+  let t_stat: str = "check_status"
+  let t_med: str = "send_chat"
+  let t_sh: str = "shell_exec"
+  let t_push: str = "repo_git_push"
+  let t_del: str = "delete_database"
+  let t_wipe: str = "WIPE_DISK"
+  let t_fp: str = "git_force_push"
+
+  // Zero-alloc tethered risk classification
+  let alloc0: u64 = r6_vheap_alloc_count()
+  geis risk_code(appr_s6_classify_tool(t_read)) == 0i64
+  geis risk_code(appr_s6_classify_tool(t_doc)) == 0i64
+  geis risk_code(appr_s6_classify_tool(t_stat)) == 0i64
+  geis risk_code(appr_s6_classify_tool(t_med)) == 1i64
+  geis risk_code(appr_s6_classify_tool(t_sh)) == 2i64
+  geis risk_code(appr_s6_classify_tool(t_push)) == 2i64
+  geis risk_code(appr_s6_classify_tool(t_del)) == 3i64
+  geis risk_code(appr_s6_classify_tool(t_wipe)) == 3i64
+  geis risk_code(appr_s6_classify_tool(t_fp)) == 3i64
+  geis r6_vheap_alloc_count() == alloc0
+
+  let m_smart: str = "smart"
+  let m_ask: str = "ASK"
+  let m_auto: str = "Auto"
+  let m_bad: str = "unknown"
+  geis mode_code(appr_s6_parse_mode(m_smart)) == 0i64
+  geis mode_code(appr_s6_parse_mode(m_ask)) == 1i64
+  geis mode_code(appr_s6_parse_mode(m_auto)) == 2i64
+  geis mode_code(appr_s6_parse_mode(m_bad)) == 0i64
+
+  let rk_lo: str = "low"
+  let rk_md: str = "Medium"
+  let rk_hi: str = "HIGH"
+  let rk_ds: str = "destructive"
+  geis appr_s6_parse_risk(rk_lo) == 0i64
+  geis appr_s6_parse_risk(rk_md) == 1i64
+  geis appr_s6_parse_risk(rk_hi) == 2i64
+  geis appr_s6_parse_risk(rk_ds) == 3i64
+  geis appr_s6_parse_risk(m_bad) == -1i64
+
+  // Exact policy matrix: Destructive ALWAYS Pending in ALL modes (smart, ask, auto)
+  let s1: ApprovalState = appr_s6_evaluate_tool(m_smart, t_read, 1i64)
+  geis appr_tag(s1) == 0i64 && appr_val(s1) == 1i64
+  let s2: ApprovalState = appr_s6_evaluate_tool(m_smart, t_med, 2i64)
+  geis appr_tag(s2) == 1i64 && appr_val(s2) == 2i64
+  let s3: ApprovalState = appr_s6_evaluate_tool(m_smart, t_del, 3i64)
+  geis appr_tag(s3) == 1i64 && appr_val(s3) == 3i64
+  let s4: ApprovalState = appr_s6_evaluate_tool(m_ask, t_read, 4i64)
+  geis appr_tag(s4) == 1i64 && appr_val(s4) == 4i64
+  let s5: ApprovalState = appr_s6_evaluate_tool(m_auto, t_sh, 5i64)
+  geis appr_tag(s5) == 0i64 && appr_val(s5) == 5i64
+  let s6: ApprovalState = appr_s6_evaluate_tool(m_auto, t_del, 6i64)
+  geis appr_tag(s6) == 1i64 && appr_val(s6) == 6i64
+
+  // Self-work always forces Pending
+  let sw: ApprovalState = appr_s6_force_self_work(42i64)
+  geis appr_tag(sw) == 1i64 && appr_val(sw) == 42i64
+
+  // Pending decision transitions
+  let d_ok1: str = "allow-once"
+  let d_ok2: str = "approve"
+  let d_ok3: str = "always-allow"
+  let d_no1: str = "deny"
+  let d_no2: str = "reject"
+  let d_unk: str = "maybe"
+  geis appr_tag(appr_s6_decide_pending(11i64, d_ok1)) == 0i64
+  geis appr_tag(appr_s6_decide_pending(12i64, d_ok2)) == 0i64
+  geis appr_tag(appr_s6_decide_pending(13i64, d_ok3)) == 0i64
+  geis appr_tag(appr_s6_decide_pending(14i64, d_no1)) == 2i64
+  geis appr_tag(appr_s6_decide_pending(15i64, d_no2)) == 2i64
+  geis appr_tag(appr_s6_decide_pending(16i64, d_unk)) == 1i64
+
+  // 4-field sret ToolDecision across .rmi
+  let td_ok: ToolDecision = appr_s6_evaluate_record(m_auto, t_sh, 21i64)
+  geis td_ok.state_code == 0i64 && td_ok.req_id == 21i64 && td_ok.risk_level == 2i64 && td_ok.audit_code == 100i64
+  let td_blk: ToolDecision = appr_s6_evaluate_record(m_auto, t_del, 22i64)
+  geis td_blk.state_code == 1i64 && td_blk.req_id == 22i64 && td_blk.risk_level == 3i64 && td_blk.audit_code == 200i64
+
+  // Lexical service/provide + Spell channel dispatch + '?' early-return LIFO unwinding!
+  let audit_buf: Handle = r6_alloc(24u64)
+  let alloc_disp0: u64 = r6_vheap_alloc_count()
+  provide AuditSink { record: appr_s6_audit_noop } {
+    provide ToolProvider { execute: appr_s6_default_provider_exec } {
+      // Approved path: executes default provider and writes audit_buf
+      let g_ok: ApprovalState = appr_s6_dispatch_guarded(m_smart, t_read, 7i64, audit_buf)
+      geis appr_tag(g_ok) == 0i64 && appr_val(g_ok) == 1070i64
+      tether audit_buf as ap, an {
+        let q: u64 = an / 8u64
+        geis ptr_get64(ap, 0u64, q) == 7i64
+        geis ptr_get64(ap, 1u64, q) == 0i64
+        geis ptr_get64(ap, 2u64, q) == 7100i64
+      }
+      // Pending destructive path in Auto mode: '?' unwinds nested provide & tether cleanly!
+      let g_blk: ApprovalState = appr_s6_dispatch_guarded(m_auto, t_del, 8i64, audit_buf)
+      geis appr_tag(g_blk) == 1i64 && appr_val(g_blk) == 8i64
+      // Verify outer AuditSink was LIFO-restored to appr_s6_audit_noop after '?' early return
+      geis AuditSink::record(1i64, 2i64, 3i64) == 6i64
+
+      // Nested Spell 'channel' swaps ToolProvider lexically to sandbox handler (0 allocs)
+      channel ToolProvider { execute: appr_s6_sandbox_provider_exec } {
+        let g_sb: ApprovalState = appr_s6_dispatch_guarded(m_auto, t_sh, 9i64, audit_buf)
+        ward appr_tag(g_sb) == 0i64 && appr_val(g_sb) == 2092i64
+      }
+      // Outer ToolProvider restored after channel exit
+      geis ToolProvider::execute(1i64, 0i64) == 1010i64
+    }
+  }
+  // Zero heap allocations across all nested lexical dispatches!
+  geis r6_vheap_alloc_count() == alloc_disp0
+  // Verify audit_buf was properly untethered even after '?' early return so r6_free succeeds!
+  r6_free(audit_buf)
+
+  r6_free(t_read) r6_free(t_doc) r6_free(t_stat) r6_free(t_med)
+  r6_free(t_sh) r6_free(t_push) r6_free(t_del) r6_free(t_wipe) r6_free(t_fp)
+  r6_free(m_smart) r6_free(m_ask) r6_free(m_auto) r6_free(m_bad)
+  r6_free(rk_lo) r6_free(rk_md) r6_free(rk_hi) r6_free(rk_ds)
+  r6_free(d_ok1) r6_free(d_ok2) r6_free(d_ok3) r6_free(d_no1) r6_free(d_no2) r6_free(d_unk)
+  geis r6_vheap_live_handles() == 0u64
+  return 1i64
+}
+
+fn fill_f32_vec(h: Handle, a0: f32, a1: f32, a2: f32, a3: f32) -> i64 {
+  let mut k: u64 = 0u64
+  while k < 4u64 {
+    let base: u64 = k * 4u64
+    r6_setf32(h, base, a0)
+    r6_setf32(h, base + 1u64, a1)
+    r6_setf32(h, base + 2u64, a2)
+    r6_setf32(h, base + 3u64, a3)
+    k = k + 1u64
+  }
+  return 0i64
+}
+
+fn test_simd_retriever_and_inference() -> i64 {
+  let dim: u64 = 16u64
+  let q_f32: Handle = r6_alloc(dim * 4u64)
+  let d1_f32: Handle = r6_alloc(dim * 4u64)
+  let d2_f32: Handle = r6_alloc(dim * 4u64)
+  let d3_f32: Handle = r6_alloc(dim * 4u64)
+  let d4_f32: Handle = r6_alloc(dim * 4u64)
+
+  // Query embedding: [1, 0, 0.5, 0.25] x 4 -> ||q||^2 = 4 * (1 + 0 + 0.25 + 0.0625) = 5.25
+  fill_f32_vec(q_f32, 1.0f32, 0.0f32, 0.5f32, 0.25f32)
+  // d1 (strong): identical direction -> cos = 1.0
+  fill_f32_vec(d1_f32, 2.0f32, 0.0f32, 1.0f32, 0.5f32)
+  // d2 (medium): partially aligned -> cos ~ 0.77
+  fill_f32_vec(d2_f32, 1.0f32, 0.5f32, 0.25f32, 0.0f32)
+  // d3 (orthogonal): [0, 1, 0, 0] -> dot = 0, cos = 0.0
+  fill_f32_vec(d3_f32, 0.0f32, 1.0f32, 0.0f32, 0.0f32)
+  // d4 (opposite): [-1, 0, -0.5, -0.25] -> cos = -1.0
+  fill_f32_vec(d4_f32, -1.0f32, 0.0f32, -0.5f32, -0.25f32)
+
+  // Exact v4f32 SIMD dot, cosine, sqrtps L2 norm, and scalar parity (0 allocs during math)
+  let alloc_math0: u64 = r6_vheap_alloc_count()
+  let dot_qq: f64 = ret_s6_dot_f32_simd(q_f32, q_f32, dim)
+  geis abs_f64(dot_qq - 5.25) < 0.0001
+  let c1: f64 = ret_s6_cosine_f32_simd(q_f32, d1_f32, dim)
+  let c1_ref: f64 = ret_s6_cosine_f32_scalar(q_f32, d1_f32, dim)
+  geis abs_f64(c1 - 1.0) < 0.0001
+  geis abs_f64(c1 - c1_ref) < 0.00001
+
+  let c2: f64 = ret_s6_cosine_f32_simd(q_f32, d2_f32, dim)
+  let c2_ref: f64 = ret_s6_cosine_f32_scalar(q_f32, d2_f32, dim)
+  geis c2 > 0.7 && c2 < 0.9
+  geis abs_f64(c2 - c2_ref) < 0.00001
+
+  let c3: f64 = ret_s6_cosine_f32_simd(q_f32, d3_f32, dim)
+  geis abs_f64(c3) < 0.0001
+  let c4: f64 = ret_s6_cosine_f32_simd(q_f32, d4_f32, dim)
+  geis abs_f64(c4 + 1.0) < 0.0001
+
+  // Hardware v4f32_sqrt: sqrt(4)+sqrt(9)+sqrt(16)+sqrt(25) = 2+3+4+5 = 14.0
+  geis abs_f64(ret_s6_l2_norms_sum_v4f32(4.0f32, 9.0f32, 16.0f32, 25.0f32) - 14.0) < 0.0001
+  geis r6_vheap_alloc_count() == alloc_math0
+
+  // Zero-copy tethered f64 embedding cosine via v4f32 SIMD (0 allocs during scoring)
+  let e_a: Handle = r6_alloc(dim * 8u64)
+  let e_b: Handle = r6_alloc(dim * 8u64)
+  let e_o: Handle = r6_alloc(dim * 8u64)
+  tether e_a as pa, na {
+    tether e_b as pb, nb {
+      tether e_o as po, no {
+        let cap: u64 = na / 8u64
+        let mut i: u64 = 0u64
+        while i < dim {
+          ptr_setf64(pa, i, cap, if (i & 1u64) == 0u64 { 1.5 } else { 0.0 })
+          ptr_setf64(pb, i, cap, if (i & 1u64) == 0u64 { 3.0 } else { 0.0 })
+          ptr_setf64(po, i, cap, if (i & 1u64) == 0u64 { 0.0 } else { 2.0 })
+          i = i + 1u64
+        }
+      }
+    }
+  }
+  let alloc_teth0: u64 = r6_vheap_alloc_count()
+  geis abs_f64(ret_s6_cosine_f64_tether_v4f32(e_a, e_b, dim) - 1.0) < 0.0001
+  geis abs_f64(ret_s6_cosine_f64_tether_v4f32(e_a, e_o, dim)) < 0.0001
+  geis r6_vheap_alloc_count() == alloc_teth0
+  r6_free(e_a) r6_free(e_b) r6_free(e_o)
+
+  // Zero-copy tethered BM25/TF-IDF + hybrid ranking across 4 corpus docs
+  let doc1: str = "photonic waveguide photonic lattice photonic coupling resonance"
+  let doc2: str = "general notes mentioning photonic once in passing with extra words"
+  let doc3: str = "iced matcha latte recipe with steamed oat milk"
+  let doc4: str = "unrelated archive record about gardening tools"
+  let q_t1: str = "photonic"
+  let q_t2: str = "lattice"
+
+  let alloc_tok0: u64 = r6_vheap_alloc_count()
+  geis ret_s6_count_tokens(doc1) == 7i64
+  geis ret_s6_term_freq(doc1, q_t1) == 3i64
+  geis ret_s6_term_freq(doc1, q_t2) == 1i64
+  geis ret_s6_term_freq(doc2, q_t1) == 1i64
+  geis ret_s6_term_freq(doc3, q_t1) == 0i64
+  geis abs_f64(ret_s6_ln(2.718281828459045) - 1.0) < 0.00001
+
+  provide ScorePolicy {
+    weight_dense: ret_s6_weight_dense_balanced,
+    weight_bm25: ret_s6_weight_bm25_balanced
+  } {
+    let r1: RankScore = ret_s6_score_doc_hybrid(101i64, doc1, q_t1, q_t2, q_f32, d1_f32, dim, 8.0)
+    let r2: RankScore = ret_s6_score_doc_hybrid(102i64, doc2, q_t1, q_t2, q_f32, d2_f32, dim, 8.0)
+    let r3: RankScore = ret_s6_score_doc_hybrid(103i64, doc3, q_t1, q_t2, q_f32, d3_f32, dim, 8.0)
+    let r4: RankScore = ret_s6_score_doc_hybrid(104i64, doc4, q_t1, q_t2, q_f32, d4_f32, dim, 8.0)
+    geis r1.bm25 > r2.bm25 && r2.bm25 > 0.0 && r3.bm25 == 0.0
+    geis r1.hybrid > r2.hybrid && r2.hybrid > r3.hybrid && r3.hybrid > r4.hybrid
+    let top: TopRank4 = ret_s6_rank_4(r3.doc_id, r3.hybrid, r1.doc_id, r1.hybrid, r4.doc_id, r4.hybrid, r2.doc_id, r2.hybrid)
+    geis top.best_id == 101i64 && top.second_id == 102i64
+    geis top.best_score > top.second_score
+
+    // Semantic policy override via Spell channel shifts weighting deterministically
+    channel ScorePolicy {
+      weight_dense: ret_s6_weight_dense_semantic,
+      weight_bm25: ret_s6_weight_bm25_semantic
+    } {
+      let r1_sem: RankScore = ret_s6_score_doc_hybrid(101i64, doc1, q_t1, q_t2, q_f32, d1_f32, dim, 8.0)
+      ward r1_sem.hybrid > 0.85 && abs_f64(r1_sem.hybrid - r1.hybrid) > 0.05
+    }
+  }
+  geis r6_vheap_alloc_count() == alloc_tok0
+
+  // Inference logit scoring with v4f32 SIMD + tether/ptr_getf64/ptr_setf64
+  let nv: u64 = 8u64
+  let logits: Handle = r6_alloc(nv * 8u64)
+  let bias: Handle = r6_alloc(nv * 8u64)
+  let pen: Handle = r6_alloc(nv * 8u64)
+  let out_sc: Handle = r6_alloc(nv * 8u64)
+  tether logits as pl, nl {
+    tether bias as pb, nb {
+      tether pen as pp, np {
+        let cap: u64 = nl / 8u64
+        let mut i: u64 = 0u64
+        while i < nv {
+          ptr_setf64(pl, i, cap, f64(i) * 0.5)
+          ptr_setf64(pb, i, cap, 0.25)
+          ptr_setf64(pp, i, cap, 0.0)
+          i = i + 1u64
+        }
+        // Token 7 has highest raw logit (3.5), but strong repetition penalty (5.0) pushes it down!
+        // Token 5 gets extra bias (+2.0) -> (2.5 + 2.25) * 2.0 = 9.5 (winner!)
+        // Token 6 gets (3.0 + 0.25) * 2.0 = 6.5 (second, margin = 3.0!)
+        ptr_setf64(pb, 5u64, cap, 2.25)
+        ptr_setf64(pp, 7u64, cap, 5.0)
+      }
+    }
+  }
+  let alloc_inf0: u64 = r6_vheap_alloc_count()
+  let lt: LogitTop = ret_s6_score_logits_v4f32(logits, bias, pen, out_sc, nv, 2.0)
+  geis lt.best_idx == 5i64 && lt.second_idx == 6i64
+  geis abs_f64(lt.best_logit - 9.5) < 0.0001
+  geis abs_f64(lt.margin - 3.0) < 0.0001
+  tether out_sc as po, no {
+    geis abs_f64(ptr_getf64(po, 5u64, no / 8u64) - 9.5) < 0.0001
+    geis abs_f64(ptr_getf64(po, 7u64, no / 8u64) - 2.5) < 0.0001
+  }
+  geis r6_vheap_alloc_count() == alloc_inf0
+
+  r6_free(logits) r6_free(bias) r6_free(pen) r6_free(out_sc)
+  r6_free(doc1) r6_free(doc2) r6_free(doc3) r6_free(doc4) r6_free(q_t1) r6_free(q_t2)
+  r6_free(q_f32) r6_free(d1_f32) r6_free(d2_f32) r6_free(d3_f32) r6_free(d4_f32)
+  geis r6_vheap_live_handles() == 0u64
+  return 1i64
+}
+
+fn test_config_and_security_policy() -> i64 {
+  let dotenv: str = "# Mana local-first config\nMANA_PORT = 7777\nMANA_ALLOW_REMOTE_AI=0\nMANA_ADMIN_SECRET=\"mana-secret-42\"\nMANA_TOOL_APPROVAL = 'ask'\nMANA_MCP_SERVER_ENABLED=1\nMANA_ELYSIA_DEVICE=4\n"
+
+  // Zero-copy .env parsing (0 heap allocs!) + 6-field sret ConfigSnapshot
+  let alloc_cfg0: u64 = r6_vheap_alloc_count()
+  provide EnvOverride { port_override: cfg_s6_no_port_override } {
+    let snap: ConfigSnapshot = cfg_s6_parse_dotenv(dotenv)
+    geis snap.port == 7777i64
+    geis snap.allow_remote_ai == 0i64
+    geis snap.has_admin_secret == 1i64
+    geis snap.approval_mode == 1i64
+    geis snap.mcp_enabled == 1i64
+    geis snap.elysia_device == 4i64
+  }
+  // Lexical Spell channel EnvOverride proves real env overrides .env without mutating input
+  channel EnvOverride { port_override: cfg_s6_env_port_9090 } {
+    let snap2: ConfigSnapshot = cfg_s6_parse_dotenv(dotenv)
+    ward snap2.port == 9090i64 && snap2.approval_mode == 1i64 && snap2.elysia_device == 4i64
+  }
+  geis r6_vheap_alloc_count() == alloc_cfg0
+
+  // Loopback & fail-closed bind policy
+  let h_lb1: str = "127.0.0.1"
+  let h_lb2: str = "LOCALHOST"
+  let h_lb3: str = "[::1]"
+  let h_any: str = "0.0.0.0"
+  let empty: str = ""
+  let secret: str = "mana-secret-42"
+
+  geis cfg_s6_is_loopback_host(h_lb1) == 1i64
+  geis cfg_s6_is_loopback_host(h_lb2) == 1i64
+  geis cfg_s6_is_loopback_host(h_lb3) == 1i64
+  geis cfg_s6_is_loopback_host(h_any) == 0i64
+
+  geis bind_tag(cfg_s6_check_bind(h_lb1, empty)) == 0i64
+  let b_fail: BindPolicy = cfg_s6_check_bind(h_any, empty)
+  geis bind_tag(b_fail) == 1i64 && bind_code(b_fail) == 403i64
+  geis bind_tag(cfg_s6_check_bind(h_any, secret)) == 0i64
+  geis bind_tag(cfg_s6_check_bind(empty, secret)) == 2i64
+
+  // Fail-closed AI endpoint & SSRF userinfo bypass guards
+  let u_loc1: str = "http://127.0.0.1:8080/v1/chat/completions"
+  let u_loc2: str = "http://[::1]:8080/health"
+  let u_rem: str = "https://api.example.com/v1"
+  let u_ssrf: str = "http://127.0.0.1@evil.com/v1"
+  let u_file: str = "file:///etc/passwd"
+
+  geis url_tag(cfg_s6_check_ai_url(u_loc1, 0i64)) == 0i64
+  geis url_tag(cfg_s6_check_ai_url(u_loc2, 0i64)) == 0i64
+  geis url_tag(cfg_s6_check_ai_url(u_rem, 0i64)) == 2i64
+  geis url_tag(cfg_s6_check_ai_url(u_rem, 1i64)) == 1i64
+  geis url_tag(cfg_s6_check_ai_url(u_ssrf, 1i64)) == 3i64
+  geis url_tag(cfg_s6_check_ai_url(u_file, 1i64)) == 3i64
+
+  // Outbound bridge allowlist (no wildcards, no userinfo)
+  let csv_ok: str = "hooks.slack.com, discord.com"
+  let csv_wild: str = "*"
+  let u_br_ok: str = "https://Discord.com/api/webhooks/1"
+  let u_br_no: str = "https://evil.example/hook"
+  geis url_tag(cfg_s6_check_bridge_url(u_loc1, empty)) == 0i64
+  geis url_tag(cfg_s6_check_bridge_url(u_br_ok, csv_ok)) == 1i64
+  geis url_tag(cfg_s6_check_bridge_url(u_br_no, csv_ok)) == 2i64
+  geis url_tag(cfg_s6_check_bridge_url(u_br_no, csv_wild)) == 2i64
+  geis url_tag(cfg_s6_check_bridge_url(u_ssrf, csv_ok)) == 3i64
+
+  // Constant-time admin auth (X-Admin-Secret & case-insensitive Bearer)
+  let hdr_bearer_ok: str = "bearer mana-secret-42"
+  let hdr_bearer_bad: str = "Bearer mana-secret-99"
+  geis cfg_s6_check_admin_auth(empty, empty, empty) == 1i64
+  geis cfg_s6_check_admin_auth(secret, empty, secret) == 1i64
+  geis cfg_s6_check_admin_auth(secret, hdr_bearer_ok, empty) == 1i64
+  geis cfg_s6_check_admin_auth(secret, hdr_bearer_bad, empty) == 0i64
+  geis cfg_s6_check_admin_auth(secret, empty, empty) == 0i64
+
+  // Composed '?' startup validation
+  let st_ok: BindPolicy = cfg_s6_validate_startup(h_lb1, empty, u_loc1, 0i64)
+  geis bind_tag(st_ok) == 0i64 && bind_code(st_ok) == 400i64
+  let st_bad_bind: BindPolicy = cfg_s6_validate_startup(h_any, empty, u_loc1, 0i64)
+  geis bind_tag(st_bad_bind) == 1i64 && bind_code(st_bad_bind) == 403i64
+  let st_bad_ai: BindPolicy = cfg_s6_validate_startup(h_lb1, empty, u_rem, 0i64)
+  geis bind_tag(st_bad_ai) == 1i64 && bind_code(st_bad_ai) == 403i64
+
+  r6_free(dotenv) r6_free(h_lb1) r6_free(h_lb2) r6_free(h_lb3) r6_free(h_any)
+  r6_free(empty) r6_free(secret) r6_free(u_loc1) r6_free(u_loc2) r6_free(u_rem)
+  r6_free(u_ssrf) r6_free(u_file) r6_free(csv_ok) r6_free(csv_wild)
+  r6_free(u_br_ok) r6_free(u_br_no) r6_free(hdr_bearer_ok) r6_free(hdr_bearer_bad)
+  geis r6_vheap_live_handles() == 0u64
+  return 1i64
+}
+
+fn test_stress_zero_leak() -> i64 {
+  let mode: str = "smart"
+  let tool: str = "read_memory"
+  let text: str = "photonic lattice photonic waveguide"
+  let term: str = "photonic"
+  let dotenv: str = "MANA_PORT=5055\nMANA_TOOL_APPROVAL=smart\n"
+  let a: Handle = r6_alloc(32u64)
+  let b: Handle = r6_alloc(32u64)
+  let mut k: u64 = 0u64
+  while k < 8u64 {
+    r6_setf32(a, k, 1.0f32)
+    r6_setf32(b, k, 1.0f32)
+    k = k + 1u64
+  }
+
+  let alloc_before: u64 = r6_vheap_alloc_count()
+  let mut acc: i64 = 0i64
+  let mut i: i64 = 0i64
+  provide EnvOverride { port_override: cfg_s6_no_port_override } {
+    while i < 200i64 {
+      let st: ApprovalState = appr_s6_evaluate_tool(mode, tool, i)
+      let tf: i64 = ret_s6_term_freq(text, term)
+      let c: f64 = ret_s6_cosine_f32_simd(a, b, 8u64)
+      let snap: ConfigSnapshot = cfg_s6_parse_dotenv(dotenv)
+      geis appr_tag(st) == 0i64 && tf == 2i64 && abs_f64(c - 1.0) < 0.0001 && snap.port == 5055i64
+      acc = acc + tf
+      i = i + 1i64
+    }
+  }
+  // 200 full kernel iterations with ZERO heap allocations!
+  geis r6_vheap_alloc_count() == alloc_before
+  geis acc == 400i64
+
+  r6_free(mode) r6_free(tool) r6_free(text) r6_free(term) r6_free(dotenv)
+  r6_free(a) r6_free(b)
+  geis r6_vheap_live_handles() == 0u64
+  return 1i64
+}
+
+fn main() -> i64 {
+  let p1: i64 = test_approval_and_lexical_dispatch()
+  let p2: i64 = test_simd_retriever_and_inference()
+  let p3: i64 = test_config_and_security_policy()
+  let p4: i64 = test_stress_zero_leak()
+  geis p1 == 1i64 && p2 == 1i64 && p3 == 1i64 && p4 == 1i64
+  let live: u64 = r6_vheap_live_handles()
+  geis live == 0u64
+  let msg: str = "MANA STAGE-6C KERNEL TESTS PASSED (4/4 suites, 200-iter zero-alloc stress OK, 0 live handles)"
+  r6_print_str(msg)
+  r6_free(msg)
+  geis r6_vheap_live_handles() == 0u64
+  return 0i64
+}

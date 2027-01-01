@@ -10,11 +10,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MANA_BIN = path.resolve(__dirname, '../target/mana');
-const AETHER_BIN = '/home/antigravity/Yuuzulight/Aether/runelle/target/aether';
-const ELYSIA_BIN = '/home/antigravity/Yuuzulight/Elysia/runelle/target/elysia';
-const ARCANA_BIN = '/home/antigravity/Yuuzulight/Arcana/runelle/target/arcana';
-const FOLIO_BIN = '/home/antigravity/Yuuzulight/Folio/runelle/target/folio';
-const SYLPHIRA_BIN = '/home/antigravity/Yuuzulight/Sylphira/runelle/target/sylphira';
+const REPOS_ROOT = path.resolve(__dirname, '../../..');
+const AETHER_BIN = process.env.MANA_AETHER_BIN || path.join(REPOS_ROOT, 'Aether/runelle/target/aether');
+const ELYSIA_BIN = process.env.MANA_ELYSIA_BIN || path.join(REPOS_ROOT, 'Elysia/runelle/target/elysia');
+const ARCANA_BIN = process.env.MANA_ARCANA_BIN || path.join(REPOS_ROOT, 'Arcana/runelle/target/arcana');
+const FOLIO_BIN = process.env.MANA_FOLIO_BIN || path.join(REPOS_ROOT, 'Folio/runelle/target/folio');
+const SYLPHIRA_BIN = process.env.MANA_SYLPHIRA_BIN || path.join(REPOS_ROOT, 'Sylphira/runelle/target/sylphira');
 const TRIALS = 7;
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mana-eco-bench-'));

@@ -1,0 +1,503 @@
+// Mana Runelle 2.0 Stage-6c: Zero-Copy .env Parser & Fail-Closed Local-First Security Config Kernel
+//
+// Showcases:
+// - Zero-copy tether/ptr_get8 .env parsing, URL/SSRF authority parsing & constant-time secret comparison
+// - enum BindPolicy & enum UrlPolicy with exhaustive match + '?' early-return propagation
+// - 6-field sret ABI ConfigSnapshot exported across .rmi
+// - Lexical service/provide EnvOverride for real-env precedence over .env
+module mana_config_s6
+
+const DEFAULT_PORT: i64 = 5005
+const DEFAULT_ELYSIA_DEVICE: i64 = 1
+const MODE_SMART: i64 = 0
+const MODE_ASK: i64 = 1
+const MODE_AUTO: i64 = 2
+
+// Variant 0 (Allowed) is the happy path unwrapped by postfix '?'.
+export enum BindPolicy {
+  Allowed(i64),
+  RefusedNoSecret(i64),
+  RefusedInvalidHost(i64),
+}
+
+export enum UrlPolicy {
+  AllowedLocal(i64),
+  AllowedOptIn(i64),
+  RefusedRemote(i64),
+  RefusedInvalid(i64),
+}
+
+// 6-field sret ABI config snapshot exported across .rmi.
+export struct ConfigSnapshot {
+  port: i64,
+  allow_remote_ai: i64,
+  has_admin_secret: i64,
+  approval_mode: i64,
+  mcp_enabled: i64,
+  elysia_device: i64,
+}
+
+export service EnvOverride {
+  fn port_override() -> i64
+}
+
+export fn cfg_s6_no_port_override() -> i64 { return -1i64 }
+export fn cfg_s6_env_port_9090() -> i64 { return 9090i64 }
+
+fn cfg_ascii_lower(c: i64) -> i64 {
+  if c >= 65i64 && c <= 90i64 { return c + 32i64 }
+  return c
+}
+
+fn cfg_is_ws(c: i64) -> i64 {
+  if c == 32i64 || c == 9i64 || c == 13i64 || c == 10i64 { return 1i64 }
+  return 0i64
+}
+
+fn cfg_slice_at_ci4(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64, c3: i64) -> i64 {
+  if off + 4u64 > n { return 0i64 }
+  if cfg_ascii_lower(ptr_get8(p, off, n)) != c0 { return 0i64 }
+  if cfg_ascii_lower(ptr_get8(p, off + 1u64, n)) != c1 { return 0i64 }
+  if cfg_ascii_lower(ptr_get8(p, off + 2u64, n)) != c2 { return 0i64 }
+  if cfg_ascii_lower(ptr_get8(p, off + 3u64, n)) != c3 { return 0i64 }
+  return 1i64
+}
+
+fn cfg_slice_at_ex4(p: u64, n: u64, off: u64, c0: i64, c1: i64, c2: i64, c3: i64) -> i64 {
+  if off + 4u64 > n { return 0i64 }
+  if ptr_get8(p, off, n) != c0 { return 0i64 }
+  if ptr_get8(p, off + 1u64, n) != c1 { return 0i64 }
+  if ptr_get8(p, off + 2u64, n) != c2 { return 0i64 }
+  if ptr_get8(p, off + 3u64, n) != c3 { return 0i64 }
+  return 1i64
+}
+
+// Checks whether tethered byte slice [s, e) is a loopback host (127.x.y.z, localhost, ::1, [::1]).
+fn cfg_slice_is_loopback(p: u64, n: u64, s: u64, e: u64) -> i64 {
+  if e <= s { return 0i64 }
+  let slen: u64 = e - s
+  // "::1" (3)
+  if slen == 3u64 &&
+     ptr_get8(p, s, n) == 58i64 &&
+     ptr_get8(p, s + 1u64, n) == 58i64 &&
+     ptr_get8(p, s + 2u64, n) == 49i64 {
+    return 1i64
+  }
+  // "[::1]" (5)
+  if slen == 5u64 &&
+     ptr_get8(p, s, n) == 91i64 &&
+     ptr_get8(p, s + 1u64, n) == 58i64 &&
+     ptr_get8(p, s + 2u64, n) == 58i64 &&
+     ptr_get8(p, s + 3u64, n) == 49i64 &&
+     ptr_get8(p, s + 4u64, n) == 93i64 {
+    return 1i64
+  }
+  // "localhost" (9)
+  if slen == 9u64 &&
+     cfg_slice_at_ci4(p, n, s, 108i64, 111i64, 99i64, 97i64) != 0i64 &&
+     cfg_slice_at_ci4(p, n, s + 4u64, 108i64, 104i64, 111i64, 115i64) != 0i64 &&
+     cfg_ascii_lower(ptr_get8(p, s + 8u64, n)) == 116i64 {
+    return 1i64
+  }
+  // "127.x.y.z" (strict dotted-quad IPv4 in 127.0.0.0/8)
+  if slen >= 7u64 && slen <= 15u64 &&
+     cfg_slice_at_ex4(p, n, s, 49i64, 50i64, 55i64, 46i64) != 0i64 {
+    let mut dots: i64 = 1i64
+    let mut oct: i64 = 0i64
+    let mut digs: i64 = 0i64
+    let mut i: u64 = s + 4u64
+    while i < e {
+      let c: i64 = ptr_get8(p, i, n)
+      if c == 46i64 {
+        if digs == 0i64 || oct > 255i64 { return 0i64 }
+        dots = dots + 1i64
+        oct = 0i64
+        digs = 0i64
+      } else if c >= 48i64 && c <= 57i64 {
+        oct = oct * 10i64 + (c - 48i64)
+        digs = digs + 1i64
+        if digs > 3i64 || oct > 255i64 { return 0i64 }
+      } else {
+        return 0i64
+      }
+      i = i + 1u64
+    }
+    if dots == 3i64 && digs > 0i64 && oct <= 255i64 { return 1i64 }
+  }
+  return 0i64
+}
+
+export fn cfg_s6_is_loopback_host(host: str) -> i64 {
+  tether host as p, n {
+    return cfg_slice_is_loopback(p, n, 0u64, n)
+  }
+  return 0i64
+}
+
+// Constant-time string equality over tethered buffers (for admin secret / Bearer checks).
+export fn cfg_s6_ct_eq(a: str, b: str) -> i64 {
+  let mut diff: i64 = 0i64
+  tether a as pa, na {
+    tether b as pb, nb {
+      if na != nb { return 0i64 }
+      let mut i: u64 = 0u64
+      while i < na {
+        let xa: i64 = ptr_get8(pa, i, na)
+        let xb: i64 = ptr_get8(pb, i, nb)
+        diff = diff | (xa ^ xb)
+        i = i + 1u64
+      }
+    }
+  }
+  return if diff == 0i64 { 1i64 } else { 0i64 }
+}
+
+// Constant-time admin auth check supporting empty local mode, X-Admin-Secret, and "Bearer <secret>".
+export fn cfg_s6_check_admin_auth(secret: str, auth_hdr: str, secret_hdr: str) -> i64 {
+  tether secret as sp, sn {
+    if sn == 0u64 { return 1i64 }
+  }
+  if cfg_s6_ct_eq(secret_hdr, secret) != 0i64 { return 1i64 }
+  let mut bearer_ok: i64 = 0i64
+  tether auth_hdr as ap, an {
+    tether secret as sp, sn {
+      // "Bearer " is 7 bytes
+      if an == 7u64 + sn &&
+         cfg_slice_at_ci4(ap, an, 0u64, 98i64, 101i64, 97i64, 114i64) != 0i64 &&
+         cfg_ascii_lower(ptr_get8(ap, 4u64, an)) == 101i64 &&
+         cfg_ascii_lower(ptr_get8(ap, 5u64, an)) == 114i64 &&
+         ptr_get8(ap, 6u64, an) == 32i64 {
+        let mut diff: i64 = 0i64
+        let mut i: u64 = 0u64
+        while i < sn {
+          let ca: i64 = ptr_get8(ap, 7u64 + i, an)
+          let cs: i64 = ptr_get8(sp, i, sn)
+          diff = diff | (ca ^ cs)
+          i = i + 1u64
+        }
+        if diff == 0i64 { bearer_ok = 1i64 }
+      }
+    }
+  }
+  return bearer_ok
+}
+
+// Fail-closed bind safety: non-loopback bind requires non-empty MANA_ADMIN_SECRET.
+export fn cfg_s6_check_bind(host: str, admin_secret: str) -> BindPolicy {
+  let mut hlen: u64 = 0u64
+  let mut is_lb: i64 = 0i64
+  tether host as hp, hn {
+    hlen = hn
+    is_lb = cfg_slice_is_loopback(hp, hn, 0u64, hn)
+  }
+  if hlen == 0u64 { return BindPolicy::RefusedInvalidHost(400i64) }
+  if is_lb != 0i64 { return BindPolicy::Allowed(200i64) }
+  let mut slen: u64 = 0u64
+  tether admin_secret as sp, sn {
+    slen = sn
+  }
+  if slen > 0u64 { return BindPolicy::Allowed(200i64) }
+  return BindPolicy::RefusedNoSecret(403i64)
+}
+
+// Internal strict URL host extraction helper: returns packed (host_start << 32) | host_end, or 0 on invalid URL.
+fn cfg_parse_http_host_bounds(p: u64, n: u64) -> u64 {
+  if n < 8u64 { return 0u64 }
+  // Reject control chars, whitespace, DEL
+  let mut i: u64 = 0u64
+  while i < n {
+    let c: i64 = ptr_get8(p, i, n)
+    if c <= 32i64 || c == 127i64 { return 0u64 }
+    i = i + 1u64
+  }
+  // Scheme must be http:// (7) or https:// (8)
+  let mut auth_start: u64 = 0u64
+  if cfg_slice_at_ci4(p, n, 0u64, 104i64, 116i64, 116i64, 112i64) == 0i64 { return 0u64 }
+  if ptr_get8(p, 4u64, n) == 58i64 && ptr_get8(p, 5u64, n) == 47i64 && ptr_get8(p, 6u64, n) == 47i64 {
+    auth_start = 7u64
+  } else if cfg_ascii_lower(ptr_get8(p, 4u64, n)) == 115i64 && n >= 9u64 &&
+            ptr_get8(p, 5u64, n) == 58i64 && ptr_get8(p, 6u64, n) == 47i64 && ptr_get8(p, 7u64, n) == 47i64 {
+    auth_start = 8u64
+  } else {
+    return 0u64
+  }
+  // Find end of authority ('/', '?', '#') and reject '@' userinfo or '\\'
+  let mut auth_end: u64 = auth_start
+  while auth_end < n {
+    let c: i64 = ptr_get8(p, auth_end, n)
+    if c == 47i64 || c == 63i64 || c == 35i64 { break }
+    if c == 64i64 || c == 92i64 { return 0u64 }
+    auth_end = auth_end + 1u64
+  }
+  if auth_end <= auth_start { return 0u64 }
+  // Split optional :port (handling IPv6 brackets like [::1]:8080)
+  let mut host_end: u64 = auth_end
+  let mut port_start: u64 = auth_end
+  if ptr_get8(p, auth_start, n) == 91i64 {
+    // Bracketed IPv6 literal
+    let mut rb: u64 = auth_start + 1u64
+    while rb < auth_end && ptr_get8(p, rb, n) != 93i64 { rb = rb + 1u64 }
+    if rb >= auth_end { return 0u64 }
+    host_end = rb + 1u64
+    if host_end < auth_end {
+      if ptr_get8(p, host_end, n) != 58i64 { return 0u64 }
+      port_start = host_end + 1u64
+    }
+  } else {
+    let mut col: u64 = auth_start
+    while col < auth_end {
+      if ptr_get8(p, col, n) == 58i64 {
+        host_end = col
+        port_start = col + 1u64
+        break
+      }
+      col = col + 1u64
+    }
+  }
+  if host_end <= auth_start { return 0u64 }
+  // Validate port digits if present
+  if port_start < auth_end {
+    let mut port: i64 = 0i64
+    let mut pi: u64 = port_start
+    while pi < auth_end {
+      let c: i64 = ptr_get8(p, pi, n)
+      if c < 48i64 || c > 57i64 { return 0u64 }
+      port = port * 10i64 + (c - 48i64)
+      if port > 65535i64 { return 0u64 }
+      pi = pi + 1u64
+    }
+    if port <= 0i64 { return 0u64 }
+  }
+  return shl(auth_start, 32u64) | host_end
+}
+
+// Fail-closed AI endpoint policy: refuses non-http(s), userinfo '@', and non-loopback unless opt-in.
+export fn cfg_s6_check_ai_url(url: str, allow_remote_ai: i64) -> UrlPolicy {
+  tether url as p, n {
+    let bounds: u64 = cfg_parse_http_host_bounds(p, n)
+    if bounds == 0u64 { return UrlPolicy::RefusedInvalid(400i64) }
+    let hs: u64 = shr(bounds, 32u64)
+    let he: u64 = bounds & 4294967295u64
+    if cfg_slice_is_loopback(p, n, hs, he) != 0i64 {
+      return UrlPolicy::AllowedLocal(200i64)
+    }
+    if allow_remote_ai != 0i64 {
+      return UrlPolicy::AllowedOptIn(200i64)
+    }
+    return UrlPolicy::RefusedRemote(403i64)
+  }
+  return UrlPolicy::RefusedInvalid(400i64)
+}
+
+fn cfg_host_in_csv(up: u64, un: u64, hs: u64, he: u64, cp: u64, cn: u64) -> i64 {
+  let hlen: u64 = he - hs
+  let mut pos: u64 = 0u64
+  while pos < cn {
+    let mut comma: u64 = pos
+    while comma < cn && ptr_get8(cp, comma, cn) != 44i64 { comma = comma + 1u64 }
+    let mut es: u64 = pos
+    let mut ee: u64 = comma
+    while es < ee && cfg_is_ws(ptr_get8(cp, es, cn)) != 0i64 { es = es + 1u64 }
+    while ee > es && cfg_is_ws(ptr_get8(cp, ee - 1u64, cn)) != 0i64 { ee = ee - 1u64 }
+    // Reject wildcards ('*' = 42)
+    let mut has_star: i64 = 0i64
+    let mut si: u64 = es
+    while si < ee {
+      if ptr_get8(cp, si, cn) == 42i64 { has_star = 1i64 break }
+      si = si + 1u64
+    }
+    if has_star == 0i64 && ee - es == hlen {
+      let mut eq: i64 = 1i64
+      let mut k: u64 = 0u64
+      while k < hlen {
+        if cfg_ascii_lower(ptr_get8(cp, es + k, cn)) != cfg_ascii_lower(ptr_get8(up, hs + k, un)) {
+          eq = 0i64
+          break
+        }
+        k = k + 1u64
+      }
+      if eq != 0i64 { return 1i64 }
+    }
+    pos = comma + 1u64
+  }
+  return 0i64
+}
+
+// Strict outbound bridge URL firewall (loopback by default, or exact non-wildcard CSV host allowlist).
+export fn cfg_s6_check_bridge_url(url: str, allow_hosts_csv: str) -> UrlPolicy {
+  tether url as up, un {
+    let bounds: u64 = cfg_parse_http_host_bounds(up, un)
+    if bounds == 0u64 { return UrlPolicy::RefusedInvalid(400i64) }
+    let hs: u64 = shr(bounds, 32u64)
+    let he: u64 = bounds & 4294967295u64
+    if cfg_slice_is_loopback(up, un, hs, he) != 0i64 {
+      return UrlPolicy::AllowedLocal(200i64)
+    }
+    tether allow_hosts_csv as cp, cn {
+      if cfg_host_in_csv(up, un, hs, he, cp, cn) != 0i64 {
+        return UrlPolicy::AllowedOptIn(200i64)
+      }
+    }
+    return UrlPolicy::RefusedRemote(403i64)
+  }
+  return UrlPolicy::RefusedInvalid(400i64)
+}
+
+fn cfg_parse_uint_slice(p: u64, n: u64, s: u64, e: u64) -> i64 {
+  if e <= s { return -1i64 }
+  let mut acc: i64 = 0i64
+  let mut i: u64 = s
+  while i < e {
+    let c: i64 = ptr_get8(p, i, n)
+    if c < 48i64 || c > 57i64 { return -1i64 }
+    acc = acc * 10i64 + (c - 48i64)
+    if acc > 1000000000i64 { return -1i64 }
+    i = i + 1u64
+  }
+  return acc
+}
+
+// Zero-copy tethered .env parser returning a 6-field ConfigSnapshot via sret ABI (0 heap allocs!).
+// Respects lexical EnvOverride::port_override() so real environment always overrides .env.
+export fn cfg_s6_parse_dotenv(raw: str) -> ConfigSnapshot {
+  let mut port: i64 = DEFAULT_PORT
+  let mut allow_remote: i64 = 0i64
+  let mut has_secret: i64 = 0i64
+  let mut appr_mode: i64 = MODE_SMART
+  let mut mcp_en: i64 = 0i64
+  let mut elysia_dev: i64 = DEFAULT_ELYSIA_DEVICE
+
+  tether raw as p, n {
+    let mut pos: u64 = 0u64
+    while pos < n {
+      let mut eol: u64 = pos
+      while eol < n && ptr_get8(p, eol, n) != 10i64 && ptr_get8(p, eol, n) != 13i64 {
+        eol = eol + 1u64
+      }
+      let mut ls: u64 = pos
+      let mut le: u64 = eol
+      while ls < le && cfg_is_ws(ptr_get8(p, ls, n)) != 0i64 { ls = ls + 1u64 }
+      while le > ls && cfg_is_ws(ptr_get8(p, le - 1u64, n)) != 0i64 { le = le - 1u64 }
+      if ls < le && ptr_get8(p, ls, n) != 35i64 {
+        // Find '=' (61)
+        let mut eq: u64 = ls
+        while eq < le && ptr_get8(p, eq, n) != 61i64 { eq = eq + 1u64 }
+        if eq > ls && eq < le {
+          let mut ks: u64 = ls
+          let mut ke: u64 = eq
+          while ke > ks && cfg_is_ws(ptr_get8(p, ke - 1u64, n)) != 0i64 { ke = ke - 1u64 }
+          let mut vs: u64 = eq + 1u64
+          let mut ve: u64 = le
+          while vs < ve && cfg_is_ws(ptr_get8(p, vs, n)) != 0i64 { vs = vs + 1u64 }
+          // Strip matching single/double quotes
+          if ve - vs >= 2u64 {
+            let q0: i64 = ptr_get8(p, vs, n)
+            let q1: i64 = ptr_get8(p, ve - 1u64, n)
+            if (q0 == 34i64 && q1 == 34i64) || (q0 == 39i64 && q1 == 39i64) {
+              vs = vs + 1u64
+              ve = ve - 1u64
+            }
+          }
+          let klen: u64 = ke - ks
+          let vlen: u64 = ve - vs
+          // All supported keys start with "MANA_" (77, 65, 78, 65, 95)
+          if klen >= 9u64 &&
+             cfg_slice_at_ex4(p, n, ks, 77i64, 65i64, 78i64, 65i64) != 0i64 &&
+             ptr_get8(p, ks + 4u64, n) == 95i64 {
+            let rs: u64 = ks + 5u64
+            let rlen: u64 = klen - 5u64
+            // PORT (4)
+            if rlen == 4u64 && cfg_slice_at_ex4(p, n, rs, 80i64, 79i64, 82i64, 84i64) != 0i64 {
+              let pv: i64 = cfg_parse_uint_slice(p, n, vs, ve)
+              if pv >= 0i64 && pv <= 65535i64 { port = pv }
+            }
+            // ALLOW_REMOTE_AI (15)
+            else if rlen == 15u64 &&
+                    cfg_slice_at_ex4(p, n, rs, 65i64, 76i64, 76i64, 79i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 4u64, 87i64, 95i64, 82i64, 69i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 8u64, 77i64, 79i64, 84i64, 69i64) != 0i64 &&
+                    ptr_get8(p, rs + 12u64, n) == 95i64 &&
+                    ptr_get8(p, rs + 13u64, n) == 65i64 &&
+                    ptr_get8(p, rs + 14u64, n) == 73i64 {
+              allow_remote = if vlen == 1u64 && ptr_get8(p, vs, n) == 49i64 { 1i64 } else { 0i64 }
+            }
+            // ADMIN_SECRET (12)
+            else if rlen == 12u64 &&
+                    cfg_slice_at_ex4(p, n, rs, 65i64, 68i64, 77i64, 73i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 4u64, 78i64, 95i64, 83i64, 69i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 8u64, 67i64, 82i64, 69i64, 84i64) != 0i64 {
+              has_secret = if vlen > 0u64 { 1i64 } else { 0i64 }
+            }
+            // TOOL_APPROVAL (13)
+            else if rlen == 13u64 &&
+                    cfg_slice_at_ex4(p, n, rs, 84i64, 79i64, 79i64, 76i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 4u64, 95i64, 65i64, 80i64, 80i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 8u64, 82i64, 79i64, 86i64, 65i64) != 0i64 &&
+                    ptr_get8(p, rs + 12u64, n) == 76i64 {
+              if vlen == 3u64 &&
+                 cfg_ascii_lower(ptr_get8(p, vs, n)) == 97i64 &&
+                 cfg_ascii_lower(ptr_get8(p, vs + 1u64, n)) == 115i64 &&
+                 cfg_ascii_lower(ptr_get8(p, vs + 2u64, n)) == 107i64 {
+                appr_mode = MODE_ASK
+              } else if vlen == 4u64 && cfg_slice_at_ci4(p, n, vs, 97i64, 117i64, 116i64, 111i64) != 0i64 {
+                appr_mode = MODE_AUTO
+              } else if vlen == 5u64 &&
+                        cfg_slice_at_ci4(p, n, vs, 115i64, 109i64, 97i64, 114i64) != 0i64 &&
+                        cfg_ascii_lower(ptr_get8(p, vs + 4u64, n)) == 116i64 {
+                appr_mode = MODE_SMART
+              }
+            }
+            // MCP_SERVER_ENABLED (18)
+            else if rlen == 18u64 &&
+                    cfg_slice_at_ex4(p, n, rs, 77i64, 67i64, 80i64, 95i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 4u64, 83i64, 69i64, 82i64, 86i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 8u64, 69i64, 82i64, 95i64, 69i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 12u64, 78i64, 65i64, 66i64, 76i64) != 0i64 &&
+                    ptr_get8(p, rs + 16u64, n) == 69i64 &&
+                    ptr_get8(p, rs + 17u64, n) == 68i64 {
+              mcp_en = if vlen == 1u64 && ptr_get8(p, vs, n) == 49i64 { 1i64 } else { 0i64 }
+            }
+            // ELYSIA_DEVICE (13)
+            else if rlen == 13u64 &&
+                    cfg_slice_at_ex4(p, n, rs, 69i64, 76i64, 89i64, 83i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 4u64, 73i64, 65i64, 95i64, 68i64) != 0i64 &&
+                    cfg_slice_at_ex4(p, n, rs + 8u64, 69i64, 86i64, 73i64, 67i64) != 0i64 &&
+                    ptr_get8(p, rs + 12u64, n) == 69i64 {
+              let dv: i64 = cfg_parse_uint_slice(p, n, vs, ve)
+              if dv > 0i64 { elysia_dev = dv }
+            }
+          }
+        }
+      }
+      pos = eol
+      if pos < n && ptr_get8(p, pos, n) == 13i64 { pos = pos + 1u64 }
+      if pos < n && ptr_get8(p, pos, n) == 10i64 { pos = pos + 1u64 }
+    }
+  }
+
+  // Real environment overrides .env via lexical EnvOverride service.
+  let env_port: i64 = EnvOverride::port_override()
+  if env_port >= 0i64 && env_port <= 65535i64 {
+    port = env_port
+  }
+
+  return ConfigSnapshot {
+    port: port,
+    allow_remote_ai: allow_remote,
+    has_admin_secret: has_secret,
+    approval_mode: appr_mode,
+    mcp_enabled: mcp_en,
+    elysia_device: elysia_dev,
+  }
+}
+
+// Composes bind & AI URL fail-closed checks via '?' propagation and exhaustive match.
+export fn cfg_s6_validate_startup(host: str, admin_secret: str, ai_url: str, allow_remote_ai: i64) -> BindPolicy {
+  let bind_ok: i64 = cfg_s6_check_bind(host, admin_secret)?
+  return match cfg_s6_check_ai_url(ai_url, allow_remote_ai) {
+    UrlPolicy::AllowedLocal(c) => BindPolicy::Allowed(bind_ok + c),
+    UrlPolicy::AllowedOptIn(c) => BindPolicy::Allowed(bind_ok + c + 1i64),
+    UrlPolicy::RefusedRemote(c) => BindPolicy::RefusedNoSecret(c),
+    UrlPolicy::RefusedInvalid(c) => BindPolicy::RefusedInvalidHost(c),
+  }
+}
