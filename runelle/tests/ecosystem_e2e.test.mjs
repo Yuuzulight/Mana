@@ -561,6 +561,211 @@ test('6-binary full-parity live native Runelle ecosystem integration', async () 
     assert.equal(lines.length, 3);
     assert.equal(JSON.parse(lines[0]).result.serverInfo.name, 'mana');
     assert.equal(JSON.parse(JSON.parse(lines[2]).result.content[0].text).ok, true);
+
+    // 5l. Live Discord / Telegram / Matrix HTTP bridge executors + loopback guard + [REDACTED] events
+    const bridgeHits = { discord: [], telegram: [], matrix: [] };
+    const makeBridgeMock = (name) => http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => { body += c.toString('utf8'); });
+      req.on('end', () => {
+        bridgeHits[name].push({ method: req.method, url: req.url, auth: req.headers.authorization || '', body: JSON.parse(body || '{}') });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, bridge: name, echoed: req.headers.authorization || '' }));
+      });
+    });
+    const mockDiscord = makeBridgeMock('discord');
+    const mockTelegram = makeBridgeMock('telegram');
+    const mockMatrix = makeBridgeMock('matrix');
+    const bridgeServers = [mockDiscord, mockTelegram, mockMatrix];
+    try {
+      for (const s of bridgeServers) {
+        s.listen(0, '127.0.0.1');
+        await once(s, 'listening');
+      }
+      const discordTok = 'DISC_SECRET_TOK_8811';
+      const telegramTok = 'TG_SECRET_TOK_7722';
+      const matrixTok = 'MX_SECRET_TOK_6633';
+      const discordPathSec = 'DISC_WEBHOOK_PATH_SECRET';
+      const telegramPathSec = 'TG_BOT_PATH_SECRET';
+      const matrixPathSec = 'MX_ROOM_PATH_SECRET';
+      const discordUrl = `http://127.0.0.1:${mockDiscord.address().port}/api/webhooks/123/${discordPathSec}`;
+      const telegramUrl = `http://127.0.0.1:${mockTelegram.address().port}/bot${telegramPathSec}/sendMessage`;
+      const matrixUrl = `http://127.0.0.1:${mockMatrix.address().port}/_matrix/client/v3/rooms/${matrixPathSec}/send/m.room.message`;
+
+      const sendDiscord = await fetch(`${manaBase}/bridges/send`, {
+        method: 'POST', headers: adminHdrs,
+        body: JSON.stringify({ provider: 'discord', text: 'hello discord live', roomId: 'chan-1', webhookUrl: discordUrl, token: discordTok }),
+      });
+      assert.equal(sendDiscord.status, 200);
+      const sdJson = await sendDiscord.json();
+      assert.equal(sdJson.ok, true);
+      assert.equal(sdJson.upstreamStatus, 200);
+      assert.equal(sdJson.token, '[REDACTED]');
+      assert.equal(sdJson.authorization, '[REDACTED]');
+      assert.equal(JSON.stringify(sdJson).includes(discordTok), false);
+      assert.equal(JSON.stringify(sdJson).includes(discordPathSec), false);
+      assert.equal(bridgeHits.discord.length, 1);
+      assert.equal(bridgeHits.discord[0].body.content, 'hello discord live');
+      assert.equal(bridgeHits.discord[0].body.channel_id, 'chan-1');
+      assert.equal(bridgeHits.discord[0].auth, `Bearer ${discordTok}`);
+
+      const sendTelegram = await fetch(`${manaBase}/bridges/send`, {
+        method: 'POST', headers: adminHdrs,
+        body: JSON.stringify({ provider: 'telegram', text: 'hello telegram live', roomId: '42001', webhookUrl: telegramUrl, token: telegramTok }),
+      });
+      assert.equal(sendTelegram.status, 200);
+      const stJson = await sendTelegram.json();
+      assert.equal(stJson.ok, true);
+      assert.equal(JSON.stringify(stJson).includes(telegramTok), false);
+      assert.equal(JSON.stringify(stJson).includes(telegramPathSec), false);
+      assert.equal(bridgeHits.telegram.length, 1);
+      assert.equal(bridgeHits.telegram[0].body.chat_id, '42001');
+      assert.equal(bridgeHits.telegram[0].body.text, 'hello telegram live');
+      assert.equal(bridgeHits.telegram[0].auth, `Bearer ${telegramTok}`);
+
+      const sendMatrix = await fetch(`${manaBase}/bridges/send`, {
+        method: 'POST', headers: adminHdrs,
+        body: JSON.stringify({ provider: 'matrix', text: 'hello matrix live', roomId: '!abc:local', webhookUrl: matrixUrl, token: matrixTok }),
+      });
+      assert.equal(sendMatrix.status, 200);
+      const smJson = await sendMatrix.json();
+      assert.equal(smJson.ok, true);
+      assert.equal(JSON.stringify(smJson).includes(matrixTok), false);
+      assert.equal(JSON.stringify(smJson).includes(matrixPathSec), false);
+      assert.equal(bridgeHits.matrix.length, 1);
+      assert.equal(bridgeHits.matrix[0].body.msgtype, 'm.text');
+      assert.equal(bridgeHits.matrix[0].body.body, 'hello matrix live');
+      assert.equal(bridgeHits.matrix[0].body.room_id, '!abc:local');
+      assert.equal(bridgeHits.matrix[0].auth, `Bearer ${matrixTok}`);
+
+      // Disallowed non-loopback & spoofing targets MUST fail closed with 403
+      for (const badUrl of [
+        'https://discord.com/api/webhooks/1/REMOTE_BLOCK_SEC',
+        'http://example.com/hook/REMOTE_EX_SEC',
+        'http://127.evil.com/hook/REMOTE_127_SEC',
+        'http://127.0.0.1@example.com/hook/REMOTE_AT_SEC',
+      ]) {
+        const blk = await fetch(`${manaBase}/bridges/send`, {
+          method: 'POST', headers: adminHdrs,
+          body: JSON.stringify({ provider: 'discord', text: 'must block', webhookUrl: badUrl, token: 'BLOCKED_TOK_99' }),
+        });
+        assert.equal(blk.status, 403, `expected 403 for ${badUrl}`);
+        const blkText = await blk.text();
+        assert.equal(blkText.includes('BLOCKED_TOK_99'), false);
+        assert.equal(blkText.includes('REMOTE_'), false);
+      }
+
+      // Incoming webhook validation + secret redaction
+      assert.equal((await fetch(`${manaBase}/bridges/webhook/invalidprov`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: 'x' }),
+      })).status, 400);
+      assert.equal((await fetch(`${manaBase}/bridges/webhook/discord`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{malformed-json',
+      })).status, 400);
+
+      const whHdrSecret = 'INBOUND_HDR_SECRET_5544';
+      const whBodySecret = 'INBOUND_BODY_SECRET_3322';
+      const whResp = await fetch(`${manaBase}/bridges/webhook/telegram`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': whHdrSecret },
+        body: JSON.stringify({ update_id: 99, message: { text: 'hi from webhook', secret: whBodySecret, nested: { api_key: 'NESTED_API_KEY_1100' } } }),
+      });
+      assert.equal(whResp.status, 200);
+      const whText = await whResp.text();
+      assert.equal(whText.includes(whHdrSecret), false);
+      assert.equal(whText.includes(whBodySecret), false);
+      assert.equal(whText.includes('NESTED_API_KEY_1100'), false);
+      assert.ok(whText.includes('[REDACTED]'));
+
+      // GET /bridges/events returns redacted records with zero leaked secrets
+      const evResp = await fetch(`${manaBase}/bridges/events`);
+      assert.equal(evResp.status, 200);
+      const evText = await evResp.text();
+      for (const secret of [
+        discordTok, telegramTok, matrixTok,
+        discordPathSec, telegramPathSec, matrixPathSec,
+        'BLOCKED_TOK_99', whHdrSecret, whBodySecret, 'NESTED_API_KEY_1100',
+      ]) {
+        assert.equal(evText.includes(secret), false, `GET /bridges/events leaked secret: ${secret}`);
+      }
+      assert.ok(evText.includes('[REDACTED]'));
+      const evJson = JSON.parse(evText);
+      assert.equal(evJson.ok, true);
+      assert.ok(evJson.count >= 8);
+      assert.equal((await fetch(`${manaBase}/bridges/events?provider=bogus`)).status, 400);
+    } finally {
+      for (const s of bridgeServers) {
+        await new Promise((r) => s.close(r));
+      }
+    }
+
+    // 5m. Real espeak-ng TTS -> WAV PCM16 -> DSP LipSync -> live Sylphira -> real local STT CLI roundtrip
+    const sttStubPath = path.join(tmpDir, 'mana_stt_stub.mjs');
+    const sttTranscript = 'hello from espeak roundtrip verified';
+    fs.writeFileSync(
+      sttStubPath,
+      [
+        '#!/usr/bin/env node',
+        "import fs from 'node:fs';",
+        'const wavPath = process.argv[2];',
+        'if (!wavPath) { process.stderr.write("missing wav path"); process.exit(2); }',
+        'const buf = fs.readFileSync(wavPath);',
+        "if (buf.length < 44 || buf.subarray(0, 4).toString('ascii') !== 'RIFF' || buf.subarray(8, 12).toString('ascii') !== 'WAVE') {",
+        '  process.stderr.write("invalid RIFF/WAVE"); process.exit(3);',
+        '}',
+        'const audioFmt = buf.readUInt16LE(20);',
+        'const bits = buf.readUInt16LE(34);',
+        'if (audioFmt !== 1 || bits !== 16) { process.stderr.write("expected PCM16"); process.exit(4); }',
+        `process.stdout.write(${JSON.stringify(sttTranscript)} + '\\n');`,
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+
+    let manaVoice = null;
+    try {
+      const voiceEnv = { ...ecoEnv, MANA_STT_BIN: sttStubPath, TTS_PROVIDER: 'local' };
+      manaVoice = await startJsonReadyProc(MANA_BIN, ['serve', '--host', '127.0.0.1', '--port', '0'], voiceEnv);
+      const voiceBase = `http://127.0.0.1:${manaVoice.info.port}`;
+
+      const espResp = await fetch(`${voiceBase}/tts/speak`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Hello from real espeak voice roundtrip!' }),
+      });
+      assert.equal(espResp.status, 200);
+      const espJson = await espResp.json();
+      assert.equal(espJson.ok, true);
+      assert.equal(espJson.provider, 'espeak-ng', `expected real espeak-ng TTS, got ${espJson.provider}`);
+      assert.equal(espJson.engineFallback, false);
+      assert.equal(espJson.sampleRate, 22050);
+      assert.equal(espJson.bitsPerSample, 16);
+      assert.ok(espJson.samples > 1000, `expected real espeak samples > 1000, got ${espJson.samples}`);
+      assert.ok(espJson.open > 0, `expected LipSync open > 0, got ${espJson.open}`);
+      assert.ok(espJson.form > 0, `expected LipSync form > 0, got ${espJson.form}`);
+      assert.ok(Array.isArray(espJson.visemes) && espJson.visemes.length > 0, 'expected non-empty visemes');
+      assert.equal(espJson.avatarUpdated, true);
+      assert.equal(espJson.shmActive, true);
+      assert.ok(espJson.avatarFrameBytes > 0);
+      const espWav = Buffer.from(espJson.wavBase64, 'base64');
+      assert.equal(espWav.subarray(0, 4).toString('ascii'), 'RIFF');
+      assert.equal(espWav.subarray(8, 12).toString('ascii'), 'WAVE');
+
+      const rtSttResp = await fetch(`${voiceBase}/transcribe`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64: espJson.wavBase64 }),
+      });
+      assert.equal(rtSttResp.status, 200);
+      const rtSttJson = await rtSttResp.json();
+      assert.equal(rtSttJson.ok, true);
+      assert.equal(rtSttJson.provider, 'local-stt-cli');
+      assert.equal(rtSttJson.text, sttTranscript);
+
+      // Malformed JSON on /transcribe must fail closed with 400
+      assert.equal((await fetch(`${voiceBase}/transcribe`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{bad-json',
+      })).status, 400);
+    } finally {
+      await stopProc(manaVoice?.proc);
+    }
   } finally {
     await stopProc(manaUi?.proc);
     await stopProc(mana?.proc);

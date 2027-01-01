@@ -8,7 +8,7 @@
 // 6. desktop-control  : app allowlist + Win32 UIA stub / fail-closed Linux policy
 // 7. bridges          : Discord/Telegram/Matrix config with loopback guard & secret redaction
 //
-// PluginState layout (16 x i32 = 64 bytes):
+// PluginState layout (17 x i32 = 68 bytes):
 //   [0]  state_dir_h (elysia_dir)
 //   [1]  cron_vec     (each: 5 words [id, name, schedule, prompt, enabled])
 //   [2]  briefing_h   (last briefing text)
@@ -25,6 +25,7 @@
 //   [13] dc_state_h    (5 words [enabled, paused, allow_vec, last_action_h, next_seq])
 //   [14] bridges_vec   (3 fixed entries: discord, telegram, matrix; each 5 words [name, enabled, webhook_url, token_h, room_h])
 //   [15] next_seq      (i32 starting at 1)
+//   [16] bridge_events_vec (capped ring of 7-word [id_h, ts_ms, dir_h, prov_h, status_i32, target_redacted_h, payload_redacted_json_h])
 module mana_plugins
 
 fn plg_cron_entry_free(e: Int) -> Int {
@@ -77,6 +78,16 @@ fn plg_bridge_free(b: Int) -> Int {
   return r4_free(b)
 }
 
+fn plg_bridge_event_free(ev: Int) -> Int {
+  if ev <= 0 { return 0 }
+  r4_free(r4_get32(ev, 0))
+  r4_free(r4_get32(ev, 2))
+  r4_free(r4_get32(ev, 3))
+  r4_free(r4_get32(ev, 5))
+  r4_free(r4_get32(ev, 6))
+  return r4_free(ev)
+}
+
 fn plg_free(plg: Int) -> Int {
   if plg <= 0 { return 0 }
   r4_free(r4_get32(plg, 0))
@@ -116,6 +127,10 @@ fn plg_free(plg: Int) -> Int {
   i = 0
   while i < vec_len(bv) { plg_bridge_free(vec_get(bv, i)) i = i + 1 }
   vec_free(bv)
+  let bev = r4_get32(plg, 16)
+  i = 0
+  while i < vec_len(bev) { plg_bridge_event_free(vec_get(bev, i)) i = i + 1 }
+  vec_free(bev)
   return r4_free(plg)
 }
 
@@ -1418,8 +1433,274 @@ fn plg_dc_action(plg: Int, body_s: Int) -> Int {
 }
 
 // ============================================================================
-// 7. bridges (Discord / Telegram / Matrix with loopback guard & secret redaction)
+// 7. bridges (Discord / Telegram / Matrix live HTTP executors, loopback guard & [REDACTED] log)
 // ============================================================================
+
+fn plg_bridge_valid_provider(p: Int) -> Int {
+  if p <= 0 { return 0 }
+  if s_eq_lit(p, "discord") != 0 { return 1 }
+  if s_eq_lit(p, "telegram") != 0 { return 1 }
+  if s_eq_lit(p, "matrix") != 0 { return 1 }
+  return 0
+}
+
+fn plg_bridge_find_entry(plg: Int, prov_s: Int) -> Int {
+  let bv = r4_get32(plg, 14)
+  let mut i = 0
+  while i < vec_len(bv) {
+    let e = vec_get(bv, i)
+    if s_eq_ci(r4_get32(e, 0), prov_s) != 0 { return e }
+    i = i + 1
+  }
+  return 0
+}
+
+fn plg_bridge_env_url(cfg: Int, prov_low: Int) -> Int {
+  if s_eq_lit(prov_low, "discord") != 0 { return cfg_bridge_discord_url(cfg) }
+  if s_eq_lit(prov_low, "telegram") != 0 { return cfg_bridge_telegram_url(cfg) }
+  if s_eq_lit(prov_low, "matrix") != 0 { return cfg_bridge_matrix_url(cfg) }
+  return 0
+}
+
+fn plg_is_webhook_key(k: Int) -> Int {
+  let lk = s_to_lower(k)
+  let hit = if s_find_lit(lk, "webhook") >= 0 { 1 } else { 0 }
+  r4_free(lk)
+  return hit
+}
+
+fn plg_is_secret_key(k: Int) -> Int {
+  let lk = s_to_lower(k)
+  let mut hit = 0
+  if s_find_lit(lk, "token") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "secret") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "auth") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "password") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "passwd") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "api_key") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "apikey") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "bearer") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "cookie") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "signature") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "credential") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "private_key") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "privatekey") >= 0 { hit = 1 }
+  else if s_find_lit(lk, "session_key") >= 0 { hit = 1 }
+  r4_free(lk)
+  return hit
+}
+
+fn plg_replace_lit_all(src: Int, needle: Int, repl_lit: Int) -> Int {
+  if src <= 0 || r4_len(src) == 0 || needle <= 0 || r4_len(needle) == 0 {
+    r4_free(repl_lit)
+    return s_clone(src)
+  }
+  let n = r4_len(src)
+  let nl = r4_len(needle)
+  let b = buf_with_cap(n)
+  let mut pos = 0
+  while pos < n {
+    let idx = s_find_from(src, needle, pos)
+    if idx < 0 {
+      buf_push_slice(b, src, pos, n)
+      pos = n
+    } else {
+      if idx > pos { buf_push_slice(b, src, pos, idx) }
+      buf_push_str(b, repl_lit)
+      pos = idx + nl
+    }
+  }
+  r4_free(repl_lit)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_is_alnum_ascii(c: Int) -> Int {
+  if c >= 48 && c <= 57 { return 1 }
+  if c >= 65 && c <= 90 { return 1 }
+  if c >= 97 && c <= 122 { return 1 }
+  if c == 95 { return 1 }
+  return 0
+}
+
+fn plg_match_ci_at(s: Int, pos: Int, lit: Int) -> Int {
+  let ls = r4_len(s)
+  let ll = r4_len(lit)
+  let mut ok = 1
+  if pos < 0 || pos + ll > ls {
+    ok = 0
+  } else {
+    let mut i = 0
+    while i < ll && ok != 0 {
+      if s_ascii_lower(r4_get8(s, pos + i)) != s_ascii_lower(r4_get8(lit, i)) { ok = 0 }
+      i = i + 1
+    }
+  }
+  r4_free(lit)
+  return ok
+}
+
+fn plg_scrub_auth_delim(c: Int, is_kv: Int) -> Int {
+  if c <= 32 || c == 34 || c == 39 || c == 59 || c == 41 || c == 93 || c == 125 { return 1 }
+  if is_kv != 0 {
+    if c == 38 || c == 35 || c == 44 { return 1 }
+  } else {
+    if c == 44 { return 1 }
+  }
+  return 0
+}
+
+fn plg_scrub_patterns(s: Int) -> Int {
+  if s <= 0 || r4_len(s) == 0 { return s_clone(s) }
+  let n = r4_len(s)
+  let b = buf_with_cap(n)
+  let mut i = 0
+  while i < n {
+    let prev_ok = if i == 0 { 1 } else if plg_is_alnum_ascii(r4_get8(s, i - 1)) == 0 { 1 } else { 0 }
+    let mut skip_len = 0
+    let mut is_kv = 0
+    if prev_ok != 0 {
+      if plg_match_ci_at(s, i, "bearer ") != 0 { skip_len = 7 is_kv = 0 }
+      else if plg_match_ci_at(s, i, "basic ") != 0 { skip_len = 6 is_kv = 0 }
+      else if plg_match_ci_at(s, i, "authorization: ") != 0 { skip_len = 15 is_kv = 0 }
+      else if plg_match_ci_at(s, i, "access_token=") != 0 { skip_len = 13 is_kv = 1 }
+      else if plg_match_ci_at(s, i, "token=") != 0 { skip_len = 6 is_kv = 1 }
+      else if plg_match_ci_at(s, i, "secret=") != 0 { skip_len = 7 is_kv = 1 }
+      else if plg_match_ci_at(s, i, "api_key=") != 0 { skip_len = 8 is_kv = 1 }
+      else if plg_match_ci_at(s, i, "apikey=") != 0 { skip_len = 7 is_kv = 1 }
+      else if plg_match_ci_at(s, i, "password=") != 0 { skip_len = 9 is_kv = 1 }
+    }
+    if skip_len > 0 {
+      buf_push_slice(b, s, i, i + skip_len)
+      bp_lit(b, "[REDACTED]")
+      i = i + skip_len
+      while i < n && plg_scrub_auth_delim(r4_get8(s, i), is_kv) == 0 {
+        i = i + 1
+      }
+      // Also redact second token if value was "authorization: Bot <secret>" or "authorization: Bearer <secret>"
+      if is_kv == 0 && skip_len == 15 && i < n && r4_get8(s, i) == 32 {
+        i = i + 1
+        while i < n && plg_scrub_auth_delim(r4_get8(s, i), 0) == 0 {
+          i = i + 1
+        }
+      }
+    } else {
+      buf_push_byte(b, r4_get8(s, i))
+      i = i + 1
+    }
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn plg_scrub_secret_str(s: Int, known_tok_opt: Int) -> Int {
+  let step1 = plg_scrub_patterns(s)
+  if known_tok_opt > 0 && r4_len(known_tok_opt) > 0 {
+    let step2 = plg_replace_lit_all(step1, known_tok_opt, "[REDACTED]")
+    r4_free(step1)
+    return step2
+  }
+  return step1
+}
+
+fn plg_redact_json_buf(b: Int, node: Int, known_tok_opt: Int, depth: Int) -> Int {
+  if node <= 0 || depth > 12 {
+    bp_lit(b, "null")
+    return 0
+  }
+  let k = jr_kind(node)
+  if k == JR_NULL { bp_lit(b, "null") }
+  else if k == JR_BOOL { bp_lit(b, if jr_bool_val(node) != 0 { "true" } else { "false" }) }
+  else if k == JR_NUM { buf_push_str(b, jr_num_raw(node)) }
+  else if k == JR_STR {
+    let sc = plg_scrub_secret_str(jr_str_val(node), known_tok_opt)
+    jr_write_escaped_str(b, sc)
+    r4_free(sc)
+  } else if k == JR_ARR {
+    buf_push_byte(b, 91)
+    let len = jr_arr_len(node)
+    let mut i = 0
+    while i < len && i < 64 {
+      if i > 0 { buf_push_byte(b, 44) }
+      plg_redact_json_buf(b, jr_arr_get(node, i), known_tok_opt, depth + 1)
+      i = i + 1
+    }
+    buf_push_byte(b, 93)
+  } else if k == JR_OBJ {
+    buf_push_byte(b, 123)
+    let len = jr_obj_len(node)
+    let mut i = 0
+    while i < len && i < 64 {
+      if i > 0 { buf_push_byte(b, 44) }
+      let key = jr_obj_key_at(node, i)
+      let val = jr_obj_val_at(node, i)
+      jr_write_escaped_str(b, key)
+      buf_push_byte(b, 58)
+      if plg_is_webhook_key(key) != 0 {
+        if jr_kind(val) == JR_STR {
+          let rw = redact_url_bracket(jr_str_val(val))
+          jr_write_escaped_str(b, rw)
+          r4_free(rw)
+        } else {
+          bp_lit(b, "\"[REDACTED]\"")
+        }
+      } else if plg_is_secret_key(key) != 0 {
+        bp_lit(b, "\"[REDACTED]\"")
+      } else {
+        plg_redact_json_buf(b, val, known_tok_opt, depth + 1)
+      }
+      i = i + 1
+    }
+    buf_push_byte(b, 125)
+  } else {
+    bp_lit(b, "null")
+  }
+  return 0
+}
+
+fn plg_bridge_record_event(plg: Int, dir_lit: Int, prov_s: Int, status: Int, target_redacted_h: Int, payload_redacted_h: Int) -> Int {
+  let id = plg_next_id(plg, "bev-")
+  let ev = r4_alloc(28)
+  r4_set32(ev, 0, id)
+  r4_set32(ev, 1, durable_time_unix_ms_lo() & 2147483647)
+  r4_set32(ev, 2, dir_lit)
+  r4_set32(ev, 3, s_clone(prov_s))
+  r4_set32(ev, 4, status)
+  r4_set32(ev, 5, target_redacted_h)
+  r4_set32(ev, 6, payload_redacted_h)
+  let mut bev = r4_get32(plg, 16)
+  if vec_len(bev) >= 64 {
+    let old_ev = vec_get(bev, 0)
+    plg_bridge_event_free(old_ev)
+    let nv = vec_new()
+    let mut i = 1
+    while i < vec_len(bev) {
+      vec_push(nv, vec_get(bev, i))
+      i = i + 1
+    }
+    vec_free(bev)
+    bev = nv
+    r4_set32(plg, 16, bev)
+  }
+  vec_push(bev, ev)
+  return ev
+}
+
+fn plg_bridge_event_to_buf(b: Int, ev: Int) -> Int {
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "id", r4_get32(ev, 0))
+  bp_json_kv_i32(b, 1, "tsMs", r4_get32(ev, 1))
+  bp_json_kv_str(b, 1, "direction", r4_get32(ev, 2))
+  bp_json_kv_str(b, 1, "provider", r4_get32(ev, 3))
+  bp_json_kv_i32(b, 1, "status", r4_get32(ev, 4))
+  bp_json_kv_str(b, 1, "target", r4_get32(ev, 5))
+  bp_json_kv_key(b, 1, "payload")
+  buf_push_str(b, r4_get32(ev, 6))
+  buf_push_byte(b, 125)
+  return 0
+}
 
 fn plg_bridges_status_json(plg: Int) -> Int {
   let bv = r4_get32(plg, 14)
@@ -1468,21 +1749,14 @@ fn plg_bridges_post(plg: Int, cfg: Int, body_s: Int) -> Int {
   let has_en = if en_n > 0 && jr_kind(en_n) == JR_BOOL { 1 } else { 0 }
   let en_val = if has_en != 0 && jr_bool_val(en_n) != 0 { 1 } else { 0 }
   jr_free(root)
-  if r4_len(wh) > 0 && cfg_url_allowed_for_ai(cfg, wh) == 0 {
+  if r4_len(wh) > 0 && cfg_url_allowed_for_bridge(cfg, wh) == 0 {
     r4_free(plat) r4_free(wh) r4_free(tok) r4_free(room)
     r4_free(r4_get32(out, 1))
     r4_set32(out, 0, 403)
-    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Non-loopback bridge webhook refused when MANA_ALLOW_REMOTE_AI=0\"}"))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Non-loopback bridge webhook refused (add host to MANA_BRIDGE_ALLOWED_HOSTS to allow)\"}"))
     return out
   }
-  let bv = r4_get32(plg, 14)
-  let mut target = 0
-  let mut i = 0
-  while i < vec_len(bv) && target == 0 {
-    let e = vec_get(bv, i)
-    if s_eq_ci(r4_get32(e, 0), plat) != 0 { target = e }
-    i = i + 1
-  }
+  let target = plg_bridge_find_entry(plg, plat)
   r4_free(plat)
   if target == 0 {
     r4_free(wh) r4_free(tok) r4_free(room)
@@ -1500,8 +1774,338 @@ fn plg_bridges_post(plg: Int, cfg: Int, body_s: Int) -> Int {
   return out
 }
 
+fn plg_bridges_send(plg: Int, cfg: Int, body_s: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Invalid JSON request body\"}"))
+    return out
+  }
+  let mut prov_raw = json_str_or_empty(root, "provider")
+  if r4_len(prov_raw) == 0 {
+    r4_free(prov_raw)
+    prov_raw = json_str_or_empty(root, "platform")
+  }
+  let prov = s_to_lower(prov_raw)
+  r4_free(prov_raw)
+  let mut msg = json_str_or_empty(root, "text")
+  if r4_len(msg) == 0 { r4_free(msg) msg = json_str_or_empty(root, "content") }
+  if r4_len(msg) == 0 { r4_free(msg) msg = json_str_or_empty(root, "message") }
+  if r4_len(msg) == 0 { r4_free(msg) msg = json_str_or_empty(root, "body") }
+  let mut req_url = json_str_or_empty(root, "webhookUrl")
+  if r4_len(req_url) == 0 { r4_free(req_url) req_url = json_str_or_empty(root, "url") }
+  if r4_len(req_url) == 0 { r4_free(req_url) req_url = json_str_or_empty(root, "endpoint") }
+  let req_tok = json_str_or_empty(root, "token")
+  let mut req_room = json_str_or_empty(root, "roomId")
+  if r4_len(req_room) == 0 { r4_free(req_room) req_room = json_str_or_empty(root, "chatId") }
+  if r4_len(req_room) == 0 { r4_free(req_room) req_room = json_str_or_empty(root, "channelId") }
+  jr_free(root)
+
+  if plg_bridge_valid_provider(prov) == 0 {
+    r4_free(prov) r4_free(msg) r4_free(req_url) r4_free(req_tok) r4_free(req_room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"provider must be discord, telegram, or matrix\"}"))
+    return out
+  }
+  if r4_len(msg) == 0 {
+    r4_free(prov) r4_free(msg) r4_free(req_url) r4_free(req_tok) r4_free(req_room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"text/content is required\"}"))
+    return out
+  }
+  let entry = plg_bridge_find_entry(plg, prov)
+  let cfg_url = if entry > 0 { r4_get32(entry, 2) } else { 0 }
+  let env_url = plg_bridge_env_url(cfg, prov)
+  let target_url = if r4_len(req_url) > 0 {
+    s_clone(req_url)
+  } else if cfg_url > 0 && r4_len(cfg_url) > 0 {
+    s_clone(cfg_url)
+  } else if env_url > 0 && r4_len(env_url) > 0 {
+    s_clone(env_url)
+  } else {
+    s_empty()
+  }
+  r4_free(req_url)
+
+  let cfg_tok = if entry > 0 { r4_get32(entry, 3) } else { 0 }
+  let tok = if r4_len(req_tok) > 0 {
+    s_clone(req_tok)
+  } else if cfg_tok > 0 && r4_len(cfg_tok) > 0 {
+    s_clone(cfg_tok)
+  } else {
+    s_empty()
+  }
+  r4_free(req_tok)
+
+  let cfg_room = if entry > 0 { r4_get32(entry, 4) } else { 0 }
+  let room = if r4_len(req_room) > 0 {
+    s_clone(req_room)
+  } else if cfg_room > 0 && r4_len(cfg_room) > 0 {
+    s_clone(cfg_room)
+  } else {
+    s_empty()
+  }
+  r4_free(req_room)
+
+  if r4_len(target_url) == 0 {
+    r4_free(prov) r4_free(msg) r4_free(target_url) r4_free(tok) r4_free(room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"No endpoint/webhook URL configured for bridge provider\"}"))
+    return out
+  }
+
+  let target_red = redact_url_bracket(target_url)
+  let msg_scrub = plg_scrub_secret_str(msg, tok)
+
+  if cfg_url_allowed_for_bridge(cfg, target_url) == 0 {
+    let pb = buf_new()
+    buf_push_byte(pb, 123)
+    bp_json_kv_str(pb, 0, "message", msg_scrub)
+    bp_json_kv_bool(pb, 1, "blocked", 1)
+    bp_json_kv_lit(pb, 1, "reason", "disallowed_host")
+    if r4_len(tok) > 0 {
+      bp_json_kv_lit(pb, 1, "token", "[REDACTED]")
+      bp_json_kv_lit(pb, 1, "authorization", "[REDACTED]")
+    }
+    buf_push_byte(pb, 125)
+    let ev = plg_bridge_record_event(plg, s_clone("outbound"), prov, 403, s_clone(target_red), buf_to_str(pb))
+    buf_free(pb)
+    let eb = buf_new()
+    buf_push_byte(eb, 123)
+    bp_json_kv_bool(eb, 0, "ok", 0)
+    bp_json_kv_str(eb, 1, "provider", prov)
+    bp_json_kv_str(eb, 1, "eventId", r4_get32(ev, 0))
+    bp_json_kv_str(eb, 1, "target", target_red)
+    bp_json_kv_lit(eb, 1, "error", "Bridge target host refused: loopback-only unless explicitly listed in MANA_BRIDGE_ALLOWED_HOSTS")
+    buf_push_byte(eb, 125)
+    r4_free(prov) r4_free(msg) r4_free(msg_scrub) r4_free(target_url) r4_free(target_red) r4_free(tok) r4_free(room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 403)
+    r4_set32(out, 1, buf_to_str(eb))
+    buf_free(eb)
+    return out
+  }
+
+  // Check scheme (plain TCP HTTP client supports http:// directly)
+  let up = url_parse(target_url)
+  let is_https = s_eq_lit(r4_get32(up, 0), "https")
+  url_free(up)
+  if is_https != 0 {
+    let pb = buf_new()
+    buf_push_byte(pb, 123)
+    bp_json_kv_str(pb, 0, "message", msg_scrub)
+    bp_json_kv_lit(pb, 1, "error", "https transport unavailable in native TCP bridge client")
+    if r4_len(tok) > 0 { bp_json_kv_lit(pb, 1, "token", "[REDACTED]") }
+    buf_push_byte(pb, 125)
+    let ev = plg_bridge_record_event(plg, s_clone("outbound"), prov, 502, s_clone(target_red), buf_to_str(pb))
+    buf_free(pb)
+    let eb = buf_new()
+    buf_push_byte(eb, 123)
+    bp_json_kv_bool(eb, 0, "ok", 0)
+    bp_json_kv_str(eb, 1, "provider", prov)
+    bp_json_kv_str(eb, 1, "eventId", r4_get32(ev, 0))
+    bp_json_kv_str(eb, 1, "target", target_red)
+    bp_json_kv_lit(eb, 1, "error", "HTTPS transport is not compiled into native HTTP bridge client; use an http:// local proxy or loopback mock")
+    buf_push_byte(eb, 125)
+    r4_free(prov) r4_free(msg) r4_free(msg_scrub) r4_free(target_url) r4_free(target_red) r4_free(tok) r4_free(room)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 502)
+    r4_set32(out, 1, buf_to_str(eb))
+    buf_free(eb)
+    return out
+  }
+
+  // Build provider-specific outbound JSON payload
+  let jb = buf_new()
+  buf_push_byte(jb, 123)
+  if s_eq_lit(prov, "discord") != 0 {
+    bp_json_kv_str(jb, 0, "content", msg)
+    if r4_len(room) > 0 { bp_json_kv_str(jb, 1, "channel_id", room) }
+  } else if s_eq_lit(prov, "telegram") != 0 {
+    if r4_len(room) > 0 { bp_json_kv_str(jb, 0, "chat_id", room) }
+    else { bp_json_kv_lit(jb, 0, "chat_id", "default") }
+    bp_json_kv_str(jb, 1, "text", msg)
+  } else {
+    bp_json_kv_lit(jb, 0, "msgtype", "m.text")
+    bp_json_kv_str(jb, 1, "body", msg)
+    if r4_len(room) > 0 { bp_json_kv_str(jb, 1, "room_id", room) }
+  }
+  buf_push_byte(jb, 125)
+  let req_body = buf_to_str(jb)
+  buf_free(jb)
+
+  let resp = http_client_do(s_clone("POST"), target_url, tok, req_body, 5000)
+  r4_free(req_body)
+  let up_status = r4_get32(resp, 0)
+  let raw_resp_body = r4_get32(resp, 1)
+  let resp_clip = if r4_len(raw_resp_body) > 512 { str_slice(raw_resp_body, 0, 512) } else { s_clone(raw_resp_body) }
+  let resp_scrub = plg_scrub_secret_str(resp_clip, tok)
+  r4_free(resp_clip)
+  http_resp_free(resp)
+
+  let ok_send = if up_status >= 200 && up_status < 300 { 1 } else { 0 }
+  let rec_status = if up_status > 0 { up_status } else { 502 }
+
+  let pb = buf_new()
+  buf_push_byte(pb, 123)
+  bp_json_kv_str(pb, 0, "message", msg_scrub)
+  if r4_len(room) > 0 { bp_json_kv_str(pb, 1, "roomId", room) }
+  bp_json_kv_i32(pb, 1, "upstreamStatus", up_status)
+  bp_json_kv_str(pb, 1, "response", resp_scrub)
+  if r4_len(tok) > 0 {
+    bp_json_kv_lit(pb, 1, "token", "[REDACTED]")
+    bp_json_kv_lit(pb, 1, "authorization", "[REDACTED]")
+  }
+  buf_push_byte(pb, 125)
+  let ev = plg_bridge_record_event(plg, s_clone("outbound"), prov, rec_status, s_clone(target_red), buf_to_str(pb))
+  buf_free(pb)
+
+  let rb = buf_new()
+  buf_push_byte(rb, 123)
+  bp_json_kv_bool(rb, 0, "ok", ok_send)
+  bp_json_kv_str(rb, 1, "provider", prov)
+  bp_json_kv_str(rb, 1, "eventId", r4_get32(ev, 0))
+  bp_json_kv_str(rb, 1, "target", target_red)
+  bp_json_kv_i32(rb, 1, "upstreamStatus", up_status)
+  if r4_len(tok) > 0 {
+    bp_json_kv_lit(rb, 1, "token", "[REDACTED]")
+    bp_json_kv_lit(rb, 1, "authorization", "[REDACTED]")
+  }
+  if ok_send != 0 {
+    bp_json_kv_str(rb, 1, "response", resp_scrub)
+  } else if up_status == 0 {
+    bp_json_kv_lit(rb, 1, "error", "Bridge HTTP request failed or endpoint unreachable")
+  } else if r4_len(resp_scrub) > 0 {
+    bp_json_kv_str(rb, 1, "error", resp_scrub)
+  } else {
+    bp_json_kv_lit(rb, 1, "error", "Bridge endpoint returned non-2xx status")
+  }
+  buf_push_byte(rb, 125)
+  let http_code = if ok_send != 0 { 200 } else { 502 }
+  r4_free(prov) r4_free(msg) r4_free(msg_scrub) r4_free(target_url) r4_free(target_red) r4_free(tok) r4_free(room) r4_free(resp_scrub)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, http_code)
+  r4_set32(out, 1, buf_to_str(rb))
+  buf_free(rb)
+  return out
+}
+
+fn plg_hdr_has_sensitive(hdrs: Int) -> Int {
+  let h1 = http_hdr_val_ci(hdrs, "authorization")
+  let h2 = http_hdr_val_ci(hdrs, "x-telegram-bot-api-secret-token")
+  let h3 = http_hdr_val_ci(hdrs, "x-signature-ed25519")
+  let h4 = http_hdr_val_ci(hdrs, "x-api-key")
+  let h5 = http_hdr_val_ci(hdrs, "x-hub-signature-256")
+  let any = if r4_len(h1) > 0 || r4_len(h2) > 0 || r4_len(h3) > 0 || r4_len(h4) > 0 || r4_len(h5) > 0 { 1 } else { 0 }
+  r4_free(h1) r4_free(h2) r4_free(h3) r4_free(h4) r4_free(h5)
+  return any
+}
+
+fn plg_bridges_webhook(plg: Int, cfg: Int, provider_raw: Int, hdrs: Int, body_s: Int) -> Int {
+  let _unused = cfg
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 400)
+  r4_set32(out, 1, s_empty())
+  let prov = s_to_lower(provider_raw)
+  if plg_bridge_valid_provider(prov) == 0 {
+    r4_free(prov)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Unsupported bridge provider; must be discord, telegram, or matrix\"}"))
+    return out
+  }
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(prov)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"Invalid JSON webhook payload\"}"))
+    return out
+  }
+  let entry = plg_bridge_find_entry(plg, prov)
+  let known_tok = if entry > 0 { r4_get32(entry, 3) } else { 0 }
+  let has_auth_hdr = plg_hdr_has_sensitive(hdrs)
+
+  let pb = buf_new()
+  buf_push_byte(pb, 123)
+  bp_json_kv_key(pb, 0, "data")
+  plg_redact_json_buf(pb, root, known_tok, 0)
+  if has_auth_hdr != 0 {
+    bp_json_kv_bool(pb, 1, "authHeaderPresent", 1)
+    bp_json_kv_lit(pb, 1, "authorization", "[REDACTED]")
+  }
+  buf_push_byte(pb, 125)
+  jr_free(root)
+  let target_red = s_concat_free_both(s_clone("webhook:"), s_clone(prov))
+  let ev = plg_bridge_record_event(plg, s_clone("inbound"), prov, 200, target_red, buf_to_str(pb))
+  buf_free(pb)
+
+  let rb = buf_new()
+  buf_push_byte(rb, 123)
+  bp_json_kv_bool(rb, 0, "ok", 1)
+  bp_json_kv_bool(rb, 1, "accepted", 1)
+  bp_json_kv_str(rb, 1, "provider", prov)
+  bp_json_kv_key(rb, 1, "event")
+  plg_bridge_event_to_buf(rb, ev)
+  buf_push_byte(rb, 125)
+  r4_free(prov)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(rb))
+  buf_free(rb)
+  return out
+}
+
+fn plg_bridges_events_json(plg: Int, qs: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, s_empty())
+  let pf_raw = query_get_lit(qs, "provider")
+  let pf = s_to_lower(pf_raw)
+  r4_free(pf_raw)
+  if r4_len(pf) > 0 && plg_bridge_valid_provider(pf) == 0 {
+    r4_free(pf)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 400)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"provider filter must be discord, telegram, or matrix\"}"))
+    return out
+  }
+  let ls = query_get_lit(qs, "limit")
+  let mut lim = if r4_len(ls) > 0 { str_to_i32(ls) } else { 50 }
+  r4_free(ls)
+  if lim <= 0 { lim = 50 }
+  if lim > 64 { lim = 64 }
+
+  let bev = r4_get32(plg, 16)
+  let total = vec_len(bev)
+  let b = buf_new()
+  bp_lit(b, "{\"ok\":true,\"events\":[")
+  let mut emitted = 0
+  let mut i = total - 1
+  while i >= 0 && emitted < lim {
+    let ev = vec_get(bev, i)
+    if r4_len(pf) == 0 || s_eq_ci(r4_get32(ev, 3), pf) != 0 {
+      if emitted > 0 { buf_push_byte(b, 44) }
+      plg_bridge_event_to_buf(b, ev)
+      emitted = emitted + 1
+    }
+    i = i - 1
+  }
+  bp_lit(b, "]")
+  bp_json_kv_i32(b, 1, "count", emitted)
+  buf_push_byte(b, 125)
+  r4_free(pf)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 1, buf_to_str(b))
+  buf_free(b)
+  return out
+}
+
 fn plg_new(cfg: Int) -> Int {
-  let plg = r4_alloc(64)
+  let plg = r4_alloc(68)
   let sdir = cfg_elysia_dir(cfg)
   r4_set32(plg, 0, s_clone(sdir))
   r4_set32(plg, 1, vec_new())
@@ -1536,6 +2140,7 @@ fn plg_new(cfg: Int) -> Int {
   vec_push(bv, plg_bridge_new(s_clone("matrix")))
   r4_set32(plg, 14, bv)
   r4_set32(plg, 15, 1)
+  r4_set32(plg, 16, vec_new())
   plg_cron_load(plg)
   return plg
 }

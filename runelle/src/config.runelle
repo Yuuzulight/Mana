@@ -1,6 +1,6 @@
 // Mana Runelle 1.2: .env & Environment Config Loader (Local-First Fail-Closed)
 //
-// Config layout (32 x i32 words = 128 bytes):
+// Config layout (40 x i32 words = 160 bytes):
 //   [0]  host
 //   [1]  port (i32)
 //   [2]  allow_remote_ai (0|1)
@@ -25,7 +25,7 @@
 //   [21] start_ms (mono_ms)
 //   [22] whisper_bin
 //   [23] whisper_model
-//   [24] tts_provider ("synth"|"local"|"piper"|"qwen3-tts")
+//   [24] tts_provider ("local"|"espeak-ng"|"espeak"|"synth"|"piper"|"qwen3-tts")
 //   [25] piper_bin
 //   [26] piper_model
 //   [27] qwen_tts_url
@@ -33,6 +33,12 @@
 //   [29] obsidian_vault_dir
 //   [30] editor_workspace_dir
 //   [31] sylphira_shm (0|1, default 1)
+//   [32] bridge_allowed_hosts (comma-separated host allowlist)
+//   [33] bridge_discord_url
+//   [34] bridge_telegram_url
+//   [35] bridge_matrix_url
+//   [36] espeak_bin
+//   [37] stt_bin
 module mana_config
 
 fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
@@ -79,7 +85,7 @@ fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
   else if s_eq_lit(k, "WHISPER_MODEL") != 0 { r4_free(r4_get32(cfg, 23)) r4_set32(cfg, 23, s_clone(v)) }
   else if s_eq_lit(k, "TTS_PROVIDER") != 0 {
     let lv = s_to_lower(v)
-    if s_eq_lit(lv, "local") != 0 || s_eq_lit(lv, "piper") != 0 || s_eq_lit(lv, "qwen3-tts") != 0 || s_eq_lit(lv, "synth") != 0 {
+    if s_eq_lit(lv, "local") != 0 || s_eq_lit(lv, "espeak-ng") != 0 || s_eq_lit(lv, "espeak") != 0 || s_eq_lit(lv, "piper") != 0 || s_eq_lit(lv, "qwen3-tts") != 0 || s_eq_lit(lv, "synth") != 0 {
       r4_free(r4_get32(cfg, 24))
       r4_set32(cfg, 24, lv)
     } else {
@@ -95,6 +101,12 @@ fn cfg_apply_kv(cfg: Int, k: Int, v: Int) -> Int {
   else if s_eq_lit(k, "MANA_SYLPHIRA_SHM") != 0 {
     r4_set32(cfg, 31, if s_eq_lit(v, "0") != 0 { 0 } else { 1 })
   }
+  else if s_eq_lit(k, "MANA_BRIDGE_ALLOWED_HOSTS") != 0 { r4_free(r4_get32(cfg, 32)) r4_set32(cfg, 32, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_BRIDGE_DISCORD_URL") != 0 { r4_free(r4_get32(cfg, 33)) r4_set32(cfg, 33, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_BRIDGE_TELEGRAM_URL") != 0 { r4_free(r4_get32(cfg, 34)) r4_set32(cfg, 34, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_BRIDGE_MATRIX_URL") != 0 { r4_free(r4_get32(cfg, 35)) r4_set32(cfg, 35, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_ESPEAK_BIN") != 0 { r4_free(r4_get32(cfg, 36)) r4_set32(cfg, 36, s_clone(v)) }
+  else if s_eq_lit(k, "MANA_STT_BIN") != 0 { r4_free(r4_get32(cfg, 37)) r4_set32(cfg, 37, s_clone(v)) }
   return 0
 }
 
@@ -164,7 +176,7 @@ fn cfg_default_bin(name_lit: Int, rel_lit: Int) -> Int {
 }
 
 fn cfg_new_defaults() -> Int {
-  let cfg = r4_alloc(128)
+  let cfg = r4_alloc(160)
   r4_set32(cfg, 0, s_clone("127.0.0.1"))
   r4_set32(cfg, 1, 5005)
   r4_set32(cfg, 2, 0)
@@ -189,7 +201,7 @@ fn cfg_new_defaults() -> Int {
   r4_set32(cfg, 21, mono_ms())
   r4_set32(cfg, 22, s_empty())
   r4_set32(cfg, 23, s_empty())
-  r4_set32(cfg, 24, s_clone("synth"))
+  r4_set32(cfg, 24, s_clone("local"))
   r4_set32(cfg, 25, s_empty())
   r4_set32(cfg, 26, s_empty())
   r4_set32(cfg, 27, s_empty())
@@ -197,6 +209,12 @@ fn cfg_new_defaults() -> Int {
   r4_set32(cfg, 29, s_empty())
   r4_set32(cfg, 30, s_empty())
   r4_set32(cfg, 31, 1)
+  r4_set32(cfg, 32, s_empty())
+  r4_set32(cfg, 33, s_empty())
+  r4_set32(cfg, 34, s_empty())
+  r4_set32(cfg, 35, s_empty())
+  r4_set32(cfg, 36, s_empty())
+  r4_set32(cfg, 37, s_empty())
   return cfg
 }
 
@@ -237,6 +255,12 @@ fn cfg_load() -> Int {
   cfg_apply_env_var(cfg, "MANA_OBSIDIAN_VAULT_DIR")
   cfg_apply_env_var(cfg, "MANA_EDITOR_WORKSPACE_DIR")
   cfg_apply_env_var(cfg, "MANA_SYLPHIRA_SHM")
+  cfg_apply_env_var(cfg, "MANA_BRIDGE_ALLOWED_HOSTS")
+  cfg_apply_env_var(cfg, "MANA_BRIDGE_DISCORD_URL")
+  cfg_apply_env_var(cfg, "MANA_BRIDGE_TELEGRAM_URL")
+  cfg_apply_env_var(cfg, "MANA_BRIDGE_MATRIX_URL")
+  cfg_apply_env_var(cfg, "MANA_ESPEAK_BIN")
+  cfg_apply_env_var(cfg, "MANA_STT_BIN")
   return cfg
 }
 
@@ -268,6 +292,12 @@ fn cfg_free(cfg: Int) -> Int {
   r4_free(r4_get32(cfg, 28))
   r4_free(r4_get32(cfg, 29))
   r4_free(r4_get32(cfg, 30))
+  r4_free(r4_get32(cfg, 32))
+  r4_free(r4_get32(cfg, 33))
+  r4_free(r4_get32(cfg, 34))
+  r4_free(r4_get32(cfg, 35))
+  r4_free(r4_get32(cfg, 36))
+  r4_free(r4_get32(cfg, 37))
   return r4_free(cfg)
 }
 
@@ -303,6 +333,12 @@ fn cfg_retriever_embedder_url(cfg: Int) -> Int { return r4_get32(cfg, 28) }
 fn cfg_obsidian_vault_dir(cfg: Int) -> Int { return r4_get32(cfg, 29) }
 fn cfg_editor_workspace_dir(cfg: Int) -> Int { return r4_get32(cfg, 30) }
 fn cfg_sylphira_shm(cfg: Int) -> Int { return r4_get32(cfg, 31) }
+fn cfg_bridge_allowed_hosts(cfg: Int) -> Int { return r4_get32(cfg, 32) }
+fn cfg_bridge_discord_url(cfg: Int) -> Int { return r4_get32(cfg, 33) }
+fn cfg_bridge_telegram_url(cfg: Int) -> Int { return r4_get32(cfg, 34) }
+fn cfg_bridge_matrix_url(cfg: Int) -> Int { return r4_get32(cfg, 35) }
+fn cfg_espeak_bin(cfg: Int) -> Int { return r4_get32(cfg, 36) }
+fn cfg_stt_bin(cfg: Int) -> Int { return r4_get32(cfg, 37) }
 
 fn cfg_set_host(cfg: Int, host_s: Int) -> Int {
   r4_free(r4_get32(cfg, 0))
@@ -339,8 +375,68 @@ fn cfg_url_allowed_for_ai(cfg: Int, url_s: Int) -> Int {
   let u = url_parse(url_s)
   let scheme = r4_get32(u, 0)
   let host = r4_get32(u, 1)
-  let ok = if (s_eq_lit(scheme, "http") != 0 || s_eq_lit(scheme, "https") != 0) && is_loopback_host(host) != 0 {
+  let ok = if (s_eq_lit(scheme, "http") != 0 || s_eq_lit(scheme, "https") != 0) && r4_len(host) > 0 && is_loopback_host(host) != 0 {
     1
+  } else {
+    0
+  }
+  url_free(u)
+  return ok
+}
+
+fn cfg_host_in_allowlist(allow_csv: Int, host_s: Int) -> Int {
+  if allow_csv <= 0 || r4_len(allow_csv) == 0 || host_s <= 0 || r4_len(host_s) == 0 { return 0 }
+  let n = r4_len(allow_csv)
+  let mut pos = 0
+  let mut matched = 0
+  while pos < n && matched == 0 {
+    let mut comma = s_find_byte(allow_csv, 44, pos)
+    if comma < 0 { comma = n }
+    let raw = str_slice(allow_csv, pos, comma)
+    let entry = s_trim(raw)
+    r4_free(raw)
+    if r4_len(entry) > 0 && s_find_byte(entry, 42, 0) < 0 {
+      if s_eq_ci(entry, host_s) != 0 { matched = 1 }
+    }
+    r4_free(entry)
+    pos = comma + 1
+  }
+  return matched
+}
+
+// Strict loopback-by-default guard for outbound Discord/Telegram/Matrix HTTP bridges.
+// Rejects non-http(s), control chars, whitespace, userinfo ('@') in authority, and any
+// non-loopback host unless explicitly listed in MANA_BRIDGE_ALLOWED_HOSTS.
+fn cfg_url_allowed_for_bridge(cfg: Int, url_s: Int) -> Int {
+  if url_s <= 0 || r4_len(url_s) == 0 { return 0 }
+  let n = r4_len(url_s)
+  let mut i = 0
+  while i < n {
+    let c = r4_get8(url_s, i)
+    if c <= 32 || c == 127 { return 0 }
+    i = i + 1
+  }
+  let sep = s_find_lit(url_s, "://")
+  if sep <= 0 { return 0 }
+  let rest_start = sep + 3
+  let slash = s_find_byte(url_s, 47, rest_start)
+  let qpos = s_find_byte(url_s, 63, rest_start)
+  let hpos = s_find_byte(url_s, 35, rest_start)
+  let mut auth_end = n
+  if slash >= 0 && slash < auth_end { auth_end = slash }
+  if qpos >= 0 && qpos < auth_end { auth_end = qpos }
+  if hpos >= 0 && hpos < auth_end { auth_end = hpos }
+  let auth_raw = str_slice(url_s, rest_start, auth_end)
+  let has_at = if s_find_byte(auth_raw, 64, 0) >= 0 { 1 } else { 0 }
+  r4_free(auth_raw)
+  if has_at != 0 { return 0 }
+  let u = url_parse(url_s)
+  let scheme = r4_get32(u, 0)
+  let host = r4_get32(u, 1)
+  let port = r4_get32(u, 2)
+  let ok = if (s_eq_lit(scheme, "http") != 0 || s_eq_lit(scheme, "https") != 0) && r4_len(host) > 0 && port > 0 && port <= 65535 {
+    if is_loopback_host(host) != 0 { 1 }
+    else { cfg_host_in_allowlist(cfg_bridge_allowed_hosts(cfg), host) }
   } else {
     0
   }

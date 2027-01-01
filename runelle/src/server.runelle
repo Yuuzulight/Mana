@@ -511,6 +511,10 @@ fn srv_handle_voice_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int, 
     if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
     let is_partial = if s_eq_lit(path, "/transcribe-partial") != 0 { 1 } else { 0 }
     let root = jr_parse(body_s)
+    if jr_is_err(root) != 0 && r4_len(body_s) > 0 && r4_get8(body_s, 0) == 123 {
+      jr_free(root)
+      return srv_send_err(sock, 400, "Invalid JSON request body")
+    }
     let mut b64 = s_empty()
     let mut is_b64 = 1
     if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ {
@@ -713,6 +717,33 @@ fn srv_handle_plugin_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int,
       return srv_send_json_owned(sock, st, js)
     }
     return srv_send_json_owned(sock, 200, plg_bridges_status_json(plg))
+  }
+  if s_eq_lit(path, "/bridges/send") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+    let r = plg_bridges_send(plg, cfg, body_s)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_starts_lit(path, "/bridges/webhook/") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let prov = str_slice(path, 17, r4_len(path))
+    let r = plg_bridges_webhook(plg, cfg, prov, hdrs, body_s)
+    r4_free(prov)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_eq_lit(path, "/bridges/events") != 0 {
+    if s_eq_lit(method, "GET") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let r = plg_bridges_events_json(plg, qs)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
   }
   return 0
 }

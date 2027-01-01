@@ -273,6 +273,73 @@ fn test_plugins_and_security() -> Int {
   fails = fails + assert_true(s_find_lit(r4_get32(brl, 1), "***redacted***") >= 0, "bridges emits redaction marker")
   r4_free(r4_get32(brl, 1)) r4_free(brl) r4_free(br_loc)
 
+  // Strict loopback validation, userinfo stripping, and MANA_BRIDGE_ALLOWED_HOSTS allowlist
+  let bad_lb = s_clone("127.evil.com")
+  fails = fails + assert_true(is_loopback_host(bad_lb) == 0, "127.evil.com rejected as non-loopback")
+  r4_free(bad_lb)
+  let spoof_url = s_clone("http://127.0.0.1@evil.example/hook")
+  fails = fails + assert_true(cfg_url_allowed_for_bridge(cfg, spoof_url) == 0, "userinfo @ spoof rejected by bridge guard")
+  let parsed_spoof = url_parse(spoof_url)
+  fails = fails + assert_true(s_eq_lit(r4_get32(parsed_spoof, 1), "evil.example") != 0, "url_parse strips userinfo from host")
+  url_free(parsed_spoof)
+  r4_free(spoof_url)
+  let rem_k = s_clone("MANA_ALLOW_REMOTE_AI")
+  let rem_v = s_clone("1")
+  cfg_apply_kv(cfg, rem_k, rem_v)
+  r4_free(rem_k) r4_free(rem_v)
+  let ext_url = s_clone("http://bridge.example.org/hook/path")
+  fails = fails + assert_true(cfg_url_allowed_for_bridge(cfg, ext_url) == 0, "MANA_ALLOW_REMOTE_AI does not bypass bridge allowlist")
+  let allow_k = s_clone("MANA_BRIDGE_ALLOWED_HOSTS")
+  let allow_v = s_clone("api.telegram.org, bridge.example.org")
+  cfg_apply_kv(cfg, allow_k, allow_v)
+  r4_free(allow_k) r4_free(allow_v)
+  fails = fails + assert_true(cfg_url_allowed_for_bridge(cfg, ext_url) == 1, "MANA_BRIDGE_ALLOWED_HOSTS permits exact match")
+  r4_free(ext_url)
+
+  // Bridge send blocks disallowed host and records [REDACTED] event
+  let send_blk_body = s_clone("{\"provider\":\"discord\",\"text\":\"hi Bearer TOP_SECRET_BEARER\",\"webhookUrl\":\"http://blocked.invalid/hook/PATH_SEC\",\"token\":\"RAW_TOK_77\"}")
+  let sb_r = plg_bridges_send(plg, cfg, send_blk_body)
+  fails = fails + assert_true(r4_get32(sb_r, 0) == 403, "bridges/send blocks disallowed host")
+  fails = fails + assert_true(s_find_lit(r4_get32(sb_r, 1), "RAW_TOK_77") < 0, "bridges/send response hides raw token")
+  fails = fails + assert_true(s_find_lit(r4_get32(sb_r, 1), "PATH_SEC") < 0, "bridges/send response hides webhook secret path")
+  fails = fails + assert_true(s_find_lit(r4_get32(sb_r, 1), "[REDACTED]") >= 0, "bridges/send response emits [REDACTED]")
+  r4_free(r4_get32(sb_r, 1)) r4_free(sb_r) r4_free(send_blk_body)
+
+  // Bridge webhook validates provider & JSON and recursively redacts secrets
+  let bad_prov = s_clone("slack")
+  let ok_wh_body = s_clone("{\"content\":\"hello\",\"token\":\"NESTED_SECRET_1\",\"nested\":{\"apiKey\":\"KEY_999\",\"webhookUrl\":\"http://127.0.0.1:8080/hooks/WH_SECRET\"}}")
+  let hdrs_sec = s_clone("POST /bridges/webhook/discord HTTP/1.1\r\nAuthorization: Bearer HDR_SECRET_XYZ\r\n\r\n")
+  let w_bad = plg_bridges_webhook(plg, cfg, bad_prov, hdrs_sec, ok_wh_body)
+  fails = fails + assert_true(r4_get32(w_bad, 0) == 400, "bridges/webhook rejects invalid provider")
+  r4_free(r4_get32(w_bad, 1)) r4_free(w_bad) r4_free(bad_prov)
+
+  let ok_prov = s_clone("discord")
+  let bad_json = s_clone("{broken")
+  let w_bj = plg_bridges_webhook(plg, cfg, ok_prov, hdrs_sec, bad_json)
+  fails = fails + assert_true(r4_get32(w_bj, 0) == 400, "bridges/webhook rejects malformed JSON")
+  r4_free(r4_get32(w_bj, 1)) r4_free(w_bj) r4_free(bad_json)
+
+  let w_ok = plg_bridges_webhook(plg, cfg, ok_prov, hdrs_sec, ok_wh_body)
+  fails = fails + assert_true(r4_get32(w_ok, 0) == 200, "bridges/webhook accepts valid discord payload")
+  fails = fails + assert_true(s_find_lit(r4_get32(w_ok, 1), "NESTED_SECRET_1") < 0, "webhook redacts token")
+  fails = fails + assert_true(s_find_lit(r4_get32(w_ok, 1), "KEY_999") < 0, "webhook redacts nested apiKey")
+  fails = fails + assert_true(s_find_lit(r4_get32(w_ok, 1), "WH_SECRET") < 0, "webhook redacts nested webhookUrl path")
+  fails = fails + assert_true(s_find_lit(r4_get32(w_ok, 1), "HDR_SECRET_XYZ") < 0, "webhook redacts auth header value")
+  fails = fails + assert_true(s_find_lit(r4_get32(w_ok, 1), "[REDACTED]") >= 0, "webhook emits [REDACTED]")
+  r4_free(r4_get32(w_ok, 1)) r4_free(w_ok) r4_free(ok_prov) r4_free(ok_wh_body) r4_free(hdrs_sec)
+
+  let ev_qs = s_clone("provider=discord")
+  let ev_r = plg_bridges_events_json(plg, ev_qs)
+  fails = fails + assert_true(r4_get32(ev_r, 0) == 200, "bridges/events returns 200")
+  fails = fails + assert_true(s_find_lit(r4_get32(ev_r, 1), "TOP_SECRET_BEARER") < 0, "events scrub Bearer pattern")
+  fails = fails + assert_true(s_find_lit(r4_get32(ev_r, 1), "RAW_TOK_77") < 0, "events scrub raw token")
+  fails = fails + assert_true(s_find_lit(r4_get32(ev_r, 1), "[REDACTED]") >= 0, "events contain [REDACTED]")
+  r4_free(r4_get32(ev_r, 1)) r4_free(ev_r) r4_free(ev_qs)
+
+  let bad_bin = s_clone("/tmp/../bin/sh")
+  fails = fails + assert_true(voice_safe_bin_path(bad_bin) == 0, "voice_safe_bin_path rejects .. traversal")
+  r4_free(bad_bin)
+
   r4_free(em) appr_free(appr) plg_free(plg) cfg_free(cfg)
   return fails
 }
