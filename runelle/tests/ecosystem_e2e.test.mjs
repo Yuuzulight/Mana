@@ -353,9 +353,10 @@ test('6-binary full-parity live native Runelle ecosystem integration', async () 
     const html = await webResp.text();
     assert.equal(html.includes(adminSecret), false, 'Web UI MUST NEVER leak MANA_ADMIN_SECRET');
     assert.equal(html.includes('innerHTML'), false, 'Web UI must not use innerHTML');
-    const sm = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(sm, 'Web UI inline script present');
-    new vm.Script(sm[1], { filename: 'mana-webui.js' });
+    const sOpen = html.indexOf('<script>');
+    const sClose = sOpen >= 0 ? html.indexOf('</script>', sOpen + 8) : -1;
+    assert.ok(sOpen >= 0 && sClose > sOpen, 'Web UI inline script present');
+    new vm.Script(html.slice(sOpen + 8, sClose), { filename: 'mana-webui.js' });
 
     // 5b. Aether /models/status exposes /props & /lora-adapters
     const mStat = await (await fetch(`${manaBase}/models/status`)).json();
