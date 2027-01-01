@@ -1,0 +1,806 @@
+// Mana Runelle 1.2: Local Voice / Audio / STT / TTS Subsystem
+//
+// Uses Runelle Stage-4 gui.runelle (r4_audio_* -> RIFF/WAVE PCM16 writer)
+// and audio_dsp.runelle (dsp_rms_q16, dsp_lipsync_step with FFT spectral centroid).
+//
+// Fail-closed local-first policy:
+//   - Whisper STT never silently calls remote APIs when WHISPER_BIN/WHISPER_MODEL missing.
+//   - Qwen3-TTS enforces MANA_ALLOW_REMOTE_AI=0 (loopback only).
+//   - Built-in "synth" / "local" TTS deterministically generates valid RIFF/WAVE PCM16
+//     bytes, extracts RMS + formant LipSync (open/form) visemes, and streams them live to Sylphira.
+module mana_audio_voice
+
+fn voice_is_vowel(c: Int) -> Int {
+  let lc = s_ascii_lower(c)
+  if lc == 97 || lc == 101 || lc == 105 || lc == 111 || lc == 117 || lc == 121 { return lc }
+  return 0
+}
+
+fn voice_vowel_freq(lc: Int) -> Int {
+  if lc == 97 { return 440 }  // a
+  if lc == 101 { return 520 } // e
+  if lc == 105 { return 660 } // i
+  if lc == 111 { return 360 } // o
+  if lc == 117 { return 290 } // u
+  return 490                  // y
+}
+
+// Fast integer triangle/sine approximation in [-32767..32767] for phase in [0..sr-1].
+fn voice_osc_sample(phase: Int, sr: Int, amp: Int) -> Int {
+  let p = (phase * 1000) / sr
+  if p < 500 {
+    let q = (4 * p * (500 - p)) / 250
+    return (q * amp) / 1000
+  }
+  let t = p - 500
+  let q = (4 * t * (500 - t)) / 250
+  return -((q * amp) / 1000)
+}
+
+fn voice_q16_to_milli(q16: Int) -> Int {
+  let mut v = q16
+  if v < 0 { v = 0 }
+  if v > 65536 { v = 65536 }
+  return (v * 1000) / 65536
+}
+
+fn voice_tmp_wav_path(cfg: Int, tag_lit: Int, seq_num: Int) -> Int {
+  let base_dir = if r4_len(cfg_elysia_dir(cfg)) > 0 { cfg_elysia_dir(cfg) } else { s_clone("/tmp") }
+  if r4_len(cfg_elysia_dir(cfg)) > 0 { mana_mkdir_p(base_dir) }
+  let fb = buf_new()
+  bp_lit(fb, "mana_")
+  bp_lit(fb, tag_lit)
+  buf_push_byte(fb, 95)
+  buf_push_i32(fb, mana_getpid())
+  buf_push_byte(fb, 95)
+  buf_push_i32(fb, seq_num)
+  bp_lit(fb, ".wav")
+  let fname = buf_to_str(fb)
+  buf_free(fb)
+  let full = path_join(base_dir, fname)
+  r4_free(fname)
+  if r4_len(cfg_elysia_dir(cfg)) == 0 { r4_free(base_dir) }
+  return full
+}
+
+fn voice_safe_bin_path(p: Int) -> Int {
+  if p <= 0 { return 0 }
+  let n = r4_len(p)
+  if n == 0 || n > 512 { return 0 }
+  if r4_get8(p, 0) == 45 { return 0 }
+  let mut i = 0
+  let mut seg_start = 0
+  while i <= n {
+    let c = if i < n { r4_get8(p, i) } else { 47 }
+    if c < 32 || c == 127 || c == PROC_ARG_SEP { return 0 }
+    if c == 47 || c == 92 {
+      let slen = i - seg_start
+      if slen == 2 && r4_get8(p, seg_start) == 46 && r4_get8(p, seg_start + 1) == 46 {
+        return 0
+      }
+      seg_start = i + 1
+    }
+    i = i + 1
+  }
+  return mana_path_is_exec(p)
+}
+
+fn voice_sanitize_arg_text(s: Int, max_len: Int) -> Int {
+  if s <= 0 { return s_empty() }
+  let raw_n = r4_len(s)
+  let n = if raw_n > max_len { max_len } else { raw_n }
+  let b = buf_with_cap(n)
+  let mut i = 0
+  while i < n {
+    let c = r4_get8(s, i) & 255
+    if c == 0 || c == PROC_ARG_SEP {
+      buf_push_byte(b, 32)
+    } else if c < 32 && c != 9 && c != 10 && c != 13 {
+      buf_push_byte(b, 32)
+    } else {
+      buf_push_byte(b, c)
+    }
+    i = i + 1
+  }
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn voice_is_windows() -> Int {
+  let pn = mana_platform_name()
+  let w = s_eq_lit(pn, "windows")
+  r4_free(pn)
+  return w
+}
+
+fn voice_find_bin(name_lit: Int) -> Int {
+  if name_lit <= 0 || r4_len(name_lit) == 0 {
+    if name_lit > 0 { r4_free(name_lit) }
+    return s_empty()
+  }
+  let is_win = voice_is_windows()
+  let sep = if is_win != 0 { 59 } else { 58 }
+  let path_env = env_get_lit("PATH")
+  let n = r4_len(path_env)
+  let mut pos = 0
+  let mut found = s_empty()
+  while pos < n && r4_len(found) == 0 {
+    let mut end_p = s_find_byte(path_env, sep, pos)
+    if end_p < 0 { end_p = n }
+    if end_p > pos {
+      let dir = str_slice(path_env, pos, end_p)
+      let cand = path_join(dir, name_lit)
+      if voice_safe_bin_path(cand) != 0 {
+        r4_free(found)
+        found = cand
+      } else {
+        r4_free(cand)
+        if is_win != 0 {
+          let exe_name = s_concat_free_both(s_clone(name_lit), s_clone(".exe"))
+          let cand_exe = path_join(dir, exe_name)
+          r4_free(exe_name)
+          if voice_safe_bin_path(cand_exe) != 0 {
+            r4_free(found)
+            found = cand_exe
+          } else {
+            r4_free(cand_exe)
+          }
+        }
+      }
+      r4_free(dir)
+    }
+    pos = end_p + 1
+  }
+  r4_free(path_env)
+  r4_free(name_lit)
+  return found
+}
+
+fn wav_u16_le(h: Int, off: Int) -> Int {
+  return (r4_get8(h, off) & 255) | shl(r4_get8(h, off + 1) & 255, 8)
+}
+
+fn wav_u32_le(h: Int, off: Int) -> Int {
+  return (r4_get8(h, off) & 255) | shl(r4_get8(h, off + 1) & 255, 8) |
+         shl(r4_get8(h, off + 2) & 255, 16) | shl(r4_get8(h, off + 3) & 255, 24)
+}
+
+fn wav_chunk_eq(h: Int, off: Int, b0: Int, b1: Int, b2: Int, b3: Int) -> Int {
+  if r4_get8(h, off) == b0 && r4_get8(h, off + 1) == b1 &&
+     r4_get8(h, off + 2) == b2 && r4_get8(h, off + 3) == b3 {
+    return 1
+  }
+  return 0
+}
+
+fn wav_is_valid_header(wav_h: Int) -> Int {
+  if wav_h <= 0 || r4_len(wav_h) < 44 { return 0 }
+  if wav_chunk_eq(wav_h, 0, 82, 73, 70, 70) == 0 { return 0 } // RIFF
+  if wav_chunk_eq(wav_h, 8, 87, 65, 86, 69) == 0 { return 0 } // WAVE
+  return 1
+}
+
+// Extracts 16-bit LE PCM samples from a RIFF/WAVE buffer (handles extra chunks & stereo downmix).
+// Returns 3-word handle: [0]=pcm_i32_h, [1]=sample_count, [2]=sample_rate.
+fn voice_parse_wav_pcm(wav_h: Int) -> Int {
+  let res = r4_alloc(12)
+  r4_set32(res, 0, 0)
+  r4_set32(res, 1, 0)
+  r4_set32(res, 2, 16000)
+  if wav_is_valid_header(wav_h) == 0 { return res }
+  let wlen = r4_len(wav_h)
+  let mut pos = 12
+  let mut has_fmt = 0
+  let mut audio_fmt = 0
+  let mut channels = 1
+  let mut sr = 16000
+  let mut bps = 16
+  let mut data_off = 0
+  let mut data_len = 0
+  let mut done = 0
+  while pos + 8 <= wlen && done == 0 {
+    let csz = wav_u32_le(wav_h, pos + 4)
+    if csz < 0 || csz > wlen - pos - 8 {
+      done = 1
+    } else {
+      if wav_chunk_eq(wav_h, pos, 102, 109, 116, 32) != 0 && csz >= 16 { // "fmt "
+        audio_fmt = wav_u16_le(wav_h, pos + 8)
+        channels = wav_u16_le(wav_h, pos + 10)
+        sr = wav_u32_le(wav_h, pos + 12)
+        bps = wav_u16_le(wav_h, pos + 22)
+        has_fmt = 1
+      } else if wav_chunk_eq(wav_h, pos, 100, 97, 116, 97) != 0 { // "data"
+        data_off = pos + 8
+        data_len = csz
+        if has_fmt != 0 { done = 1 }
+      }
+      let pad = csz & 1
+      if csz > wlen - pos - 8 - pad {
+        done = 1
+      } else {
+        pos = pos + 8 + csz + pad
+      }
+    }
+  }
+  if has_fmt == 0 || audio_fmt != 1 || bps != 16 || channels < 1 || channels > 2 || data_len < 2 {
+    return res
+  }
+  if sr > 0 && sr <= 192000 { r4_set32(res, 2, sr) }
+  let frame_bytes = channels * 2
+  let count = data_len / frame_bytes
+  if count <= 0 { return res }
+  let cap_n = if count > 320000 { 320000 } else { count }
+  let pcm = r4_alloc(cap_n * 4)
+  let mut i = 0
+  while i < cap_n {
+    let off = data_off + i * frame_bytes
+    let mut u = wav_u16_le(wav_h, off)
+    if u >= 32768 { u = u - 65536 }
+    if channels == 2 {
+      let mut u2 = wav_u16_le(wav_h, off + 2)
+      if u2 >= 32768 { u2 = u2 - 65536 }
+      u = (u + u2) / 2
+    }
+    r4_set32(pcm, i, u)
+    i = i + 1
+  }
+  r4_set32(res, 0, pcm)
+  r4_set32(res, 1, cap_n)
+  return res
+}
+
+// Analyzes PCM16 samples via audio_dsp.runelle and returns 4-word handle:
+//   [0]=rms_milli, [1]=open_milli (peak), [2]=form_milli (mean/final), [3]=visemes_json_h
+fn voice_analyze_lipsync(pcm_i32_h: Int, n_samples: Int, sr: Int) -> Int {
+  let out = r4_alloc(16)
+  r4_set32(out, 0, 0)
+  r4_set32(out, 1, 0)
+  r4_set32(out, 2, 0)
+  r4_set32(out, 3, s_clone("[]"))
+  if pcm_i32_h <= 0 || n_samples <= 0 || sr <= 0 { return out }
+
+  let full_rms = dsp_rms_q16(pcm_i32_h, n_samples)
+  let rms_m = voice_q16_to_milli(full_rms)
+  let win = 256
+  let mut st = 0
+  let mut off = 0
+  let mut peak_open = 0
+  let mut last_form = 0
+  let mut vis_count = 0
+  let vb = buf_new()
+  buf_push_byte(vb, 91)
+  while off + win <= n_samples {
+    let chunk = r4_alloc(win * 4)
+    let mut k = 0
+    while k < win {
+      r4_set32(chunk, k, r4_get32(pcm_i32_h, off + k))
+      k = k + 1
+    }
+    st = dsp_lipsync_step(st, chunk, win, sr)
+    r4_free(chunk)
+    if st > 0 {
+      let om = voice_q16_to_milli(r4_get32(st, 0))
+      let fm = voice_q16_to_milli(r4_get32(st, 1))
+      if om > peak_open { peak_open = om }
+      last_form = fm
+      if vis_count < 16 {
+        if vis_count > 0 { buf_push_byte(vb, 44) }
+        let t_ms = (off * 1000) / sr
+        buf_push_byte(vb, 123)
+        bp_json_kv_i32(vb, 0, "tMs", t_ms)
+        bp_json_kv_milli(vb, 1, "open", om)
+        bp_json_kv_milli(vb, 1, "form", fm)
+        buf_push_byte(vb, 125)
+        vis_count = vis_count + 1
+      }
+    }
+    off = off + win
+  }
+  buf_push_byte(vb, 93)
+  if st > 0 { r4_free(st) }
+  // Guarantee non-zero open/form when audio has audible energy even on very short clips
+  if peak_open == 0 && rms_m > 0 {
+    peak_open = if rms_m * 2 > 1000 { 1000 } else { rms_m * 2 }
+    last_form = 350
+  }
+  r4_free(r4_get32(out, 3))
+  r4_set32(out, 0, rms_m)
+  r4_set32(out, 1, peak_open)
+  r4_set32(out, 2, last_form)
+  r4_set32(out, 3, buf_to_str(vb))
+  buf_free(vb)
+  return out
+}
+
+// Synthesizes deterministic speech-like PCM16 WAV via r4_audio_* and returns wav bytes handle.
+fn voice_synth_wav_bytes(cfg: Int, text_s: Int, seq_num: Int) -> Int {
+  let sr = 16000
+  let aud = audio_open(sr, 1, AUDIO_FLAG_HEADLESS)
+  if aud <= 0 { return s_empty() }
+  let n_chars = if text_s > 0 { r4_len(text_s) } else { 0 }
+  let use_chars = if n_chars > 64 { 64 } else if n_chars == 0 { 1 } else { n_chars }
+  let samples_per_char = 320 // 20 ms per character at 16 kHz -> crisp & compact
+  let mut phase1 = 0
+  let mut phase2 = 0
+  let mut ci = 0
+  while ci < use_chars {
+    let ch = if n_chars > 0 { r4_get8(text_s, ci) } else { 97 }
+    if s_is_ws(ch) != 0 {
+      audio_push_silence(aud, samples_per_char / 2)
+    } else {
+      let vow = voice_is_vowel(ch)
+      let f1 = if vow != 0 { voice_vowel_freq(vow) } else { 320 + ((ch & 31) * 28) }
+      let f2 = if vow != 0 { f1 * 2 + 180 } else { f1 * 3 + 240 }
+      let amp = if vow != 0 { 11000 } else { 6500 }
+      let seg_n = if vow != 0 { samples_per_char } else { (samples_per_char * 2) / 3 }
+      let mut s_i = 0
+      while s_i < seg_n {
+        // Simple envelope fade-in/fade-out prevents clicks
+        let mut env = 100
+        if s_i < 32 { env = (s_i * 100) / 32 }
+        else if seg_n - s_i < 32 { env = ((seg_n - s_i) * 100) / 32 }
+        let v1 = voice_osc_sample(phase1, sr, amp)
+        let v2 = voice_osc_sample(phase2, sr, amp / 3)
+        let samp = ((v1 + v2) * env) / 100
+        audio_push_i16(aud, samp)
+        phase1 = (phase1 + f1) % sr
+        phase2 = (phase2 + f2) % sr
+        s_i = s_i + 1
+      }
+    }
+    ci = ci + 1
+  }
+  let wav_path = voice_tmp_wav_path(cfg, "tts", seq_num)
+  let frc = audio_flush_wav(aud, wav_path)
+  audio_close(aud)
+  let wav_bytes = if frc == 0 {
+    let rd = io_file_read(wav_path)
+    if rd > 0 { rd } else { s_empty() }
+  } else {
+    s_empty()
+  }
+  mana_remove_file(wav_path)
+  r4_free(wav_path)
+  return wav_bytes
+}
+
+fn voice_run_espeak_ng(cfg: Int, text_s: Int, seq_num: Int) -> Int {
+  let cfg_bin = cfg_espeak_bin(cfg)
+  let bin = if r4_len(cfg_bin) > 0 {
+    if voice_safe_bin_path(cfg_bin) != 0 { s_clone(cfg_bin) } else { s_empty() }
+  } else {
+    voice_find_bin("espeak-ng")
+  }
+  if r4_len(bin) == 0 {
+    r4_free(bin)
+    return s_empty()
+  }
+  let clean_text = voice_sanitize_arg_text(text_s, 2000)
+  if r4_len(clean_text) == 0 {
+    r4_free(bin) r4_free(clean_text)
+    return s_empty()
+  }
+  let wav_path = voice_tmp_wav_path(cfg, "espeak", seq_num)
+  let cb = buf_new()
+  proc_arg_push(cb, bin)
+  proc_arg_push_lit(cb, "-w")
+  proc_arg_push(cb, wav_path)
+  proc_arg_push_lit(cb, "--")
+  proc_arg_push(cb, clean_text)
+  let cs = buf_to_str(cb)
+  buf_free(cb)
+  r4_free(bin)
+  r4_free(clean_text)
+  let empty_env = s_empty()
+  let p = proc_spawn(cs, empty_env, PROC_FLAG_NEW_GROUP)
+  r4_free(cs) r4_free(empty_env)
+  if p <= 0 {
+    r4_free(wav_path)
+    return s_empty()
+  }
+  proc_close_stdin(p)
+  let mut code = proc_wait(p, 10000)
+  if code < 0 && proc_alive(p) != 0 {
+    proc_kill(p)
+    code = proc_wait(p, 500)
+  }
+  proc_close(p)
+  let wav_bytes = if code == 0 && mana_path_is_file(wav_path) != 0 {
+    let rd = io_file_read(wav_path)
+    if rd > 0 && wav_is_valid_header(rd) != 0 { rd } else { if rd > 0 { r4_free(rd) } s_empty() }
+  } else {
+    s_empty()
+  }
+  mana_remove_file(wav_path)
+  r4_free(wav_path)
+  return wav_bytes
+}
+
+fn voice_run_piper(cfg: Int, text_s: Int, seq_num: Int) -> Int {
+  let bin = cfg_piper_bin(cfg)
+  let model = cfg_piper_model(cfg)
+  if r4_len(bin) == 0 || voice_safe_bin_path(bin) == 0 || r4_len(model) == 0 || mana_path_is_file(model) == 0 {
+    return s_empty()
+  }
+  let safe_model = voice_sanitize_arg_text(model, 512)
+  let wav_path = voice_tmp_wav_path(cfg, "piper", seq_num)
+  let cb = buf_new()
+  proc_arg_push(cb, bin)
+  proc_arg_push_lit(cb, "--model")
+  proc_arg_push(cb, safe_model)
+  proc_arg_push_lit(cb, "--output_file")
+  proc_arg_push(cb, wav_path)
+  let cs = buf_to_str(cb)
+  buf_free(cb)
+  r4_free(safe_model)
+  let empty_env = s_empty()
+  let p = proc_spawn(cs, empty_env, PROC_FLAG_NEW_GROUP)
+  r4_free(cs) r4_free(empty_env)
+  if p <= 0 {
+    r4_free(wav_path)
+    return s_empty()
+  }
+  proc_write_all_bytes(p, text_s)
+  let nl = "\n"
+  proc_write_all_bytes(p, nl)
+  r4_free(nl)
+  proc_close_stdin(p)
+  let code = proc_wait(p, 10000)
+  if code < 0 && proc_alive(p) != 0 {
+    proc_kill(p)
+    proc_wait(p, 500)
+  }
+  proc_close(p)
+  let wav_bytes = if code == 0 && mana_path_is_file(wav_path) != 0 {
+    let rd = io_file_read(wav_path)
+    if rd > 0 { rd } else { s_empty() }
+  } else {
+    s_empty()
+  }
+  mana_remove_file(wav_path)
+  r4_free(wav_path)
+  return wav_bytes
+}
+
+// Synthesizes speech WAV, computes DSP LipSync visemes, streams them to live Sylphira.
+// Returns 4-word handle: [0]=http_status, [1]=json_payload_h, [2]=wav_bytes_h, [3]=open_milli|packed
+fn voice_tts_speak(cfg: Int, av: Int, text_s: Int, provider_opt: Int, seq_num: Int) -> Int {
+  let out = r4_alloc(16)
+  r4_set32(out, 0, 503)
+  r4_set32(out, 1, s_empty())
+  r4_set32(out, 2, s_empty())
+  r4_set32(out, 3, 0)
+
+  let prov = if provider_opt > 0 && r4_len(provider_opt) > 0 { s_to_lower(provider_opt) }
+    else if r4_len(av_tts_override(av)) > 0 && s_eq_lit(av_tts_override(av), "none") == 0 { s_to_lower(av_tts_override(av)) }
+    else { s_to_lower(cfg_tts_provider(cfg)) }
+
+  let mut wav_bytes = s_empty()
+  let mut used_prov = s_clone(prov)
+  let mut err_msg = s_empty()
+  let mut err_status = 503
+  let mut engine_fallback = 0
+
+  if s_eq_lit(prov, "piper") != 0 {
+    r4_free(wav_bytes)
+    wav_bytes = voice_run_piper(cfg, text_s, seq_num)
+    if r4_len(wav_bytes) == 0 {
+      r4_free(err_msg)
+      err_msg = s_clone("Piper local TTS binary or model is missing/unavailable (remote fallback disabled)")
+    }
+  } else if s_eq_lit(prov, "qwen3-tts") != 0 {
+    let qu = cfg_qwen_tts_url(cfg)
+    if r4_len(qu) == 0 {
+      r4_free(err_msg)
+      err_msg = s_clone("QWEN_TTS_URL is not configured (remote fallback disabled)")
+    } else if cfg_url_allowed_for_ai(cfg, qu) == 0 {
+      err_status = 403
+      r4_free(err_msg)
+      err_msg = s_clone("Remote Qwen3-TTS URL refused: MANA_ALLOW_REMOTE_AI=0")
+    } else {
+      let jb = buf_new()
+      buf_push_byte(jb, 123)
+      bp_json_kv_str(jb, 0, "input", text_s)
+      bp_json_kv_lit(jb, 1, "response_format", "wav")
+      buf_push_byte(jb, 125)
+      let body = buf_to_str(jb)
+      buf_free(jb)
+      let resp = http_client_do(s_clone("POST"), qu, 0, body, 10000)
+      r4_free(body)
+      if r4_get32(resp, 0) == 200 && r4_len(r4_get32(resp, 1)) >= 44 {
+        r4_free(wav_bytes)
+        wav_bytes = s_clone(r4_get32(resp, 1))
+      } else {
+        err_status = 502
+        r4_free(err_msg)
+        err_msg = s_clone("Local Qwen3-TTS endpoint unreachable or returned invalid WAV")
+      }
+      http_resp_free(resp)
+    }
+  } else if s_eq_lit(prov, "synth") != 0 {
+    r4_free(used_prov)
+    used_prov = s_clone("synth")
+    r4_free(wav_bytes)
+    wav_bytes = voice_synth_wav_bytes(cfg, text_s, seq_num)
+    if r4_len(wav_bytes) < 44 {
+      err_status = 500
+      r4_free(err_msg)
+      err_msg = s_clone("Built-in PCM WAV synthesis failed")
+    }
+  } else {
+    // "local" | "espeak-ng" | "espeak": prefer real local espeak-ng binary via direct exec;
+    // cleanly fall back to built-in pure-Runelle PCM WAV synth if espeak-ng is absent.
+    let esp_wav = voice_run_espeak_ng(cfg, text_s, seq_num)
+    if r4_len(esp_wav) >= 44 {
+      r4_free(wav_bytes)
+      wav_bytes = esp_wav
+      r4_free(used_prov)
+      used_prov = s_clone("espeak-ng")
+    } else {
+      r4_free(esp_wav)
+      engine_fallback = 1
+      r4_free(used_prov)
+      used_prov = s_clone("synth")
+      r4_free(wav_bytes)
+      wav_bytes = voice_synth_wav_bytes(cfg, text_s, seq_num)
+      if r4_len(wav_bytes) < 44 {
+        err_status = 500
+        r4_free(err_msg)
+        err_msg = s_clone("Built-in PCM WAV synthesis failed")
+      }
+    }
+  }
+  r4_free(prov)
+
+  if r4_len(err_msg) > 0 || r4_len(wav_bytes) < 44 {
+    let eb = buf_new()
+    buf_push_byte(eb, 123)
+    bp_json_kv_bool(eb, 0, "ok", 0)
+    bp_json_kv_owned(eb, 1, "provider", used_prov)
+    bp_json_kv_bool(eb, 1, "remoteFallback", 0)
+    bp_json_kv_owned(eb, 1, "error", err_msg)
+    buf_push_byte(eb, 125)
+    r4_free(wav_bytes)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, err_status)
+    r4_set32(out, 1, buf_to_str(eb))
+    buf_free(eb)
+    return out
+  }
+  r4_free(err_msg)
+
+  // Extract PCM16 and compute DSP RMS + LipSync visemes
+  let parsed = voice_parse_wav_pcm(wav_bytes)
+  let pcm = r4_get32(parsed, 0)
+  let n_samp = r4_get32(parsed, 1)
+  let sr = r4_get32(parsed, 2)
+  r4_free(parsed)
+
+  let ls = voice_analyze_lipsync(pcm, n_samp, sr)
+  if pcm > 0 { r4_free(pcm) }
+  let rms_m = r4_get32(ls, 0)
+  let open_m = r4_get32(ls, 1)
+  let form_m = r4_get32(ls, 2)
+  let vis_j = r4_get32(ls, 3)
+  r4_free(ls)
+
+  // Push real lip-sync visemes straight into live Sylphira!
+  let av_ok = av_set_speech_viseme(av, text_s, 1, open_m, form_m, rms_m, 1)
+  let dur_ms = if sr > 0 { (n_samp * 1000) / sr } else { 0 }
+  let wb64 = base64_encode(wav_bytes)
+
+  let jb = buf_with_cap(r4_len(wb64) + 512)
+  buf_push_byte(jb, 123)
+  bp_json_kv_bool(jb, 0, "ok", 1)
+  bp_json_kv_owned(jb, 1, "provider", used_prov)
+  bp_json_kv_bool(jb, 1, "engineFallback", engine_fallback)
+  bp_json_kv_i32(jb, 1, "sampleRate", sr)
+  bp_json_kv_i32(jb, 1, "channels", 1)
+  bp_json_kv_i32(jb, 1, "bitsPerSample", 16)
+  bp_json_kv_i32(jb, 1, "samples", n_samp)
+  bp_json_kv_i32(jb, 1, "wavBytes", r4_len(wav_bytes))
+  bp_json_kv_i32(jb, 1, "durationMs", dur_ms)
+  bp_json_kv_milli(jb, 1, "rms", rms_m)
+  bp_json_kv_milli(jb, 1, "open", open_m)
+  bp_json_kv_milli(jb, 1, "form", form_m)
+  bp_json_kv_key(jb, 1, "visemes")
+  buf_push_str(jb, vis_j)
+  r4_free(vis_j)
+  bp_json_kv_bool(jb, 1, "avatarUpdated", av_ok)
+  bp_json_kv_i32(jb, 1, "avatarFrameBytes", r4_get32(av, 10))
+  bp_json_kv_str(jb, 1, "avatarFrameHash", r4_get32(av, 11))
+  bp_json_kv_bool(jb, 1, "shmActive", r4_get32(av, 17))
+  bp_json_kv_owned(jb, 1, "wavBase64", wb64)
+  buf_push_byte(jb, 125)
+
+  r4_free(r4_get32(out, 1))
+  r4_free(r4_get32(out, 2))
+  r4_set32(out, 0, 200)
+  r4_set32(out, 1, buf_to_str(jb))
+  r4_set32(out, 2, wav_bytes)
+  r4_set32(out, 3, (open_m & 65535) | shl(form_m & 65535, 16))
+  buf_free(jb)
+  return out
+}
+
+fn voice_res_free(r: Int) -> Int {
+  if r <= 0 { return 0 }
+  r4_free(r4_get32(r, 1))
+  r4_free(r4_get32(r, 2))
+  return r4_free(r)
+}
+
+// Local STT CLI adapter (zero shell, strict argv exec, no path traversal, bounded timeout).
+// Precedence:
+//   1. MANA_STT_BIN (explicit CLI; uses -m/-f/-nt if basename has "whisper" and WHISPER_MODEL exists, else [bin, wav_path])
+//   2. WHISPER_BIN + WHISPER_MODEL
+//   3. Auto-detected whisper-cli on PATH (when WHISPER_MODEL exists)
+//   4. Auto-detected vosk / vosk-transcriber on PATH
+// Returns 2-word handle: [0]=http_status, [1]=json_payload_h.
+fn voice_transcribe_local(cfg: Int, audio_b64_or_raw: Int, is_b64: Int, partial: Int, seq_num: Int) -> Int {
+  let out = r4_alloc(8)
+  r4_set32(out, 0, 503)
+  r4_set32(out, 1, s_empty())
+
+  let stt_cfg_bin = cfg_stt_bin(cfg)
+  let wh_bin = cfg_whisper_bin(cfg)
+  let wh_model = cfg_whisper_model(cfg)
+  let has_wh_model = if r4_len(wh_model) > 0 && mana_path_is_file(wh_model) != 0 { 1 } else { 0 }
+
+  let mut chosen_bin = s_empty()
+  let mut chosen_prov = s_clone("whisper-local")
+  let mut use_whisper_flags = 0
+
+  if r4_len(stt_cfg_bin) > 0 {
+    if voice_safe_bin_path(stt_cfg_bin) == 0 {
+      r4_free(chosen_bin) r4_free(chosen_prov)
+      let eb = buf_new()
+      buf_push_byte(eb, 123)
+      bp_json_kv_bool(eb, 0, "ok", 0)
+      bp_json_kv_bool(eb, 1, "available", 0)
+      bp_json_kv_lit(eb, 1, "provider", "local-stt-cli")
+      bp_json_kv_bool(eb, 1, "remoteFallback", 0)
+      bp_json_kv_bool(eb, 1, "partial", partial)
+      bp_json_kv_lit(eb, 1, "error", "MANA_STT_BIN is invalid, unsafe, or not executable")
+      buf_push_byte(eb, 125)
+      r4_free(r4_get32(out, 1))
+      r4_set32(out, 1, buf_to_str(eb))
+      buf_free(eb)
+      return out
+    }
+    r4_free(chosen_bin)
+    chosen_bin = s_clone(stt_cfg_bin)
+    let bn = path_basename(chosen_bin)
+    let is_wh = if s_find_ci_lit(bn, "whisper") >= 0 { 1 } else { 0 }
+    r4_free(bn)
+    if is_wh != 0 && has_wh_model != 0 {
+      use_whisper_flags = 1
+      r4_free(chosen_prov)
+      chosen_prov = s_clone("whisper-local")
+    } else {
+      r4_free(chosen_prov)
+      chosen_prov = s_clone("local-stt-cli")
+    }
+  } else if r4_len(wh_bin) > 0 && voice_safe_bin_path(wh_bin) != 0 && has_wh_model != 0 {
+    r4_free(chosen_bin)
+    chosen_bin = s_clone(wh_bin)
+    use_whisper_flags = 1
+    r4_free(chosen_prov)
+    chosen_prov = s_clone("whisper-local")
+  } else {
+    if has_wh_model != 0 {
+      let auto_wh = voice_find_bin("whisper-cli")
+      if r4_len(auto_wh) > 0 {
+        r4_free(chosen_bin)
+        chosen_bin = auto_wh
+        use_whisper_flags = 1
+        r4_free(chosen_prov)
+        chosen_prov = s_clone("whisper-local")
+      } else {
+        r4_free(auto_wh)
+      }
+    }
+    if r4_len(chosen_bin) == 0 {
+      let auto_vosk = voice_find_bin("vosk")
+      if r4_len(auto_vosk) > 0 {
+        r4_free(chosen_bin)
+        chosen_bin = auto_vosk
+        r4_free(chosen_prov)
+        chosen_prov = s_clone("vosk-local")
+      } else {
+        r4_free(auto_vosk)
+        let auto_vt = voice_find_bin("vosk-transcriber")
+        if r4_len(auto_vt) > 0 {
+          r4_free(chosen_bin)
+          chosen_bin = auto_vt
+          r4_free(chosen_prov)
+          chosen_prov = s_clone("vosk-local")
+        } else {
+          r4_free(auto_vt)
+        }
+      }
+    }
+  }
+
+  if r4_len(chosen_bin) == 0 {
+    r4_free(chosen_bin)
+    let eb = buf_new()
+    buf_push_byte(eb, 123)
+    bp_json_kv_bool(eb, 0, "ok", 0)
+    bp_json_kv_bool(eb, 1, "available", 0)
+    bp_json_kv_owned(eb, 1, "provider", chosen_prov)
+    bp_json_kv_bool(eb, 1, "remoteFallback", 0)
+    bp_json_kv_bool(eb, 1, "partial", partial)
+    bp_json_kv_lit(eb, 1, "error", "Local STT CLI binary or model not found (set MANA_STT_BIN, or WHISPER_BIN and WHISPER_MODEL)")
+    buf_push_byte(eb, 125)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 1, buf_to_str(eb))
+    buf_free(eb)
+    return out
+  }
+
+  let audio_bytes = if is_b64 != 0 { base64_decode(audio_b64_or_raw) } else { s_clone(audio_b64_or_raw) }
+  if r4_len(audio_bytes) == 0 {
+    r4_free(audio_bytes) r4_free(chosen_bin) r4_free(chosen_prov)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 400)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"audio payload is empty\"}"))
+    return out
+  }
+  if r4_len(audio_bytes) > 8388608 {
+    r4_free(audio_bytes) r4_free(chosen_bin) r4_free(chosen_prov)
+    r4_free(r4_get32(out, 1))
+    r4_set32(out, 0, 400)
+    r4_set32(out, 1, s_clone("{\"ok\":false,\"error\":\"audio payload exceeds 8 MiB limit\"}"))
+    return out
+  }
+  let in_path = voice_tmp_wav_path(cfg, "stt", seq_num)
+  atomic_write_sync(in_path, audio_bytes)
+  r4_free(audio_bytes)
+  let cb = buf_new()
+  proc_arg_push(cb, chosen_bin)
+  if use_whisper_flags != 0 {
+    let safe_m = voice_sanitize_arg_text(wh_model, 512)
+    proc_arg_push_lit(cb, "-m")
+    proc_arg_push(cb, safe_m)
+    r4_free(safe_m)
+    proc_arg_push_lit(cb, "-f")
+    proc_arg_push(cb, in_path)
+    proc_arg_push_lit(cb, "-nt")
+  } else {
+    proc_arg_push(cb, in_path)
+  }
+  let cs = buf_to_str(cb)
+  buf_free(cb)
+  r4_free(chosen_bin)
+  let cap = proc_run_capture(cs, 20000)
+  r4_free(cs)
+  mana_remove_file(in_path)
+  r4_free(in_path)
+  let rc = r4_get32(cap, 0)
+  let stdout_t = s_trim(r4_get32(cap, 1))
+  let stderr_t = s_trim(r4_get32(cap, 2))
+  proc_cap_free(cap)
+  let jb = buf_new()
+  buf_push_byte(jb, 123)
+  if rc == 0 {
+    bp_json_kv_bool(jb, 0, "ok", 1)
+    bp_json_kv_owned(jb, 1, "provider", chosen_prov)
+    bp_json_kv_bool(jb, 1, "partial", partial)
+    bp_json_kv_str(jb, 1, "text", stdout_t)
+    r4_set32(out, 0, 200)
+  } else {
+    bp_json_kv_bool(jb, 0, "ok", 0)
+    bp_json_kv_owned(jb, 1, "provider", chosen_prov)
+    bp_json_kv_bool(jb, 1, "remoteFallback", 0)
+    bp_json_kv_str(jb, 1, "error", if r4_len(stderr_t) > 0 { stderr_t } else { stdout_t })
+    r4_set32(out, 0, 502)
+  }
+  buf_push_byte(jb, 125)
+  r4_free(stdout_t) r4_free(stderr_t)
+  r4_free(r4_get32(out, 1))
+  r4_set32(out, 1, buf_to_str(jb))
+  buf_free(jb)
+  return out
+}

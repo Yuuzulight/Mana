@@ -1,0 +1,27 @@
+# Mana Native Orchestrator (Runelle 1.2.0)
+name = mana
+version = 1.2.0
+edition = 2026
+min_runelle = 1.2.0
+out = target/mana
+entry = src/main.runelle
+stdlib mem buf vec str hashmap path io durable crypto blake3 json_raw shm_ring proc_ipc gui audio_dsp
+runtime portable durable synergy gui
+c_src runtime/mana_http_bridge.c
+ldflags -ldl -lm
+lib src/util.runelle
+lib src/config.runelle
+lib src/approval.runelle
+lib src/memory.runelle
+lib src/retriever.runelle
+lib src/inference.runelle
+lib src/browser.runelle
+lib src/avatar.runelle
+lib src/audio_voice.runelle
+lib src/plugins.runelle
+lib src/migrate.runelle
+lib src/doctor.runelle
+lib src/mcp.runelle
+lib src/webui.runelle
+lib src/server.runelle
+test tests/unit_test.runelle

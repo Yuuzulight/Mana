@@ -1,0 +1,1115 @@
+// Mana Runelle 1.2: Loopback HTTP/1.1 + SSE Server
+//
+// Server context (12 x i32 = 48 bytes):
+//   [0]  cfg
+//   [1]  mem
+//   [2]  appr
+//   [3]  brw
+//   [4]  av
+//   [5]  req_count
+//   [6]  reply_count
+//   [7]  last_reply_ms
+//   [8]  stop_requested (0|1)
+//   [9]  ret (BM25 + TF-IDF retriever)
+//   [10] plg (7-plugin capability suite)
+//   [11] voice_seq
+module mana_server
+
+fn srv_status_text(code: Int) -> Int {
+  if code == 200 { return s_clone("OK") }
+  if code == 201 { return s_clone("Created") }
+  if code == 202 { return s_clone("Accepted") }
+  if code == 204 { return s_clone("No Content") }
+  if code == 400 { return s_clone("Bad Request") }
+  if code == 401 { return s_clone("Unauthorized") }
+  if code == 403 { return s_clone("Forbidden") }
+  if code == 404 { return s_clone("Not Found") }
+  if code == 405 { return s_clone("Method Not Allowed") }
+  if code == 409 { return s_clone("Conflict") }
+  if code == 502 { return s_clone("Bad Gateway") }
+  if code == 503 { return s_clone("Service Unavailable") }
+  return s_clone("Internal Server Error")
+}
+
+fn srv_parse_milli_raw(s: Int, def_val: Int) -> Int {
+  if s <= 0 || r4_len(s) == 0 { return def_val }
+  let n = r4_len(s)
+  let mut i = 0
+  let mut neg = 0
+  if r4_get8(s, 0) == 45 { neg = 1 i = 1 }
+  let mut whole = 0
+  while i < n && r4_get8(s, i) >= 48 && r4_get8(s, i) <= 57 {
+    whole = whole * 10 + (r4_get8(s, i) - 48)
+    i = i + 1
+  }
+  let mut frac = 0
+  let mut scale = 100
+  if i < n && r4_get8(s, i) == 46 {
+    i = i + 1
+    while i < n && r4_get8(s, i) >= 48 && r4_get8(s, i) <= 57 && scale > 0 {
+      frac = frac + (r4_get8(s, i) - 48) * scale
+      scale = scale / 10
+      i = i + 1
+    }
+  }
+  let mut val = whole * 1000 + frac
+  if neg != 0 { val = -val }
+  if val < 0 { return 0 }
+  if val > 1000 { return 1000 }
+  return val
+}
+
+fn srv_json_get_milli(obj: Int, key_lit: Int, def_val: Int) -> Int {
+  let n = jr_obj_get_ci_lit(obj, key_lit)
+  if n <= 0 || jr_kind(n) != JR_NUM { return def_val }
+  let raw = jr_num_raw(n)
+  return srv_parse_milli_raw(raw, def_val)
+}
+
+fn srv_send_json(sock: Int, status: Int, body_s: Int) -> Int {
+  let st_txt = srv_status_text(status)
+  let b = buf_with_cap(r4_len(body_s) + 224)
+  bp_lit(b, "HTTP/1.1 ")
+  buf_push_i32(b, status)
+  buf_push_byte(b, 32)
+  bp_owned(b, st_txt)
+  bp_lit(b, "\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: ")
+  buf_push_i32(b, r4_len(body_s))
+  bp_lit(b, "\r\n\r\n")
+  buf_push_str(b, body_s)
+  let pkt = buf_to_str(b)
+  buf_free(b)
+  let rc = mana_http_send_all(sock, pkt)
+  r4_free(pkt)
+  return rc
+}
+
+fn srv_send_json_owned(sock: Int, status: Int, body_s: Int) -> Int {
+  let rc = srv_send_json(sock, status, body_s)
+  r4_free(body_s)
+  return rc
+}
+
+fn srv_send_binary(sock: Int, status: Int, ct_lit: Int, data_h: Int, extra_hdrs_s: Int) -> Int {
+  let st_txt = srv_status_text(status)
+  let dlen = if data_h > 0 { r4_len(data_h) } else { 0 }
+  let b = buf_with_cap(dlen + 256)
+  bp_lit(b, "HTTP/1.1 ")
+  buf_push_i32(b, status)
+  buf_push_byte(b, 32)
+  bp_owned(b, st_txt)
+  bp_lit(b, "\r\nContent-Type: ")
+  bp_owned(b, ct_lit)
+  bp_lit(b, "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n")
+  if extra_hdrs_s > 0 && r4_len(extra_hdrs_s) > 0 {
+    buf_push_str(b, extra_hdrs_s)
+  }
+  bp_lit(b, "Connection: close\r\nContent-Length: ")
+  buf_push_i32(b, dlen)
+  bp_lit(b, "\r\n\r\n")
+  if dlen > 0 { buf_push_str(b, data_h) }
+  let pkt = buf_to_str(b)
+  buf_free(b)
+  let rc = mana_http_send_all(sock, pkt)
+  r4_free(pkt)
+  return rc
+}
+
+fn srv_send_err(sock: Int, status: Int, msg_lit: Int) -> Int {
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", 0)
+  bp_json_kv_lit(b, 1, "error", msg_lit)
+  buf_push_byte(b, 125)
+  let js = buf_to_str(b)
+  buf_free(b)
+  return srv_send_json_owned(sock, status, js)
+}
+
+fn srv_send_sse_headers(sock: Int) -> Int {
+  let h = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+  let rc = mana_http_send_all(sock, h)
+  r4_free(h)
+  return rc
+}
+
+fn srv_send_sse_raw(sock: Int, json_payload: Int) -> Int {
+  let b = buf_with_cap(r4_len(json_payload) + 16)
+  bp_lit(b, "data: ")
+  buf_push_str(b, json_payload)
+  bp_lit(b, "\n\n")
+  let pkt = buf_to_str(b)
+  buf_free(b)
+  let rc = mana_http_send_all(sock, pkt)
+  r4_free(pkt)
+  return rc
+}
+
+fn srv_send_sse_done(sock: Int) -> Int {
+  let d = "data: [DONE]\n\n"
+  let rc = mana_http_send_all(sock, d)
+  r4_free(d)
+  return rc
+}
+
+fn srv_check_admin(ctx: Int, sock: Int, hdrs: Int) -> Int {
+  let cfg = r4_get32(ctx, 0)
+  let auth = http_hdr_val_ci(hdrs, "authorization")
+  let xsec = http_hdr_val_ci(hdrs, "x-mana-admin-secret")
+  let ok = cfg_check_admin_auth(cfg, auth, xsec)
+  r4_free(auth)
+  r4_free(xsec)
+  if ok == 0 {
+    srv_send_err(sock, 401, "Unauthorized: valid MANA_ADMIN_SECRET required")
+    return 0
+  }
+  return 1
+}
+
+fn srv_build_system_prompt(mem: Int) -> Int {
+  let po = mem_persona_override(mem)
+  if r4_len(po) > 0 { return s_clone(po) }
+  return s_clone("You are Mana, a local-first AI companion running natively on Runelle.")
+}
+
+fn srv_finalize_reply(ctx: Int, session_id: Int, user_text: Int, raw_reply: Int, is_stream: Int) -> Int {
+  let cfg = r4_get32(ctx, 0)
+  let mem = r4_get32(ctx, 1)
+  let appr = r4_get32(ctx, 2)
+  let av = r4_get32(ctx, 4)
+  let ret = r4_get32(ctx, 9)
+  let parsed = inf_parse_output(raw_reply)
+  let clean_reply = r4_get32(parsed, 0)
+  let thought = r4_get32(parsed, 1)
+  let mood_override = mem_mood_override(mem)
+  let mood = if r4_len(mood_override) > 0 { mood_override } else { r4_get32(parsed, 2) }
+  let tcalls = r4_get32(parsed, 3)
+
+  let u_role = s_clone("user")
+  let empty = s_empty()
+  let uk = mem_append_turn(mem, session_id, u_role, user_text, empty, empty)
+  r4_free(u_role)
+  let a_role = s_clone("assistant")
+  let ak = mem_append_turn(mem, session_id, a_role, clean_reply, thought, mood)
+  r4_free(a_role)
+  r4_free(empty)
+  ret_index_session_live(ret, mem, session_id)
+
+  let tc_buf = buf_new()
+  buf_push_byte(tc_buf, 91)
+  let mut pending_n = 0
+  let mut i = 0
+  while i < vec_len(tcalls) {
+    if i > 0 { buf_push_byte(tc_buf, 44) }
+    let tc = vec_get(tcalls, i)
+    let ev = appr_evaluate(appr, r4_get32(tc, 0), 0, r4_get32(tc, 1), 0)
+    if s_find_lit(ev, "\"status\":\"pending\"") >= 0 { pending_n = pending_n + 1 }
+    buf_push_str(tc_buf, ev)
+    r4_free(ev)
+    i = i + 1
+  }
+  buf_push_byte(tc_buf, 93)
+  let tc_json = buf_to_str(tc_buf)
+  buf_free(tc_buf)
+
+  let av_state_in = if r4_len(clean_reply) > 0 && s_eq_lit(mood, "neutral") != 0 {
+    s_clone("talking")
+  } else {
+    s_clone(mood)
+  }
+  let open_m = if r4_len(clean_reply) > 0 { 650 } else { 0 }
+  let av_ok = av_update(av, av_state_in, open_m, 300, 1)
+  r4_free(av_state_in)
+
+  let b = buf_with_cap(512)
+  buf_push_byte(b, 123)
+  if is_stream != 0 {
+    bp_json_kv_lit(b, 0, "type", "final")
+    bp_json_kv_str(b, 1, "reply", clean_reply)
+  } else {
+    bp_json_kv_str(b, 0, "reply", clean_reply)
+  }
+  bp_json_kv_str(b, 1, "rawReply", raw_reply)
+  bp_json_kv_str(b, 1, "sessionId", session_id)
+  if r4_len(thought) > 0 { bp_json_kv_str(b, 1, "thought", thought) }
+  bp_json_kv_str(b, 1, "mood", mood)
+  bp_json_kv_str(b, 1, "expression", mood)
+  bp_json_kv_str(b, 1, "userElysiaKey", uk)
+  bp_json_kv_str(b, 1, "assistantElysiaKey", ak)
+  bp_json_kv_bool(b, 1, "ttsConfigured", if s_eq_lit(av_tts_override(av), "none") != 0 { 0 } else { 1 })
+  bp_json_kv_bool(b, 1, "avatarUpdated", av_ok)
+  bp_json_kv_i32(b, 1, "avatarFrameBytes", r4_get32(av, 10))
+  bp_json_kv_str(b, 1, "avatarFrameHash", r4_get32(av, 11))
+  bp_json_kv_bool(b, 1, "shmActive", r4_get32(av, 17))
+  bp_json_kv_str(b, 1, "model", cfg_aether_model_id(cfg))
+  bp_json_kv_i32(b, 1, "approvalsPending", pending_n)
+  bp_json_kv_key(b, 1, "toolCalls")
+  buf_push_str(b, tc_json)
+  buf_push_byte(b, 125)
+  r4_free(uk)
+  r4_free(ak)
+  r4_free(tc_json)
+  inf_parsed_free(parsed)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn srv_handle_reply(ctx: Int, sock: Int, body_s: Int, is_stream: Int) -> Int {
+  let t0 = mono_ms()
+  let root = jr_parse(body_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return srv_send_err(sock, 400, "Invalid JSON request body")
+  }
+  let text = json_str_or_empty(root, "text")
+  if r4_len(text) == 0 {
+    r4_free(text)
+    jr_free(root)
+    return srv_send_err(sock, 400, "text is required")
+  }
+  let mut sid = json_str_or_empty(root, "sessionId")
+  if r4_len(sid) == 0 { r4_free(sid) sid = s_clone("default") }
+  let max_tok = jr_obj_get_i32_ci(root, "maxTokens", 16)
+  jr_free(root)
+
+  let cfg = r4_get32(ctx, 0)
+  let mem = r4_get32(ctx, 1)
+  let sys_p = srv_build_system_prompt(mem)
+
+  if is_stream != 0 {
+    if cfg_url_allowed_for_ai(cfg, cfg_aether_url(cfg)) == 0 {
+      r4_free(sys_p) r4_free(text) r4_free(sid)
+      return srv_send_err(sock, 403, "Remote AI endpoint refused: MANA_ALLOW_REMOTE_AI=0")
+    }
+    srv_send_sse_headers(sock)
+    let sres = inf_chat_stream_sse(cfg, sys_p, text, max_tok, sock)
+    r4_free(sys_p)
+    if r4_get32(sres, 0) == 0 {
+      let eb = buf_new()
+      bp_lit(eb, "{\"type\":\"final\",\"ok\":false,\"error\":")
+      jr_write_escaped_str(eb, r4_get32(sres, 2))
+      buf_push_byte(eb, 125)
+      let ej = buf_to_str(eb)
+      buf_free(eb)
+      srv_send_sse_raw(sock, ej)
+      srv_send_sse_done(sock)
+      r4_free(ej)
+      inf_res_free(sres)
+      r4_free(text)
+      r4_free(sid)
+      return 0
+    }
+    let fin = srv_finalize_reply(ctx, sid, text, r4_get32(sres, 2), 1)
+    srv_send_sse_raw(sock, fin)
+    srv_send_sse_done(sock)
+    r4_free(fin)
+    inf_res_free(sres)
+    r4_free(text)
+    r4_free(sid)
+    r4_set32(ctx, 6, r4_get32(ctx, 6) + 1)
+    r4_set32(ctx, 7, mono_diff_ms(t0, mono_ms()))
+    return 0
+  }
+
+  let res = inf_chat_complete(cfg, sys_p, text, max_tok)
+  r4_free(sys_p)
+  if r4_get32(res, 0) == 0 {
+    let st_code = if r4_get32(res, 1) == 403 { 403 } else { 502 }
+    let eb = buf_new()
+    buf_push_byte(eb, 123)
+    bp_json_kv_bool(eb, 0, "ok", 0)
+    bp_json_kv_str(eb, 1, "error", r4_get32(res, 2))
+    buf_push_byte(eb, 125)
+    let ej = buf_to_str(eb)
+    buf_free(eb)
+    inf_res_free(res)
+    r4_free(text)
+    r4_free(sid)
+    return srv_send_json_owned(sock, st_code, ej)
+  }
+  let fin = srv_finalize_reply(ctx, sid, text, r4_get32(res, 2), 0)
+  inf_res_free(res)
+  r4_free(text)
+  r4_free(sid)
+  r4_set32(ctx, 6, r4_get32(ctx, 6) + 1)
+  r4_set32(ctx, 7, mono_diff_ms(t0, mono_ms()))
+  return srv_send_json_owned(sock, 200, fin)
+}
+
+fn srv_handle_session_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int) -> Int {
+  let mem = r4_get32(ctx, 1)
+  let ret = r4_get32(ctx, 9)
+  if s_eq_lit(path, "/sessions") != 0 {
+    if s_eq_lit(method, "GET") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let q = query_get_lit(qs, "q")
+    let out = ret_search_sessions_json(ret, mem, q)
+    r4_free(q)
+    return srv_send_json_owned(sock, 200, out)
+  }
+  if s_starts_lit(path, "/sessions/") != 0 {
+    if s_eq_lit(method, "GET") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let rest = str_slice(path, 10, r4_len(path))
+    if s_ends_lit(rest, "/turns") != 0 {
+      let sid = str_slice(rest, 0, r4_len(rest) - 6)
+      let sid_dec = url_decode(sid)
+      r4_free(sid)
+      let bs = query_get_lit(qs, "before")
+      let ls = query_get_lit(qs, "limit")
+      let bidx = if r4_len(bs) > 0 { str_to_i32(bs) } else { -1 }
+      let lim = if r4_len(ls) > 0 { str_to_i32(ls) } else { 50 }
+      r4_free(bs)
+      r4_free(ls)
+      let pj = mem_session_turns_json(mem, sid_dec, bidx, lim)
+      r4_free(sid_dec)
+      r4_free(rest)
+      if r4_len(pj) == 0 { r4_free(pj) return srv_send_err(sock, 404, "session not found") }
+      return srv_send_json_owned(sock, 200, pj)
+    }
+    let sid_dec = url_decode(rest)
+    r4_free(rest)
+    let sj = mem_session_detail_json(mem, sid_dec)
+    r4_free(sid_dec)
+    if r4_len(sj) == 0 { r4_free(sj) return srv_send_err(sock, 404, "session not found") }
+    return srv_send_json_owned(sock, 200, sj)
+  }
+  return 0
+}
+
+fn srv_handle_approval_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int, hdrs: Int, body_s: Int) -> Int {
+  let appr = r4_get32(ctx, 2)
+  if s_eq_lit(path, "/approvals/pending") != 0 {
+    return srv_send_json_owned(sock, 200, appr_pending_json(appr))
+  }
+  if s_eq_lit(path, "/approvals/guardian-audit") != 0 {
+    let ls = query_get_lit(qs, "limit")
+    let lim = if r4_len(ls) > 0 { str_to_i32(ls) } else { 100 }
+    r4_free(ls)
+    return srv_send_json_owned(sock, 200, appr_audit_json(appr, lim))
+  }
+  if s_eq_lit(path, "/approvals/tool-mode") != 0 {
+    if s_eq_lit(method, "GET") != 0 {
+      let b = buf_new()
+      buf_push_byte(b, 123)
+      bp_json_kv_str(b, 0, "mode", appr_mode(appr))
+      buf_push_byte(b, 125)
+      let js = buf_to_str(b)
+      buf_free(b)
+      return srv_send_json_owned(sock, 200, js)
+    }
+    if s_eq_lit(method, "POST") != 0 {
+      if srv_check_admin(ctx, sock, hdrs) == 0 { return 0 }
+      let root = jr_parse(body_s)
+      let m = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "mode") } else { s_empty() }
+      jr_free(root)
+      let ok = appr_set_mode(appr, m)
+      r4_free(m)
+      if ok == 0 { return srv_send_err(sock, 400, "mode must be smart, ask, or auto") }
+      let b = buf_new()
+      buf_push_byte(b, 123)
+      bp_json_kv_str(b, 0, "mode", appr_mode(appr))
+      buf_push_byte(b, 125)
+      let js = buf_to_str(b)
+      buf_free(b)
+      return srv_send_json_owned(sock, 200, js)
+    }
+    return srv_send_err(sock, 405, "Method not allowed")
+  }
+  if s_eq_lit(path, "/approvals/request") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let root = jr_parse(body_s)
+    if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+      jr_free(root)
+      return srv_send_err(sock, 400, "Invalid JSON request body")
+    }
+    let tool = json_str_or_empty(root, "tool")
+    if r4_len(tool) == 0 {
+      r4_free(tool) jr_free(root)
+      return srv_send_err(sock, 400, "tool is required")
+    }
+    let risk = json_str_or_empty(root, "risk")
+    let reason = json_str_or_empty(root, "reason")
+    let args_n = jr_obj_get_lit(root, "args")
+    let args_j = if args_n > 0 { jr_stringify(args_n) } else { s_clone("{}") }
+    jr_free(root)
+    let ev = appr_evaluate(appr, tool, risk, args_j, reason)
+    r4_free(tool) r4_free(risk) r4_free(reason) r4_free(args_j)
+    let code = if s_find_lit(ev, "\"status\":\"pending\"") >= 0 { 202 } else { 200 }
+    return srv_send_json_owned(sock, code, ev)
+  }
+  if s_starts_lit(path, "/approvals/") != 0 && s_ends_lit(path, "/decide") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let id_s = str_slice(path, 11, r4_len(path) - 7)
+    let root = jr_parse(body_s)
+    let dec = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "decision") } else { s_empty() }
+    jr_free(root)
+    if appr_decision_valid(dec) == 0 {
+      r4_free(id_s) r4_free(dec)
+      return srv_send_err(sock, 400, "decision must be allow-once, allow-session, always-allow, deny, or never")
+    }
+    let res = appr_decide(appr, id_s, dec)
+    r4_free(id_s) r4_free(dec)
+    if r4_len(res) == 0 { r4_free(res) return srv_send_err(sock, 404, "no pending approval request matches that id") }
+    return srv_send_json_owned(sock, 200, res)
+  }
+  return 0
+}
+
+fn srv_handle_voice_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int, hdrs: Int, body_s: Int) -> Int {
+  let cfg = r4_get32(ctx, 0)
+  let av = r4_get32(ctx, 4)
+  let seq = r4_get32(ctx, 11) + 1
+  r4_set32(ctx, 11, seq)
+  if s_eq_lit(path, "/tts/speak") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let root = jr_parse(body_s)
+    if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+      jr_free(root)
+      return srv_send_err(sock, 400, "Invalid JSON request body")
+    }
+    let text = json_str_or_empty(root, "text")
+    let prov = json_str_or_empty(root, "provider")
+    let fmt = json_str_or_empty(root, "format")
+    jr_free(root)
+    if r4_len(text) == 0 {
+      r4_free(text) r4_free(prov) r4_free(fmt)
+      return srv_send_err(sock, 400, "text is required")
+    }
+    let qfmt = query_get_lit(qs, "format")
+    let acc = http_hdr_val_ci(hdrs, "accept")
+    let want_wav = if s_eq_ci_lit(fmt, "wav") != 0 || s_eq_ci_lit(qfmt, "wav") != 0 || s_find_ci_lit(acc, "audio/wav") >= 0 { 1 } else { 0 }
+    r4_free(fmt) r4_free(qfmt) r4_free(acc)
+    let vr = voice_tts_speak(cfg, av, text, prov, seq)
+    r4_free(text) r4_free(prov)
+    let st = r4_get32(vr, 0)
+    if want_wav != 0 && st == 200 {
+      let packed = r4_get32(vr, 3)
+      let om = packed & 65535
+      let fm = shr(packed, 16) & 65535
+      let hb = buf_new()
+      bp_lit(hb, "X-LipSync-Open: ")
+      bp_milli_float(hb, om)
+      bp_lit(hb, "\r\nX-LipSync-Form: ")
+      bp_milli_float(hb, fm)
+      bp_lit(hb, "\r\nX-Avatar-Updated: ")
+      bp_lit(hb, if r4_get32(av, 10) > 0 { "true" } else { "false" })
+      bp_lit(hb, "\r\nX-Avatar-Frame-Bytes: ")
+      buf_push_i32(hb, r4_get32(av, 10))
+      bp_lit(hb, "\r\n")
+      let eh = buf_to_str(hb)
+      buf_free(hb)
+      srv_send_binary(sock, 200, s_clone("audio/wav"), r4_get32(vr, 2), eh)
+      r4_free(eh)
+      voice_res_free(vr)
+      return 1
+    }
+    let js = s_clone(r4_get32(vr, 1))
+    voice_res_free(vr)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_eq_lit(path, "/transcribe") != 0 || s_eq_lit(path, "/transcribe-only") != 0 || s_eq_lit(path, "/transcribe-partial") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let is_partial = if s_eq_lit(path, "/transcribe-partial") != 0 { 1 } else { 0 }
+    let root = jr_parse(body_s)
+    if jr_is_err(root) != 0 && r4_len(body_s) > 0 && r4_get8(body_s, 0) == 123 {
+      jr_free(root)
+      return srv_send_err(sock, 400, "Invalid JSON request body")
+    }
+    let mut b64 = s_empty()
+    let mut is_b64 = 1
+    if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ {
+      r4_free(b64)
+      b64 = json_str_or_empty(root, "audioBase64")
+      if r4_len(b64) == 0 {
+        r4_free(b64)
+        b64 = json_str_or_empty(root, "audio")
+      }
+    } else {
+      r4_free(b64)
+      b64 = s_clone(body_s)
+      is_b64 = 0
+    }
+    jr_free(root)
+    let tr = voice_transcribe_local(cfg, b64, is_b64, is_partial, seq)
+    r4_free(b64)
+    let st = r4_get32(tr, 0)
+    let js = s_clone(r4_get32(tr, 1))
+    r4_free(r4_get32(tr, 1))
+    r4_free(tr)
+    return srv_send_json_owned(sock, st, js)
+  }
+  return 0
+}
+
+fn srv_handle_editor_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int, hdrs: Int, body_s: Int) -> Int {
+  if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+  let plg = r4_get32(ctx, 10)
+  if s_eq_lit(path, "/editors/workspace") != 0 {
+    if s_eq_lit(method, "GET") != 0 {
+      return srv_send_json_owned(sock, 200, plg_ed_workspace_json(plg))
+    }
+    if s_eq_lit(method, "POST") != 0 {
+      let r = plg_ed_set_workspace(plg, body_s)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+    return srv_send_err(sock, 405, "Method not allowed")
+  }
+  if s_eq_lit(path, "/editors/workspace/files") != 0 {
+    return srv_send_json_owned(sock, 200, plg_ed_files_json(plg))
+  }
+  if s_eq_lit(path, "/editors/workspace/file") != 0 {
+    let fp = query_get_lit(qs, "path")
+    let r = plg_ed_read_file(plg, fp)
+    r4_free(fp)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_eq_lit(path, "/editors/workspace/proposals") != 0 {
+    if s_eq_lit(method, "GET") != 0 {
+      return srv_send_json_owned(sock, 200, plg_ed_proposals_json(plg))
+    }
+    if s_eq_lit(method, "POST") != 0 {
+      let r = plg_ed_create_proposal(plg, body_s)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+    return srv_send_err(sock, 405, "Method not allowed")
+  }
+  if s_starts_lit(path, "/editors/workspace/proposals/") != 0 {
+    let rest = str_slice(path, 29, r4_len(path))
+    if s_ends_lit(rest, "/approve") != 0 {
+      let pid = str_slice(rest, 0, r4_len(rest) - 8)
+      r4_free(rest)
+      let r = plg_ed_approve_proposal(plg, pid)
+      r4_free(pid)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+    let pj = plg_ed_get_proposal(plg, rest)
+    r4_free(rest)
+    if r4_len(pj) == 0 {
+      r4_free(pj)
+      return srv_send_err(sock, 404, "Proposal not found")
+    }
+    return srv_send_json_owned(sock, 200, pj)
+  }
+  if s_eq_lit(path, "/editors/workspace/snapshots") != 0 {
+    return srv_send_json_owned(sock, 200, plg_ed_snapshots_json(plg))
+  }
+  if s_starts_lit(path, "/editors/workspace/snapshots/") != 0 && s_ends_lit(path, "/restore") != 0 {
+    let sid = str_slice(path, 29, r4_len(path) - 8)
+    let r = plg_ed_restore_snapshot(plg, sid, body_s)
+    r4_free(sid)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  return srv_send_err(sock, 404, "Editor route not found")
+}
+
+fn srv_handle_plugin_route(ctx: Int, sock: Int, method: Int, path: Int, qs: Int, hdrs: Int, body_s: Int) -> Int {
+  let cfg = r4_get32(ctx, 0)
+  let mem = r4_get32(ctx, 1)
+  let appr = r4_get32(ctx, 2)
+  let ret = r4_get32(ctx, 9)
+  let plg = r4_get32(ctx, 10)
+  if s_eq_lit(path, "/briefing") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      return srv_send_json_owned(sock, 200, plg_briefing_post(plg, mem, appr, body_s))
+    }
+    return srv_send_json_owned(sock, 200, plg_briefing_json(plg, mem, appr))
+  }
+  if s_eq_lit(path, "/cron") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let js = plg_cron_post(plg, body_s)
+      let st = if s_find_lit(js, "\"ok\":false") >= 0 { 400 } else { 200 }
+      return srv_send_json_owned(sock, st, js)
+    }
+    return srv_send_json_owned(sock, 200, plg_cron_list_json(plg))
+  }
+  if s_eq_lit(path, "/documents/ingest") != 0 && s_eq_lit(method, "POST") != 0 {
+    let js = plg_ingest_document(plg, mem, ret, body_s)
+    let st = if s_find_lit(js, "\"ok\":false") >= 0 { 400 } else { 200 }
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_eq_lit(path, "/obsidian/notes") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let r = plg_obsidian_post(plg, appr, body_s)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+    let rel = query_get_lit(qs, "path")
+    let js = plg_obsidian_get_json(plg, rel)
+    r4_free(rel)
+    let st = if s_find_lit(js, "\"status\":403") >= 0 { 403 } else if s_find_lit(js, "\"status\":404") >= 0 { 404 } else { 200 }
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_starts_lit(path, "/editors/workspace") != 0 {
+    return srv_handle_editor_route(ctx, sock, method, path, qs, hdrs, body_s)
+  }
+  if s_eq_lit(path, "/self-work") != 0 {
+    return srv_send_json_owned(sock, 200, plg_sw_status_json(plg))
+  }
+  if s_eq_lit(path, "/self-work/start") != 0 && s_eq_lit(method, "POST") != 0 {
+    return srv_send_json_owned(sock, 202, plg_sw_start(plg, appr, body_s))
+  }
+  if s_eq_lit(path, "/self-work/stop") != 0 && s_eq_lit(method, "POST") != 0 {
+    return srv_send_json_owned(sock, 200, plg_sw_stop(plg, body_s))
+  }
+  if s_eq_lit(path, "/self-work/lessons") != 0 {
+    return srv_send_json_owned(sock, 200, plg_sw_lessons_json(plg))
+  }
+  if s_eq_lit(path, "/desktop-control/status") != 0 {
+    return srv_send_json_owned(sock, 200, plg_dc_status_json(plg))
+  }
+  if s_starts_lit(path, "/desktop-control/") != 0 && s_eq_lit(method, "POST") != 0 {
+    let dc = r4_get32(plg, 13)
+    if s_eq_lit(path, "/desktop-control/enable") != 0 {
+      if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+      r4_set32(dc, 0, 1)
+      r4_set32(dc, 1, 0)
+      return srv_send_json_owned(sock, 200, plg_dc_status_json(plg))
+    }
+    if s_eq_lit(path, "/desktop-control/allow-app") != 0 {
+      if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+      return srv_send_json_owned(sock, 200, plg_dc_allow_app(plg, body_s))
+    }
+    if s_eq_lit(path, "/desktop-control/pause") != 0 {
+      r4_set32(dc, 1, 1)
+      return srv_send_json_owned(sock, 200, plg_dc_status_json(plg))
+    }
+    if s_eq_lit(path, "/desktop-control/resume") != 0 {
+      r4_set32(dc, 1, 0)
+      return srv_send_json_owned(sock, 200, plg_dc_status_json(plg))
+    }
+    if s_eq_lit(path, "/desktop-control/stop") != 0 {
+      r4_set32(dc, 0, 0)
+      r4_set32(dc, 1, 0)
+      return srv_send_json_owned(sock, 200, plg_dc_status_json(plg))
+    }
+    if s_eq_lit(path, "/desktop-control/action") != 0 {
+      let r = plg_dc_action(plg, body_s)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+  }
+  if s_eq_lit(path, "/bridges/status") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+      let r = plg_bridges_post(plg, cfg, body_s)
+      let st = r4_get32(r, 0)
+      let js = s_clone(r4_get32(r, 1))
+      r4_free(r4_get32(r, 1)) r4_free(r)
+      return srv_send_json_owned(sock, st, js)
+    }
+    return srv_send_json_owned(sock, 200, plg_bridges_status_json(plg))
+  }
+  if s_eq_lit(path, "/bridges/send") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    if srv_check_admin(ctx, sock, hdrs) == 0 { return 1 }
+    let r = plg_bridges_send(plg, cfg, body_s)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_starts_lit(path, "/bridges/webhook/") != 0 {
+    if s_eq_lit(method, "POST") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let prov = str_slice(path, 17, r4_len(path))
+    let r = plg_bridges_webhook(plg, cfg, prov, hdrs, body_s)
+    r4_free(prov)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  if s_eq_lit(path, "/bridges/events") != 0 {
+    if s_eq_lit(method, "GET") == 0 { return srv_send_err(sock, 405, "Method not allowed") }
+    let r = plg_bridges_events_json(plg, qs)
+    let st = r4_get32(r, 0)
+    let js = s_clone(r4_get32(r, 1))
+    r4_free(r4_get32(r, 1)) r4_free(r)
+    return srv_send_json_owned(sock, st, js)
+  }
+  return 0
+}
+
+fn srv_dispatch(ctx: Int, sock: Int, raw_req: Int) -> Int {
+  let cfg = r4_get32(ctx, 0)
+  let mem = r4_get32(ctx, 1)
+  let appr = r4_get32(ctx, 2)
+  let brw = r4_get32(ctx, 3)
+  let av = r4_get32(ctx, 4)
+  let ret = r4_get32(ctx, 9)
+  r4_set32(ctx, 5, r4_get32(ctx, 5) + 1)
+
+  let hend = http_find_hdr_end(raw_req)
+  if hend == 0 { return srv_send_err(sock, 400, "Malformed HTTP request") }
+  let hdrs = str_slice(raw_req, 0, hend)
+  let body_s = str_slice(raw_req, hend, r4_len(raw_req))
+  let rline = str_first_line(hdrs)
+  let sp1 = s_find_byte(rline, 32, 0)
+  let sp2 = if sp1 >= 0 { s_find_byte(rline, 32, sp1 + 1) } else { -1 }
+  if sp1 <= 0 || sp2 <= sp1 {
+    r4_free(rline) r4_free(hdrs) r4_free(body_s)
+    return srv_send_err(sock, 400, "Malformed request line")
+  }
+  let method = str_slice(rline, 0, sp1)
+  let target = str_slice(rline, sp1 + 1, sp2)
+  r4_free(rline)
+  let qpos = s_find_byte(target, 63, 0)
+  let path = if qpos >= 0 { str_slice(target, 0, qpos) } else { s_clone(target) }
+  let qs = if qpos >= 0 { str_slice(target, qpos + 1, r4_len(target)) } else { s_empty() }
+  r4_free(target)
+
+  let mut handled = 1
+  if s_eq_lit(method, "OPTIONS") != 0 {
+    let pre = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Mana-Admin-Secret\r\nConnection: close\r\n\r\n"
+    mana_http_send_all(sock, pre)
+    r4_free(pre)
+  } else if s_eq_lit(path, "/") != 0 && s_eq_lit(method, "GET") != 0 {
+    srv_send_webui_html(sock)
+  } else if s_eq_lit(path, "/health") != 0 {
+    let up = mono_diff_ms(cfg_start_ms(cfg), mono_ms())
+    let nm = s_clone("mana")
+    let det = s_clone("runelle-1.2-native")
+    let hj = eco_health_json(nm, 1, up, det)
+    r4_free(nm) r4_free(det)
+    srv_send_json_owned(sock, 200, hj)
+  } else if s_eq_lit(path, "/doctor") != 0 {
+    srv_send_json_owned(sock, 200, doctor_report_json(cfg))
+  } else if s_eq_lit(path, "/reply") != 0 && s_eq_lit(method, "POST") != 0 {
+    srv_handle_reply(ctx, sock, body_s, 0)
+  } else if s_eq_lit(path, "/reply/stream") != 0 && s_eq_lit(method, "POST") != 0 {
+    srv_handle_reply(ctx, sock, body_s, 1)
+  } else if s_eq_lit(path, "/sessions") != 0 || s_starts_lit(path, "/sessions/") != 0 {
+    srv_handle_session_route(ctx, sock, method, path, qs)
+  } else if s_starts_lit(path, "/approvals/") != 0 {
+    srv_handle_approval_route(ctx, sock, method, path, qs, hdrs, body_s)
+  } else if s_eq_lit(path, "/api/memory") != 0 {
+    srv_send_json_owned(sock, 200, mem_summary_json(mem))
+  } else if s_eq_lit(path, "/api/memory/search") != 0 {
+    let q = query_get_lit(qs, "q")
+    let ls = query_get_lit(qs, "limit")
+    let lim = if r4_len(ls) > 0 { str_to_i32(ls) } else { 20 }
+    r4_free(ls)
+    let out = ret_search_json(ret, q, lim, 0)
+    r4_free(q)
+    srv_send_json_owned(sock, 200, out)
+  } else if s_eq_lit(path, "/admin/retriever/status") != 0 {
+    srv_send_json_owned(sock, 200, ret_status_json(ret, cfg))
+  } else if s_eq_lit(path, "/admin/retriever/rebuild") != 0 && s_eq_lit(method, "POST") != 0 {
+    if srv_check_admin(ctx, sock, hdrs) != 0 {
+      let n = ret_rebuild_from_memory(ret, mem)
+      let b = buf_new()
+      buf_push_byte(b, 123)
+      bp_json_kv_bool(b, 0, "ok", 1)
+      bp_json_kv_i32(b, 1, "docCount", n)
+      bp_json_kv_i32(b, 1, "vocabSize", vec_len(r4_get32(ret, 1)))
+      buf_push_byte(b, 125)
+      let js = buf_to_str(b)
+      buf_free(b)
+      srv_send_json_owned(sock, 200, js)
+    }
+  } else if s_eq_lit(path, "/api/memory/notes") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let root = jr_parse(body_s)
+      let k = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "key") } else { s_empty() }
+      let v = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "value") } else { s_empty() }
+      jr_free(root)
+      if r4_len(k) == 0 {
+        r4_free(k) r4_free(v)
+        srv_send_err(sock, 400, "key is required")
+      } else {
+        let ek = mem_set_fact(mem, k, v)
+        ret_index_note_live(ret, k, v)
+        ret_save(ret)
+        let b = buf_new()
+        buf_push_byte(b, 123)
+        bp_json_kv_bool(b, 0, "ok", 1)
+        bp_json_kv_owned(b, 1, "key", k)
+        bp_json_kv_owned(b, 1, "value", v)
+        bp_json_kv_owned(b, 1, "elysiaKey", ek)
+        buf_push_byte(b, 125)
+        let js = buf_to_str(b)
+        buf_free(b)
+        srv_send_json_owned(sock, 200, js)
+      }
+    } else {
+      srv_send_json_owned(sock, 200, mem_notes_json(mem))
+    }
+  } else if s_eq_lit(path, "/persona/override") != 0 && s_eq_lit(method, "POST") != 0 {
+    let root = jr_parse(body_s)
+    let p = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "persona") } else { s_empty() }
+    let m = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "mood") } else { s_empty() }
+    jr_free(root)
+    mem_set_persona_override(mem, p, m)
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_bool(b, 0, "ok", 1)
+    bp_json_kv_owned(b, 1, "persona", p)
+    bp_json_kv_owned(b, 1, "mood", m)
+    buf_push_byte(b, 125)
+    let js = buf_to_str(b)
+    buf_free(b)
+    srv_send_json_owned(sock, 200, js)
+  } else if s_eq_lit(path, "/persona/override/clear") != 0 && s_eq_lit(method, "POST") != 0 {
+    let em = s_empty()
+    mem_set_persona_override(mem, em, em)
+    r4_free(em)
+    srv_send_json_owned(sock, 200, s_clone("{\"ok\":true,\"cleared\":true}"))
+  } else if s_eq_lit(path, "/browser-automation/activity") != 0 {
+    srv_send_json_owned(sock, 200, brw_activity_json(brw))
+  } else if s_eq_lit(path, "/browser-automation/navigate") != 0 && s_eq_lit(method, "POST") != 0 {
+    let root = jr_parse(body_s)
+    let u = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "url") } else { s_empty() }
+    let h = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "html") } else { s_empty() }
+    let np_n = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { jr_obj_get_lit(root, "newPage") } else { 0 }
+    let np = if np_n > 0 && jr_kind(np_n) == JR_BOOL && jr_bool_val(np_n) != 0 { 1 } else { 0 }
+    jr_free(root)
+    let res = brw_navigate(brw, u, h, np)
+    r4_free(u) r4_free(h)
+    let code = if s_find_lit(res, "\"ok\":true") >= 0 { 200 } else if s_find_lit(res, "refused") >= 0 { 403 } else { 502 }
+    srv_send_json_owned(sock, code, res)
+  } else if s_eq_lit(path, "/browser-automation/snapshot") != 0 && s_eq_lit(method, "POST") != 0 {
+    let root = jr_parse(body_s)
+    let pid = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "pageId") } else { s_empty() }
+    let u = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "url") } else { s_empty() }
+    jr_free(root)
+    let res = brw_snapshot(brw, pid, u)
+    r4_free(pid) r4_free(u)
+    let code = if s_find_lit(res, "\"ok\":true") >= 0 { 200 } else { 502 }
+    srv_send_json_owned(sock, code, res)
+  } else if s_eq_lit(path, "/browser-automation/cdp") != 0 && s_eq_lit(method, "POST") != 0 {
+    let root = jr_parse(body_s)
+    let pid = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "pageId") } else { s_empty() }
+    let meth = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "method") } else { s_empty() }
+    let pn = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { jr_obj_get_lit(root, "params") } else { 0 }
+    let ps = if pn > 0 { jr_stringify(pn) } else { s_clone("{}") }
+    jr_free(root)
+    let res = brw_cdp(brw, pid, meth, ps)
+    r4_free(pid) r4_free(meth) r4_free(ps)
+    let code = if s_find_lit(res, "\"ok\":true") >= 0 { 200 } else { 502 }
+    srv_send_json_owned(sock, code, res)
+  } else if s_eq_lit(path, "/avatar/status") != 0 {
+    srv_send_json_owned(sock, 200, av_status_json(av))
+  } else if s_eq_lit(path, "/avatar/frame") != 0 {
+    let raw_q = query_get_lit(qs, "raw")
+    let inc_q = query_get_lit(qs, "includePixels")
+    if s_eq_lit(raw_q, "1") != 0 {
+      let pix = av_last_frame_bgra(av)
+      srv_send_binary(sock, 200, s_clone("application/octet-stream"), pix, 0)
+    } else {
+      let inc = if s_eq_lit(inc_q, "1") != 0 || s_eq_lit(inc_q, "true") != 0 { 1 } else { 0 }
+      srv_send_json_owned(sock, 200, av_frame_json_ex(av, inc))
+    }
+    r4_free(raw_q) r4_free(inc_q)
+  } else if s_eq_lit(path, "/avatar/update") != 0 && s_eq_lit(method, "POST") != 0 {
+    let root = jr_parse(body_s)
+    if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+      jr_free(root)
+      srv_send_err(sock, 400, "Invalid JSON request body")
+    } else {
+      let mp = json_str_or_empty(root, "modelPath")
+      let st_in = json_str_or_empty(root, "state")
+      let md_in = json_str_or_empty(root, "mood")
+      let w = jr_obj_get_i32_ci(root, "width", 0)
+      let h = jr_obj_get_i32_ci(root, "height", 0)
+      let open_m = srv_json_get_milli(root, "open", srv_json_get_milli(root, "rms", 0))
+      let form_m = srv_json_get_milli(root, "form", 0)
+      jr_free(root)
+      if r4_len(mp) > 0 || w > 0 || h > 0 { av_ensure_open(av, mp, w, h) }
+      let target = if r4_len(st_in) > 0 { st_in } else { md_in }
+      av_update(av, target, open_m, form_m, 1)
+      r4_free(mp) r4_free(st_in) r4_free(md_in)
+      srv_send_json_owned(sock, 200, av_status_json(av))
+    }
+  } else if s_eq_lit(path, "/speech") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let root = jr_parse(body_s)
+      let txt = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "text") } else { s_empty() }
+      let sp_n = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { jr_obj_get_lit(root, "speaking") } else { 0 }
+      let sp = if sp_n > 0 && jr_kind(sp_n) == JR_BOOL && jr_bool_val(sp_n) != 0 { 1 } else if r4_len(txt) > 0 { 1 } else { 0 }
+      let rms = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { srv_json_get_milli(root, "rms", 0) } else { 0 }
+      jr_free(root)
+      av_set_speech(av, txt, sp, rms)
+      r4_free(txt)
+    }
+    srv_send_json_owned(sock, 200, av_speech_json(av))
+  } else if s_eq_lit(path, "/tts/override") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let root = jr_parse(body_s)
+      let pv = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "provider") } else { s_empty() }
+      jr_free(root)
+      av_set_tts_override(av, pv)
+      r4_free(pv)
+    }
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_str(b, 0, "provider", av_tts_override(av))
+    bp_json_kv_bool(b, 1, "configured", if s_eq_lit(av_tts_override(av), "none") != 0 { 0 } else { 1 })
+    buf_push_byte(b, 125)
+    let js = buf_to_str(b)
+    buf_free(b)
+    srv_send_json_owned(sock, 200, js)
+  } else if s_eq_lit(path, "/models/status") != 0 {
+    srv_send_json_owned(sock, 200, inf_aether_status_json(cfg))
+  } else if s_eq_lit(path, "/gaming/status") != 0 {
+    if s_eq_lit(method, "POST") != 0 {
+      let root = jr_parse(body_s)
+      let an = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { jr_obj_get_lit(root, "active") } else { 0 }
+      let active = if an > 0 && jr_kind(an) == JR_BOOL && jr_bool_val(an) != 0 { 1 } else { 0 }
+      let gn = if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ { json_str_or_empty(root, "game") } else { s_empty() }
+      jr_free(root)
+      appr_set_gaming(appr, active, gn)
+      r4_free(gn)
+    }
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_bool(b, 0, "gaming", appr_gaming_active(appr))
+    bp_json_kv_str(b, 1, "game", appr_gaming_name(appr))
+    buf_push_byte(b, 125)
+    let js = buf_to_str(b)
+    buf_free(b)
+    srv_send_json_owned(sock, 200, js)
+  } else if s_eq_lit(path, "/resources/status") != 0 || s_eq_lit(path, "/telemetry") != 0 || s_eq_lit(path, "/perf/status") != 0 {
+    let up = mono_diff_ms(cfg_start_ms(cfg), mono_ms())
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_bool(b, 0, "ok", 1)
+    bp_json_kv_i32(b, 1, "pid", mana_getpid())
+    bp_json_kv_i32(b, 1, "uptimeMs", up)
+    bp_json_kv_i32(b, 1, "rssKb", mana_rss_kb())
+    bp_json_kv_i32(b, 1, "requestsTotal", r4_get32(ctx, 5))
+    bp_json_kv_i32(b, 1, "repliesTotal", r4_get32(ctx, 6))
+    bp_json_kv_i32(b, 1, "lastReplyMs", r4_get32(ctx, 7))
+    bp_json_kv_i32(b, 1, "sessions", mem_session_count(mem))
+    bp_json_kv_i32(b, 1, "totalTurns", mem_total_turns(mem))
+    bp_json_kv_i32(b, 1, "retrieverDocs", vec_len(r4_get32(ret, 0)))
+    bp_json_kv_i32(b, 1, "approvalsPending", appr_pending_count(appr))
+    bp_json_kv_i32(b, 1, "avatarFrames", r4_get32(av, 9))
+    bp_json_kv_bool(b, 1, "shmActive", r4_get32(av, 17))
+    bp_json_kv_bool(b, 1, "gaming", appr_gaming_active(appr))
+    buf_push_byte(b, 125)
+    let js = buf_to_str(b)
+    buf_free(b)
+    srv_send_json_owned(sock, 200, js)
+  } else if s_eq_lit(path, "/admin/shutdown") != 0 && s_eq_lit(method, "POST") != 0 {
+    if srv_check_admin(ctx, sock, hdrs) != 0 {
+      r4_set32(ctx, 8, 1)
+      srv_send_json_owned(sock, 200, s_clone("{\"ok\":true,\"shuttingDown\":true}"))
+    }
+  } else if srv_handle_voice_route(ctx, sock, method, path, qs, hdrs, body_s) != 0 {
+    handled = 1
+  } else if srv_handle_plugin_route(ctx, sock, method, path, qs, hdrs, body_s) != 0 {
+    handled = 1
+  } else {
+    handled = 0
+    srv_send_err(sock, 404, "Route not found")
+  }
+  r4_free(method) r4_free(path) r4_free(qs) r4_free(hdrs) r4_free(body_s)
+  return handled
+}
+
+fn srv_run_ex(cfg: Int, emit_ui_url: Int) -> Int {
+  if cfg_bind_safe(cfg) == 0 {
+    eprintln_lit("Mana: refusing non-loopback bind without MANA_ADMIN_SECRET")
+    return 1
+  }
+  mana_install_signals()
+  let srv = mana_http_listen(cfg_host(cfg), cfg_port(cfg))
+  if srv <= 0 {
+    eprintln_lit("Mana: failed to bind HTTP server socket")
+    return 1
+  }
+  let bound_port = mana_http_local_port(srv)
+  let audit_p = if r4_len(cfg_elysia_dir(cfg)) > 0 {
+    path_join_lit(cfg_elysia_dir(cfg), "guardian_audit.jsonl")
+  } else {
+    s_empty()
+  }
+  let mem = mem_new(cfg_elysia_bin(cfg), cfg_elysia_dir(cfg), cfg_elysia_device(cfg))
+  let ret = ret_new(cfg_elysia_dir(cfg), cfg_retriever_embedder_url(cfg))
+  if vec_len(r4_get32(ret, 0)) == 0 && (mem_session_count(mem) > 0 || vec_len(r4_get32(mem, 4)) > 0) {
+    ret_rebuild_from_memory(ret, mem)
+  }
+  let appr = appr_new(cfg_tool_approval(cfg), audit_p)
+  r4_free(audit_p)
+  let brw = brw_new(cfg_arcana_url(cfg), cfg_arcana_token(cfg), cfg_arcana_allowed_origins(cfg))
+  let av = av_new_ex(cfg_sylphira_bin(cfg), cfg_sylphira_model(cfg), cfg_sylphira_shm(cfg))
+  let plg = plg_new(cfg)
+  let ctx = r4_alloc(48)
+  r4_set32(ctx, 0, cfg)
+  r4_set32(ctx, 1, mem)
+  r4_set32(ctx, 2, appr)
+  r4_set32(ctx, 3, brw)
+  r4_set32(ctx, 4, av)
+  r4_set32(ctx, 5, 0)
+  r4_set32(ctx, 6, 0)
+  r4_set32(ctx, 7, 0)
+  r4_set32(ctx, 8, 0)
+  r4_set32(ctx, 9, ret)
+  r4_set32(ctx, 10, plg)
+  r4_set32(ctx, 11, 0)
+
+  let rb = buf_new()
+  buf_push_byte(rb, 123)
+  bp_json_kv_bool(rb, 0, "ok", 1)
+  bp_json_kv_lit(rb, 1, "name", "mana")
+  bp_json_kv_lit(rb, 1, "version", "1.2.0")
+  bp_json_kv_str(rb, 1, "host", cfg_host(cfg))
+  bp_json_kv_i32(rb, 1, "port", bound_port)
+  bp_json_kv_i32(rb, 1, "pid", mana_getpid())
+  if emit_ui_url != 0 {
+    let ub = buf_new()
+    bp_lit(ub, "http://")
+    buf_push_str(ub, cfg_host(cfg))
+    buf_push_byte(ub, 58)
+    buf_push_i32(ub, bound_port)
+    bp_lit(ub, "/")
+    bp_json_kv_owned(rb, 1, "uiUrl", buf_to_str(ub))
+    buf_free(ub)
+  }
+  buf_push_byte(rb, 125)
+  println_owned(buf_to_str(rb))
+  buf_free(rb)
+
+  while mana_signal_should_stop() == 0 && r4_get32(ctx, 8) == 0 {
+    let cli = mana_http_accept(srv, 100)
+    if cli > 0 {
+      let raw = mana_http_read_req(cli, 4194304, 10000)
+      if raw > 0 && r4_len(raw) > 0 {
+        srv_dispatch(ctx, cli, raw)
+      }
+      if raw > 0 { r4_free(raw) }
+      mana_http_close(cli)
+    }
+  }
+  mana_http_close(srv)
+  plg_free(plg)
+  av_free(av)
+  brw_free(brw)
+  appr_free(appr)
+  ret_free(ret)
+  mem_free(mem)
+  r4_free(ctx)
+  return 0
+}
+
+fn srv_run(cfg: Int) -> Int {
+  return srv_run_ex(cfg, 0)
+}

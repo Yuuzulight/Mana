@@ -1,0 +1,479 @@
+// Mana Runelle 1.2: Local-First Aether Inference Orchestrator & Output Tag Parser
+//
+// Parses <think>...</think>, [mood:...] / [emotion:...], and <tool_call>{...}</tool_call>.
+// Enforces MANA_ALLOW_REMOTE_AI=0 (fail-closed refusal of non-loopback AI endpoints).
+//
+// Parsed output layout (5 x i32 = 20 bytes):
+//   [0] reply_h      (cleaned visible text)
+//   [1] thought_h    (extracted <think> content)
+//   [2] mood_h       (extracted mood/emotion tag, default "neutral")
+//   [3] tool_calls_v (vec of 2-word entries [name_h, args_json_h])
+//   [4] raw_h        (original raw assistant content)
+module mana_inference
+
+fn inf_parsed_free(p: Int) -> Int {
+  if p <= 0 { return 0 }
+  r4_free(r4_get32(p, 0))
+  r4_free(r4_get32(p, 1))
+  r4_free(r4_get32(p, 2))
+  let tv = r4_get32(p, 3)
+  let mut i = 0
+  while i < vec_len(tv) {
+    let tc = vec_get(tv, i)
+    r4_free(r4_get32(tc, 0))
+    r4_free(r4_get32(tc, 1))
+    r4_free(tc)
+    i = i + 1
+  }
+  vec_free(tv)
+  r4_free(r4_get32(p, 4))
+  return r4_free(p)
+}
+
+fn inf_extract_tool_call(tc_json: Int, out_vec: Int) -> Int {
+  let root = jr_parse(tc_json)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return 0
+  }
+  let mut name_s = json_str_or_empty(root, "name")
+  if r4_len(name_s) == 0 {
+    r4_free(name_s)
+    name_s = json_str_or_empty(root, "tool")
+  }
+  if r4_len(name_s) > 0 {
+    let args_n = jr_obj_get_lit(root, "args")
+    let args_s = if args_n > 0 { jr_stringify(args_n) } else { s_clone("{}") }
+    let ent = r4_alloc(8)
+    r4_set32(ent, 0, name_s)
+    r4_set32(ent, 1, args_s)
+    vec_push(out_vec, ent)
+  } else {
+    r4_free(name_s)
+  }
+  jr_free(root)
+  return 1
+}
+
+// Parses <think>...</think>, [mood:X] / [emotion:X], and <tool_call>{...}</tool_call>.
+fn inf_parse_output(raw_s: Int) -> Int {
+  let n = if raw_s > 0 { r4_len(raw_s) } else { 0 }
+  let reply_b = buf_with_cap(n + 1)
+  let think_b = buf_new()
+  let mut mood_s = s_clone("neutral")
+  let tcalls = vec_new()
+  let open_think = "<think>"
+  let close_think = "</think>"
+  let open_tc = "<tool_call>"
+  let close_tc = "</tool_call>"
+  let open_mood = "[mood:"
+  let open_emo = "[emotion:"
+  let mut i = 0
+  while i < n {
+    let p_th = s_find_from(raw_s, open_think, i)
+    if p_th == i {
+      let s_start = i + 7
+      let p_end = s_find_from(raw_s, close_think, s_start)
+      if p_end >= s_start {
+        if buf_len(think_b) > 0 { buf_push_byte(think_b, 10) }
+        buf_push_slice(think_b, raw_s, s_start, p_end)
+        i = p_end + 8
+      } else {
+        if buf_len(think_b) > 0 { buf_push_byte(think_b, 10) }
+        buf_push_slice(think_b, raw_s, s_start, n)
+        i = n
+      }
+    } else if s_find_from(raw_s, open_tc, i) == i {
+      let t_start = i + 11
+      let t_end = s_find_from(raw_s, close_tc, t_start)
+      if t_end >= t_start {
+        let jtxt = str_slice(raw_s, t_start, t_end)
+        inf_extract_tool_call(jtxt, tcalls)
+        r4_free(jtxt)
+        i = t_end + 12
+      } else {
+        i = n
+      }
+    } else if s_find_from(raw_s, open_mood, i) == i {
+      let m_start = i + 6
+      let rb = s_find_byte(raw_s, 93, m_start)
+      if rb > m_start && rb - m_start <= 32 {
+        let m_raw = str_slice(raw_s, m_start, rb)
+        let m_tr = s_trim(m_raw)
+        let m_low = s_to_lower(m_tr)
+        r4_free(m_raw)
+        r4_free(m_tr)
+        if r4_len(m_low) > 0 { r4_free(mood_s) mood_s = m_low } else { r4_free(m_low) }
+        i = rb + 1
+      } else {
+        buf_push_byte(reply_b, r4_get8(raw_s, i))
+        i = i + 1
+      }
+    } else if s_find_from(raw_s, open_emo, i) == i {
+      let e_start = i + 9
+      let rb = s_find_byte(raw_s, 93, e_start)
+      if rb > e_start && rb - e_start <= 32 {
+        let e_raw = str_slice(raw_s, e_start, rb)
+        let e_tr = s_trim(e_raw)
+        let e_low = s_to_lower(e_tr)
+        r4_free(e_raw)
+        r4_free(e_tr)
+        if r4_len(e_low) > 0 { r4_free(mood_s) mood_s = e_low } else { r4_free(e_low) }
+        i = rb + 1
+      } else {
+        buf_push_byte(reply_b, r4_get8(raw_s, i))
+        i = i + 1
+      }
+    } else {
+      buf_push_byte(reply_b, r4_get8(raw_s, i))
+      i = i + 1
+    }
+  }
+  r4_free(open_think)
+  r4_free(close_think)
+  r4_free(open_tc)
+  r4_free(close_tc)
+  r4_free(open_mood)
+  r4_free(open_emo)
+  let r_raw = buf_to_str(reply_b)
+  buf_free(reply_b)
+  let r_trim = s_trim(r_raw)
+  r4_free(r_raw)
+  let th_raw = buf_to_str(think_b)
+  buf_free(think_b)
+  let th_trim = s_trim(th_raw)
+  r4_free(th_raw)
+  let out = r4_alloc(20)
+  r4_set32(out, 0, r_trim)
+  r4_set32(out, 1, th_trim)
+  r4_set32(out, 2, mood_s)
+  r4_set32(out, 3, tcalls)
+  r4_set32(out, 4, s_clone(raw_s))
+  return out
+}
+
+fn inf_build_chat_req_json(cfg: Int, sys_prompt: Int, user_text: Int, max_tokens: Int, stream: Int) -> Int {
+  let b = buf_with_cap(512)
+  buf_push_byte(b, 123)
+  bp_json_kv_str(b, 0, "model", cfg_aether_model_id(cfg))
+  bp_json_kv_i32(b, 1, "max_tokens", if max_tokens > 0 { max_tokens } else { 64 })
+  bp_json_kv_key(b, 1, "temperature")
+  bp_lit(b, "0.0")
+  bp_json_kv_bool(b, 1, "stream", stream)
+  bp_json_kv_key(b, 1, "messages")
+  buf_push_byte(b, 91)
+  let mut first = 1
+  if sys_prompt > 0 && r4_len(sys_prompt) > 0 {
+    first = 0
+    buf_push_byte(b, 123)
+    bp_json_kv_lit(b, 0, "role", "system")
+    bp_json_kv_str(b, 1, "content", sys_prompt)
+    buf_push_byte(b, 125)
+  }
+  if first == 0 { buf_push_byte(b, 44) }
+  buf_push_byte(b, 123)
+  bp_json_kv_lit(b, 0, "role", "user")
+  bp_json_kv_str(b, 1, "content", user_text)
+  bp_lit(b, "}]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn inf_aether_url_join(cfg: Int, suffix_lit: Int) -> Int {
+  let base = cfg_aether_url(cfg)
+  let mut bl = r4_len(base)
+  while bl > 0 && r4_get8(base, bl - 1) == 47 { bl = bl - 1 }
+  let trimmed = str_slice(base, 0, bl)
+  return s_concat_free_both(trimmed, suffix_lit)
+}
+
+// Queries Aether /health, /props, and /lora-adapters. Returns owned JSON string.
+fn inf_aether_status_json(cfg: Int) -> Int {
+  let url = cfg_aether_url(cfg)
+  if cfg_url_allowed_for_ai(cfg, url) == 0 {
+    let b = buf_new()
+    buf_push_byte(b, 123)
+    bp_json_kv_bool(b, 0, "ok", 0)
+    bp_json_kv_lit(b, 1, "error", "Remote AI endpoint refused: MANA_ALLOW_REMOTE_AI=0")
+    bp_json_kv_str(b, 1, "url", url)
+    buf_push_byte(b, 125)
+    let out = buf_to_str(b)
+    buf_free(b)
+    return out
+  }
+  let ak = cfg_aether_api_key(cfg)
+  let hu = inf_aether_url_join(cfg, "/health")
+  let resp = http_client_do(s_clone("GET"), hu, ak, 0, 2000)
+  r4_free(hu)
+  let st = r4_get32(resp, 0)
+  let body = r4_get32(resp, 1)
+  let ok = if st == 200 { 1 } else { 0 }
+  let b = buf_new()
+  buf_push_byte(b, 123)
+  bp_json_kv_bool(b, 0, "ok", ok)
+  bp_json_kv_str(b, 1, "engine", cfg_inference_engine(cfg))
+  bp_json_kv_str(b, 1, "url", url)
+  bp_json_kv_str(b, 1, "model", cfg_aether_model_id(cfg))
+  bp_json_kv_i32(b, 1, "httpStatus", st)
+  bp_json_kv_bool(b, 1, "remoteAiAllowed", cfg_allow_remote_ai(cfg))
+  if ok != 0 && r4_len(body) > 0 {
+    bp_json_kv_key(b, 1, "health")
+    buf_push_str(b, body)
+  }
+  http_resp_free(resp)
+  if ok != 0 {
+    let pu = inf_aether_url_join(cfg, "/props")
+    let presp = http_client_do(s_clone("GET"), pu, ak, 0, 1500)
+    r4_free(pu)
+    if r4_get32(presp, 0) == 200 && r4_len(r4_get32(presp, 1)) > 0 {
+      bp_json_kv_key(b, 1, "props")
+      buf_push_str(b, r4_get32(presp, 1))
+    }
+    http_resp_free(presp)
+    let lu = inf_aether_url_join(cfg, "/lora-adapters")
+    let lresp = http_client_do(s_clone("GET"), lu, ak, 0, 1500)
+    r4_free(lu)
+    if r4_get32(lresp, 0) == 200 && r4_len(r4_get32(lresp, 1)) > 0 {
+      bp_json_kv_key(b, 1, "loraAdapters")
+      buf_push_str(b, r4_get32(lresp, 1))
+    }
+    http_resp_free(lresp)
+  }
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+// Non-streaming call to Aether /v1/chat/completions.
+// Returns 3-word handle: [0]=ok (0|1), [1]=http_status, [2]=content_or_err_h.
+fn inf_chat_complete(cfg: Int, sys_prompt: Int, user_text: Int, max_tokens: Int) -> Int {
+  let out = r4_alloc(12)
+  r4_set32(out, 0, 0)
+  r4_set32(out, 1, 0)
+  r4_set32(out, 2, s_empty())
+  let base_url = cfg_aether_url(cfg)
+  if cfg_url_allowed_for_ai(cfg, base_url) == 0 {
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 1, 403)
+    r4_set32(out, 2, s_clone("Remote AI endpoint refused: MANA_ALLOW_REMOTE_AI=0"))
+    return out
+  }
+  let full_url = inf_aether_url_join(cfg, "/v1/chat/completions")
+  let req_json = inf_build_chat_req_json(cfg, sys_prompt, user_text, max_tokens, 0)
+  let resp = http_client_do(s_clone("POST"), full_url, cfg_aether_api_key(cfg), req_json, 10000)
+  r4_free(full_url)
+  r4_free(req_json)
+  let st = r4_get32(resp, 0)
+  let body = r4_get32(resp, 1)
+  r4_set32(out, 1, st)
+  if st != 200 {
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, if r4_len(body) > 0 { s_clone(body) } else { s_clone("Aether inference request failed") })
+    http_resp_free(resp)
+    return out
+  }
+  let root = jr_parse(body)
+  http_resp_free(resp)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, s_clone("Invalid JSON response from Aether"))
+    return out
+  }
+  let choices = jr_obj_get_lit(root, "choices")
+  let mut content = s_empty()
+  if choices > 0 && jr_kind(choices) == JR_ARR && jr_arr_len(choices) > 0 {
+    let ch0 = jr_arr_get(choices, 0)
+    if jr_kind(ch0) == JR_OBJ {
+      let msg = jr_obj_get_lit(ch0, "message")
+      if msg > 0 && jr_kind(msg) == JR_OBJ {
+        r4_free(content)
+        content = json_str_or_empty(msg, "content")
+      }
+    }
+  }
+  jr_free(root)
+  r4_free(r4_get32(out, 2))
+  r4_set32(out, 0, 1)
+  r4_set32(out, 2, content)
+  return out
+}
+
+fn inf_sse_send_delta(cli_sock: Int, delta_s: Int) -> Int {
+  let b = buf_new()
+  bp_lit(b, "data: {\"type\":\"delta\",\"delta\":")
+  jr_write_escaped_str(b, delta_s)
+  bp_lit(b, "}\n\n")
+  let pkt = buf_to_str(b)
+  buf_free(b)
+  let rc = mana_http_send_all(cli_sock, pkt)
+  r4_free(pkt)
+  return rc
+}
+
+// Streaming SSE call to Aether /v1/chat/completions forwarding deltas to cli_sock.
+// Caller must already have sent HTTP 200 text/event-stream headers to cli_sock.
+// Returns 3-word handle: [0]=ok (0|1), [1]=http_status, [2]=full_content_or_err_h.
+fn inf_chat_stream_sse(cfg: Int, sys_prompt: Int, user_text: Int, max_tokens: Int, cli_sock: Int) -> Int {
+  let out = r4_alloc(12)
+  r4_set32(out, 0, 0)
+  r4_set32(out, 1, 0)
+  r4_set32(out, 2, s_empty())
+  let base_url = cfg_aether_url(cfg)
+  if cfg_url_allowed_for_ai(cfg, base_url) == 0 {
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 1, 403)
+    r4_set32(out, 2, s_clone("Remote AI endpoint refused: MANA_ALLOW_REMOTE_AI=0"))
+    return out
+  }
+  let full_url = inf_aether_url_join(cfg, "/v1/chat/completions")
+  let u = url_parse(full_url)
+  r4_free(full_url)
+  let host = r4_get32(u, 1)
+  let port = r4_get32(u, 2)
+  let path_q = r4_get32(u, 3)
+  let sock = mana_tcp_connect(host, port, 10000)
+  if sock <= 0 {
+    url_free(u)
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, s_clone("Failed to connect to Aether"))
+    return out
+  }
+  let req_json = inf_build_chat_req_json(cfg, sys_prompt, user_text, max_tokens, 1)
+  let rb = buf_with_cap(512)
+  bp_lit(rb, "POST ")
+  buf_push_str(rb, path_q)
+  bp_lit(rb, " HTTP/1.1\r\nHost: ")
+  buf_push_str(rb, host)
+  buf_push_byte(rb, 58)
+  buf_push_i32(rb, port)
+  bp_lit(rb, "\r\nConnection: close\r\nContent-Type: application/json\r\n")
+  let ak = cfg_aether_api_key(cfg)
+  if r4_len(ak) > 0 {
+    bp_lit(rb, "Authorization: Bearer ")
+    buf_push_str(rb, ak)
+    bp_lit(rb, "\r\n")
+  }
+  bp_lit(rb, "Content-Length: ")
+  buf_push_i32(rb, r4_len(req_json))
+  bp_lit(rb, "\r\n\r\n")
+  buf_push_str(rb, req_json)
+  r4_free(req_json)
+  let req = buf_to_str(rb)
+  buf_free(rb)
+  url_free(u)
+  let sent = mana_http_send_all(sock, req)
+  r4_free(req)
+  if sent < 0 {
+    mana_http_close(sock)
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, s_clone("Failed to send streaming request to Aether"))
+    return out
+  }
+  let line_acc = buf_new()
+  let full_acc = buf_new()
+  let mut hdr_done = 0
+  let mut status = 0
+  let mut done = 0
+  let start = mono_ms()
+  while done == 0 && mono_diff_ms(start, mono_ms()) < 15000 {
+    let chunk = mana_tcp_recv_some(sock, 8192, 250)
+    if chunk < 0 {
+      done = 1
+    } else if r4_len(chunk) > 0 {
+      buf_push_str(line_acc, chunk)
+      r4_free(chunk)
+      if hdr_done == 0 {
+        let cur = buf_to_str(line_acc)
+        let hend = http_find_hdr_end(cur)
+        if hend > 0 {
+          let hdrs = str_slice(cur, 0, hend)
+          status = http_status_from_raw(hdrs)
+          r4_free(hdrs)
+          let rest = str_slice(cur, hend, r4_len(cur))
+          buf_clear(line_acc)
+          buf_push_str(line_acc, rest)
+          r4_free(rest)
+          hdr_done = 1
+        }
+        r4_free(cur)
+      }
+      if hdr_done != 0 {
+        let mut scanning = 1
+        while scanning != 0 {
+          let cur = buf_to_str(line_acc)
+          let nl = s_find_byte(cur, 10, 0)
+          if nl < 0 {
+            r4_free(cur)
+            scanning = 0
+          } else {
+            let line_raw = str_slice(cur, 0, nl)
+            let line = s_trim(line_raw)
+            r4_free(line_raw)
+            let rem = str_slice(cur, nl + 1, r4_len(cur))
+            buf_clear(line_acc)
+            buf_push_str(line_acc, rem)
+            r4_free(rem)
+            r4_free(cur)
+            if s_starts_lit(line, "data:") != 0 {
+              let pay_raw = str_slice(line, 5, r4_len(line))
+              let pay = s_trim(pay_raw)
+              r4_free(pay_raw)
+              if s_eq_lit(pay, "[DONE]") != 0 {
+                done = 1
+                scanning = 0
+              } else if r4_len(pay) > 0 {
+                let root = jr_parse(pay)
+                if jr_is_err(root) == 0 && jr_kind(root) == JR_OBJ {
+                  let choices = jr_obj_get_lit(root, "choices")
+                  if choices > 0 && jr_kind(choices) == JR_ARR && jr_arr_len(choices) > 0 {
+                    let ch0 = jr_arr_get(choices, 0)
+                    if jr_kind(ch0) == JR_OBJ {
+                      let delta = jr_obj_get_lit(ch0, "delta")
+                      if delta > 0 && jr_kind(delta) == JR_OBJ {
+                        let dc = json_str_or_empty(delta, "content")
+                        if r4_len(dc) > 0 {
+                          buf_push_str(full_acc, dc)
+                          inf_sse_send_delta(cli_sock, dc)
+                        }
+                        r4_free(dc)
+                      }
+                    }
+                  }
+                }
+                jr_free(root)
+              }
+              r4_free(pay)
+            }
+            r4_free(line)
+          }
+        }
+      }
+    } else {
+      r4_free(chunk)
+    }
+  }
+  mana_http_close(sock)
+  buf_free(line_acc)
+  let full_s = buf_to_str(full_acc)
+  buf_free(full_acc)
+  r4_set32(out, 1, status)
+  if status == 200 {
+    r4_set32(out, 0, 1)
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, full_s)
+  } else {
+    r4_free(full_s)
+    r4_free(r4_get32(out, 2))
+    r4_set32(out, 2, s_clone("Aether SSE request failed"))
+  }
+  return out
+}
+
+fn inf_res_free(r: Int) -> Int {
+  if r <= 0 { return 0 }
+  r4_free(r4_get32(r, 2))
+  return r4_free(r)
+}

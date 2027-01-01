@@ -1,0 +1,225 @@
+// Mana Runelle 1.2: Embedded Zero-Node Native Desktop Web UI (GET /)
+//
+// Responsive dark/light companion interface served directly from the single
+// native binary with strict CSP, nosniff, no-referrer, XSS-safe DOM rendering
+// (textContent only), and ZERO embedded MANA_ADMIN_SECRET or server tokens.
+module mana_webui
+
+fn webui_write_head_css(b: Int) -> Int {
+  bp_lit(b, "<!doctype html><html lang='en' data-theme='dark'><head><meta charset='utf-8'>")
+  bp_lit(b, "<meta name='viewport' content='width=device-width,initial-scale=1'>")
+  bp_lit(b, "<title>Mana Native Companion</title><style>")
+  bp_lit(b, ":root{--bg:#0b0f14;--bg2:#121821;--bg3:#1b2330;--bd:#2a3444;--tx:#e8edf4;--tx2:#8d9bae;--ac:#5b8cff;--ac2:#3b6ef5;--ok:#34d399;--wn:#fbbf24;--er:#f87171;--rd:10px;--mo:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}")
+  bp_lit(b, "[data-theme='light']{--bg:#f4f6fa;--bg2:#ffffff;--bg3:#edf1f7;--bd:#cfd7e3;--tx:#18202c;--tx2:#58667a;--ac:#2563eb;--ac2:#1d4ed8;--ok:#059669;--wn:#b45309;--er:#dc2626}")
+  bp_lit(b, "*{box-sizing:border-box}html,body{margin:0;padding:0;background:var(--bg);color:var(--tx);font:13px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}")
+  bp_lit(b, "button,input,select,textarea{font:inherit;color:var(--tx);background:var(--bg3);border:1px solid var(--bd);border-radius:7px;padding:6px 9px}")
+  bp_lit(b, "button{cursor:pointer;white-space:nowrap}button:hover{border-color:var(--ac)}")
+  bp_lit(b, "button.pri{background:var(--ac);border-color:var(--ac);color:#fff}button.pri:hover{background:var(--ac2)}")
+  bp_lit(b, "button.dng{border-color:var(--er);color:var(--er)}button.sm{padding:4px 7px;font-size:12px}")
+  bp_lit(b, "textarea{width:100%;font-family:var(--mo);font-size:12px;resize:vertical}pre,code{font-family:var(--mo);font-size:11.5px}")
+  bp_lit(b, "pre{margin:6px 0 0;padding:8px;background:var(--bg);border:1px solid var(--bd);border-radius:7px;overflow:auto;max-height:220px;white-space:pre-wrap;word-break:break-word}")
+  bp_lit(b, "a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}")
+  bp_lit(b, ".top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;background:var(--bg2);border-bottom:1px solid var(--bd);position:sticky;top:0;z-index:20}")
+  bp_lit(b, ".brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px}")
+  bp_lit(b, ".logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#5b8cff,#9333ea);display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:13px}")
+  bp_lit(b, ".pill{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--bd);background:var(--bg3);color:var(--tx2)}")
+  bp_lit(b, ".pill.ok{color:var(--ok);border-color:var(--ok)}.pill.wn{color:var(--wn);border-color:var(--wn)}.pill.er{color:var(--er);border-color:var(--er)}")
+  bp_lit(b, ".row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.grow{flex:1;min-width:120px}.sp{flex:1}")
+  bp_lit(b, ".shell{display:grid;grid-template-columns:250px 1fr;min-height:calc(100vh - 50px)}")
+  bp_lit(b, "@media(max-width:980px){.shell{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--bd)}}")
+  bp_lit(b, ".side{background:var(--bg2);border-right:1px solid var(--bd);padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0}")
+  bp_lit(b, ".main{padding:12px;display:flex;flex-direction:column;gap:12px;min-width:0}")
+  bp_lit(b, ".tabs{display:flex;flex-wrap:wrap;gap:6px}")
+  bp_lit(b, ".tab{padding:5px 10px;border-radius:99px;border:1px solid var(--bd);background:var(--bg2);color:var(--tx2)}")
+  bp_lit(b, ".tab.act{border-color:var(--ac);color:var(--tx);background:var(--bg3)}")
+  bp_lit(b, ".grid2{display:grid;grid-template-columns:minmax(280px,1.2fr) minmax(260px,1fr);gap:12px}")
+  bp_lit(b, "@media(max-width:980px){.grid2{grid-template-columns:1fr}}")
+  bp_lit(b, ".card{background:var(--bg2);border:1px solid var(--bd);border-radius:var(--rd);padding:11px;min-width:0}")
+  bp_lit(b, ".card h2{margin:0 0 8px;font-size:13px;font-weight:600}")
+  bp_lit(b, ".chatlog{height:300px;overflow:auto;border:1px solid var(--bd);border-radius:7px;background:var(--bg);padding:8px;display:flex;flex-direction:column;gap:7px}")
+  bp_lit(b, ".msg{padding:7px 9px;border-radius:8px;background:var(--bg3);max-width:92%;white-space:pre-wrap;word-break:break-word}")
+  bp_lit(b, ".msg.user{align-self:flex-end;background:var(--ac);color:#fff}")
+  bp_lit(b, ".msg.meta{font-size:11px;color:var(--tx2);background:transparent;padding:0}")
+  bp_lit(b, ".list{display:flex;flex-direction:column;gap:5px;max-height:260px;overflow:auto}")
+  bp_lit(b, ".item{padding:6px 8px;border:1px solid var(--bd);border-radius:7px;background:var(--bg);cursor:pointer}")
+  bp_lit(b, ".item:hover{border-color:var(--ac)}")
+  bp_lit(b, ".avatar-box{display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px;background:var(--bg);border:1px solid var(--bd);border-radius:8px}")
+  bp_lit(b, "#avatarCanvas{width:192px;height:192px;border-radius:8px;border:1px solid var(--bd);background:#0f172a;image-rendering:pixelated}")
+  bp_lit(b, ".hide{display:none}.muted{color:var(--tx2);font-size:12px}.err{color:var(--er);font-size:12px}")
+  bp_lit(b, "</style></head><body>")
+  return 0
+}
+
+fn webui_write_body(b: Int) -> Int {
+  // Header bar
+  bp_lit(b, "<header class='top'><div class='brand'><span class='logo'>M</span><span>Mana Native 1.2</span></div>")
+  bp_lit(b, "<span id='pillHealth' class='pill'>Checking...</span>")
+  bp_lit(b, "<span id='pillShm' class='pill'>Avatar</span>")
+  bp_lit(b, "<span id='pillGaming' class='pill'>Gaming: off</span>")
+  bp_lit(b, "<div class='sp'></div>")
+  bp_lit(b, "<input id='adminSecret' type='password' placeholder='Optional Admin Secret' aria-label='Admin secret' style='width:180px'>")
+  bp_lit(b, "<button id='btnGaming' class='sm'>Toggle Gaming</button>")
+  bp_lit(b, "<button id='btnTheme' class='sm'>Theme</button>")
+  bp_lit(b, "<button id='btnRefreshAll' class='sm pri'>Refresh</button></header>")
+
+  // Shell: sidebar + main workspace
+  bp_lit(b, "<div class='shell'><aside class='side'>")
+  bp_lit(b, "<div class='row'><input id='sessSearch' class='grow' placeholder='Search sessions (BM25)...'><button id='btnSessSearch' class='sm'>Go</button></div>")
+  bp_lit(b, "<div class='row'><input id='sessIdInput' class='grow' value='default' placeholder='Session ID'></div>")
+  bp_lit(b, "<div class='muted'>Sessions</div><div id='sessList' class='list'></div>")
+  bp_lit(b, "<div class='card'><h2>Live Sylphira</h2><div class='avatar-box'><canvas id='avatarCanvas' width='64' height='64'></canvas>")
+  bp_lit(b, "<div id='avatarMeta' class='muted'>No frame yet</div>")
+  bp_lit(b, "<div class='row'><select id='moodSel'><option value='idle'>idle</option><option value='talking'>talking</option><option value='happy'>happy</option><option value='thinking'>thinking</option><option value='working'>working</option><option value='sad'>sad</option><option value='sleepy'>sleepy</option></select>")
+  bp_lit(b, "<button id='btnAvatarPush' class='sm'>Update</button></div></div></div></aside>")
+
+  bp_lit(b, "<main class='main'><nav class='tabs' id='navTabs'>")
+  bp_lit(b, "<button class='tab act' data-tab='chat'>Chat &amp; Voice</button>")
+  bp_lit(b, "<button class='tab' data-tab='memory'>Memory &amp; BM25</button>")
+  bp_lit(b, "<button class='tab' data-tab='browser'>Arcana &amp; Folio</button>")
+  bp_lit(b, "<button class='tab' data-tab='approvals'>Approvals &amp; Guardian</button>")
+  bp_lit(b, "<button class='tab' data-tab='models'>Aether &amp; Doctor</button>")
+  bp_lit(b, "<button class='tab' data-tab='workspace'>Editor &amp; Self-Work</button>")
+  bp_lit(b, "<button class='tab' data-tab='plugins'>Plugins &amp; Ops</button></nav>")
+
+  // Tab 1: Chat & Voice
+  bp_lit(b, "<section id='tab-chat' class='grid2'>")
+  bp_lit(b, "<div class='card'><h2>Streaming Companion Chat (/reply/stream)</h2>")
+  bp_lit(b, "<div id='chatLog' class='chatlog'></div>")
+  bp_lit(b, "<div class='row' style='margin-top:8px'><input id='chatInput' class='grow' placeholder='Message Mana...'>")
+  bp_lit(b, "<input id='chatMaxTok' type='number' value='24' min='1' max='512' style='width:72px'>")
+  bp_lit(b, "<button id='btnSend' class='pri'>Send SSE</button></div>")
+  bp_lit(b, "<div id='chatStatus' class='muted' style='margin-top:6px'>Ready</div></div>")
+  bp_lit(b, "<div class='card'><h2>Voice / TTS &amp; Lip-Sync</h2>")
+  bp_lit(b, "<div class='row'><input id='ttsText' class='grow' value='Hello from Mana native voice synthesis.' placeholder='Text to speak'>")
+  bp_lit(b, "<select id='ttsProv'><option value='synth'>synth</option><option value='piper'>piper</option><option value='qwen3-tts'>qwen3-tts</option></select>")
+  bp_lit(b, "<button id='btnSpeak' class='pri sm'>Speak</button></div>")
+  bp_lit(b, "<audio id='ttsAudio' controls style='width:100%;margin-top:8px'></audio>")
+  bp_lit(b, "<div class='row' style='margin-top:8px'><button id='btnProbeStt' class='sm'>Check Local Whisper STT</button></div>")
+  bp_lit(b, "<pre id='voiceOut'>Click Speak to synthesize PCM16 WAV and stream LipSync visemes to Sylphira.</pre></div></section>")
+
+  // Tab 2: Memory & BM25
+  bp_lit(b, "<section id='tab-memory' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Elysia Memory &amp; Notes</h2>")
+  bp_lit(b, "<div class='row'><input id='noteKey' placeholder='key' style='width:120px'><input id='noteVal' class='grow' placeholder='value'><button id='btnAddNote' class='sm pri'>Save Note</button></div>")
+  bp_lit(b, "<pre id='memSummary'>Loading...</pre></div>")
+  bp_lit(b, "<div class='card'><h2>BM25 + TF-IDF Hybrid Retriever</h2>")
+  bp_lit(b, "<div class='row'><input id='retQuery' class='grow' placeholder='Search memory and ingested docs...'><button id='btnRetSearch' class='sm pri'>Search</button><button id='btnRetRebuild' class='sm'>Rebuild</button></div>")
+  bp_lit(b, "<div class='row' style='margin-top:8px'><input id='docTitle' placeholder='Doc title' style='width:140px'><select id='docFmt'><option value='md'>md</option><option value='txt'>txt</option><option value='html'>html</option><option value='json'>json</option><option value='csv'>csv</option></select><button id='btnIngest' class='sm'>Ingest</button></div>")
+  bp_lit(b, "<textarea id='docContent' rows='3' placeholder='Paste document content to chunk into Retriever + Elysia...' style='margin-top:6px'></textarea>")
+  bp_lit(b, "<pre id='retOut'>Retriever idle.</pre></div></section>")
+
+  // Tab 3: Arcana & Folio
+  bp_lit(b, "<section id='tab-browser' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Arcana + Folio Browser Automation</h2>")
+  bp_lit(b, "<div class='row'><input id='navUrl' class='grow' placeholder='http://127.0.0.1:.../'><button id='btnNav' class='sm pri'>Navigate</button><button id='btnSnap' class='sm'>Snapshot</button></div>")
+  bp_lit(b, "<div style='margin-top:8px' class='muted'>Interactive Arcana Panel: <a id='arcanaPanelLink' target='_blank' rel='noreferrer'>Not configured</a></div>")
+  bp_lit(b, "<pre id='browserOut'>No browser snapshot yet.</pre></div>")
+  bp_lit(b, "<div class='card'><h2>Browser Activity</h2><pre id='browserAct'>Loading...</pre></div></section>")
+
+  // Tab 4: Approvals & Guardian
+  bp_lit(b, "<section id='tab-approvals' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Pending Approval Queue</h2>")
+  bp_lit(b, "<div class='row'><select id='apprMode'><option value='smart'>smart</option><option value='ask'>ask</option><option value='auto'>auto</option></select><button id='btnSetMode' class='sm'>Set Mode</button><button id='btnReloadAppr' class='sm'>Reload</button></div>")
+  bp_lit(b, "<div id='pendingList' class='list' style='margin-top:8px'></div></div>")
+  bp_lit(b, "<div class='card'><h2>Guardian Audit Log</h2><pre id='auditLog'>Loading...</pre></div></section>")
+
+  // Tab 5: Aether & Doctor
+  bp_lit(b, "<section id='tab-models' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Aether Budget, LoRA &amp; Vision (/models/status)</h2><pre id='aetherOut'>Loading...</pre></div>")
+  bp_lit(b, "<div class='card'><h2>System Doctor (/doctor)</h2><pre id='doctorOut'>Loading...</pre></div></section>")
+
+  // Tab 6: Editor Workspace & Self-Work
+  bp_lit(b, "<section id='tab-workspace' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Editor Workspace</h2>")
+  bp_lit(b, "<div class='row'><input id='wsPath' class='grow' placeholder='/path/to/workspace'><button id='btnSetWs' class='sm pri'>Set Root</button><button id='btnListWs' class='sm'>Files</button></div>")
+  bp_lit(b, "<div class='row' style='margin-top:6px'><input id='propPath' placeholder='relative/file.txt' class='grow'><button id='btnPropose' class='sm'>Create Proposal</button></div>")
+  bp_lit(b, "<textarea id='propContent' rows='3' placeholder='Proposed content...' style='margin-top:6px'></textarea>")
+  bp_lit(b, "<pre id='wsOut'>Configure a workspace root (requires admin secret if set).</pre></div>")
+  bp_lit(b, "<div class='card'><h2>Guarded Self-Work</h2>")
+  bp_lit(b, "<div class='row'><input id='swGoal' class='grow' placeholder='Goal description'><button id='btnSwStart' class='sm pri'>Start (Gated)</button><button id='btnSwStop' class='sm dng'>Stop</button></div>")
+  bp_lit(b, "<pre id='swOut'>Loading...</pre></div></section>")
+
+  // Tab 7: Plugins & Ops
+  bp_lit(b, "<section id='tab-plugins' class='grid2 hide'>")
+  bp_lit(b, "<div class='card'><h2>Cron Scheduler &amp; Briefing</h2>")
+  bp_lit(b, "<div class='row'><input id='cronName' placeholder='Job name' style='width:120px'><input id='cronSched' placeholder='0 9 * * *' style='width:100px'><button id='btnAddCron' class='sm pri'>Add</button><button id='btnBrief' class='sm'>Briefing</button></div>")
+  bp_lit(b, "<pre id='cronOut'>Loading...</pre></div>")
+  bp_lit(b, "<div class='card'><h2>Desktop Control &amp; Bridges</h2><pre id='dcBridgeOut'>Loading...</pre></div></section>")
+  bp_lit(b, "</main></div>")
+  return 0
+}
+
+fn webui_write_script(b: Int) -> Int {
+  bp_lit(b, "<script>'use strict';\n")
+  bp_lit(b, "const el=id=>document.getElementById(id);\n")
+  bp_lit(b, "function authHeaders(extra){const h=Object.assign({'Content-Type':'application/json'},extra||{});const s=el('adminSecret').value.trim();if(s)h['X-Mana-Admin-Secret']=s;return h;}\n")
+  bp_lit(b, "async function api(path,opts){const r=await fetch(path,opts||{});const t=await r.text();let j=null;try{j=JSON.parse(t);}catch{j={raw:t};}return {ok:r.ok,status:r.status,data:j,text:t};}\n")
+  bp_lit(b, "function showJson(id,obj){el(id).textContent=JSON.stringify(obj,null,2);}\n")
+  bp_lit(b, "function addChatMsg(cls,text){const d=document.createElement('div');d.className='msg '+cls;d.textContent=text;el('chatLog').appendChild(d);el('chatLog').scrollTop=el('chatLog').scrollHeight;return d;}\n")
+  bp_lit(b, "function b64ToBytes(b64){const bin=atob(b64);const out=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}\n")
+  bp_lit(b, "function renderAvatarFrame(f){if(!f||!f.ok){el('avatarMeta').textContent='No frame rendered yet';return;}el('pillShm').textContent=f.shmActive?'Avatar SHM':'Avatar stdio';el('pillShm').className='pill '+(f.shmActive?'ok':'');el('avatarMeta').textContent=f.state+' '+f.width+'x'+f.height+' ('+f.bytes+'B)';if(!f.bgraBase64)return;const c=el('avatarCanvas');c.width=f.width||64;c.height=f.height||64;const ctx=c.getContext('2d');const src=b64ToBytes(f.bgraBase64);const img=ctx.createImageData(c.width,c.height);const dst=img.data;for(let i=0;i+3<src.length&&i+3<dst.length;i+=4){const a=src[i+3];const k=a>0?255/a:0;dst[i]=Math.min(255,Math.round(src[i+2]*k));dst[i+1]=Math.min(255,Math.round(src[i+1]*k));dst[i+2]=Math.min(255,Math.round(src[i]*k));dst[i+3]=a;}ctx.putImageData(img,0,0);}\n")
+  bp_lit(b, "async function loadHealth(){const r=await api('/health');el('pillHealth').textContent=r.ok?'Online':'Offline';el('pillHealth').className='pill '+(r.ok?'ok':'er');const g=await api('/gaming/status');if(g.ok){el('pillGaming').textContent='Gaming: '+(g.data.gaming?'ON':'off');el('pillGaming').className='pill '+(g.data.gaming?'wn':'');}}\n")
+  bp_lit(b, "async function loadAvatar(){const r=await api('/avatar/frame?includePixels=1');if(r.ok)renderAvatarFrame(r.data);}\n")
+  bp_lit(b, "async function loadSessions(q){const url=q?'/sessions?q='+encodeURIComponent(q):'/sessions';const r=await api(url);const box=el('sessList');box.textContent='';if(!r.ok||!r.data.sessions)return;for(const s of r.data.sessions){const d=document.createElement('div');d.className='item';const sc=s.score!==undefined?' ['+s.score+']':'';d.textContent=s.sessionId+' ('+s.turnCount+')'+sc;d.onclick=async()=>{el('sessIdInput').value=s.sessionId;const tr=await api('/sessions/'+encodeURIComponent(s.sessionId)+'/turns');if(tr.ok&&tr.data.turns){el('chatLog').textContent='';for(const t of tr.data.turns)addChatMsg(t.role==='user'?'user':'',t.content);}};box.appendChild(d);}}\n")
+  bp_lit(b, "async function loadMemory(){const r=await api('/api/memory');showJson('memSummary',r.data);const s=await api('/admin/retriever/status');showJson('retOut',s.data);}\n")
+  bp_lit(b, "async function loadBrowser(){const r=await api('/browser-automation/activity');showJson('browserAct',r.data);if(r.ok&&r.data.arcanaUrl){const a=el('arcanaPanelLink');const u=r.data.arcanaUrl.replace(/\\/+$/,'')+'/panel';a.href=u;a.textContent=u;}}\n")
+  bp_lit(b, "async function loadApprovals(){const m=await api('/approvals/tool-mode');if(m.ok&&m.data.mode)el('apprMode').value=m.data.mode;const p=await api('/approvals/pending');const box=el('pendingList');box.textContent='';if(p.ok&&p.data.pending){for(const it of p.data.pending){const row=document.createElement('div');row.className='item';const lbl=document.createElement('div');lbl.textContent=it.id+' ['+it.risk+'] '+it.tool+' - '+it.reason;row.appendChild(lbl);const br=document.createElement('div');br.className='row';br.style.marginTop='4px';const ba=document.createElement('button');ba.className='sm pri';ba.textContent='Allow Once';ba.onclick=async()=>{await api('/approvals/'+encodeURIComponent(it.id)+'/decide',{method:'POST',headers:authHeaders(),body:JSON.stringify({decision:'allow-once'})});loadApprovals();};const bd=document.createElement('button');bd.className='sm dng';bd.textContent='Deny';bd.onclick=async()=>{await api('/approvals/'+encodeURIComponent(it.id)+'/decide',{method:'POST',headers:authHeaders(),body:JSON.stringify({decision:'deny'})});loadApprovals();};br.appendChild(ba);br.appendChild(bd);row.appendChild(br);box.appendChild(row);}}const a=await api('/approvals/guardian-audit?limit=40');showJson('auditLog',a.data);}\n")
+  bp_lit(b, "async function loadModels(){const m=await api('/models/status');showJson('aetherOut',m.data);const d=await api('/doctor');showJson('doctorOut',d.data);}\n")
+  bp_lit(b, "async function loadWorkspace(){const w=await api('/editors/workspace',{headers:authHeaders()});if(w.ok&&w.data.workspace&&w.data.workspace.path)el('wsPath').value=w.data.workspace.path;showJson('wsOut',w.data);const sw=await api('/self-work');showJson('swOut',sw.data);}\n")
+  bp_lit(b, "async function loadPlugins(){const c=await api('/cron');const b=await api('/briefing');showJson('cronOut',{briefing:b.data,cron:c.data});const dc=await api('/desktop-control/status');const br=await api('/bridges/status');showJson('dcBridgeOut',{desktopControl:dc.data,bridges:br.data});}\n")
+  bp_lit(b, "async function sendChat(){const txt=el('chatInput').value.trim();if(!txt)return;el('chatInput').value='';addChatMsg('user',txt);const bot=addChatMsg('','');el('chatStatus').textContent='Streaming...';try{const resp=await fetch('/reply/stream',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:el('sessIdInput').value.trim()||'default',text:txt,maxTokens:Number(el('chatMaxTok').value)||24})});if(!resp.ok||!resp.body){const e=await resp.text();bot.textContent='Error: '+e;el('chatStatus').textContent='Failed';return;}const rdr=resp.body.getReader();const dec=new TextDecoder();let buf='';while(true){const {value,done}=await rdr.read();if(done)break;buf+=dec.decode(value,{stream:true});const parts=buf.split('\\n\\n');buf=parts.pop()||'';for(const p of parts){const ln=p.trim();if(!ln.startsWith('data:'))continue;const pay=ln.slice(5).trim();if(pay==='[DONE]')continue;let j=null;try{j=JSON.parse(pay);}catch{continue;}if(j.type==='delta')bot.textContent+=j.delta;if(j.type==='final'){if(j.reply)bot.textContent=j.reply;if(j.error)bot.textContent='Error: '+j.error;el('chatStatus').textContent='Done (mood: '+(j.mood||'neutral')+')';}}}await loadAvatar();await loadSessions(el('sessSearch').value.trim());}catch(e){bot.textContent='Stream error: '+e.message;el('chatStatus').textContent='Error';}}\n")
+  bp_lit(b, "async function refreshAll(){await Promise.all([loadHealth(),loadAvatar(),loadSessions(el('sessSearch').value.trim()),loadMemory(),loadBrowser(),loadApprovals(),loadModels(),loadWorkspace(),loadPlugins()]);}\n")
+  // Wire tab switcher
+  bp_lit(b, "for(const btn of document.querySelectorAll('#navTabs .tab')){btn.onclick=()=>{for(const x of document.querySelectorAll('#navTabs .tab'))x.classList.remove('act');btn.classList.add('act');const t=btn.dataset.tab;for(const s of document.querySelectorAll('main > section'))s.classList.add('hide');el('tab-'+t).classList.remove('hide');};}\n")
+  // Wire buttons
+  bp_lit(b, "el('btnTheme').onclick=()=>{const h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';};\n")
+  bp_lit(b, "el('btnGaming').onclick=async()=>{const g=await api('/gaming/status');const cur=Boolean(g.data&&g.data.gaming);await api('/gaming/status',{method:'POST',headers:authHeaders(),body:JSON.stringify({active:!cur,game:cur?'':'active'})});loadHealth();};\n")
+  bp_lit(b, "el('btnRefreshAll').onclick=refreshAll;\n")
+  bp_lit(b, "el('btnSessSearch').onclick=()=>loadSessions(el('sessSearch').value.trim());\n")
+  bp_lit(b, "el('btnAvatarPush').onclick=async()=>{await api('/avatar/update',{method:'POST',headers:authHeaders(),body:JSON.stringify({state:el('moodSel').value,open:0.4,form:0.3})});loadAvatar();};\n")
+  bp_lit(b, "el('btnSend').onclick=sendChat;el('chatInput').onkeydown=e=>{if(e.key==='Enter')sendChat();};\n")
+  bp_lit(b, "el('btnSpeak').onclick=async()=>{const r=await api('/tts/speak',{method:'POST',headers:authHeaders(),body:JSON.stringify({text:el('ttsText').value,provider:el('ttsProv').value})});showJson('voiceOut',Object.assign({},r.data,{wavBase64:r.data&&r.data.wavBase64?'<'+r.data.wavBytes+'B wav>':undefined}));if(r.ok&&r.data.wavBase64){el('ttsAudio').src='data:audio/wav;base64,'+r.data.wavBase64;}loadAvatar();};\n")
+  bp_lit(b, "el('btnProbeStt').onclick=async()=>{const r=await api('/transcribe',{method:'POST',headers:authHeaders(),body:JSON.stringify({audioBase64:''})});showJson('voiceOut',r.data);};\n")
+  bp_lit(b, "el('btnAddNote').onclick=async()=>{await api('/api/memory/notes',{method:'POST',headers:authHeaders(),body:JSON.stringify({key:el('noteKey').value,value:el('noteVal').value})});loadMemory();};\n")
+  bp_lit(b, "el('btnRetSearch').onclick=async()=>{const r=await api('/api/memory/search?q='+encodeURIComponent(el('retQuery').value));showJson('retOut',r.data);};\n")
+  bp_lit(b, "el('btnRetRebuild').onclick=async()=>{const r=await api('/admin/retriever/rebuild',{method:'POST',headers:authHeaders()});showJson('retOut',r.data);};\n")
+  bp_lit(b, "el('btnIngest').onclick=async()=>{const r=await api('/documents/ingest',{method:'POST',headers:authHeaders(),body:JSON.stringify({title:el('docTitle').value||'note',format:el('docFmt').value,content:el('docContent').value})});showJson('retOut',r.data);};\n")
+  bp_lit(b, "el('btnNav').onclick=async()=>{const r=await api('/browser-automation/navigate',{method:'POST',headers:authHeaders(),body:JSON.stringify({url:el('navUrl').value})});showJson('browserOut',r.data);loadBrowser();};\n")
+  bp_lit(b, "el('btnSnap').onclick=async()=>{const r=await api('/browser-automation/snapshot',{method:'POST',headers:authHeaders(),body:JSON.stringify({})});showJson('browserOut',r.data);loadBrowser();};\n")
+  bp_lit(b, "el('btnSetMode').onclick=async()=>{await api('/approvals/tool-mode',{method:'POST',headers:authHeaders(),body:JSON.stringify({mode:el('apprMode').value})});loadApprovals();};\n")
+  bp_lit(b, "el('btnReloadAppr').onclick=loadApprovals;\n")
+  bp_lit(b, "el('btnSetWs').onclick=async()=>{const r=await api('/editors/workspace',{method:'POST',headers:authHeaders(),body:JSON.stringify({path:el('wsPath').value})});showJson('wsOut',r.data);};\n")
+  bp_lit(b, "el('btnListWs').onclick=async()=>{const r=await api('/editors/workspace/files',{headers:authHeaders()});showJson('wsOut',r.data);};\n")
+  bp_lit(b, "el('btnPropose').onclick=async()=>{const r=await api('/editors/workspace/proposals',{method:'POST',headers:authHeaders(),body:JSON.stringify({path:el('propPath').value,proposedContent:el('propContent').value,summary:'Web UI edit'})});showJson('wsOut',r.data);};\n")
+  bp_lit(b, "el('btnSwStart').onclick=async()=>{const r=await api('/self-work/start',{method:'POST',headers:authHeaders(),body:JSON.stringify({goal:el('swGoal').value})});showJson('swOut',r.data);loadApprovals();};\n")
+  bp_lit(b, "el('btnSwStop').onclick=async()=>{const r=await api('/self-work/stop',{method:'POST',headers:authHeaders(),body:JSON.stringify({})});showJson('swOut',r.data);};\n")
+  bp_lit(b, "el('btnAddCron').onclick=async()=>{const r=await api('/cron',{method:'POST',headers:authHeaders(),body:JSON.stringify({name:el('cronName').value,schedule:el('cronSched').value,prompt:'Check briefing'})});showJson('cronOut',r.data);loadPlugins();};\n")
+  bp_lit(b, "el('btnBrief').onclick=async()=>{const r=await api('/briefing',{method:'POST',headers:authHeaders(),body:JSON.stringify({})});showJson('cronOut',r.data);};\n")
+  bp_lit(b, "refreshAll();\n</script></body></html>")
+  return 0
+}
+
+fn webui_build_html() -> Int {
+  let b = buf_with_cap(16384)
+  webui_write_head_css(b)
+  webui_write_body(b)
+  webui_write_script(b)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn srv_send_webui_html(sock: Int) -> Int {
+  let html = webui_build_html()
+  let b = buf_with_cap(r4_len(html) + 512)
+  bp_lit(b, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\nConnection: close\r\nContent-Length: ")
+  buf_push_i32(b, r4_len(html))
+  bp_lit(b, "\r\n\r\n")
+  buf_push_str(b, html)
+  r4_free(html)
+  let pkt = buf_to_str(b)
+  buf_free(b)
+  let rc = mana_http_send_all(sock, pkt)
+  r4_free(pkt)
+  return rc
+}

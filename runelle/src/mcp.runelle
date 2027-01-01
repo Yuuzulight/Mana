@@ -1,0 +1,214 @@
+// Mana Runelle 1.2: Native MCP Stdio Server (JSON-RPC 2.0)
+//
+// Exposes: mana_doctor, mana_memory_search, mana_browser_snapshot,
+//          mana_aether_status, mana_avatar_state
+// Strictly zero stray stdout bytes — stdout carries ONLY JSON-RPC 2.0 frames.
+module mana_mcp
+
+fn mcp_write_id(b: Int, id_node: Int) -> Int {
+  bp_json_kv_key(b, 1, "id")
+  if id_node > 0 {
+    jr_write_val(b, id_node)
+  } else {
+    bp_lit(b, "null")
+  }
+  return 0
+}
+
+fn mcp_ok_envelope(id_node: Int, result_raw_json: Int) -> Int {
+  let b = buf_with_cap(r4_len(result_raw_json) + 64)
+  bp_lit(b, "{\"jsonrpc\":\"2.0\"")
+  mcp_write_id(b, id_node)
+  bp_json_kv_key(b, 1, "result")
+  buf_push_str(b, result_raw_json)
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mcp_err_envelope(id_node: Int, code: Int, msg_lit: Int) -> Int {
+  let b = buf_new()
+  bp_lit(b, "{\"jsonrpc\":\"2.0\"")
+  mcp_write_id(b, id_node)
+  bp_json_kv_key(b, 1, "error")
+  buf_push_byte(b, 123)
+  bp_json_kv_i32(b, 0, "code", code)
+  bp_json_kv_lit(b, 1, "message", msg_lit)
+  bp_lit(b, "}}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mcp_tool_text_result(text_s: Int, is_err: Int) -> Int {
+  let b = buf_with_cap(r4_len(text_s) + 80)
+  bp_lit(b, "{\"content\":[{\"type\":\"text\",\"text\":")
+  jr_write_escaped_str(b, text_s)
+  bp_lit(b, "}]")
+  if is_err != 0 {
+    bp_json_kv_bool(b, 1, "isError", 1)
+  } else {
+    bp_json_kv_bool(b, 1, "isError", 0)
+  }
+  buf_push_byte(b, 125)
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mcp_tools_list_json() -> Int {
+  let b = buf_with_cap(1024)
+  bp_lit(b, "{\"tools\":[")
+  bp_lit(b, "{\"name\":\"mana_doctor\",\"description\":\"Run Mana ecosystem diagnostics across Aether, Elysia, Arcana, Folio, and Sylphira.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+  bp_lit(b, "{\"name\":\"mana_memory_search\",\"description\":\"Search durable Elysia-backed conversation sessions by query text.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"Search query\"}}}},")
+  bp_lit(b, "{\"name\":\"mana_browser_snapshot\",\"description\":\"Take a snapshot of the active or specified URL via Arcana + Folio.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"pageId\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"}}}},")
+  bp_lit(b, "{\"name\":\"mana_aether_status\",\"description\":\"Query local Aether inference server health and policy status.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},")
+  bp_lit(b, "{\"name\":\"mana_avatar_state\",\"description\":\"Return current Sylphira avatar connection, state, lip-sync, and frame metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}")
+  bp_lit(b, "]}")
+  let out = buf_to_str(b)
+  buf_free(b)
+  return out
+}
+
+fn mcp_call_tool(cfg: Int, mem: Int, brw: Int, av: Int, name_s: Int, args_node: Int) -> Int {
+  if s_eq_lit(name_s, "mana_doctor") != 0 {
+    let rep = doctor_report_json(cfg)
+    let res = mcp_tool_text_result(rep, 0)
+    r4_free(rep)
+    return res
+  }
+  if s_eq_lit(name_s, "mana_memory_search") != 0 {
+    let q = if args_node > 0 && jr_kind(args_node) == JR_OBJ {
+      json_str_or_empty(args_node, "query")
+    } else {
+      s_empty()
+    }
+    let sj = mem_sessions_list_json(mem, q)
+    r4_free(q)
+    let res = mcp_tool_text_result(sj, 0)
+    r4_free(sj)
+    return res
+  }
+  if s_eq_lit(name_s, "mana_browser_snapshot") != 0 {
+    let pid = if args_node > 0 && jr_kind(args_node) == JR_OBJ {
+      json_str_or_empty(args_node, "pageId")
+    } else {
+      s_empty()
+    }
+    let u = if args_node > 0 && jr_kind(args_node) == JR_OBJ {
+      json_str_or_empty(args_node, "url")
+    } else {
+      s_empty()
+    }
+    let snap = brw_snapshot(brw, pid, u)
+    r4_free(pid)
+    r4_free(u)
+    let is_e = if s_find_lit(snap, "\"ok\":true") >= 0 { 0 } else { 1 }
+    let res = mcp_tool_text_result(snap, is_e)
+    r4_free(snap)
+    return res
+  }
+  if s_eq_lit(name_s, "mana_aether_status") != 0 {
+    let st = inf_aether_status_json(cfg)
+    let res = mcp_tool_text_result(st, 0)
+    r4_free(st)
+    return res
+  }
+  if s_eq_lit(name_s, "mana_avatar_state") != 0 {
+    let st = av_status_json(av)
+    let res = mcp_tool_text_result(st, 0)
+    r4_free(st)
+    return res
+  }
+  let em = s_clone("Unknown tool")
+  let res = mcp_tool_text_result(em, 1)
+  r4_free(em)
+  return res
+}
+
+// Handles a single JSON-RPC 2.0 request line.
+// Returns owned JSON response line (without trailing \n), or empty string for notifications.
+fn mcp_handle_line(cfg: Int, mem: Int, brw: Int, av: Int, line_s: Int) -> Int {
+  let root = jr_parse(line_s)
+  if jr_is_err(root) != 0 || jr_kind(root) != JR_OBJ {
+    jr_free(root)
+    return mcp_err_envelope(0, -32700, "Parse error")
+  }
+  let id_n = jr_obj_get_lit(root, "id")
+  let method = json_str_or_empty(root, "method")
+  // Notifications have no id -> emit zero bytes
+  if id_n <= 0 || s_starts_lit(method, "notifications/") != 0 {
+    r4_free(method)
+    jr_free(root)
+    return s_empty()
+  }
+  let mut resp = s_empty()
+  if s_eq_lit(method, "initialize") != 0 {
+    r4_free(resp)
+    let init_r = s_clone("{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"mana\",\"version\":\"1.2.0\"}}")
+    resp = mcp_ok_envelope(id_n, init_r)
+    r4_free(init_r)
+  } else if s_eq_lit(method, "ping") != 0 {
+    r4_free(resp)
+    let pr = s_clone("{}")
+    resp = mcp_ok_envelope(id_n, pr)
+    r4_free(pr)
+  } else if s_eq_lit(method, "tools/list") != 0 {
+    r4_free(resp)
+    let tl = mcp_tools_list_json()
+    resp = mcp_ok_envelope(id_n, tl)
+    r4_free(tl)
+  } else if s_eq_lit(method, "tools/call") != 0 {
+    let params = jr_obj_get_lit(root, "params")
+    let tname = if params > 0 && jr_kind(params) == JR_OBJ {
+      json_str_or_empty(params, "name")
+    } else {
+      s_empty()
+    }
+    let targs = if params > 0 && jr_kind(params) == JR_OBJ {
+      jr_obj_get_lit(params, "arguments")
+    } else {
+      0
+    }
+    let cres = mcp_call_tool(cfg, mem, brw, av, tname, targs)
+    r4_free(tname)
+    r4_free(resp)
+    resp = mcp_ok_envelope(id_n, cres)
+    r4_free(cres)
+  } else {
+    r4_free(resp)
+    resp = mcp_err_envelope(id_n, -32601, "Method not found")
+  }
+  r4_free(method)
+  jr_free(root)
+  return resp
+}
+
+fn mcp_run_stdio(cfg: Int) -> Int {
+  let mem = mem_new(cfg_elysia_bin(cfg), cfg_elysia_dir(cfg), cfg_elysia_device(cfg))
+  let brw = brw_new(cfg_arcana_url(cfg), cfg_arcana_token(cfg), cfg_arcana_allowed_origins(cfg))
+  let av = av_new(cfg_sylphira_bin(cfg), cfg_sylphira_model(cfg))
+  let mut running = 1
+  while running != 0 {
+    let line = mana_stdin_read_line(1048576)
+    if line < 0 {
+      running = 0
+    } else {
+      let tr = s_trim(line)
+      r4_free(line)
+      if r4_len(tr) > 0 {
+        let resp = mcp_handle_line(cfg, mem, brw, av, tr)
+        if r4_len(resp) > 0 {
+          println_s(resp)
+        }
+        r4_free(resp)
+      }
+      r4_free(tr)
+    }
+  }
+  av_free(av)
+  brw_free(brw)
+  mem_free(mem)
+  return 0
+}
